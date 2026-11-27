@@ -1032,7 +1032,50 @@ impl RecordRepository for SqliteProjectRepository {
                 )
                 .map_err(storage_error)?;
         }
-        insert_planning_observations(&transaction, id, observations)?;
+        let inherited_observations;
+        let effective_observations = if record.record_type == RecordType::Spec
+            && !record.generated_by_ids.is_empty()
+        {
+            use forge_app::planning_context::{
+                PlanningContext, PlanningSource, ProjectPlanningContext, SourcePlanningContext,
+                inherit_from_sources,
+            };
+            let sources = record
+                .generated_by_ids
+                .iter()
+                .map(|source_id| {
+                    self.ensure_record_workspace(&transaction, *source_id)?;
+                    load_record(&transaction, *source_id)
+                })
+                .collect::<Result<Vec<_>, RegistrationError>>()?;
+            let source_views = sources
+                .iter()
+                .map(|source| PlanningSource {
+                    record_id: source.id,
+                    projects: &source.project_slugs,
+                    observations: &source.planning_context,
+                })
+                .collect::<Vec<_>>();
+            let project = &record.project_slugs[0];
+            inherited_observations = match inherit_from_sources(project, &source_views) {
+                SourcePlanningContext::NoApplicableSources => observations.to_vec(),
+                SourcePlanningContext::Unresolved => vec![ProjectPlanningContext {
+                    project: project.clone(),
+                    context: PlanningContext::Unavailable {
+                        reason: "applicable source planning contexts conflict or are unavailable"
+                            .into(),
+                    },
+                }],
+                SourcePlanningContext::Inherited { context, .. } => vec![ProjectPlanningContext {
+                    project: project.clone(),
+                    context,
+                }],
+            };
+            inherited_observations.as_slice()
+        } else {
+            observations
+        };
+        insert_planning_observations(&transaction, id, effective_observations)?;
         insert_update(&transaction, id, RecordUpdateKind::Created)?;
         add_generated_by_relationships(&transaction, id, &record.generated_by_ids)?;
         let opened = load_record(&transaction, id)?;
