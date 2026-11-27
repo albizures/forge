@@ -38,6 +38,71 @@ impl ProjectPlanningContext {
     }
 }
 
+/// A source Record's immutable scope and currently persisted planning observations.
+pub struct PlanningSource<'a> {
+    pub record_id: i64,
+    pub projects: &'a [String],
+    pub observations: &'a [ProjectPlanningContext],
+}
+
+/// The result of considering source Records for a single Spec Project.
+#[derive(Debug, Eq, PartialEq)]
+pub enum SourcePlanningContext {
+    NoApplicableSources,
+    Unresolved,
+    Inherited {
+        context: PlanningContext,
+        source_ids: Vec<i64>,
+    },
+}
+
+/// Resolve only unanimous, available source observations. Missing observations and
+/// unavailable observations are insufficient, not permission to pick another source.
+#[must_use]
+pub fn inherit_from_sources(
+    project: &str,
+    sources: &[PlanningSource<'_>],
+) -> SourcePlanningContext {
+    let mut context = None;
+    let mut source_ids = Vec::new();
+    for source in sources
+        .iter()
+        .filter(|source| source.projects.iter().any(|p| p == project))
+    {
+        let mut observations = source
+            .observations
+            .iter()
+            .filter(|item| item.project == project);
+        let Some(observation) = observations.next() else {
+            return SourcePlanningContext::Unresolved;
+        };
+        if observations.next().is_some()
+            || !matches!(observation.context, PlanningContext::Available { .. })
+        {
+            return SourcePlanningContext::Unresolved;
+        }
+        if context
+            .as_ref()
+            .is_some_and(|previous| previous != &observation.context)
+        {
+            return SourcePlanningContext::Unresolved;
+        }
+        context = Some(observation.context.clone());
+        source_ids.push(source.record_id);
+    }
+    match context {
+        None => SourcePlanningContext::NoApplicableSources,
+        Some(context) => {
+            source_ids.sort_unstable();
+            source_ids.dedup();
+            SourcePlanningContext::Inherited {
+                context,
+                source_ids,
+            }
+        }
+    }
+}
+
 /// Validate that observations can only describe Projects in the Record's scope.
 ///
 /// # Errors
@@ -85,6 +150,75 @@ pub fn with_unavailable_projects(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inheritance_requires_unanimous_applicable_sources() {
+        let projects = vec!["workspace/project".to_string()];
+        let other = vec!["workspace/other".to_string()];
+        let observation = ProjectPlanningContext {
+            project: projects[0].clone(),
+            context: PlanningContext::Available {
+                repository: "repo".into(),
+                branch: "feature".into(),
+            },
+        };
+        let changed = ProjectPlanningContext {
+            context: PlanningContext::Available {
+                repository: "repo".into(),
+                branch: "other".into(),
+            },
+            ..observation.clone()
+        };
+        let a = PlanningSource {
+            record_id: 2,
+            projects: &projects,
+            observations: std::slice::from_ref(&observation),
+        };
+        let b = PlanningSource {
+            record_id: 1,
+            projects: &projects,
+            observations: std::slice::from_ref(&observation),
+        };
+        assert_eq!(
+            inherit_from_sources(&projects[0], &[a, b]),
+            SourcePlanningContext::Inherited {
+                context: observation.context.clone(),
+                source_ids: vec![1, 2]
+            }
+        );
+        let a = PlanningSource {
+            record_id: 2,
+            projects: &projects,
+            observations: std::slice::from_ref(&observation),
+        };
+        let b = PlanningSource {
+            record_id: 1,
+            projects: &projects,
+            observations: std::slice::from_ref(&changed),
+        };
+        assert_eq!(
+            inherit_from_sources(&projects[0], &[a, b]),
+            SourcePlanningContext::Unresolved
+        );
+        let missing = PlanningSource {
+            record_id: 3,
+            projects: &projects,
+            observations: &[],
+        };
+        assert_eq!(
+            inherit_from_sources(&projects[0], &[missing]),
+            SourcePlanningContext::Unresolved
+        );
+        let unrelated = PlanningSource {
+            record_id: 4,
+            projects: &other,
+            observations: &[],
+        };
+        assert_eq!(
+            inherit_from_sources(&projects[0], &[unrelated]),
+            SourcePlanningContext::NoApplicableSources
+        );
+    }
 
     #[test]
     fn observations_must_be_unique_and_in_scope() {
