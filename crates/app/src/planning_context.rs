@@ -40,7 +40,7 @@ impl ProjectPlanningContext {
 
 /// A source Record's immutable scope and currently persisted planning observations.
 pub struct PlanningSource<'a> {
-    pub record_id: i64,
+    pub record_id: u64,
     pub projects: &'a [String],
     pub observations: &'a [ProjectPlanningContext],
 }
@@ -52,7 +52,7 @@ pub enum SourcePlanningContext {
     Unresolved,
     Inherited {
         context: PlanningContext,
-        source_ids: Vec<i64>,
+        source_ids: Vec<u64>,
     },
 }
 
@@ -217,6 +217,50 @@ mod tests {
         assert_eq!(
             inherit_from_sources(&projects[0], &[unrelated]),
             SourcePlanningContext::NoApplicableSources
+        );
+    }
+
+    #[test]
+    fn unavailable_source_blocks_inheritance_and_copied_values_are_owned() {
+        let projects = vec!["workspace/project".to_owned()];
+        let mut observation = ProjectPlanningContext {
+            project: projects[0].clone(),
+            context: PlanningContext::Available {
+                repository: "repo".into(),
+                branch: "feature".into(),
+            },
+        };
+        let copied = inherit_from_sources(
+            &projects[0],
+            &[PlanningSource {
+                record_id: 1,
+                projects: &projects,
+                observations: std::slice::from_ref(&observation),
+            }],
+        );
+        observation.context = PlanningContext::Unavailable {
+            reason: "detached".into(),
+        };
+        assert_eq!(
+            copied,
+            SourcePlanningContext::Inherited {
+                context: PlanningContext::Available {
+                    repository: "repo".into(),
+                    branch: "feature".into()
+                },
+                source_ids: vec![1],
+            }
+        );
+        assert_eq!(
+            inherit_from_sources(
+                &projects[0],
+                &[PlanningSource {
+                    record_id: 1,
+                    projects: &projects,
+                    observations: std::slice::from_ref(&observation),
+                }]
+            ),
+            SourcePlanningContext::Unresolved
         );
     }
 
