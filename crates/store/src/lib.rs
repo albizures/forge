@@ -4476,6 +4476,57 @@ mod tests {
     }
 
     #[test]
+    fn spec_ignores_unrelated_sources_but_not_unavailable_applicable_sources() {
+        use forge_app::planning_context::{PlanningContext, ProjectPlanningContext};
+        let store = SqliteProjectRepository::in_memory().unwrap();
+        let mut a = project("alpha", "/planning-inheritance-alpha");
+        a.reference = "test/alpha".into();
+        let mut b = project("beta", "/planning-inheritance-beta");
+        b.reference = "test/beta".into();
+        store.register(&a).unwrap();
+        store.register(&b).unwrap();
+        let input = NewTypedRecord {
+            record_type: RecordType::Spec,
+            body: "spec".into(),
+            project_slugs: vec![a.reference.clone()],
+            generated_by_ids: vec![],
+        };
+        let unrelated = store
+            .open_typed_record(&NewTypedRecord {
+                project_slugs: vec![b.reference],
+                ..input.clone()
+            })
+            .unwrap();
+        let observation = ProjectPlanningContext {
+            project: a.reference,
+            context: PlanningContext::Available {
+                repository: "repo".into(),
+                branch: "branch".into(),
+            },
+        };
+        let derived = NewTypedRecord {
+            generated_by_ids: vec![unrelated.id],
+            ..input.clone()
+        };
+        let direct = store
+            .open_typed_record_with_planning(&derived, std::slice::from_ref(&observation))
+            .unwrap();
+        assert_eq!(direct.planning_context, vec![observation.clone()]);
+        let missing = store.open_typed_record(&input).unwrap();
+        let derived = NewTypedRecord {
+            generated_by_ids: vec![missing.id],
+            ..input
+        };
+        let unresolved = store
+            .open_typed_record_with_planning(&derived, &[observation])
+            .unwrap();
+        assert!(matches!(
+            unresolved.planning_context[0].context,
+            PlanningContext::Unavailable { .. }
+        ));
+    }
+
+    #[test]
     fn spec_planning_observation_is_atomic_with_record_opening() {
         use forge_app::planning_context::{PlanningContext, ProjectPlanningContext};
         let store = SqliteProjectRepository::in_memory().unwrap();
