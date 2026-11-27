@@ -4421,6 +4421,61 @@ mod tests {
     }
 
     #[test]
+    fn spec_copies_agreeing_sources_and_rejects_conflicts() {
+        use forge_app::planning_context::{PlanningContext, ProjectPlanningContext};
+        let store = SqliteProjectRepository::in_memory().unwrap();
+        let mut p = project("alpha", "/planning-inheritance-test");
+        p.reference = "test/alpha".into();
+        store.register(&p).unwrap();
+        let observation = ProjectPlanningContext {
+            project: p.reference.clone(),
+            context: PlanningContext::Available {
+                repository: "repo".into(),
+                branch: "feature".into(),
+            },
+        };
+        let input = NewTypedRecord {
+            record_type: RecordType::Spec,
+            body: "source".into(),
+            project_slugs: vec![p.reference.clone()],
+            generated_by_ids: vec![],
+        };
+        let first = store
+            .open_typed_record_with_planning(&input, std::slice::from_ref(&observation))
+            .unwrap();
+        let second = store
+            .open_typed_record_with_planning(&input, std::slice::from_ref(&observation))
+            .unwrap();
+        let derived = NewTypedRecord {
+            generated_by_ids: vec![first.id, second.id],
+            ..input.clone()
+        };
+        let copied = store
+            .open_typed_record_with_planning(&derived, &[])
+            .unwrap();
+        assert_eq!(copied.planning_context, vec![observation.clone()]);
+        {
+            let db = store.connection.lock().unwrap();
+            db.execute(
+                "UPDATE record_planning_context SET branch = 'other' WHERE record_id = ?1",
+                [second.id.cast_signed()],
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            store.show_record(copied.id).unwrap().planning_context,
+            vec![observation]
+        );
+        let conflict = store
+            .open_typed_record_with_planning(&derived, &[])
+            .unwrap();
+        assert!(matches!(
+            &conflict.planning_context[0].context,
+            PlanningContext::Unavailable { .. }
+        ));
+    }
+
+    #[test]
     fn spec_planning_observation_is_atomic_with_record_opening() {
         use forge_app::planning_context::{PlanningContext, ProjectPlanningContext};
         let store = SqliteProjectRepository::in_memory().unwrap();
