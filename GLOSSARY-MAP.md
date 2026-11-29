@@ -4,10 +4,11 @@
 
 - [Skills](./skills/CONTEXT.md) — defines reusable agent workflows
 - [Forge Runtime](./crates/CONTEXT.md) — provides Forge's cohesive product capabilities
+- [Broker](./crates/broker/CONTEXT.md) — carries Messages between coding agents and Spawns them
 
 ## Relationships
 
-No explicit relationships yet.
+- **Forge Runtime and Broker** are independent: neither depends on the other or shares its data. Agent, Session, Parent and Child have separate meanings in each context; the Broker's glossary governs `crates/broker/`.
 
 ## Decision Records
 
