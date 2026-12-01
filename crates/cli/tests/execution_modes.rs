@@ -59,6 +59,7 @@ async fn cli_explicit_mode_selection_is_scoped_recorded_and_never_implicit_in_st
     let start = run(&["record", "start", &id]);
     assert!(!start.status.success());
     assert!(String::from_utf8_lossy(&start.stderr).contains("dispatched-start-forbidden"));
+    assert!(String::from_utf8_lossy(&start.stderr).contains("forge record execution-mode"));
     let shown: Value =
         serde_json::from_slice(&run(&["record", "show", &id, "--json"]).stdout).unwrap();
     assert_eq!(shown["execution_mode"], "dispatched");
