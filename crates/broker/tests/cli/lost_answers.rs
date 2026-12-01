@@ -1,11 +1,7 @@
 //! Answers that do not arrive.
-use crate::support::{Proxy, World, short};
+use crate::support::{Proxy, World, body, post, record, refused_as_other_content, short};
 use broker::{Build, Limits};
-use std::{
-    io::{Read, Write},
-    os::unix::net::{UnixListener, UnixStream},
-    path::Path,
-};
+use std::{os::unix::net::UnixListener, path::Path};
 
 #[test]
 fn a_retry_finds_what_the_first_attempt_did() {
@@ -310,30 +306,6 @@ fn without_wait(answer: &str) -> String {
     answer.replace("\"not_waiting\"", "\"unknown\"")
 }
 
-/// Passes one request to the daemon and its answer back, and returns both.
-fn record(listener: &UnixListener, daemon: &Path) -> (String, String) {
-    let (mut client, _) = listener.accept().unwrap();
-    let request = read_request(&mut client);
-    let answer = post(daemon, &request);
-    client.write_all(answer.as_bytes()).unwrap();
-    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
-    (request, answer)
-}
-
-#[track_caller]
-fn refused_as_other_content(world: &World, request: &str, from: &str, to: &str) {
-    // Of the same length, so that the header stays right.
-    assert_eq!(from.len(), to.len());
-    let changed = request.replace(from, to);
-    assert_ne!(changed, request);
-    let refused = post(&world.socket(), &changed);
-    assert!(refused.starts_with("HTTP/1.1 422 "), "{to}: {refused}");
-    assert!(
-        refused.contains("already stored with other content"),
-        "{to}: {refused}"
-    );
-}
-
 #[test]
 fn a_reply_is_stored_once_and_its_original_result_returned() {
     let world = World::new();
@@ -405,35 +377,4 @@ fn a_reply_whose_answer_is_lost_is_unknown_and_says_how_to_check() {
         .failed(7);
     let printed = reviewer.run(&check_of("reply", "replying", &failed)).ok();
     assert!(printed.starts_with("--- c1.4  Reply to c1.3 "), "{printed}");
-}
-
-fn body(message: &str) -> &str {
-    message.split_once("\r\n\r\n").unwrap().1
-}
-
-fn read_request(stream: &mut UnixStream) -> String {
-    let mut request = Vec::new();
-    let mut buffer = [0; 4096];
-    loop {
-        let read = stream.read(&mut buffer).unwrap();
-        assert!(read > 0, "the request is cut off");
-        request.extend_from_slice(&buffer[..read]);
-        let text = String::from_utf8(request.clone()).unwrap();
-        let length = text
-            .split_once("\r\n\r\n")
-            .map(|(head, body)| (head.to_lowercase(), body.len()));
-        if let Some((head, length)) = length
-            && head.contains(&format!("content-length: {length}"))
-        {
-            return text.replacen("\r\n", "\r\nconnection: close\r\n", 1);
-        }
-    }
-}
-
-fn post(socket: &Path, request: &str) -> String {
-    let mut stream = UnixStream::connect(socket).unwrap();
-    stream.write_all(request.as_bytes()).unwrap();
-    let mut answer = String::new();
-    stream.read_to_string(&mut answer).unwrap();
-    answer
 }

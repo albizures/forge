@@ -90,7 +90,7 @@ impl Store {
                 ),
                 Whom::Listed(name) => select(
                     "ended_at IS NULL AND (?1 IS NULL OR agent_id =
-                         (SELECT id FROM agents WHERE name = ?1 AND retired_at IS NULL))",
+                         (SELECT id FROM agents WHERE name = ?1 AND retired_at IS NULL AND NOT reserved))",
                     params![name],
                 ),
                 Whom::Spawned(spawn) => select(

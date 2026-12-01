@@ -7,7 +7,7 @@ use crate::{
     ids, native,
     paths::{client_socket, printable, shown},
     trust::{self, Untrusted},
-    wire::spawn::{self, Parent, Spawn, SpawnResult, Spawned},
+    wire::spawn::{self, Parent, Spawn, SpawnResult, Spawned, Why},
 };
 use std::{
     ffi::OsStr,
@@ -18,6 +18,7 @@ use std::{
 #[command(
     override_usage = "broker spawn <claude|pi> [OPTIONS] -- <claude or pi flags>   (Instructions on standard input)"
 )]
+#[expect(clippy::struct_excessive_bools, reason = "each is a flag of its own")]
 pub(super) struct Args {
     /// What to start
     #[arg(value_parser = parse_vendor, value_name = "claude|pi")]
@@ -26,6 +27,10 @@ pub(super) struct Args {
     /// Its Name; generated if omitted
     #[arg(long)]
     name: Option<String>,
+
+    /// Take the Name from the Agent that has it, which is Retired once the new one may run
+    #[arg(long, requires = "name")]
+    replace: bool,
 
     /// Its directory; default yours
     #[arg(long, value_name = "PATH")]
@@ -104,6 +109,7 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         parent,
         vendor,
         name: args.name,
+        replace: args.replace,
         directory: text("the directory", &directory)?,
         arguments: args.native,
         account: spawn::Account {
@@ -185,7 +191,10 @@ fn print(
             };
             Err(Failure::new(
                 Word::Uncertain,
-                format!("{child} may be running, but its Session was not seen.{instructions}"),
+                format!(
+                    "{child} may be running, but {}.{instructions}",
+                    spawned.why.unwrap_or(Why::Unseen).told()
+                ),
             )
             .next(format!(
                 "{look} of {}. broker agents {name} shows whether it was seen later.",

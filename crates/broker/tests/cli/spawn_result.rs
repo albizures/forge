@@ -1,8 +1,9 @@
 //! What a Spawn says became of it.
-use crate::support::{Proxy, Shell, World, brief, herdr::claude, short};
+use crate::support::{
+    Proxy, Shell, World, body, brief, herdr::claude, post, record, refused_as_other_content, short,
+};
 use broker::Limits;
-use serde_json::json;
-use std::time::Duration;
+use std::os::unix::net::UnixListener;
 
 #[test]
 fn a_child_that_is_not_seen_is_uncertain() {
@@ -90,44 +91,6 @@ fn a_command_of_the_chosen_session_is_enough() {
 }
 
 #[test]
-fn an_answer_of_herdr_that_is_lost_is_uncertain() {
-    let limits = Limits {
-        spawn: Duration::from_millis(400),
-        ..Limits::default()
-    };
-    for (method, place) in [
-        ("tab.create", "look for a tab fixer in workspace w1 of "),
-        ("agent.start", "look at pane w1:p7 of "),
-    ] {
-        let world = World::with_limits(limits);
-        let shell = Shell::at_prompt();
-        let herdr = world.herdr_with(&shell);
-        herdr.leave_unanswered(method);
-        let planner = world.parent("planner");
-        let spawn = ["spawn", "claude", "--name", "fixer"];
-        let uncertain = planner.run_input(&spawn, "Fix it.").failed(7);
-        assert!(uncertain.contains(place), "{uncertain}");
-        assert_eq!(herdr.params(method).len(), 1);
-        world.person().run(&["agents", "fixer"]).ok();
-    }
-}
-
-#[test]
-fn a_refusal_of_herdr_removes_nothing() {
-    for method in ["tab.create", "agent.start"] {
-        let world = World::with_limits(brief());
-        let shell = Shell::at_prompt();
-        let herdr = world.herdr_with(&shell);
-        herdr.answer_to(method, json!({"error": {"code": "no", "message": "no"}}));
-        let planner = world.parent("planner");
-        let spawn = ["spawn", "claude", "--name", "fixer"];
-        planner.run_input(&spawn, "Fix it.").failed(7);
-        assert!(!herdr.methods().contains(&"tab.close".to_owned()));
-        world.person().run(&["agents", "fixer"]).ok();
-    }
-}
-
-#[test]
 fn a_retry_finds_the_first_attempt_and_launches_nothing() {
     let world = World::new();
     let shell = Shell::at_prompt();
@@ -187,6 +150,26 @@ fn one_that_a_stopped_daemon_left_behind_is_uncertain() {
 }
 
 #[test]
+fn one_whose_daemon_stopped_after_the_start_is_uncertain_and_not_resumed() {
+    let mut world = World::new();
+    let shell = Shell::at_prompt();
+    let herdr = world.herdr_with(&shell);
+    herdr.launch_nothing();
+    let planner = world.parent("planner");
+    let spawning = planner.start_input(&["spawn", "claude", "--name", "fixer"], "Fix it.");
+    herdr.until_asked("agent.get");
+    world.stop();
+    let before = herdr.requests();
+    world.start(Limits::default());
+    let uncertain = spawning.end().failed(7);
+    assert!(
+        uncertain.contains(" may be running, but the daemon stopped midway. "),
+        "{uncertain}"
+    );
+    assert_eq!(herdr.requests(), before);
+}
+
+#[test]
 fn it_goes_on_if_its_caller_goes() {
     let world = World::new();
     let shell = Shell::starting();
@@ -198,4 +181,61 @@ fn it_goes_on_if_its_caller_goes() {
     shell.show_prompt();
     herdr.until_asked("agent.start");
     world.child(&herdr).run(&["read", "c1"]).ok();
+}
+
+#[test]
+fn a_repeated_spawn_must_be_the_same() {
+    for fails in [false, true] {
+        let world = World::new();
+        let shell = Shell::at_prompt();
+        let herdr = world.herdr_with(&shell);
+        if fails {
+            herdr.refuse("agent.start", "agent_name_taken");
+        }
+        let planner = world.parent("planner");
+        world.parent("another");
+        let socket = world.root().join("recorder.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let spawning = planner.env("BROKER_SOCKET", &socket).start_input(
+            &[
+                "spawn", "claude", "--name", "fixer", "--", "--model", "haiku",
+            ],
+            "Fix it.",
+        );
+        let (request, answer) = record(&listener, &world.socket());
+        spawning.end();
+        assert_eq!(body(&post(&world.socket(), &request)), body(&answer));
+        let kept = [
+            ("session-of-planner", "session-of-another"),
+            ("\"name\":\"fixer\"", "\"name\":\"fixes\""),
+            (
+                "\"vendor\":\"claude\",\"name\"",
+                "\"vendor\":\"pi\",    \"name\"",
+            ),
+            ("/work\"", "/wurk\""),
+            ("\"workspace\":\"w1\"", "\"workspace\":\"w2\""),
+            ("/herdr.sock", "/hurdr.sock"),
+        ];
+        // Of one that failed, nothing is kept that says what it was for.
+        let removed = [
+            ("Fix it.", "Break!!"),
+            ("haiku", "other"),
+            ("/.claude\"", "/.clawed\""),
+            ("\"replace\":false", "\"replace\": true"),
+        ];
+        let removed = if fails { &removed[..0] } else { &removed[..] };
+        if !fails {
+            // With a header that fits.
+            let header = |text: &str| format!("content-length: {}", body(text).len());
+            let changed = request.replace("\"reply\":true", "\"reply\":false");
+            let changed = changed.replace(&header(&request), &header(&changed));
+            let refused = post(&world.socket(), &changed);
+            assert!(refused.contains("other content"), "{refused}");
+        }
+        for (from, to) in kept.iter().chain(removed) {
+            refused_as_other_content(&world, &request, from, to);
+        }
+        let asked = ["tab.create", "agent.start"].map(|method| herdr.params(method).len());
+        assert_eq!(asked, [1, 1]);
+    }
 }

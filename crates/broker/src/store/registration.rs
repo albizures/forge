@@ -71,7 +71,7 @@ impl Store {
                         .into());
                     }
                     let name = unheld(transaction, request.session.vendor, name)?;
-                    create(transaction, &id, &name)?;
+                    create(transaction, &id, &name, Claim::Holds)?;
                     begin(
                         transaction,
                         &id,
@@ -83,7 +83,7 @@ impl Store {
                     (name, Change::New)
                 }
                 Target::Continue(name) => {
-                    let agent = takeable(transaction, &name)?;
+                    let agent = takeable(transaction, &name, free)?;
                     move_away(transaction, &request.session, now)?;
                     let previous = end_current(transaction, &agent, HowEnded::Displaced, now)?;
                     begin(
@@ -97,11 +97,10 @@ impl Store {
                     (name, Change::Continued(previous))
                 }
                 Target::Replace(name) => {
-                    let old = takeable(transaction, &name)?;
+                    let old = replaceable(transaction, &name, free)?;
                     move_away(transaction, &request.session, now)?;
-                    let previous = end_current(transaction, &old, HowEnded::Retired, now)?;
-                    retire(transaction, &old, now)?;
-                    create(transaction, &id, &name)?;
+                    let previous = retire(transaction, &old, now)?;
+                    create(transaction, &id, &name, Claim::Holds)?;
                     begin(
                         transaction,
                         &id,
@@ -150,24 +149,39 @@ pub(super) fn unheld(
     }
 }
 
+/// What an Agent has of its Name.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Claim {
+    Holds,
+    /// It is to take it from the Agent that holds it.
+    Reserves,
+}
+
 pub(super) fn create(
     transaction: &Transaction<'_>,
     agent: &str,
     name: &Name,
+    claim: Claim,
 ) -> rusqlite::Result<()> {
     transaction.execute(
-        "INSERT INTO agents (id, name) VALUES (?1, ?2)",
-        (agent, name.as_str()),
+        "INSERT INTO agents (id, name, reserved) VALUES (?1, ?2, ?3)",
+        (agent, name.as_str(), claim == Claim::Reserves),
     )?;
     Ok(())
 }
 
-fn retire(transaction: &Transaction<'_>, agent: &str, now: i64) -> rusqlite::Result<()> {
+/// Retires an Agent, and ends the period in which its current Session acts as it, if it has one.
+pub(super) fn retire(
+    transaction: &Transaction<'_>,
+    agent: &str,
+    now: i64,
+) -> rusqlite::Result<Option<Previous>> {
+    let previous = end_current(transaction, agent, HowEnded::Retired, now)?;
     transaction.execute(
         "UPDATE agents SET retired_at = ?2 WHERE id = ?1",
         (agent, now),
     )?;
-    Ok(())
+    Ok(previous)
 }
 
 /// Starts a period in which a Session acts as an Agent.
@@ -254,7 +268,7 @@ fn holder(transaction: &Transaction<'_>, name: &Name) -> rusqlite::Result<Option
         .query_row(
             "SELECT agents.id, last_seen_at, directory FROM agents
              JOIN sessions ON sessions.agent_id = agents.id
-             WHERE name = ?1 AND retired_at IS NULL
+             WHERE name = ?1 AND retired_at IS NULL AND NOT reserved
              ORDER BY last_seen_at DESC LIMIT 1",
             [name.as_str()],
             |row| {
@@ -268,10 +282,32 @@ fn holder(transaction: &Transaction<'_>, name: &Name) -> rusqlite::Result<Option
         .optional()
 }
 
-/// The Agent that holds a Name which may be taken over.
-fn takeable(transaction: &Transaction<'_>, name: &Name) -> Result<String, Abort> {
+/// The Agent that holds a Name which may be taken over, or else this refusal of a free one.
+fn takeable(
+    transaction: &Transaction<'_>,
+    name: &Name,
+    free: fn(&Name) -> Failure,
+) -> Result<String, Abort> {
     let agent = holder(transaction, name)?.ok_or_else(|| free(name))?.agent;
     if spawns::is_hidden(transaction, &agent)? {
+        return Err(agents::being_spawned(name.as_str()).into());
+    }
+    Ok(agent)
+}
+
+/// The same for an Agent that may be Retired, which no Child is about to replace.
+pub(super) fn replaceable(
+    transaction: &Transaction<'_>,
+    name: &Name,
+    free: fn(&Name) -> Failure,
+) -> Result<String, Abort> {
+    let agent = takeable(transaction, name, free)?;
+    let reserved: bool = transaction.query_row(
+        "SELECT EXISTS (SELECT 1 FROM agents WHERE name = ?1 AND reserved)",
+        [name.as_str()],
+        |row| row.get(0),
+    )?;
+    if reserved {
         return Err(agents::being_spawned(name.as_str()).into());
     }
     Ok(agent)

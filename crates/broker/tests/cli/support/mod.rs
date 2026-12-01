@@ -3,12 +3,14 @@
 pub mod herdr;
 mod process;
 mod proxy;
+mod recorder;
 mod shell;
 mod systemctl;
 
 pub use herdr::FakeHerdr;
 pub use process::DaemonProcess;
 pub use proxy::Proxy;
+pub use recorder::{body, post, record, refused_as_other_content};
 pub use shell::Shell;
 pub use systemctl::Systemctl;
 

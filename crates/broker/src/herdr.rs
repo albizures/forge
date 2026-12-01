@@ -103,19 +103,7 @@ struct Refusal {
 pub(crate) async fn agents(socket: &Path) -> Result<Vec<Shown>, Unanswered> {
     let answer = request(socket, "agent.list", &json!({})).await?;
     let List::AgentList { agents } = read(answer)?;
-    agents
-        .into_iter()
-        .map(|agent| {
-            Ok(Shown {
-                session: match agent.session {
-                    Some(session) => session.read()?,
-                    None => None,
-                },
-                pane: agent.pane,
-                state: agent.state,
-            })
-        })
-        .collect()
+    agents.into_iter().map(Agent::shown).collect()
 }
 
 #[derive(Deserialize)]
@@ -132,6 +120,19 @@ struct Agent {
     state: String,
     #[serde(rename = "agent_session")]
     session: Option<AgentSession>,
+}
+
+impl Agent {
+    fn shown(self) -> Result<Shown, Unanswered> {
+        Ok(Shown {
+            session: match self.session {
+                Some(session) => session.read()?,
+                None => None,
+            },
+            pane: self.pane,
+            state: self.state,
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -162,6 +163,22 @@ impl AgentSession {
         };
         Ok(Some((vendor, id)))
     }
+}
+
+/// What herdr says if it has no agent with the name it was asked for.
+pub(crate) const NO_AGENT: &str = "agent_not_found";
+
+/// Looks up the agent with this name in herdr.
+pub(crate) async fn agent(socket: &Path, name: &str) -> Result<Shown, Unanswered> {
+    let answer = request(socket, "agent.get", &json!({"target": name})).await?;
+    let OneAgent::AgentInfo { agent } = read(answer)?;
+    agent.shown()
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum OneAgent {
+    AgentInfo { agent: Agent },
 }
 
 /// Asks which protocol the herdr with this socket speaks.
@@ -218,17 +235,83 @@ struct Pane {
     id: String,
 }
 
-/// Finds the shell of a pane, as a process, if nothing else is in the foreground there. It need
-/// not be at its prompt.
-pub(crate) async fn bare_shell(socket: &Path, pane: &str) -> Result<Option<u32>, Unanswered> {
+/// Whether a tab has this pane and no other.
+pub(crate) async fn is_alone(socket: &Path, place: &Place) -> Result<bool, Unanswered> {
+    let answer = request(socket, "pane.get", &json!({"pane_id": place.pane})).await?;
+    let OnePane::PaneInfo { pane } = read(answer)?;
+    let answer = request(socket, "tab.get", &json!({"tab_id": place.tab})).await?;
+    let OneTab::TabInfo { tab } = read(answer)?;
+    Ok(pane.tab == place.tab && tab.panes == 1)
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum OnePane {
+    PaneInfo { pane: InTab },
+}
+
+#[derive(Deserialize)]
+struct InTab {
+    #[serde(rename = "tab_id")]
+    tab: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum OneTab {
+    TabInfo { tab: Panes },
+}
+
+#[derive(Deserialize)]
+struct Panes {
+    #[serde(rename = "pane_count")]
+    panes: usize,
+}
+
+/// Closes a tab with everything that runs in it.
+pub(crate) async fn close_tab(socket: &Path, tab: &str) -> Result<(), Unanswered> {
+    let answer = request(socket, "tab.close", &json!({"tab_id": tab})).await?;
+    let Closed::Ok {} = read(answer)?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Closed {
+    Ok {},
+}
+
+/// The shell of a pane.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Shell {
+    pub(crate) process: u32,
+    /// The program it is, as herdr names it.
+    pub(crate) name: Option<String>,
+}
+
+impl Shell {
+    /// Whether it is one that is known to look as it does at its prompt. Any other program may
+    /// look the same.
+    pub(crate) fn is_known(&self) -> bool {
+        matches!(self.name.as_deref(), Some("bash" | "zsh"))
+    }
+}
+
+/// Finds the shell of a pane, if nothing else is in the foreground there. It need not be at its
+/// prompt.
+pub(crate) async fn bare_shell(socket: &Path, pane: &str) -> Result<Option<Shell>, Unanswered> {
     let params = json!({"pane_id": pane});
     let Processes::PaneProcessInfo { process_info } =
         read(request(socket, "pane.process_info", &params).await?)?;
-    let shell = process_info.shell.filter(|shell| {
-        let foreground: Vec<u32> = process_info.foreground.iter().map(|one| one.pid).collect();
-        process_info.foreground_group == Some(*shell) && foreground == [*shell]
-    });
-    Ok(shell)
+    let Ok([only]) = <[Process; 1]>::try_from(process_info.foreground) else {
+        return Ok(None);
+    };
+    let alone =
+        process_info.shell == Some(only.pid) && process_info.foreground_group == Some(only.pid);
+    Ok(alone.then_some(Shell {
+        process: only.pid,
+        name: only.name,
+    }))
 }
 
 #[derive(Deserialize)]
@@ -250,6 +333,7 @@ struct ProcessInfo {
 #[derive(Deserialize)]
 struct Process {
     pid: u32,
+    name: Option<String>,
 }
 
 /// An agent to start in a pane.
@@ -263,6 +347,19 @@ pub(crate) struct NewAgent<'a> {
 
 /// What herdr says if the pane's shell is not free. Nothing was launched then.
 pub(crate) const PANE_BUSY: &str = "agent_pane_busy";
+
+/// What else herdr 0.9.5 says only before it types anything, so that nothing was launched.
+pub(crate) const START_REFUSED: [&str; 6] = [
+    "agent_pane_not_found",
+    "agent_name_taken",
+    "invalid_agent_name",
+    "unsupported_agent_kind",
+    "invalid_agent_argument",
+    "invalid_agent_timeout",
+];
+
+/// What herdr says if it could not finish a request, which is no refusal of it.
+pub(crate) const UNFINISHED: [&str; 3] = ["server_unavailable", "internal_error", "timeout"];
 
 /// Has herdr type the command that starts an agent. That it accepts does not say that the agent
 /// runs.

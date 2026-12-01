@@ -57,9 +57,11 @@ fn find(transaction: &Transaction<'_>, what: &What, reader: Option<&str>) -> Res
         What::Stored(id) => with_id(transaction, id)?.reference.conversation,
     };
     let last = conversations::last(transaction, conversation)?;
-    let position = match reader {
-        Some(agent) => conversations::position(transaction, conversation, agent)?,
-        None => 0,
+    let position = if let Some(agent) = reader {
+        conversations::position(transaction, conversation, agent)?
+    } else {
+        conversations::check_shown(transaction, conversation)?;
+        0
     };
     let mut found = match what {
         What::Unread(_) => {

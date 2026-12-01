@@ -15,7 +15,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Makes a line of an answer from a request. `None` leaves it unanswered.
+/// Makes a line of an answer from a request. `None` leaves it unanswered, and no text ends the
+/// connection.
 type Answer = dyn Fn(&Value) -> Option<String> + Send + Sync;
 
 struct State {
@@ -127,9 +128,35 @@ impl FakeHerdr {
         self.answer_if(move |request| (method(request) == asked).then(|| Some(answer.to_string())));
     }
 
+    /// Answers what this answers, and others by itself.
+    pub fn answer_to_if(&self, answer: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) {
+        self.answer_if(move |request| answer(request).map(|answer| Some(answer.to_string())));
+    }
+
     /// The same with no answer.
     pub fn leave_unanswered(&self, asked: &'static str) {
         self.answer_if(move |request| (method(request) == asked).then_some(None));
+    }
+
+    /// Ends the connection instead of answering this method.
+    pub fn hang_up_on(&self, asked: &'static str) {
+        self.answer_if(move |request| (method(request) == asked).then(|| Some(String::new())));
+    }
+
+    /// Refuses this method with this code from now on.
+    pub fn refuse(&self, asked: &'static str, code: &str) {
+        self.answer_to(asked, json!({"error": {"code": code, "message": "no"}}));
+    }
+
+    /// Says from now on that the agent it was asked to start is in this state, without a session.
+    pub fn launched_is(&self, status: &'static str) {
+        self.answer_if(move |request| {
+            let mut agent = unidentified("w1:p7", status);
+            agent["name"] = request["params"]["target"].clone();
+            let result = json!({"type": "agent_info", "agent": agent});
+            (method(request) == "agent.get")
+                .then(|| Some(json!({"id": "broker", "result": result}).to_string()))
+        });
     }
 
     /// Refuses this method once, with this code.
@@ -192,6 +219,22 @@ impl FakeHerdr {
     /// From now on accepts to start agents, none of which runs.
     pub fn launch_nothing(&self) {
         lock(&self.state).launching = false;
+    }
+
+    /// Runs and lists the agent it was asked to start once it is asked for this.
+    pub fn launch_once_asked(&self, asked: &'static str, status: &'static str) {
+        let state = Arc::downgrade(&self.state);
+        self.before_answering(move |request| {
+            if let (true, Some(state)) = (method(request) == asked, state.upgrade()) {
+                let mut state = lock(&state);
+                let start = state
+                    .requests
+                    .iter()
+                    .rfind(|request| method(request) == "agent.start");
+                let session = chosen_session(&start.expect("a start")["params"]);
+                state.agents = vec![claude(&session, "w1:p7", status)];
+            }
+        });
     }
 
     /// The parameters of every request for this method.
@@ -288,6 +331,7 @@ fn serve(mut stream: UnixStream, state: &Mutex<State>) {
         None => Some(by_itself(&mut lock(state), &request)),
     };
     match answer {
+        Some(answer) if answer.is_empty() => {}
         // Fails only if the daemon has given up.
         Some(answer) => drop(stream.write_all(format!("{answer}\n").as_bytes())),
         None => lock(state).unanswered.push(stream),
@@ -317,6 +361,26 @@ fn start_agent(state: &mut State, params: &Value) -> Value {
     }, "argv": [params["kind"]]})
 }
 
+/// The agent it was asked to start, which is in no state yet unless it runs.
+fn started(state: &State, params: &Value) -> Value {
+    let start = state
+        .requests
+        .iter()
+        .rfind(|request| request["params"]["name"] == params["target"])
+        .expect("a start of this name");
+    let session = chosen_session(&start["params"]);
+    let running = state.agents.iter().find(|agent| {
+        let id = agent["agent_session"]["value"].as_str();
+        id.is_some_and(|id| id.contains(&session))
+    });
+    running.cloned().unwrap_or_else(|| {
+        let mut agent = unidentified("w1:p7", "unknown");
+        agent["name"] = params["target"].clone();
+        agent["launch_pending"] = true.into();
+        agent
+    })
+}
+
 fn by_itself(state: &mut State, request: &Value) -> String {
     let protocol = state.protocol;
     let result = match method(request).as_str() {
@@ -339,6 +403,17 @@ fn by_itself(state: &mut State, request: &Value) -> String {
             }})
         }
         "agent.start" => start_agent(state, &request["params"]),
+        "agent.get" => json!({"type": "agent_info", "agent": started(state, &request["params"])}),
+        "pane.get" => json!({"type": "pane_info", "pane": {
+            "pane_id": request["params"]["pane_id"], "terminal_id": "term_661710c86cd3315",
+            "workspace_id": "w1", "tab_id": "w1:t7", "focused": false, "agent_status": "unknown",
+            "revision": 0
+        }}),
+        "tab.get" => json!({"type": "tab_info", "tab": {
+            "tab_id": request["params"]["tab_id"], "workspace_id": "w1", "number": 7,
+            "label": "fixer", "focused": false, "pane_count": 1, "agent_status": "unknown"
+        }}),
+        "tab.close" => json!({"type": "ok"}),
         method => panic!("unexpected request {method}"),
     };
     json!({"id": request["id"], "result": result}).to_string()

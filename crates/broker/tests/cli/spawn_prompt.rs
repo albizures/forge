@@ -23,8 +23,17 @@ fn impatient() -> World {
 fn assert_never_started(world: &World, herdr: &FakeHerdr) {
     let planner = world.parent("planner");
     let spawn = ["spawn", "claude", "--name", "fixer"];
-    let uncertain = planner.run_input(&spawn, "Fix it.").failed(7);
-    assert!(uncertain.starts_with("uncertain: fixer "), "{uncertain}");
+    let failed = planner.run_input(&spawn, "Fix it.").failed(1);
+    assert_eq!(
+        failed,
+        format!(
+            "failed: fixer was not started: its shell never was at a prompt. \
+             Nothing of it is kept, and its Name is free. Tab w1:t7 was not closed.\n\
+             next: look at pane w1:p7 of {} before spawning again.\n",
+            world.herdr_socket().display()
+        )
+    );
+    world.person().run(&["agents", "fixer"]).failed(1);
     assert_eq!(herdr.params("tab.create").len(), 1);
     assert!(herdr.params("agent.start").is_empty());
     assert!(!herdr.methods().contains(&"tab.close".to_owned()));

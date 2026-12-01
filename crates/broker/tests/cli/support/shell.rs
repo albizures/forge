@@ -1,5 +1,6 @@
 //! The shell of a new pane, as far as its process and its terminal go.
 use rustix::{
+    io::{FdFlags, fcntl_setfd},
     pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt},
     termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr},
 };
@@ -23,7 +24,24 @@ pub struct Shell {
 impl Shell {
     /// One whose startup file still runs.
     pub fn starting() -> Self {
+        Self::running(Command::new("sleep").arg("600"))
+    }
+
+    /// One at its prompt with a job in the background, which ends with its terminal.
+    pub fn with_job() -> Self {
+        let shell = Self::running(Command::new("sh").args(["-c", "exec 3<&0; cat <&3 & wait"]));
+        shell.show_prompt();
+        let children = format!("/proc/{0}/task/{0}/children", shell.pid());
+        while std::fs::read_to_string(&children).unwrap().is_empty() {
+            std::thread::yield_now();
+        }
+        shell
+    }
+
+    fn running(command: &mut Command) -> Self {
         let controller = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+        // So that the terminal ends with this, whatever runs on it.
+        fcntl_setfd(&controller, FdFlags::CLOEXEC).unwrap();
         grantpt(&controller).unwrap();
         unlockpt(&controller).unwrap();
         let name = ptsname(&controller, Vec::new()).unwrap();
@@ -33,10 +51,10 @@ impl Shell {
             .custom_flags(rustix::fs::OFlags::NOCTTY.bits().cast_signed())
             .open(OsStr::from_bytes(name.as_bytes()))
             .unwrap();
-        let process = Command::new("sleep")
-            .arg("600")
+        let process = command
             .stdin(terminal.try_clone().unwrap())
             .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .spawn()
             .unwrap();
         Self {

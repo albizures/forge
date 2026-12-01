@@ -15,6 +15,8 @@ pub(crate) struct Spawn {
     pub(crate) vendor: Vendor,
     /// The Child's Name, or else a generated one.
     pub(crate) name: Option<String>,
+    /// Whether it takes that Name from the Agent that holds it, which is then Retired.
+    pub(crate) replace: bool,
     pub(crate) directory: String,
     /// The vendor's own arguments.
     pub(crate) arguments: Vec<String>,
@@ -54,6 +56,8 @@ pub(crate) struct Spawned {
     /// The Instructions, if they are a Message.
     pub(crate) message: Option<MessageRef>,
     pub(crate) result: SpawnResult,
+    /// Why it is uncertain, if it is.
+    pub(crate) why: Option<Why>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -84,6 +88,65 @@ impl SpawnResult {
         [Self::Started, Self::Uncertain]
             .into_iter()
             .find(|result| result.as_str() == text)
+    }
+}
+
+/// Why it is uncertain what became of a Spawn.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Why {
+    /// herdr's answer to a launch did not arrive, or is none that the broker knows.
+    Lost,
+    /// herdr refused in a way that does not say that nothing was launched.
+    Unclear,
+    Blocked,
+    /// herdr no longer has the agent, be it alone or with its tab.
+    Gone,
+    Idle,
+    /// Its time passed without a sighting.
+    Unseen,
+    /// The daemon stopped midway, or could not go on.
+    Interrupted,
+}
+
+impl Why {
+    const ALL: [Self; 7] = [
+        Self::Lost,
+        Self::Unclear,
+        Self::Blocked,
+        Self::Gone,
+        Self::Idle,
+        Self::Unseen,
+        Self::Interrupted,
+    ];
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Lost => "lost",
+            Self::Unclear => "unclear",
+            Self::Blocked => "blocked",
+            Self::Gone => "gone",
+            Self::Idle => "idle",
+            Self::Unseen => "unseen",
+            Self::Interrupted => "interrupted",
+        }
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|why| why.as_str() == text)
+    }
+
+    /// What a person is told.
+    pub(crate) fn told(self) -> &'static str {
+        match self {
+            Self::Lost => "an answer of herdr was lost",
+            Self::Unclear => "herdr's refusal does not say that nothing was started",
+            Self::Blocked => "herdr says that it is blocked, so it is probably at a dialog",
+            Self::Gone => "its tab or agent disappeared",
+            Self::Idle => "it is idle without the chosen Session, so it is probably at a dialog",
+            Self::Unseen => "its Session was not seen",
+            Self::Interrupted => "the daemon stopped midway",
+        }
     }
 }
 

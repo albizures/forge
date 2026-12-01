@@ -62,6 +62,18 @@ fn it_is_not_listed_and_takes_no_mail() {
     }
     let inbox = planner.run(&["inbox"]).ok();
     assert!(!inbox.contains("fixer"), "{inbox}");
+    // Nor can its Conversation be used by its number.
+    for command in [
+        &["read", "c1"][..],
+        &["read", "c1.1"],
+        &["read", "c1", "--from", "1"],
+        &["wait", "c1"],
+        &["wait", "c1.1"],
+    ] {
+        assert_eq!(planner.run(command).failed(1), refused);
+    }
+    let person = world.person().run(&["read", "c1", "--operator"]).failed(1);
+    assert_eq!(person, refused);
     // The Name is held all the same.
     let taken = world
         .claude("s9")
@@ -72,6 +84,7 @@ fn it_is_not_listed_and_takes_no_mail() {
 
     shell.show_prompt();
     spawning.end().ok();
+    planner.run(&["read", "c1.1"]).ok();
     assert_eq!(other.send("fixer", "Hello"), "c2.1");
     assert_eq!(planner.send("c1", "Also"), "c1.2");
     let inbox = planner.run(&["inbox"]).ok();

@@ -2,6 +2,7 @@
 use super::{
     Abort,
     agents::{self, Recipient},
+    spawns,
 };
 use crate::{failure::Failure, reference::ConversationRef};
 use rusqlite::{OptionalExtension, Transaction};
@@ -58,13 +59,35 @@ pub(super) fn last(
     )?)
 }
 
+/// Refuses a Conversation with a Child that is hidden, which goes if its Spawn fails.
+pub(super) fn check_shown(
+    transaction: &Transaction<'_>,
+    conversation: ConversationRef,
+) -> Result<(), Abort> {
+    let hidden: Option<String> = transaction
+        .query_row(
+            &format!(
+                "SELECT name FROM participants JOIN agents ON agents.id = agent_id
+                 WHERE conversation = ?1 AND {}",
+                spawns::hidden("agent_id")
+            ),
+            [conversation.0],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match hidden {
+        Some(name) => Err(agents::being_spawned(&name).into()),
+        None => Ok(()),
+    }
+}
+
 /// Finds a Participant's Read Position, and refuses anyone else.
 pub(super) fn position(
     transaction: &Transaction<'_>,
     conversation: ConversationRef,
     agent: &str,
 ) -> Result<i64, Abort> {
-    transaction
+    let position = transaction
         .query_row(
             "SELECT read_position FROM participants WHERE conversation = ?1 AND agent_id = ?2",
             (conversation.0, agent),
@@ -72,8 +95,12 @@ pub(super) fn position(
         )
         .optional()?
         .ok_or_else(|| {
-            Failure::refused(format!("you are not a Participant of {conversation}.")).into()
-        })
+            Abort::from(Failure::refused(format!(
+                "you are not a Participant of {conversation}."
+            )))
+        })?;
+    check_shown(transaction, conversation)?;
+    Ok(position)
 }
 
 /// Counts what a Participant has unread.

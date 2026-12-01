@@ -132,10 +132,13 @@ fn print_spawn(spawn: &SpawnRow, env: &Env, out: &mut dyn Write) -> io::Result<(
         Some(ParentRow { name, session }) => format!("{name} (Session {session})"),
         None => "the Operator".to_owned(),
     };
-    let result = match spawn.result {
+    let mut result = match spawn.result {
         Some((result, at)) => format!("{} at {}", result.as_str(), clock::local(at)),
         None => "not known yet".to_owned(),
     };
+    if let Some(why) = spawn.why {
+        result = format!("{result}, {}", why.told());
+    }
     writeln!(
         out,
         "\nspawned by {parent} at {}: {result}",

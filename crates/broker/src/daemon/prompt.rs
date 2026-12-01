@@ -1,4 +1,4 @@
-//! Whether a shell is at its prompt. No herdr request tells, so the shell's own terminal is asked:
+//! Whether a shell is at its prompt, and nothing else runs under it. No herdr request tells, so the shell's own terminal is asked:
 //! a shell that edits a line takes its input unbuffered and echoes it itself. A startup file that
 //! does the same is taken for a prompt.
 use rustix::{
@@ -31,4 +31,10 @@ pub(super) fn edits_a_line(process: u32) -> bool {
             .local_modes
             .intersects(LocalModes::ICANON | LocalModes::ECHO)
     })
+}
+
+/// Whether a process is known to have no children. One that left its session is no child any more.
+pub(super) fn has_no_children(process: u32) -> bool {
+    fs::read_to_string(format!("/proc/{process}/task/{process}/children"))
+        .is_ok_and(|children| children.trim().is_empty())
 }

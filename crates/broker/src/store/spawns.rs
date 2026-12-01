@@ -1,11 +1,11 @@
 //! What is stored of Spawns.
-use super::agents::parsed;
+use super::{agents::parsed, registration};
 use crate::{
     identity::Vendor,
     reference::{ConversationRef, MessageRef},
     wire::{
         agents::{ParentRow, SpawnRow},
-        spawn::{Place, SpawnResult},
+        spawn::{Place, SpawnResult, Why},
     },
 };
 use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
@@ -22,13 +22,39 @@ pub(super) fn is_hidden(transaction: &Transaction<'_>, agent: &str) -> rusqlite:
     })
 }
 
+/// Hides a Child no more. Should it replace an Agent, that is Retired now.
+pub(super) fn show(transaction: &Transaction<'_>, spawn: &str, now: i64) -> rusqlite::Result<()> {
+    let shown: Option<(String, Option<String>)> = transaction
+        .query_row(
+            "UPDATE spawns SET shown_at = ?2 WHERE id = ?1 AND shown_at IS NULL
+             RETURNING child, replaces",
+            (spawn, now),
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    if let Some((child, Some(old))) = shown {
+        registration::retire(transaction, &old, now)?;
+        transaction.execute("UPDATE agents SET reserved = 0 WHERE id = ?1", [child])?;
+    }
+    Ok(())
+}
+
 /// Records that a Session was seen. If it is the one chosen for a Child, the Spawn is started.
 pub(super) fn seen(transaction: &Transaction<'_>, session: i64, at: i64) -> rusqlite::Result<()> {
-    transaction.execute(
-        "UPDATE spawns SET result = 'started', result_at = ?2, shown_at = coalesce(shown_at, ?2)
-         WHERE session = ?1 AND result IS NOT 'started'",
-        (session, at),
-    )?;
+    let spawn: Option<String> = transaction
+        .query_row(
+            "SELECT id FROM spawns WHERE session = ?1 AND result IS NOT 'started'",
+            [session],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(spawn) = spawn {
+        show(transaction, &spawn, at)?;
+        transaction.execute(
+            "UPDATE spawns SET result = 'started', result_at = ?2 WHERE id = ?1",
+            (spawn, at),
+        )?;
+    }
     Ok(())
 }
 
@@ -38,7 +64,7 @@ pub(super) fn of(transaction: &Transaction<'_>, child: &str) -> rusqlite::Result
         .query_row(
             "SELECT began_at, result_at, result, spawns.vendor, spawns.directory, arguments,
                  account, spawns.herdr_socket, workspace, tab, spawns.pane, agents.name,
-                 sessions.session_id, messages.conversation, messages.number
+                 sessions.session_id, messages.conversation, messages.number, why
              FROM spawns
              LEFT JOIN agents ON agents.id = parent
              LEFT JOIN sessions ON sessions.id = parent_session
@@ -71,6 +97,7 @@ pub(super) fn of(transaction: &Transaction<'_>, child: &str) -> rusqlite::Result
                         })
                         .transpose()?,
                     message: message(row, 13)?,
+                    why: why(row, 2, 15)?,
                 })
             },
         )
@@ -82,6 +109,16 @@ pub(super) fn place(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<Pla
     let tab: Option<String> = row.get(column)?;
     let pane: Option<String> = row.get(column + 1)?;
     Ok(tab.zip(pane).map(|(tab, pane)| Place { tab, pane }))
+}
+
+/// Reads why a Spawn is uncertain, if its result in this column says so, from the other.
+pub(super) fn why(row: &Row<'_>, result: usize, column: usize) -> rusqlite::Result<Option<Why>> {
+    let result: Option<String> = row.get(result)?;
+    if result.as_deref() == Some(SpawnResult::Uncertain.as_str()) {
+        parsed(row, column, Why::parse).map(Some)
+    } else {
+        Ok(None)
+    }
 }
 
 /// Reads a Conversation and a number in it, if there are, from this column and the next.

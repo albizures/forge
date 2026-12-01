@@ -1,11 +1,16 @@
 CREATE TABLE agents (
     id TEXT PRIMARY KEY NOT NULL,
     name TEXT NOT NULL,
-    retired_at INTEGER
+    -- Whether it does not hold its Name yet, as it is a hidden Child that is to replace the Agent
+    -- that does.
+    reserved INTEGER NOT NULL DEFAULT 0 CHECK (reserved IN (0, 1)),
+    retired_at INTEGER,
+    CHECK (retired_at IS NULL OR NOT reserved)
 ) STRICT;
 
--- A Name is held by one Agent until it is Retired.
-CREATE UNIQUE INDEX agents_hold_names ON agents (name) WHERE retired_at IS NULL;
+-- A Name is held by one Agent until it is Retired, and reserved by one at most.
+CREATE UNIQUE INDEX agents_hold_names ON agents (name) WHERE retired_at IS NULL AND NOT reserved;
+CREATE UNIQUE INDEX agents_reserve_names ON agents (name) WHERE reserved;
 
 -- One row per period in which a Session acted as an Agent.
 CREATE TABLE sessions (

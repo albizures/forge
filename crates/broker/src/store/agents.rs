@@ -223,7 +223,7 @@ pub(super) fn recipient(transaction: &Transaction<'_>, agent: String) -> Result<
 pub(super) fn named(transaction: &Transaction<'_>, name: &str) -> Result<String, Abort> {
     transaction
         .query_row(
-            "SELECT id FROM agents WHERE name = ?1 AND retired_at IS NULL",
+            "SELECT id FROM agents WHERE name = ?1 AND retired_at IS NULL AND NOT reserved",
             [name],
             |row| row.get(0),
         )
