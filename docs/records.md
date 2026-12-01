@@ -88,13 +88,14 @@ forge grilling open --body 'Choose the route' --wayfinder 43 --workspace persona
 ## Explicit Execution Mode
 
 Every Record stores `execution_mode` independently of its type, lifecycle and
-profiles. Project-scoped Tasks default to `dispatched`; Projectless Tasks and
-all other types default to `manual`. Missing Assignments never imply Manual.
+profiles. Every new Record is `manual`, including Project-scoped Tasks opened
+standalone or under a Spec or Wayfinder; existing Records keep their stored mode.
+Missing Assignments never imply Manual.
 Other types' metadata does not authorize unsupported execution; Grilling's
 existing explicit Assignment workflow remains separate from Task mode gates.
 
 Ordinary operator start of a Dispatched Task returns `dispatched-start-forbidden`.
-Select Manual explicitly before starting Project work without agents:
+Select Manual explicitly before starting such a Task without agents:
 
 ```sh
 forge record execution-mode 44 manual --expected dispatched \

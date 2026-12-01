@@ -174,16 +174,10 @@ fn creation_defaults_and_operator_start_are_independent_of_lifecycle_and_profile
         assert_eq!(f.open(kind, true).execution_mode, Manual);
     }
     let task = f.open(RecordType::Task, true);
-    assert_eq!(task.execution_mode, Dispatched);
-    let before = s.list_record_updates(task.id).unwrap();
-    assert_eq!(
-        s.start_record(task.id).unwrap_err().code,
-        "dispatched-start-forbidden"
-    );
-    assert_eq!(s.list_record_updates(task.id).unwrap(), before);
-    assert_eq!(s.show_record(task.id).unwrap(), task);
-    change(&s, task.id, Dispatched, Manual).unwrap();
-    assert_eq!(s.start_record(task.id).unwrap().execution_mode, Manual);
+    assert_eq!(task.execution_mode, Manual);
+    let started = s.start_record(task.id).unwrap();
+    assert_eq!(started.execution_mode, Manual);
+    assert_eq!(started.status, RecordStatus::InProgress);
     assert_eq!(
         change(&s, task.id, Manual, Dispatched).unwrap_err().code,
         "invalid-check-profile"
@@ -198,7 +192,7 @@ fn creation_defaults_and_operator_start_are_independent_of_lifecycle_and_profile
         s.open_task_under_spec("Child", spec.id, vec![])
             .unwrap()
             .execution_mode,
-        Dispatched
+        Manual
     );
     for scoped in [false, true] {
         let wayfinder = f.open(RecordType::Wayfinder, scoped);
@@ -206,7 +200,7 @@ fn creation_defaults_and_operator_start_are_independent_of_lifecycle_and_profile
             s.open_task_under_wayfinder("Child", wayfinder.id, None, vec![])
                 .unwrap()
                 .execution_mode,
-            if scoped { Dispatched } else { Manual }
+            Manual
         );
         assert_eq!(
             s.open_grilling_under_wayfinder("Decide", wayfinder.id, None, vec![])
@@ -233,6 +227,36 @@ fn creation_defaults_and_operator_start_are_independent_of_lifecycle_and_profile
             .execution_mode,
         Dispatched
     );
+}
+
+#[test]
+fn operator_start_of_a_dispatched_task_is_refused_without_changes_until_manual_is_selected() {
+    use ExecutionMode::{Dispatched, Manual};
+    let f = Fixture::new();
+    let s = f.store.in_record_workspace("test").unwrap();
+    let task = f.dispatched();
+    let before = s.list_record_updates(task.id).unwrap();
+    assert_eq!(
+        s.start_record(task.id).unwrap_err().code,
+        "dispatched-start-forbidden"
+    );
+    assert_eq!(s.list_record_updates(task.id).unwrap(), before);
+    assert_eq!(s.show_record(task.id).unwrap(), task);
+    change(&s, task.id, Dispatched, Manual).unwrap();
+    assert_eq!(s.start_record(task.id).unwrap().execution_mode, Manual);
+}
+
+#[test]
+fn a_pinned_profile_does_not_change_the_default() {
+    let f = Fixture::new();
+    f.profiles();
+    let task = f.open(RecordType::Task, true);
+    assert!(
+        f.store.list_record_checks(task.id).unwrap()[0]
+            .profile_revision
+            .is_some()
+    );
+    assert_eq!(task.execution_mode, ExecutionMode::Manual);
 }
 
 #[test]
