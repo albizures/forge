@@ -1,5 +1,6 @@
 use forge_app::{
-    AgentAssignmentClosureReason, AgentAssignmentState, AgentDispatchRepository, ExecutionMode,
+    AgentAssignmentClosureReason, AgentAssignmentState, AgentDispatchRepository,
+    DispatchPreflightSelection, DispatchWorkspace, ExecutionMode, ManagedWorktreeRepository,
     NewAgentAssignment, NewAgentAssignmentResource, NewTypedRecord, Project, ProjectRepository,
     RecordRepository, RecordStatus, RecordType, RecordUpdateKind, WorkspaceDispatchRepository,
     WorkspaceRepository,
@@ -647,4 +648,273 @@ fn between_attempt_mode_change_invalidates_current_work_but_preserves_history_fi
             .is_none()
     );
     assert_eq!(reopened.dispatch_hold(task.id).unwrap(), hold);
+}
+
+fn repository_evidence() -> Evidence {
+    Evidence::Repository {
+        repository: "https://example.test/api.git".into(),
+        commit: "a".repeat(40),
+    }
+}
+
+/// An In Progress Dispatched Task whose open Assignment `leftover` owns an open first attempt.
+fn attempted(f: &Fixture) -> forge_app::Record {
+    let s = &f.store;
+    f.profiles();
+    s.select_workspace_profile("test", RecordType::Task, Some(1))
+        .unwrap();
+    s.select_workspace_profile("test", RecordType::Grilling, Some(1))
+        .unwrap();
+    let generation = s
+        .workspace_dispatch_configuration("test")
+        .unwrap()
+        .provider_generation;
+    s.retain_verified_workspace_binding(
+        "test",
+        Some(&DispatchWorkspace {
+            id: "provider".into(),
+        }),
+        generation,
+    )
+    .unwrap();
+    let task = f.dispatched();
+    s.set_task_base_commit(task.id, &"a".repeat(40)).unwrap();
+    s.reserve_worktree_claim(task.id).unwrap();
+    s.activate_worktree_claim(task.id).unwrap();
+    let check = s.list_record_checks(task.id).unwrap().remove(0);
+    s.claim_task_check_acceptance(
+        task.id,
+        "leftover",
+        &DispatchPreflightSelection {
+            task_revision: 1,
+            grilling_revision: 1,
+            binding_id: "provider".into(),
+            provider_generation: generation,
+        },
+        &repository_evidence(),
+        check.id,
+        check.profile_revision.unwrap(),
+        None,
+    )
+    .unwrap();
+    s.start_owned_record(task.id, "leftover").unwrap()
+}
+
+/// Close `leftover` for `reason`, leaving its attempt open and its one resource retired.
+fn release(s: &SqliteProjectRepository, reason: AgentAssignmentClosureReason) {
+    s.add_agent_assignment_resource(&NewAgentAssignmentResource {
+        assignment_id: "leftover".into(),
+        resource_kind: "agent".into(),
+        resource_id: "agent-1".into(),
+    })
+    .unwrap();
+    s.close_agent_assignment("leftover", reason).unwrap();
+    s.retire_agent_assignment_resource("leftover", "agent", "agent-1")
+        .unwrap();
+}
+
+/// Only an open attempt makes the attempt gate of forced completion refuse safely owned work,
+/// and a refused forced completion writes nothing.
+fn assert_attempt_open(s: &SqliteProjectRepository, id: u64) {
+    assert_eq!(
+        s.force_done_record(id, Some("Probe"), "operator")
+            .unwrap_err()
+            .code,
+        "attempt-active"
+    );
+}
+
+/// Begin, pass and complete the Task's only Check by hand.
+fn complete_manually(s: &SqliteProjectRepository, id: u64) {
+    let check = s.list_record_checks(id).unwrap().remove(0);
+    let generation = s.record_work_state(id).unwrap().generation;
+    let evidence = repository_evidence();
+    s.begin_record_attempt(
+        id,
+        &AttemptInput {
+            id: "by-hand".into(),
+            check_id: check.id,
+            generation,
+            evidence: evidence.clone(),
+            actor: "operator".into(),
+        },
+    )
+    .unwrap();
+    s.submit_record_outcome(
+        id,
+        &OutcomeInput {
+            attempt_id: "by-hand".into(),
+            generation,
+            evidence,
+            verdict: Verdict::Pass,
+            actor: "operator".into(),
+            message: "Finished by hand".into(),
+            disposition: OutcomeDisposition::Complete,
+            findings: vec![],
+            verifications: vec![],
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        s.done_record(id, Some("Finished by hand")).unwrap().status,
+        RecordStatus::Done
+    );
+}
+
+fn assert_switch_closes_leftover_attempt(reason: AgentAssignmentClosureReason) {
+    use ExecutionMode::{Dispatched, Manual};
+    let f = Fixture::new();
+    let s = &f.store;
+    let task = attempted(&f);
+    release(s, reason);
+    assert_attempt_open(s, task.id);
+    s.hold_dispatch(task.id, "Operator safety hold").unwrap();
+    let assignments = s.list_agent_assignments(task.id).unwrap();
+    let resources = s.list_agent_assignment_resources("leftover").unwrap();
+    let hold = s.dispatch_hold(task.id).unwrap();
+
+    let changed = change(s, task.id, Dispatched, Manual).unwrap();
+    assert_eq!(changed.execution_mode, Manual);
+    assert_eq!(changed.status, RecordStatus::InProgress);
+    assert_eq!(s.list_agent_assignments(task.id).unwrap(), assignments);
+    assert_eq!(
+        s.list_agent_assignment_resources("leftover").unwrap(),
+        resources
+    );
+    assert_eq!(s.dispatch_hold(task.id).unwrap(), hold);
+
+    let reopened = SqliteProjectRepository::open(&f.root.join("store.sqlite")).unwrap();
+    let invalidation = reopened
+        .record_work_state(task.id)
+        .unwrap()
+        .latest_invalidation
+        .unwrap();
+    assert_eq!(invalidation.generation, 2);
+    assert_eq!(invalidation.actor, "operator");
+    assert_eq!(invalidation.message, "Explicit policy handoff");
+    let updates = reopened.list_record_updates(task.id).unwrap();
+    assert!(
+        matches!(&updates[0].kind, RecordUpdateKind::ExecutionModeChanged { from: Dispatched, to: Manual, actor, message } if actor == "operator" && message == "Explicit policy handoff")
+    );
+    complete_manually(&reopened, task.id);
+    assert_eq!(reopened.dispatch_hold(task.id).unwrap(), hold);
+}
+
+#[test]
+fn switch_to_manual_closes_the_open_attempt_of_a_lost_assignment() {
+    assert_switch_closes_leftover_attempt(AgentAssignmentClosureReason::Lost);
+}
+
+#[test]
+fn switch_to_manual_closes_the_open_attempt_of_a_retired_assignment() {
+    assert_switch_closes_leftover_attempt(AgentAssignmentClosureReason::Retired);
+}
+
+#[test]
+fn switch_to_manual_closes_an_open_attempt_that_is_the_only_work() {
+    use ExecutionMode::{Dispatched, Manual};
+    let f = Fixture::new();
+    let s = &f.store;
+    let task = attempted(&f);
+    release(s, AgentAssignmentClosureReason::Lost);
+    // No public operation leaves an attempt without a work row; remove it directly.
+    rusqlite::Connection::open(f.root.join("store.sqlite"))
+        .unwrap()
+        .execute("DELETE FROM record_work", [])
+        .unwrap();
+    assert_attempt_open(s, task.id);
+    change(s, task.id, Dispatched, Manual).unwrap();
+    let invalidation = s
+        .record_work_state(task.id)
+        .unwrap()
+        .latest_invalidation
+        .unwrap();
+    assert_eq!(invalidation.actor, "operator");
+    assert_eq!(invalidation.message, "Explicit policy handoff");
+    complete_manually(s, task.id);
+}
+
+#[test]
+fn unsafe_ownership_or_a_failed_switch_keeps_the_open_attempt_unchanged() {
+    use ExecutionMode::{Dispatched, Manual};
+    let f = Fixture::new();
+    let s = &f.store;
+    let task = attempted(&f);
+    let snapshot = || {
+        (
+            s.show_record(task.id).unwrap(),
+            s.list_record_updates(task.id).unwrap(),
+            s.record_work_state(task.id).unwrap(),
+            s.list_record_checks(task.id).unwrap(),
+            s.list_agent_assignments(task.id).unwrap(),
+            s.list_agent_assignment_resources("leftover").unwrap(),
+            s.dispatch_hold(task.id).unwrap(),
+        )
+    };
+    let refused = |code: &str| {
+        let before = snapshot();
+        assert_eq!(
+            change(s, task.id, Dispatched, Manual).unwrap_err().code,
+            code
+        );
+        assert_eq!(snapshot(), before);
+    };
+    for state in [
+        AgentAssignmentState::Provisioning,
+        AgentAssignmentState::Working,
+        AgentAssignmentState::Idle,
+        AgentAssignmentState::Blocked,
+        AgentAssignmentState::Unknown,
+    ] {
+        let current = s.agent_assignment("leftover").unwrap().state;
+        if current != state {
+            s.compare_and_set_agent_assignment_state("leftover", current, state)
+                .unwrap();
+        }
+        refused("execution-mode-unsafe-ownership");
+    }
+    s.close_agent_assignment("leftover", AgentAssignmentClosureReason::Lost)
+        .unwrap();
+    refused("execution-mode-unsafe-ownership");
+    s.add_agent_assignment_resource(&NewAgentAssignmentResource {
+        assignment_id: "leftover".into(),
+        resource_kind: "agent".into(),
+        resource_id: "agent-1".into(),
+    })
+    .unwrap();
+    refused("execution-mode-unsafe-ownership");
+    s.retire_agent_assignment_resource("leftover", "agent", "agent-1")
+        .unwrap();
+    // Ownership is safe now, and every refusal above left the attempt open.
+    assert_attempt_open(s, task.id);
+    let fault = rusqlite::Connection::open(f.root.join("store.sqlite")).unwrap();
+    fault.execute_batch("CREATE TRIGGER fail_mode_change BEFORE INSERT ON record_updates WHEN NEW.kind = 'execution-mode-changed' BEGIN SELECT RAISE(ABORT, 'mode update fault'); END;").unwrap();
+    refused("storage");
+    fault
+        .execute_batch("DROP TRIGGER fail_mode_change")
+        .unwrap();
+    assert_attempt_open(s, task.id);
+    change(s, task.id, Dispatched, Manual).unwrap();
+    complete_manually(s, task.id);
+}
+
+#[test]
+fn refused_start_and_completion_of_a_dispatched_task_name_the_mode_command() {
+    let f = Fixture::new();
+    let task = f.dispatched();
+    let start = f.store.start_record(task.id).unwrap_err();
+    assert_eq!(start.code, "dispatched-start-forbidden");
+    assert!(start.message.contains("forge record execution-mode"));
+    f.store
+        .create_agent_assignment(&NewAgentAssignment {
+            id: "historical".into(),
+            record_id: task.id,
+            project_slug: "test/api".into(),
+            profile_revision: 1,
+        })
+        .unwrap();
+    f.store.start_owned_record(task.id, "historical").unwrap();
+    let done = f.store.done_record(task.id, None).unwrap_err();
+    assert_eq!(done.code, "dispatched-completion-forbidden");
+    assert!(done.message.contains("forge record execution-mode"));
 }

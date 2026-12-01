@@ -1081,7 +1081,8 @@ revision-4 stores are incompatible; no bindings or outcomes are inferred/backfil
 Revision 6 adds Record `execution_mode` and attributed `execution-mode-changed`
 updates. Revision-5 stores are incompatible; modes are not inferred from old
 lifecycle or Assignments. Mode changes preserve runtime history/resources and
-never clear holds or counters.
+never clear holds or counters. A safely owned Dispatched Task's switch to Manual
+closes its leftover open `record_attempts` row through work invalidation.
 Revision 7 adds durable `task_retry_counts`, `task_progress` cycle baselines,
 verified-resolution accounting and append-only `task_progress_resets`. Revision-6
 stores are incompatible: historical attempts cannot safely receive empty budgets.

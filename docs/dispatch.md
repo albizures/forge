@@ -290,9 +290,10 @@ scans record Done only once. Failed gates preserve safety state and history; the
 never force-clear a hold, commit/discard changes, or remove the Managed Worktree.
 
 Explicit operator completion of a Dispatched Task remains forbidden. Safely changing
-Execution Mode requires between-attempt confirmed retirement/resource reconciliation,
-nonblank attribution and recorded history; it invalidates current Assessments but
-retains Findings, historical outcomes, holds and progress counters. Manual Tasks
+Execution Mode requires confirmed retirement/resource reconciliation, nonblank
+attribution and recorded history. Switching to Manual then closes a leftover open
+attempt; switching to Dispatched refuses one. The change invalidates
+current Assessments but retains Findings, historical outcomes, holds and progress counters. Manual Tasks
 still support explicit human completion under their Check/Finding, dependency and
 ownership gates, without requiring a Managed Worktree. Exact outcome replay
 returns its original result (including after closure/restart when the original

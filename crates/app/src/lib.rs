@@ -1087,7 +1087,8 @@ pub trait RecordRepository: ProjectRepository {
         self.start_record(id)
     }
 
-    /// Change explicit execution policy at a safe between-attempt boundary.
+    /// Change explicit execution policy under safe ownership. Switching a Task to Manual
+    /// closes its leftover open attempt; every other change refuses an open attempt.
     ///
     /// # Errors
     /// Rejects unsafe ownership/resources, open attempts, invalid profiles or stale mode.

@@ -40,7 +40,9 @@ independently certified by Forge.
    needs [explicit Manual selection](records.md#explicit-execution-mode). Safe mode
    selection cannot override active/uncertain ownership or retained resources:
    confirm retirement and reconciliation first. Silence and idle state are not
-   retirement.
+   retirement. Once ownership is safe, the switch to Manual closes an open attempt
+   left by a lost or retired Assignment. Inspect `check work`, then begin again at
+   its generation.
 
 ## Run the review cycle
 
