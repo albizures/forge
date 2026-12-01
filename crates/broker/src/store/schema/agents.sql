@@ -16,7 +16,10 @@ CREATE TABLE sessions (
     directory TEXT NOT NULL,
     started_at INTEGER NOT NULL,
     last_seen_at INTEGER NOT NULL,
-    ended_at INTEGER
+    ended_at INTEGER,
+    how_began TEXT NOT NULL CHECK (how_began IN ('register', 'continue', 'replace')),
+    how_ended TEXT CHECK (how_ended IN ('displaced', 'moved', 'retired')),
+    CHECK ((ended_at IS NULL) = (how_ended IS NULL))
 ) STRICT;
 
 -- A vendor and session ID belong to at most one Agent at a time.
