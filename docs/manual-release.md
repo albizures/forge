@@ -1,15 +1,15 @@
 # Complete a Task manually
 
-Choose Manual Execution Mode explicitly for this workflow; normal Check-driven
-dispatch never falls back to Manual. Manual work needs neither a provider nor a
-Managed Worktree. Evidence is caller-attested, not fetched or
+This workflow needs Manual Execution Mode, which every new Task has; normal
+Check-driven dispatch never falls back to Manual. Manual work needs neither a
+provider nor a Managed Worktree. Evidence is caller-attested, not fetched or
 independently certified by Forge.
 
 ## Prepare
 
 1. Select the Workspace and register a Project as described in
-   [Records](records.md) and [Projects](projects.md). Projectless Tasks already
-   default to Manual and receive Implementation alone.
+   [Records](records.md) and [Projects](projects.md). Projectless Tasks receive
+   Implementation alone.
 2. Before opening a Project Task, replace its whole
    [Check Template](records.md#project-check-templates), using the observed
    template version. For this example use:
@@ -24,26 +24,25 @@ independently certified by Forge.
 
    Profiles may be omitted for Manual work. Optional `profile_revision` values
    pin immutable Task Agent Profile revisions; changing templates or Workspace
-   selections later cannot repair or rebind existing Checks. Switching back to
+   selections later cannot repair or rebind existing Checks. Switching to
    Dispatched requires every pinned profile and its prerequisites to be valid,
    but still does not enable Task dispatch in this release.
-3. Open the Task, inspect its Check IDs, explicitly select Manual if it defaults
-   to Dispatched, then start it:
+3. Open the Task, inspect its Check IDs, then start it:
 
    ```sh
    forge task open --body 'Deliver the report' --project personal/api --json
-   forge record execution-mode 44 manual --expected dispatched \
-     --actor human --message 'Implement and verify manually' --workspace personal
    forge record start 44 --workspace personal
    forge record check list 44 --workspace personal --json
    forge record check work 44 --workspace personal --json
    ```
 
-   Replace all example IDs with returned values. Safe mode selection cannot
-   override active/uncertain ownership or retained resources: confirm retirement
-   and reconciliation first. Silence and idle state are not retirement. Once
-   ownership is safe, the switch to Manual closes an open attempt left by a lost or
-   retired Assignment. Inspect `check work`, then begin again at its generation.
+   Replace all example IDs with returned values. An existing Dispatched Task first
+   needs [explicit Manual selection](records.md#explicit-execution-mode). Safe mode
+   selection cannot override active/uncertain ownership or retained resources:
+   confirm retirement and reconciliation first. Silence and idle state are not
+   retirement. Once ownership is safe, the switch to Manual closes an open attempt
+   left by a lost or retired Assignment. Inspect `check work`, then begin again at
+   its generation.
 
 ## Run the review cycle
 

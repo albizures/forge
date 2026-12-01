@@ -676,7 +676,7 @@ updates to `slug`, `registered_folder`, `workspace_id`, or `local_slug`.
 | `body` | TEXT |
 | `status` | TEXT: `open`, `in_progress`, `done` |
 | `completion_resolution` | TEXT? |
-| `execution_mode` | TEXT: `manual`, `dispatched`; SQL default `manual`, Task provisioning selects `dispatched` when Project-scoped |
+| `execution_mode` | TEXT: `manual`, `dispatched`; SQL default `manual`, which every new Record keeps |
 
 `workspace_records` indexes `(workspace_id, id)`. Triggers require ownership on
 insert and prevent Workspace changes. Type applicability, lifecycle rules,

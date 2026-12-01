@@ -379,6 +379,11 @@ fn public_execution_mode_defaults_and_eligibility_remain_fail_closed() {
 }
 
 #[test]
+fn held_dispatched_project_task_stays_undispatched_and_can_opt_out() {
+    run_case("held-dispatched");
+}
+
+#[test]
 fn final_completion_transaction_failure_preserves_in_progress_work() {
     run_case("final-transaction");
 }
@@ -938,9 +943,14 @@ fn run_case(case: &str) {
             generated_by_ids: vec![],
         })
         .unwrap();
-    let task = store
-        .set_stored_execution_mode(task.id, Dispatched)
-        .unwrap();
+    // The default's own test keeps the mode its Task was created with.
+    let task = if case == "mode-matrix" {
+        task
+    } else {
+        store
+            .set_stored_execution_mode(task.id, Dispatched)
+            .unwrap()
+    };
     if case == "profile-drift-handback" {
         let replacement = store
             .register_agent_profile("test", RecordType::Task, &policy)
@@ -1202,17 +1212,15 @@ fn run_case(case: &str) {
     }
     let app = application();
     if case == "mode-matrix" {
-        store
-            .hold_dispatch(task.id, "Matrix fixture: do not schedule")
-            .unwrap();
+        assert_eq!(task.execution_mode, Manual);
         let scoped = app.records_in_workspace("test").unwrap();
-        for (kind, projects, expected) in [
-            (RecordType::Task, vec!["test/api".into()], Dispatched),
-            (RecordType::Task, vec![], Manual),
-            (RecordType::Generic, vec![], Manual),
-            (RecordType::Spec, vec!["test/api".into()], Manual),
-            (RecordType::Wayfinder, vec![], Manual),
-            (RecordType::Initiative, vec![], Manual),
+        for (kind, projects) in [
+            (RecordType::Task, vec!["test/api".into()]),
+            (RecordType::Task, vec![]),
+            (RecordType::Generic, vec![]),
+            (RecordType::Spec, vec!["test/api".into()]),
+            (RecordType::Wayfinder, vec![]),
+            (RecordType::Initiative, vec![]),
         ] {
             let record = if kind == RecordType::Generic {
                 scoped.open_record("Matrix work", projects)
@@ -1220,7 +1228,7 @@ fn run_case(case: &str) {
                 scoped.open_typed_record_with_generators(kind, "Matrix work", projects, vec![])
             }
             .unwrap();
-            assert_eq!(record.execution_mode, expected);
+            assert_eq!(record.execution_mode, Manual);
             if kind == RecordType::Wayfinder {
                 let grilling = scoped
                     .open_grilling_under_wayfinder("Decide", record.id, None, vec![])
@@ -1234,21 +1242,11 @@ fn run_case(case: &str) {
                 );
             }
             if kind == RecordType::Task {
-                let error = if expected == Manual {
+                assert_eq!(
+                    app.dispatch_record(record.id).unwrap_err().code,
                     "manual-dispatch-forbidden"
-                } else {
-                    store
-                        .hold_dispatch(record.id, "Operator opt-out pending mode change")
-                        .unwrap();
-                    "dispatch-held"
-                };
-                assert_eq!(app.dispatch_record(record.id).unwrap_err().code, error);
-                if expected == Dispatched {
-                    app.set_record_execution_mode(
-                        record.id, Dispatched, Manual, "operator", "Opt out",
-                    )
-                    .unwrap();
-                } else {
+                );
+                if record.project_slugs.is_empty() {
                     let mut explicit = record.clone();
                     explicit.execution_mode = Dispatched;
                     assert_eq!(
@@ -1289,6 +1287,28 @@ fn run_case(case: &str) {
         application()
             .reconcile_agent_dispatch("matrix", 400_000)
             .unwrap();
+        assert!(launches.lock().unwrap().is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+        return;
+    }
+    if case == "held-dispatched" {
+        store
+            .hold_dispatch(task.id, "Operator opt-out pending mode change")
+            .unwrap();
+        assert_eq!(
+            app.dispatch_record(task.id).unwrap_err().code,
+            "dispatch-held"
+        );
+        application()
+            .reconcile_agent_dispatch("held", 400_000)
+            .unwrap();
+        app.set_record_execution_mode(task.id, Dispatched, Manual, "operator", "Opt out")
+            .unwrap();
+        assert_eq!(
+            app.execute_task_check_acceptance(task.id).unwrap_err().code,
+            "manual-dispatch-forbidden"
+        );
+        assert!(store.list_agent_assignments(task.id).unwrap().is_empty());
         assert!(launches.lock().unwrap().is_empty());
         std::fs::remove_dir_all(root).unwrap();
         return;

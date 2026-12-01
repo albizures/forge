@@ -605,6 +605,50 @@ fn same_schema_copy_keeps_ids_comments_and_history() {
 }
 
 #[test]
+fn opening_and_transferring_a_store_keep_each_existing_tasks_mode() {
+    use forge_app::{ExecutionMode, Project, ProjectRepository};
+    let f = Fixture::new(20);
+    let repo = SqliteProjectRepository::open(&f.source).unwrap();
+    repo.register(&Project {
+        reference: "personal/api".into(),
+        workspace_id: "personal".into(),
+        slug: "api".into(),
+        project_root: f.root.canonicalize().unwrap(),
+        origin_url: "https://example.test/api.git".into(),
+    })
+    .unwrap();
+    let modes = [ExecutionMode::Dispatched, ExecutionMode::Manual];
+    let tasks = modes.map(|mode| {
+        let task = repo
+            .open_typed_record(&NewTypedRecord {
+                record_type: RecordType::Task,
+                body: "Existing Project Task".into(),
+                project_slugs: vec!["personal/api".into()],
+                generated_by_ids: vec![],
+            })
+            .unwrap();
+        repo.set_stored_execution_mode(task.id, mode).unwrap();
+        task.id
+    });
+    let history = tasks.map(|id| repo.list_record_updates(id).unwrap());
+    drop(repo);
+    let copy = f.root.join("copy.db");
+    upgrade::snapshot(&f.source, &copy).unwrap();
+    assert_eq!(upgrade::migrate(&copy).unwrap().schema, Some(20));
+    for path in [&f.source, &copy] {
+        let repo = SqliteProjectRepository::open(path).unwrap();
+        assert_eq!(
+            tasks.map(|id| repo.show_record(id).unwrap().execution_mode),
+            modes
+        );
+        assert_eq!(
+            tasks.map(|id| repo.list_record_updates(id).unwrap()),
+            history
+        );
+    }
+}
+
+#[test]
 fn unknown_newer_foreign_and_falsely_stamped_schemas_are_read_only_failures() {
     for version in [0, 6, 11, 1000] {
         let f = Fixture::new(8);

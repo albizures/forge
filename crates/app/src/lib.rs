@@ -4355,13 +4355,7 @@ mod tests {
                 workspace_id: "test".into(),
                 id: (records.len() + 1) as u64,
                 record_type: record.record_type,
-                execution_mode: if record.record_type == RecordType::Task
-                    && !record.project_slugs.is_empty()
-                {
-                    ExecutionMode::Dispatched
-                } else {
-                    ExecutionMode::Manual
-                },
+                execution_mode: ExecutionMode::Manual,
                 body: record.body.clone(),
                 project_slugs: record.project_slugs.clone(),
                 status: RecordStatus::Open,
@@ -4408,7 +4402,7 @@ mod tests {
                 record_type: RecordType::Task,
                 body: body.to_owned(),
                 project_slugs: spec.project_slugs,
-                execution_mode: ExecutionMode::Dispatched,
+                execution_mode: ExecutionMode::Manual,
                 workspace_id: spec.workspace_id,
                 status: RecordStatus::Open,
                 completion_resolution: None,
@@ -4468,7 +4462,7 @@ mod tests {
                 record_type: RecordType::Task,
                 body: body.to_owned(),
                 project_slugs: vec![project_slug],
-                execution_mode: ExecutionMode::Dispatched,
+                execution_mode: ExecutionMode::Manual,
                 workspace_id: wayfinder.workspace_id,
                 status: RecordStatus::Open,
                 completion_resolution: None,
