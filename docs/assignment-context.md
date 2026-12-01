@@ -120,10 +120,11 @@ The command contract is fixed Forge text in `forge_app::assignment`, identical f
 pinned profile revision: work only in the worktree; there is no time, capacity or attempt
 limit and the Assignment continues across as many turns as needed; commit as you go, and a
 commit is not a stopping point; run `forge assignment request-review` only when the Task
-and all open Findings are met; after requesting review, end your turn and wait; a blocker
-is only a missing prerequisite or a human decision (the size of the work or "cannot finish
-in this attempt" is never one), and a real blocker is explained with
-`forge assignment comment` before ending the turn. It names no other Forge command.
+and all open Findings are met; after requesting review, end your turn, since the next Check
+starts only when an operator explicitly dispatches it; a blocker is only a missing
+prerequisite or a human decision (the size of the work or "cannot finish in this attempt"
+is never one), and a real blocker is explained with `forge assignment comment` before
+ending the turn. It names no other Forge command.
 
 The pinned Implementation profile body is **omitted**, not rendered as guidance: existing
 revisions embed outcome and bootstrap instructions that would otherwise
