@@ -13,8 +13,11 @@ pub(super) fn run(caller: &mut Caller<'_>) -> Result<(), Stopped> {
         caller.stdout,
         "installed: {}, enabled and started.\n\
          It starts at boot if lingering is on for this user (loginctl enable-linger), else at login.\n\
-         next: {}",
+         {}next: {}",
         paths::shown(&installed.unit, caller.env),
+        installed
+            .left
+            .map_or_else(String::new, |left| format!("note: {left}.\n")),
         if installed.replaced {
             "broker daemon restart, if it was already running"
         } else {

@@ -14,6 +14,8 @@ pub(crate) struct Installed {
     pub(crate) unit: PathBuf,
     /// The unit had another text, which a daemon that runs may have been started with.
     pub(crate) replaced: bool,
+    /// What is to be said of a file that is left over.
+    pub(crate) left: Option<String>,
 }
 
 /// Writes the unit and has it enabled and started. It may be done again at any time.
@@ -47,15 +49,24 @@ pub(crate) fn install(env: &Env, systemctl: &Systemctl<'_>) -> Result<Installed,
         Found::Ours(text) => *text != wanted,
         Found::Nothing => false,
     };
-    if replaced || found == Found::Nothing {
-        unit::write(&directory, &wanted, !replaced).map_err(|error| cannot("written", &error))?;
-    }
+    let left = if replaced || found == Found::Nothing {
+        unit::write(&directory, &wanted, !replaced).map_err(|error| cannot("written", &error))?
+    } else {
+        None
+    };
     systemctl.enable().map_err(|failed| {
-        Failure::new(Word::Failed, format!("the unit is written, but {failed}."))
-            .next("run broker daemon install again once that is solved; it is safe to rerun.")
+        let left = left
+            .as_ref()
+            .map_or_else(String::new, |left| format!(" {left}."));
+        Failure::new(
+            Word::Failed,
+            format!("the unit is written, but {failed}.{left}"),
+        )
+        .next("run broker daemon install again once that is solved; it is safe to rerun.")
     })?;
     Ok(Installed {
         unit: path,
         replaced,
+        left,
     })
 }

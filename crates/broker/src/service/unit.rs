@@ -1,10 +1,10 @@
 //! The unit's text and file.
 use super::UNIT;
-use crate::{failure::Failure, ids};
+use crate::{failure::Failure, ids, paths::printable};
 use std::{
     fs::{self, File},
     io::{self, ErrorKind, Write},
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 /// The first line of every unit this broker writes, by which it knows them later. Every version
@@ -74,35 +74,43 @@ pub(super) fn find(path: &Path) -> io::Result<Found> {
 }
 
 /// Puts a unit in its place whole. A `new` one never takes the place of anything that appeared
-/// meanwhile.
-pub(super) fn write(directory: &Path, text: &str, new: bool) -> io::Result<()> {
+/// meanwhile. Returns what is to be said of a file that is left over, which systemd does not read.
+pub(super) fn write(directory: &Path, text: &str, new: bool) -> io::Result<Option<String>> {
     fs::create_dir_all(directory)?;
     let id = ids::uuid().map_err(|error| io::Error::other(error.to_string()))?;
-    let unfinished = Unfinished(directory.join(format!(".{UNIT}.{id}")));
-    let mut file = File::create_new(&unfinished.0)?;
-    file.write_all(text.as_bytes())?;
-    file.sync_all()?;
+    let unfinished = directory.join(format!(".{UNIT}.{id}"));
     let path = directory.join(UNIT);
-    if new {
-        fs::hard_link(&unfinished.0, &path)
-    } else {
-        fs::rename(&unfinished.0, &path)
+    let written = || {
+        let mut file = File::create_new(&unfinished)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        if new {
+            fs::hard_link(&unfinished, &path)
+        } else {
+            fs::rename(&unfinished, &path)
+        }
+    };
+    match (written(), remove(&unfinished)) {
+        (Ok(()), left) => Ok(left),
+        (Err(error), None) => Err(error),
+        (Err(error), Some(left)) => Err(io::Error::new(error.kind(), format!("{error}; {left}"))),
     }
 }
 
-/// A file that does not outlive its use.
-struct Unfinished(PathBuf);
-
-impl Drop for Unfinished {
-    fn drop(&mut self) {
-        // It is gone if it was renamed; otherwise systemd does not read it under this name.
-        let _ = fs::remove_file(&self.0);
+/// Removes a file unless it was renamed. Says so if it cannot.
+fn remove(unfinished: &Path) -> Option<String> {
+    match fs::remove_file(unfinished) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Some(format!(
+            "{} could not be removed ({error})",
+            printable(&unfinished.to_string_lossy())
+        )),
+        _ => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Found, find, text, write};
+    use super::{Found, find, remove, text, write};
     use std::{fs, path::Path};
 
     #[test]
@@ -119,6 +127,14 @@ mod tests {
         }
         let spaced = text(Path::new("/a b/broker")).unwrap();
         assert!(spaced.contains("\nExecStart=\"/a b/broker\" daemon run\n"));
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_removed_is_told() {
+        let directory = tempfile::tempdir().unwrap();
+        assert_eq!(remove(&directory.path().join("gone")), None);
+        let told = remove(directory.path()).unwrap();
+        assert!(told.contains(" could not be removed ("), "{told}");
     }
 
     #[test]

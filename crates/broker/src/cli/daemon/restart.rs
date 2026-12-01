@@ -71,7 +71,7 @@ fn look(caller: &Caller<'_>, deadline: Instant) -> Result<Result<DaemonStatus, S
         client
             .why_unreachable()
             .filter(|_| failure.word == Word::BrokerUnavailable)
-            .unwrap_or(failure.message)
+            .map_or(failure.message, str::to_owned)
     }))
 }
 

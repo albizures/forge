@@ -31,14 +31,16 @@ pub(crate) struct Client {
 
 /// How one attempt went wrong.
 enum Attempt {
-    /// The daemon never had the request.
-    NotSent,
+    /// The daemon never had the request, for a reason other than that it does not run.
+    NotSent(Option<String>),
     /// The daemon may have acted on the request, but its answer did not arrive.
     Lost,
+    /// The same, and it was waited for as long as any is.
+    Silent,
     /// Something answered that cannot be a broker.
     Foreign,
     /// Definite, and not worth another attempt.
-    Mismatch(Failure),
+    Definite(Failure),
 }
 
 /// A connection for one request.
@@ -79,45 +81,49 @@ impl Client {
         runtime()?.block_on(self.call_until_answered(operation))
     }
 
-    /// Why nothing accepts a connection, if nothing does.
-    pub(crate) fn why_unreachable(&self) -> Option<String> {
+    /// Why nothing accepts a connection, if it is that no daemon runs.
+    pub(crate) fn why_unreachable(&self) -> Option<&'static str> {
         let error = std::os::unix::net::UnixStream::connect(&self.socket).err()?;
-        Some(match error.kind() {
-            ErrorKind::NotFound => "There is no such socket, so no daemon runs there.".to_owned(),
+        match error.kind() {
+            ErrorKind::NotFound => Some("There is no such socket, so no daemon runs there."),
             ErrorKind::ConnectionRefused => {
-                "The daemon that made this socket no longer runs.".to_owned()
+                Some("The daemon that made this socket no longer runs.")
             }
-            _ => format!("The socket cannot be used ({error})."),
-        })
+            // A failure says this itself.
+            _ => None,
+        }
     }
 
     async fn call_until_answered<O: Operation>(&self, operation: &O) -> Result<O::Answer, Failure> {
         let body = serde_json::to_vec(operation)
             .map(Bytes::from)
             .map_err(|error| unavailable(&error.to_string()))?;
-        let deadline = Instant::now() + self.limits.unavailable;
+        let mut waited = self.limits.unavailable;
+        let deadline = Instant::now() + waited;
         let mut lost = false;
         let failure = loop {
             let reason = match self.attempt::<O>(body.clone()).await {
                 Ok(Err(failure)) if lost && failure.word.is_of_one_attempt() => break failure,
                 Ok(result) => return result,
-                Err(Attempt::Mismatch(failure)) => break failure,
+                Err(Attempt::Definite(failure)) => break failure,
                 Err(Attempt::Foreign) => {
                     lost = true;
                     break unavailable("what answered is not a broker daemon.");
                 }
-                Err(Attempt::NotSent) => "no answer",
+                Err(Attempt::NotSent(reason)) => reason,
                 Err(Attempt::Lost) => {
                     lost = true;
-                    "no answer"
+                    None
+                }
+                Err(Attempt::Silent) => {
+                    lost = true;
+                    waited = waited.max(self.limits.answer);
+                    None
                 }
             };
             let now = Instant::now();
             if now >= deadline {
-                break unavailable(&format!(
-                    "{reason} on {} for {:?}.",
-                    self.shown_socket, self.limits.unavailable
-                ));
+                break self.no_answer(waited, reason);
             }
             tokio::time::sleep(RETRY.min(deadline - now)).await;
         };
@@ -145,9 +151,9 @@ impl Client {
             Ok::<_, hyper::Error>(Response::from_parts(parts, body))
         })
         .await;
-        let Ok(Ok(response)) = answer else {
-            return Err(Attempt::Lost);
-        };
+        let response = answer
+            .map_err(|_| Attempt::Silent)?
+            .map_err(|_| Attempt::Lost)?;
         self.check_protocol(response.headers())?;
         if response.status().is_success() {
             serde_json::from_slice(response.body())
@@ -162,12 +168,15 @@ impl Client {
 
     /// Connects for a request, which is sent by waiting for its response.
     async fn connect(&self, path: &str, body: Bytes) -> Result<Connection, Attempt> {
-        let stream = UnixStream::connect(&self.socket)
-            .await
-            .map_err(|_| Attempt::NotSent)?;
+        let stream = UnixStream::connect(&self.socket).await.map_err(|error| {
+            Attempt::NotSent(match error.kind() {
+                ErrorKind::NotFound | ErrorKind::ConnectionRefused => None,
+                _ => Some(error.to_string()),
+            })
+        })?;
         let (sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
             .await
-            .map_err(|_| Attempt::NotSent)?;
+            .map_err(|error| Attempt::NotSent(Some(error.to_string())))?;
         let task = tokio::spawn(connection);
         let request = Request::post(path)
             .header("host", "broker")
@@ -175,12 +184,21 @@ impl Client {
             .header(PROTOCOL_HEADER, self.build.protocol)
             .header(COMMIT_HEADER, &self.build.commit)
             .body(Full::new(body))
-            .map_err(|_| Attempt::NotSent)?;
+            .map_err(|error| Attempt::Definite(unavailable(&error.to_string())))?;
         Ok(Connection {
             sender,
             request,
             task,
         })
+    }
+
+    /// Says that nothing answered for so long, and why, if there is more to say.
+    fn no_answer(&self, waited: Duration, reason: Option<String>) -> Failure {
+        let reason = reason.map_or_else(String::new, |reason| format!(" ({reason})"));
+        unavailable(&format!(
+            "no answer on {} for {waited:?}{reason}.",
+            self.shown_socket
+        ))
     }
 
     /// Compares protocols before looking at anything else in the answer.
@@ -198,7 +216,7 @@ impl Client {
             self.build.short_commit(),
             paths::printable(build::short(header(COMMIT_HEADER).unwrap_or("unknown"))),
         );
-        Err(Attempt::Mismatch(
+        Err(Attempt::Definite(
             Failure::new(Word::VersionMismatch, message).next(if ours > theirs {
                 "tell your user to run broker daemon restart."
             } else {

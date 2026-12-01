@@ -17,21 +17,19 @@ impl Client {
             let deadline = started + time;
             let mut heard = started;
             loop {
-                match self.wait_once(&mut wait, deadline, &mut heard).await {
+                let reason = match self.wait_once(&mut wait, deadline, &mut heard).await {
                     Ok(returned) => return returned,
-                    Err(Attempt::Mismatch(failure)) => return Err(failure),
+                    Err(Attempt::Definite(failure)) => return Err(failure),
                     Err(Attempt::Foreign) => {
                         return Err(unavailable("what answered is not a broker daemon."));
                     }
-                    Err(Attempt::NotSent | Attempt::Lost) => {}
-                }
+                    Err(Attempt::NotSent(reason)) => reason,
+                    Err(Attempt::Lost | Attempt::Silent) => None,
+                };
                 let now = Instant::now();
                 let silent_at = heard + self.limits.silence;
                 if now >= silent_at {
-                    return Err(unavailable(&format!(
-                        "no answer on {} for {:?}.",
-                        self.shown_socket, self.limits.silence
-                    )));
+                    return Err(self.no_answer(self.limits.silence, reason));
                 }
                 if now >= deadline {
                     return Err(unavailable(&format!(
@@ -53,7 +51,8 @@ impl Client {
     ) -> Result<Result<Waited, Failure>, Attempt> {
         let left = deadline.saturating_duration_since(Instant::now());
         wait.milliseconds = u64::try_from(left.as_millis()).unwrap_or(u64::MAX);
-        let body = serde_json::to_vec(&wait).map_err(|_| Attempt::Foreign)?;
+        let body = serde_json::to_vec(&wait)
+            .map_err(|error| Attempt::Definite(unavailable(&error.to_string())))?;
         let mut connection = self.connect(Wait::PATH, Bytes::from(body)).await?;
         let silence = self.limits.silence;
         let response = timeout_at(*heard + silence, connection.response())

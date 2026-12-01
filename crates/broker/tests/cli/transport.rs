@@ -161,6 +161,25 @@ fn a_daemon_that_starts_in_time_is_found() {
 }
 
 #[test]
+fn why_a_socket_cannot_be_used_is_told() {
+    let world = World::without_daemon();
+    let file = world.root().join("file");
+    fs::write(&file, "").unwrap();
+    let person = world.claude("s1").env("BROKER_SOCKET", file.join("socket"));
+    let limits = Limits {
+        silence: Duration::from_millis(300),
+        ..short()
+    };
+    for args in [&["agents"][..], &["wait"]] {
+        assert_eq!(
+            person.run_with(limits, args).failed(6),
+            "broker unavailable: no answer on ~/file/socket for 300ms (Not a directory (os error 20)).\n\
+             next: tell your user. Do not start a daemon.\n"
+        );
+    }
+}
+
+#[test]
 fn a_daemon_that_never_answers_is_unavailable() {
     let world = World::without_daemon();
     let socket = world.root().join("silent.sock");
@@ -170,5 +189,10 @@ fn a_daemon_that_never_answers_is_unavailable() {
         .env("BROKER_SOCKET", &socket)
         .run_with(short(), &["agents"])
         .failed(6);
-    assert!(failed.starts_with("broker unavailable: "), "{failed}");
+    // As long as its answer was waited for, and not only until it was reached.
+    assert_eq!(
+        failed,
+        "broker unavailable: no answer on ~/silent.sock for 600ms.\n\
+         next: tell your user. Do not start a daemon.\n"
+    );
 }
