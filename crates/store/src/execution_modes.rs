@@ -5,6 +5,9 @@ use forge_app::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
+/// The way out that every refusal of ordinary work on a Dispatched Task names.
+pub(super) const SWITCH_MODE_ADVICE: &str = "switch the Task with `forge record execution-mode`";
+
 pub(super) fn parse(value: &str) -> Result<ExecutionMode, RegistrationError> {
     match value {
         "manual" => Ok(ExecutionMode::Manual),
@@ -57,7 +60,9 @@ impl SqliteProjectRepository {
             if record.execution_mode == ExecutionMode::Dispatched {
                 return Err(RegistrationError::new(
                     "dispatched-start-forbidden",
-                    "ordinary operator start requires explicit Manual Execution Mode; start does not change mode; switch the Task with `forge record execution-mode`",
+                    format!(
+                        "ordinary operator start requires explicit Manual Execution Mode; start does not change mode; {SWITCH_MODE_ADVICE}"
+                    ),
                 ));
             }
             safe_ownership(&tx, id)?;
