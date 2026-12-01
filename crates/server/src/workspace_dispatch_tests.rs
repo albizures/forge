@@ -482,6 +482,7 @@ fn production_readiness_distinguishes_configuration_outage_and_exact_identity() 
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn registered_profile_blocker_is_durable_redacted_and_clears_on_input_repair() {
     let fixture = Fixture::new();
     let app = fixture.app();
