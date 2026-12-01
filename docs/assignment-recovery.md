@@ -274,7 +274,6 @@ mode handoff for Manual work; do not invent Check history to resume dispatch.
 ```sh
 forge dispatcher resume <task-id>
 forge dispatcher status --project <slug>
-forge dispatcher reconcile
 ```
 
 `resume` atomically clears the operator-controlled hold, resets the Task's
@@ -289,8 +288,7 @@ normal dispatch checks, including an eligible Open or Forge-managed In Progress
 Task and no unresolved old Assignment/resource evidence. `forge dispatcher dispatch <record-id>` applies
 the same safety checks: it returns an existing open Assignment rather than
 launching a duplicate and rejects replacement while old resource blockers remain.
-It does not bypass a Dispatch Hold. Grillings require explicit dispatch; they are
-never selected by automatic reconciliation. Inspect the resulting Assignment;
+It does not bypass a Dispatch Hold. Nothing is dispatched automatically. Inspect the resulting Assignment;
 never create a manual duplicate to work around withheld capacity.
 
 ## Check evidence, bounded progress and completion
