@@ -304,6 +304,7 @@ enum TaskCommand {
     /// Open a Task beneath a Wayfinder, selecting one scoped Project.
     UnderWayfinder(OpenTaskUnderWayfinderArgs),
     /// Plan, or with --apply perform, the Assignment recovery runbook for a stuck Task.
+    /// Never launches an Agent.
     Unstick(unstick::UnstickArgs),
 }
 #[derive(Debug, Subcommand)]

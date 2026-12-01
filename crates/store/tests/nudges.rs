@@ -629,6 +629,11 @@ fn unstick_with_retirement_retires_the_held_agent_and_counts_an_interruption() {
         )
         .unwrap();
     assert_eq!(format!("{:?}", report.verdict), "Unstuck", "{report:?}");
+    assert_eq!(report.assignment_id, None);
+    assert!(
+        w.f.store.list_open_agent_assignments().unwrap().is_empty(),
+        "recovery launches no Agent"
+    );
     assert!(
         w.f.store
             .agent_assignment(&w.assignment)
@@ -636,6 +641,8 @@ fn unstick_with_retirement_retires_the_held_agent_and_counts_an_interruption() {
             .closed_at_millis
             .is_some()
     );
+    // The interruption is counted when the retired Check is next dispatched, explicitly.
+    w.app.dispatch_record(w.f.task).unwrap();
     let interrupted = w
         .app
         .record_work_state(w.f.task)

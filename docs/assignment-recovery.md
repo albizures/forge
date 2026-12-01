@@ -18,14 +18,18 @@ forge task unstick <task-id> --apply --agent-gone --keep-work --actor <operator>
 
 Without `--apply` it changes nothing and lists the steps that apply, in order:
 retire old attempts, resolve unknown resources, salvage retained work, reset
-exhausted budgets, clear the hold, then dispatch. With `--apply` it refuses to
+exhausted budgets, then clear the hold. It never launches an Agent: a successful
+apply ends by naming `forge dispatcher dispatch <task-id>` as the explicit next
+step. With no step and no open Agent, plan and apply both report `nothing-to-do`
+and name the same command. With `--apply` it refuses to
 start when any step still needs a flag or is blocked, and otherwise stops at the
 first failed step, leaving holds and evidence in place for the steps it did not
 reach. Exit status is 0 when nothing blocks progress, 2 when waiting on an
 operator flag or an in-progress launch, and 1 when recovery stopped or failed.
 
-- An agent still reported Working, Idle, Done (a finished turn, equivalent to
-  Idle) or Blocked is never retired unless you pass `--retire-working`; a late
+- An agent last recorded as Working, Idle, Done (a finished turn, equivalent to
+  Idle) or Blocked is never retired unless you pass `--retire-working`. Forge no longer
+  checks that state; pass the flag if the Agent is gone. A late
   acknowledgement only needs the hold cleared.
 - `--agent-gone` asserts **both** that the old agent cannot act and that its
   known and unknown resources are safe. It feeds both confirmations of
