@@ -12,10 +12,10 @@ use record_selection::record_client;
 
 use forge_rpc::{
     AddRecordCommentRequest, AgentDispatchApiClient, AgentDispatchProfileResponse,
-    AgentDispatchReconcileResponse, AgentDispatchStatusRequest, AgentDispatchStatusResponse,
-    DeleteRecordCommentRequest, DispatchRecordRequest, DispatchRecordResponse, DoneRecordRequest,
-    EditRecordRequest, ListManagedWorktreesResponse, ListRecordCommentsResponse,
-    ListRecordUpdatesResponse, ListRecordsRequest, ListRecordsResponse, ManagedWorktreeResponse,
+    AgentDispatchStatusRequest, AgentDispatchStatusResponse, DeleteRecordCommentRequest,
+    DispatchRecordRequest, DispatchRecordResponse, DoneRecordRequest, EditRecordRequest,
+    ListManagedWorktreesResponse, ListRecordCommentsResponse, ListRecordUpdatesResponse,
+    ListRecordsRequest, ListRecordsResponse, ManagedWorktreeResponse,
     OpenGrillingUnderWayfinderRequest, OpenRecordRequest, OpenSpecRequest, OpenTaskRequest,
     OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest, OpenWayfinderRequest,
     ProjectApiClient, ProjectHereRequest, ProjectHereResponse, ProjectScopeRequest,
@@ -453,19 +453,6 @@ pub async fn request_agent_dispatch_status(
         .map_err(|error| {
             format!("could not inspect Agent Dispatch status through Forge daemon: {error}")
         })
-}
-
-/// Requests one daemon-owned reconciliation pass.
-///
-/// # Errors
-///
-/// Returns endpoint or daemon failures.
-pub async fn request_agent_dispatch_reconcile(
-    url: &str,
-) -> Result<AgentDispatchReconcileResponse, String> {
-    client(url)?.reconcile().await.map_err(|error| {
-        format!("could not request Agent Dispatch reconciliation through Forge daemon: {error}")
-    })
 }
 
 /// Explicitly dispatches a Task or interactive Grilling Assignment.

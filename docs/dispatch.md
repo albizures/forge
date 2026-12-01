@@ -394,7 +394,6 @@ forge dispatcher config set grilling-profile 1 --workspace personal
 forge dispatcher config set workspace your-herdr-workspace-id --workspace personal
 forge dispatcher config get --workspace personal
 forge dispatcher status --workspace personal --json
-forge dispatcher reconcile --workspace personal
 ```
 
 `herdr-socket` is the **daemon-to-Herdr Unix socket**, not the CLI-to-Forge
@@ -428,8 +427,7 @@ profile, missing binding, unreachable provider, missing provider identity and
 unverifiable/stale binding blockers. Status probes Herdr; local configuration reads,
 registration, Records, planning and workflow `ready` remain usable during outages.
 Forge revalidates availability and exact identity before provisioning; provider
-outages block new claims/launches without consuming Task retries. Reconciliation
-can provision work, so use status rather than reconcile for read-only diagnostics.
+outages block new claims/launches without consuming Task retries.
 
 Forge retains the exact provider identity in each Assignment. It never creates,
 adopts by label, replaces or deletes a Herdr Workspace. A missing or unverifiable
