@@ -16,6 +16,5 @@ pub(crate) struct DaemonStatus {
 
 impl Operation for Status {
     const PATH: &'static str = "/status";
-    const CHECK_IF_LOST: Option<&'static str> = None;
     type Answer = DaemonStatus;
 }

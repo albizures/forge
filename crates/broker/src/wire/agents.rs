@@ -86,6 +86,5 @@ impl HowEnded {
 
 impl Operation for Agents {
     const PATH: &'static str = "/agents";
-    const CHECK_IF_LOST: Option<&'static str> = None;
     type Answer = Vec<AgentRow>;
 }

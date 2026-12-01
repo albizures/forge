@@ -12,8 +12,9 @@ use broker::{Build, Daemon, DaemonConfig, Invocation, Limits};
 use std::{
     collections::BTreeMap,
     ffi::OsString,
+    io::{Cursor, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, Output, Stdio},
     time::Duration,
 };
 
@@ -105,6 +106,14 @@ impl World {
             .env("AI_AGENT", "pi")
             .env("PI_SESSION_ID", session)
     }
+
+    /// A Claude Session registered under this Name.
+    #[track_caller]
+    pub fn agent(&self, name: &str) -> Caller {
+        let agent = self.claude(&format!("session-of-{name}"));
+        agent.run(&["register", "--name", name]).ok();
+        agent
+    }
 }
 
 /// Whoever runs a command: an environment of its own, holding nothing from the test process.
@@ -144,12 +153,27 @@ impl Caller {
 
     /// Runs the real binary.
     pub fn run(&self, args: &[&str]) -> Ran {
-        let output = self.command(args).output().unwrap();
-        Ran {
-            code: output.status.code().expect("an exit code"),
-            stdout: String::from_utf8(output.stdout).unwrap(),
-            stderr: String::from_utf8(output.stderr).unwrap(),
-        }
+        Ran::from(self.command(args).output().unwrap())
+    }
+
+    /// Runs the real binary with this text on standard input.
+    pub fn run_input(&self, args: &[&str], input: impl AsRef<[u8]>) -> Ran {
+        let mut command = self.command(args);
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        // A command that refuses its arguments, or text that is too long, may not read it all.
+        let _ = child.stdin.take().unwrap().write_all(input.as_ref());
+        Ran::from(child.wait_with_output().unwrap())
+    }
+
+    /// Sends a Message, asserts that it was stored, and returns its reference.
+    #[track_caller]
+    pub fn send(&self, target: &str, body: &str) -> String {
+        let sent = self.run_input(&["send", target], body).ok();
+        sent.split_whitespace().nth(1).unwrap().to_owned()
     }
 
     /// Runs the same CLI through the library, where its time limits can be shortened.
@@ -158,7 +182,29 @@ impl Caller {
     }
 
     pub fn run_build(&self, limits: Limits, build: Build, args: &[&str]) -> Ran {
-        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        self.run_build_input(limits, build, args, "")
+    }
+
+    pub fn run_build_input(&self, limits: Limits, build: Build, args: &[&str], input: &str) -> Ran {
+        let mut stdout = Vec::new();
+        let (code, stderr) = self.run_into(limits, build, args, input, &mut stdout);
+        Ran {
+            code,
+            stdout: String::from_utf8(stdout).unwrap(),
+            stderr,
+        }
+    }
+
+    /// The same, writing its output here. Returns the exit code and standard error.
+    pub fn run_into(
+        &self,
+        limits: Limits,
+        build: Build,
+        args: &[&str],
+        input: &str,
+        stdout: &mut dyn Write,
+    ) -> (i32, String) {
+        let mut stderr = Vec::new();
         let code = broker::run(
             Invocation {
                 args: std::iter::once("broker")
@@ -167,17 +213,14 @@ impl Caller {
                     .collect(),
                 env: self.env.clone(),
                 directory: Some(self.directory.clone()),
+                stdin: Box::new(Cursor::new(input.to_owned())),
                 limits,
                 build,
             },
-            &mut stdout,
+            stdout,
             &mut stderr,
         );
-        Ran {
-            code: code.into(),
-            stdout: String::from_utf8(stdout).unwrap(),
-            stderr: String::from_utf8(stderr).unwrap(),
-        }
+        (code.into(), String::from_utf8(stderr).unwrap())
     }
 }
 
@@ -199,6 +242,16 @@ pub struct Ran {
     pub stderr: String,
 }
 
+impl From<Output> for Ran {
+    fn from(output: Output) -> Self {
+        Self {
+            code: output.status.code().expect("an exit code"),
+            stdout: String::from_utf8(output.stdout).unwrap(),
+            stderr: String::from_utf8(output.stderr).unwrap(),
+        }
+    }
+}
+
 impl Ran {
     /// Asserts success with nothing on standard error, and returns standard output.
     #[track_caller]
@@ -213,4 +266,19 @@ impl Ran {
         assert_eq!((self.code, self.stdout.as_str()), (code, ""), "{self:?}");
         self.stderr
     }
+}
+
+/// Output with the time in each Message's header replaced by `TIME`.
+pub fn untimed(output: &str) -> String {
+    output
+        .split_inclusive('\n')
+        .map(|line| match line.strip_prefix("--- ") {
+            Some(header) => {
+                let (rest, time) = header.trim_end().rsplit_once("  ").unwrap();
+                assert!(time.len() >= 5 && time.contains(':'), "{line}");
+                format!("--- {rest}  TIME\n")
+            }
+            None => line.to_owned(),
+        })
+        .collect()
 }

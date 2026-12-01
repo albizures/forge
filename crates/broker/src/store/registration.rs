@@ -1,8 +1,8 @@
 //! Giving a Session a Name.
-use super::{Abort, Store, agents};
+use super::{Abort, Store, agents, no_randomness};
 use crate::{
     clock,
-    failure::{Failure, Word},
+    failure::Failure,
     identity::{Session, Vendor},
     ids,
     name::Name,
@@ -251,13 +251,6 @@ fn free(name: &Name) -> Failure {
     Failure::refused(format!(
         "nobody is called {name}. To take it: broker register --name {name}"
     ))
-}
-
-fn no_randomness(error: getrandom::Error) -> Failure {
-    Failure::new(
-        Word::StorageError,
-        format!("the daemon could not make an identifier ({error}). Nothing was accepted."),
-    )
 }
 
 #[cfg(test)]

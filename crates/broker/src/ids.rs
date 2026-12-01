@@ -17,3 +17,12 @@ pub(crate) fn uuid() -> Result<String, getrandom::Error> {
         &hex[20..]
     ))
 }
+
+/// Whether this is written as [`uuid`] writes them.
+pub(crate) fn is_uuid(text: &str) -> bool {
+    text.len() == 36
+        && text.bytes().enumerate().all(|(at, byte)| match at {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => matches!(byte, b'0'..=b'9' | b'a'..=b'f'),
+        })
+}

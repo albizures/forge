@@ -163,6 +163,9 @@ fn no_other_command_starts_a_daemon() {
     for args in [
         &["register"][..],
         &["agents"],
+        &["send", "planner"],
+        &["inbox"],
+        &["read", "c1"],
         &["daemon", "status"],
         &["--version"],
     ] {
