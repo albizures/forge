@@ -1,0 +1,121 @@
+//! Which vendor and Session a caller is. The pane is never identity.
+use crate::{
+    failure::{Failure, Word},
+    paths::Env,
+};
+use serde::{Deserialize, Serialize};
+use std::{ffi::OsStr, fmt};
+
+/// Whose agent a Session belongs to.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Vendor {
+    Claude,
+    Pi,
+}
+
+impl Vendor {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Pi => "pi",
+        }
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        [Self::Claude, Self::Pi]
+            .into_iter()
+            .find(|vendor| vendor.as_str() == text)
+    }
+
+    /// Reads the vendor from what it puts in `AI_AGENT` for the shells it starts.
+    fn from_ai_agent(value: &str) -> Option<Self> {
+        let claude_version = value
+            .strip_prefix("claude-code_")
+            .and_then(|rest| rest.strip_suffix("_agent"));
+        match value {
+            "pi" => Some(Self::Pi),
+            _ => claude_version
+                .filter(|version| !version.is_empty())
+                .map(|_| Self::Claude),
+        }
+    }
+
+    /// The only variable this vendor's session ID is taken from.
+    fn session_variable(self) -> &'static str {
+        match self {
+            Self::Claude => "CLAUDE_CODE_SESSION_ID",
+            Self::Pi => "PI_SESSION_ID",
+        }
+    }
+}
+
+/// A vendor's own identifier of one of its sessions.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(try_from = "String")]
+pub(crate) struct SessionId(String);
+
+impl SessionId {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for SessionId {
+    type Error = &'static str;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        let plain = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.');
+        if (1..=128).contains(&text.len()) && text.bytes().all(plain) {
+            Ok(Self(text))
+        } else {
+            Err("not a session ID")
+        }
+    }
+}
+
+impl fmt::Display for SessionId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+/// The Session a caller says it is. The daemon accepts it without proof.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) struct Session {
+    pub(crate) vendor: Vendor,
+    pub(crate) id: SessionId,
+}
+
+impl Session {
+    /// Takes the vendor from `AI_AGENT` and the ID from that vendor's variable only, because
+    /// either agent may inherit the other's. Anything missing or unfamiliar fails; it is never
+    /// guessed, and never the Operator.
+    pub(crate) fn from_env(env: &Env) -> Result<Self, Failure> {
+        let no_identity = |message: String| {
+            Failure::new(Word::NoIdentity, message)
+                .next("tell your user. Agents run this from their own shell tool.")
+        };
+        let Some(agent) = env.get(OsStr::new("AI_AGENT")) else {
+            return Err(no_identity(
+                "AI_AGENT is not set, so this is no Claude Code or Pi Session.".into(),
+            ));
+        };
+        let vendor = agent
+            .to_str()
+            .and_then(Vendor::from_ai_agent)
+            .ok_or_else(|| {
+                no_identity(
+                    "AI_AGENT names neither Claude Code nor Pi as this broker knows them.".into(),
+                )
+            })?;
+        let variable = vendor.session_variable();
+        let id = env
+            .get(OsStr::new(variable))
+            .ok_or_else(|| no_identity(format!("{variable} is not set.")))?
+            .to_str()
+            .and_then(|id| SessionId::try_from(id.to_owned()).ok())
+            .ok_or_else(|| no_identity(format!("{variable} does not hold a session ID.")))?;
+        Ok(Self { vendor, id })
+    }
+}

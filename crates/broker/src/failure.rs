@@ -1,0 +1,84 @@
+//! How a command fails: a fixed first word, its exit code, and what to do next.
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+/// The fixed word a failure starts with.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Word {
+    Refused,
+    Usage,
+    NoIdentity,
+    BrokerUnavailable,
+    VersionMismatch,
+    StorageError,
+    Unknown,
+}
+
+impl Word {
+    /// The exit code that goes with the word.
+    #[must_use]
+    pub fn exit_code(self) -> u8 {
+        match self {
+            Self::Refused => 1,
+            Self::Usage => 2,
+            Self::NoIdentity => 5,
+            Self::BrokerUnavailable | Self::VersionMismatch | Self::StorageError => 6,
+            Self::Unknown => 7,
+        }
+    }
+
+    pub(crate) fn text(self) -> &'static str {
+        match self {
+            Self::Refused => "refused",
+            Self::Usage => "usage",
+            Self::NoIdentity => "no identity",
+            Self::BrokerUnavailable => "broker unavailable",
+            Self::VersionMismatch => "version mismatch",
+            Self::StorageError => "storage error",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// A command that did not do what was asked.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Failure {
+    /// What kind of failure it is.
+    pub word: Word,
+    /// Why, in words for the caller.
+    pub message: String,
+    /// What the caller should do, if anything.
+    pub next: Option<String>,
+}
+
+impl Failure {
+    pub(crate) fn new(word: Word, message: impl Into<String>) -> Self {
+        Self {
+            word,
+            message: message.into(),
+            next: None,
+        }
+    }
+
+    pub(crate) fn refused(message: impl Into<String>) -> Self {
+        Self::new(Word::Refused, message)
+    }
+
+    pub(crate) fn next(mut self, next: impl Into<String>) -> Self {
+        self.next = Some(next.into());
+        self
+    }
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}: {}", self.word.text(), self.message)?;
+        if let Some(next) = &self.next {
+            write!(formatter, "\nnext: {next}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for Failure {}

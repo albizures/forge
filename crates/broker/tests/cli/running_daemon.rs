@@ -1,0 +1,84 @@
+//! The daemon as a process: its log and its exit.
+use crate::support::{DaemonProcess, World};
+
+#[test]
+fn it_logs_names_and_results_and_no_environment_value() {
+    let world = World::without_daemon();
+    let directory = world.daemon_directory();
+    let args = ["--dir", directory.to_str().unwrap()];
+    let person = world
+        .person()
+        .env("BROKER_LOG", "trace")
+        .env("SECRET", "daemon-environment-value");
+    let daemon = DaemonProcess::start(&person, &args);
+    let agent = world
+        .claude("session-environment-value")
+        .env("SECRET", "client-environment-value");
+    agent.run(&["register", "--name", "planner"]).ok();
+    agent.run(&["register", "--name", "other"]).failed(1);
+    agent.run(&["agents"]).ok();
+    let log = daemon.terminate().failed(0);
+    for expected in [" started ", "registered", "planner", "refused", "stopped"] {
+        assert!(log.contains(expected), "no {expected} in: {log}");
+    }
+    assert!(!log.contains("environment-value"), "{log}");
+    assert!(!log.contains(world.root().to_str().unwrap()), "{log}");
+}
+
+#[test]
+fn the_level_is_set_by_broker_log() {
+    let world = World::without_daemon();
+    let directory = world.daemon_directory();
+    let args = ["daemon", "run", "--dir", directory.to_str().unwrap()];
+    let refused = world
+        .person()
+        .env("BROKER_LOG", "secret-value")
+        .run(&args)
+        .failed(2);
+    assert!(refused.starts_with("usage: BROKER_LOG "), "{refused}");
+    assert!(!refused.contains("secret-value"), "{refused}");
+
+    // At `error` nothing is said, so the daemon is found by a command that waits for it.
+    let mut quiet = world
+        .person()
+        .env("BROKER_LOG", "error")
+        .command(&args)
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let listed = world.person().run(&["agents"]);
+    quiet.kill().unwrap();
+    let log = quiet.wait_with_output().unwrap().stderr;
+    listed.ok();
+    assert_eq!(String::from_utf8(log).unwrap(), "");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn it_has_no_tcp_listener() {
+    let world = World::without_daemon();
+    let daemon = world.daemon_process();
+    let process = std::path::PathBuf::from(format!("/proc/{}", daemon.pid()));
+    let inodes: Vec<String> = std::fs::read_dir(process.join("fd"))
+        .unwrap()
+        .filter_map(|entry| std::fs::read_link(entry.unwrap().path()).ok())
+        .filter_map(|target| {
+            let target = target.to_str()?;
+            Some(
+                target
+                    .strip_prefix("socket:[")?
+                    .strip_suffix(']')?
+                    .to_owned(),
+            )
+        })
+        .collect();
+    let listed = |table: &str| {
+        let table = std::fs::read_to_string(process.join("net").join(table)).unwrap_or_default();
+        table
+            .split_whitespace()
+            .filter(|word| inodes.iter().any(|inode| inode == word))
+            .count()
+    };
+    assert_eq!(listed("tcp") + listed("tcp6"), 0);
+    assert!(listed("unix") > 0);
+}

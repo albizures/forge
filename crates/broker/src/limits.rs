@@ -1,0 +1,27 @@
+//! Time limits, which only the library can change.
+use std::time::Duration;
+
+/// How long the CLI and the daemon wait for things.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// How long the CLI keeps trying to reach a daemon.
+    pub unavailable: Duration,
+    /// How long the CLI waits for the answer to a request it has sent. It outlasts `database`,
+    /// so that a locked database is reported as such.
+    pub answer: Duration,
+    /// How long the daemon waits for a database that something else has locked.
+    pub database: Duration,
+    /// How long a stopping daemon lets commands it has received finish.
+    pub drain: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            unavailable: Duration::from_secs(5),
+            answer: Duration::from_secs(10),
+            database: Duration::from_secs(5),
+            drain: Duration::from_secs(1),
+        }
+    }
+}

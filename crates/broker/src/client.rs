@@ -1,0 +1,172 @@
+//! The CLI's side of the socket.
+use crate::{
+    build::{self, Build},
+    failure::{Failure, Word},
+    limits::Limits,
+    paths::{self, Env},
+    wire::{COMMIT_HEADER, Operation, PROTOCOL_HEADER},
+};
+use http_body_util::{BodyExt, Full};
+use hyper::{Request, Response, body::Bytes, header::HeaderMap};
+use hyper_util::rt::TokioIo;
+use std::{path::PathBuf, time::Duration};
+use tokio::{net::UnixStream, time::Instant};
+
+/// Pause between attempts to reach a daemon.
+const RETRY: Duration = Duration::from_millis(50);
+
+pub(crate) struct Client {
+    socket: PathBuf,
+    shown_socket: String,
+    limits: Limits,
+    build: Build,
+}
+
+/// How one attempt went wrong.
+enum Attempt {
+    /// The daemon never had the request.
+    NotSent,
+    /// The daemon may have acted on the request, but its answer did not arrive.
+    Lost,
+    /// Something answered that cannot be a broker.
+    Foreign,
+    /// Definite, and not worth another attempt.
+    Mismatch(Failure),
+}
+
+impl Client {
+    pub(crate) fn new(env: &Env, limits: Limits, build: &Build) -> Result<Self, Failure> {
+        let socket = paths::client_socket(env).ok_or_else(|| {
+            unavailable("neither BROKER_SOCKET nor HOME says where its socket is.")
+        })?;
+        Ok(Self {
+            shown_socket: paths::shown(&socket, env),
+            socket,
+            limits,
+            build: build.clone(),
+        })
+    }
+
+    /// Sends a request, retrying while no daemon answers. An operation that changes something
+    /// must be safe to send again.
+    pub(crate) fn call<O: Operation>(&self, operation: &O) -> Result<O::Answer, Failure> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| unavailable(&error.to_string()))?;
+        runtime.block_on(self.call_until_answered(operation))
+    }
+
+    async fn call_until_answered<O: Operation>(&self, operation: &O) -> Result<O::Answer, Failure> {
+        let body = serde_json::to_vec(operation)
+            .map(Bytes::from)
+            .map_err(|error| unavailable(&error.to_string()))?;
+        let deadline = Instant::now() + self.limits.unavailable;
+        let mut lost = false;
+        let failure = loop {
+            let reason = match self.attempt::<O>(body.clone()).await {
+                // Once an answer was lost, "nothing changed" is only true of the last attempt.
+                Ok(Err(failure)) if lost && failure.word.exit_code() == 6 => break failure,
+                Ok(result) => return result,
+                Err(Attempt::Mismatch(failure)) => break failure,
+                Err(Attempt::Foreign) => {
+                    lost = true;
+                    break unavailable("what answered is not a broker daemon.");
+                }
+                Err(Attempt::NotSent) => "no answer",
+                Err(Attempt::Lost) => {
+                    lost = true;
+                    "no answer"
+                }
+            };
+            let now = Instant::now();
+            if now >= deadline {
+                break unavailable(&format!(
+                    "{reason} on {} for {:?}.",
+                    self.shown_socket, self.limits.unavailable
+                ));
+            }
+            tokio::time::sleep(RETRY.min(deadline - now)).await;
+        };
+        match O::CHECK_IF_LOST {
+            Some(check) if lost => Err(Failure::new(
+                Word::Unknown,
+                format!(
+                    "the answer to this {} was lost; it may have been done.",
+                    O::PATH.trim_start_matches('/')
+                ),
+            )
+            .next(check)),
+            _ => Err(failure),
+        }
+    }
+
+    async fn attempt<O: Operation>(
+        &self,
+        body: Bytes,
+    ) -> Result<Result<O::Answer, Failure>, Attempt> {
+        let stream = UnixStream::connect(&self.socket)
+            .await
+            .map_err(|_| Attempt::NotSent)?;
+        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+            .await
+            .map_err(|_| Attempt::NotSent)?;
+        let connection = tokio::spawn(connection);
+        let request = Request::post(O::PATH)
+            .header("host", "broker")
+            .header("content-type", "application/json")
+            .header(PROTOCOL_HEADER, self.build.protocol)
+            .header(COMMIT_HEADER, &self.build.commit)
+            .body(Full::new(body))
+            .map_err(|_| Attempt::NotSent)?;
+        let answer = tokio::time::timeout(self.limits.answer, async {
+            let response = sender.send_request(request).await?;
+            let (parts, body) = response.into_parts();
+            let body = body.collect().await?.to_bytes();
+            Ok::<_, hyper::Error>(Response::from_parts(parts, body))
+        })
+        .await;
+        connection.abort();
+        let Ok(Ok(response)) = answer else {
+            return Err(Attempt::Lost);
+        };
+        self.check_protocol(response.headers())?;
+        if response.status().is_success() {
+            serde_json::from_slice(response.body())
+                .map(Ok)
+                .map_err(|_| Attempt::Foreign)
+        } else {
+            serde_json::from_slice(response.body())
+                .map(Err)
+                .map_err(|_| Attempt::Foreign)
+        }
+    }
+
+    /// Compares protocols before looking at anything else in the answer.
+    fn check_protocol(&self, headers: &HeaderMap) -> Result<(), Attempt> {
+        let header = |name| headers.get(name).and_then(|value| value.to_str().ok());
+        let theirs: u32 = header(PROTOCOL_HEADER)
+            .and_then(|value| value.parse().ok())
+            .ok_or(Attempt::Foreign)?;
+        let ours = self.build.protocol;
+        if theirs == ours {
+            return Ok(());
+        }
+        let message = format!(
+            "this broker is {} (protocol {ours}), the daemon {} (protocol {theirs}).",
+            self.build.short_commit(),
+            paths::printable(build::short(header(COMMIT_HEADER).unwrap_or("unknown"))),
+        );
+        Err(Attempt::Mismatch(
+            Failure::new(Word::VersionMismatch, message).next(if ours > theirs {
+                "tell your user to run broker daemon restart."
+            } else {
+                "run the command again."
+            }),
+        ))
+    }
+}
+
+fn unavailable(message: &str) -> Failure {
+    Failure::new(Word::BrokerUnavailable, message).next("tell your user. Do not start a daemon.")
+}

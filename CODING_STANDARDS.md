@@ -17,6 +17,7 @@ changes to safety policy require separate, explicit approval before implementati
   command parsing and presentation in `cli`. Adapters delegate business policy
   rather than independently redefining it. Defensive validation may repeat at
   distinct trust or consistency boundaries.
+  The `broker` crate is exempt: it depends on none of these crates and layers itself.
 - **ARCH-2 — Integration boundaries.** Isolate Git, filesystem, process, and
   provider operations behind explicit interfaces so policy can be tested without
   those external systems. Keep Forgeup Revision selection and Managed Daemon

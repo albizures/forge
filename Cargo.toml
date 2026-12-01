@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/app",
+    "crates/broker",
     "crates/build-info",
     "crates/cli",
     "crates/rpc",
