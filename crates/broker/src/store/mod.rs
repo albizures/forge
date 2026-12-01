@@ -1,5 +1,7 @@
 //! The database. Only the holder of the daemon's lock opens it, on one connection.
 mod agents;
+mod checks;
+mod migration;
 mod open;
 mod registration;
 
@@ -87,5 +89,40 @@ fn failure(abort: Abort, doing: &str, consequence: &str) -> Failure {
                 format!("the daemon could not {doing} ({reason}).{consequence}"),
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Store;
+    use std::time::Duration;
+
+    #[test]
+    fn a_full_disk_fails_one_command_and_accepts_nothing() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path(), Duration::from_secs(5)).unwrap();
+        let add = |id: &str, size: u32| {
+            store.write(|transaction| {
+                transaction.execute("INSERT INTO agents (id, name) VALUES (?1, 'small')", [id])?;
+                transaction.execute(
+                    "INSERT INTO agents (id, name) VALUES (?1 || 'l', hex(zeroblob(?2)))",
+                    (id, size),
+                )?;
+                Ok(())
+            })
+        };
+        // What SQLite says of a full disk, it also says of a database that may not grow.
+        store
+            .connection
+            .lock()
+            .unwrap()
+            .pragma_update(None, "max_page_count", 100)
+            .unwrap();
+        assert_eq!(
+            add("a", 1_000_000).unwrap_err().to_string(),
+            "storage error: the daemon could not store this (disk full). Nothing was accepted."
+        );
+        // Not even the part of it that had room.
+        add("b", 1).unwrap();
     }
 }

@@ -9,6 +9,7 @@ use std::{
 pub(crate) const SOCKET: &str = "broker.sock";
 pub(crate) const LOCK: &str = "broker.lock";
 pub(crate) const DATABASE: &str = "broker.sqlite3";
+pub(crate) const BACKUPS: &str = "backups";
 
 pub(crate) type Env = BTreeMap<OsString, OsString>;
 

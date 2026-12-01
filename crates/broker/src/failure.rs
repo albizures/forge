@@ -13,6 +13,8 @@ pub enum Word {
     VersionMismatch,
     StorageError,
     Unknown,
+    /// The daemon's database could not be moved to its schema. Only starting a daemon ends so.
+    MigrationFailed,
 }
 
 impl Word {
@@ -25,6 +27,8 @@ impl Word {
             Self::NoIdentity => 5,
             Self::BrokerUnavailable | Self::VersionMismatch | Self::StorageError => 6,
             Self::Unknown => 7,
+            // Its own code, so that the service manager can tell it from what a restart may cure.
+            Self::MigrationFailed => 8,
         }
     }
 
@@ -37,6 +41,7 @@ impl Word {
             Self::VersionMismatch => "version mismatch",
             Self::StorageError => "storage error",
             Self::Unknown => "unknown",
+            Self::MigrationFailed => "migration failed",
         }
     }
 }

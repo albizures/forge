@@ -102,8 +102,8 @@ For capability delivery and bounded reads, consult
 
 ## Storage and interface contracts
 
-- **CONTRACT-1 — Storage compatibility.** Advance the schema revision for breaking
-  storage-contract changes. Reject incompatible stores before initialization
+- **CONTRACT-1 — Storage compatibility.** In Forge's stores, advance the schema
+  revision for breaking storage-contract changes. Reject incompatible stores before initialization
   writes, without automatic conversion, reset, invented backfills, or marker
   rewrites. Update [Database structure](crates/store/README.md) with schema changes.
 - **CONTRACT-2 — Wire compatibility.** Assess compatibility explicitly when
@@ -114,6 +114,11 @@ For capability delivery and bounded reads, consult
   in [Management Protocol](crates/docs/management-protocol.md) when changing daemon
   attestation or lifecycle contracts. Treat storage and protocol revisions as
   separate contracts.
+- **CONTRACT-4 — Broker migrations.** The broker's daemon migrates its own database
+  at start: automatically, forward only, after a checked backup, and in one
+  transaction with integrity and foreign-key checks. Add a step, which raises the
+  schema number, for every change to a released schema. Refuse a damaged, foreign,
+  unknown or newer database untouched, and never delete a backup.
 
 ## Tests and shipped skills
 

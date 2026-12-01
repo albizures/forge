@@ -21,8 +21,8 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
 # Adapts tokio's socket to hyper's I/O traits.
 hyper-util = { version = "0.1", features = ["tokio"] }
-# The database.
-rusqlite.workspace = true
+# The database; `backup` copies it before a migration.
+rusqlite = { workspace = true, features = ["backup"] }
 # Reads the process's own uid; std does not expose it and the workspace forbids unsafe code.
 rustix = { version = "1", features = ["process"] }
 # The JSON bodies of requests and answers.

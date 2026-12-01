@@ -3,7 +3,7 @@
 use super::{Caller, Ran};
 use std::{
     io::{BufRead, BufReader, Read},
-    process::{Child, Stdio},
+    process::{Child, Command, Stdio},
     sync::mpsc,
     thread,
     time::Duration,
@@ -19,9 +19,12 @@ pub struct DaemonProcess {
 impl DaemonProcess {
     /// Runs `broker daemon run` with these further arguments, and returns once it has started.
     pub fn start(caller: &Caller, args: &[&str]) -> Self {
-        let args = [&["daemon", "run"], args].concat();
-        let mut child = caller
-            .command(&args)
+        Self::spawn(caller.command(&[&["daemon", "run"], args].concat()))
+    }
+
+    /// The same for a command that comes down to one.
+    pub fn spawn(mut command: Command) -> Self {
+        let mut child = command
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
