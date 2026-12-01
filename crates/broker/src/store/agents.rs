@@ -1,9 +1,9 @@
 //! Looking Agents up.
 use super::{Abort, Store};
 use crate::{
-    failure::Failure,
+    failure::{Failure, Word},
     identity::{Session, Vendor},
-    wire::agents::AgentRow,
+    wire::agents::{AgentRow, HowBegan, HowEnded, SessionRow},
 };
 use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
 
@@ -12,9 +12,24 @@ pub(super) struct Acting {
     pub(super) name: String,
 }
 
-/// Finds the Agent a Session acts as, and records that it was seen. A command that names its
-/// Session starts here.
+/// Finds the Agent a Session acts as, and records that it was seen. A Session that was displaced
+/// fails. A command that names its Session starts here.
 pub(super) fn acting(
+    transaction: &Transaction<'_>,
+    session: &Session,
+    now: i64,
+) -> Result<Option<Acting>, Abort> {
+    match current(transaction, session, now)? {
+        Some(acting) => Ok(Some(acting)),
+        None => match displaced(transaction, session)? {
+            Some(failure) => Err(failure.into()),
+            None => Ok(None),
+        },
+    }
+}
+
+/// Does the same for a Session that may have been displaced, since it is taking a Name over.
+pub(super) fn current(
     transaction: &Transaction<'_>,
     session: &Session,
     now: i64,
@@ -31,8 +46,42 @@ pub(super) fn acting(
     Ok(found)
 }
 
+/// What to tell a Session that lost its Agent to another Session and has not acted since. Once
+/// that Agent is Retired, the Session is merely unregistered.
+fn displaced(
+    transaction: &Transaction<'_>,
+    session: &Session,
+) -> rusqlite::Result<Option<Failure>> {
+    let lost = transaction
+        .query_row(
+            "SELECT how_ended = 'displaced' AND retired_at IS NULL, name,
+                 (SELECT current.session_id FROM sessions AS current
+                  WHERE current.agent_id = agents.id AND current.ended_at IS NULL)
+             FROM sessions JOIN agents ON agents.id = agent_id
+             WHERE vendor = ?1 AND session_id = ?2
+             ORDER BY sessions.id DESC LIMIT 1",
+            (session.vendor.as_str(), session.id.as_str()),
+            |row| {
+                let displaced: bool = row.get(0)?;
+                Ok(displaced.then_some((row.get(1)?, row.get(2)?)))
+            },
+        )
+        .optional()?
+        .flatten();
+    let Some((name, acts)): Option<(String, Option<String>)> = lost else {
+        return Ok(None);
+    };
+    let message = match acts {
+        Some(session) => format!("Session {session} now acts as {name}."),
+        None => format!("another Session took {name} over, and none acts as {name} now."),
+    };
+    Ok(Some(
+        Failure::new(Word::Displaced, message).next("stop using the broker and tell your user."),
+    ))
+}
+
 impl Store {
-    /// Lists Agents, those seen last first, or the one with this Name.
+    /// Lists Agents, those seen last first, or those with this Name and their Session history.
     pub(crate) fn agents(
         &self,
         name: Option<&str>,
@@ -40,41 +89,76 @@ impl Store {
     ) -> Result<Vec<AgentRow>, Failure> {
         self.read(|transaction| {
             let mut statement = transaction.prepare(
-                "SELECT name, vendor, directory, last_seen_at FROM agents
+                "SELECT agents.id, name, vendor, directory, last_seen_at, retired_at FROM agents
                  JOIN sessions ON sessions.id =
                      (SELECT id FROM sessions AS latest WHERE latest.agent_id = agents.id
                       ORDER BY ended_at IS NULL DESC, id DESC LIMIT 1)
                  WHERE (?2 OR retired_at IS NULL) AND (?1 IS NULL OR name = ?1)
-                 ORDER BY last_seen_at DESC, name",
+                 ORDER BY retired_at IS NOT NULL, last_seen_at DESC, name",
             )?;
-            let rows = statement
+            let mut rows = statement
                 .query_map((name, retired), agent_row)?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            match name {
-                Some(name) if rows.is_empty() => Err(Abort::Failure(nobody(name))),
-                _ => Ok(rows),
+            if let Some(name) = name {
+                if rows.is_empty() {
+                    return Err(Abort::Failure(nobody(name)));
+                }
+                for (agent, row) in &mut rows {
+                    row.sessions = history(transaction, agent)?;
+                }
             }
+            Ok(rows.into_iter().map(|(_, row)| row).collect())
         })
     }
 }
 
-/// Reads an Agent's Name, and its current or latest Session's vendor, directory and last sighting.
-fn agent_row(row: &Row<'_>) -> rusqlite::Result<AgentRow> {
-    Ok(AgentRow {
-        name: row.get(0)?,
-        vendor: vendor(row, 1)?,
-        directory: row.get(2)?,
-        last_seen: row.get(3)?,
-    })
+/// Reads an Agent's ID and Name, and its current or latest Session's vendor, directory and last
+/// sighting.
+fn agent_row(row: &Row<'_>) -> rusqlite::Result<(String, AgentRow)> {
+    let agent = AgentRow {
+        name: row.get(1)?,
+        vendor: parsed(row, 2, Vendor::parse)?,
+        directory: row.get(3)?,
+        last_seen: row.get(4)?,
+        retired: row.get(5)?,
+        sessions: Vec::new(),
+    };
+    Ok((row.get(0)?, agent))
 }
 
-fn vendor(row: &Row<'_>, column: usize) -> rusqlite::Result<Vendor> {
+fn history(transaction: &Transaction<'_>, agent: &str) -> rusqlite::Result<Vec<SessionRow>> {
+    transaction
+        .prepare(
+            "SELECT session_id, vendor, directory, last_seen_at, started_at, how_began,
+                 ended_at, how_ended
+             FROM sessions WHERE agent_id = ?1 ORDER BY id DESC",
+        )?
+        .query_map([agent], |row| {
+            let ended: Option<i64> = row.get(6)?;
+            Ok(SessionRow {
+                session: row.get(0)?,
+                vendor: parsed(row, 1, Vendor::parse)?,
+                directory: row.get(2)?,
+                last_seen: row.get(3)?,
+                began: (row.get(4)?, parsed(row, 5, HowBegan::parse)?),
+                ended: ended
+                    .map(|ended| {
+                        Ok::<_, rusqlite::Error>((ended, parsed(row, 7, HowEnded::parse)?))
+                    })
+                    .transpose()?,
+            })
+        })?
+        .collect()
+}
+
+/// Reads a word that must be one of those this broker stores.
+fn parsed<T>(row: &Row<'_>, column: usize, parse: fn(&str) -> Option<T>) -> rusqlite::Result<T> {
     let text: String = row.get(column)?;
-    Vendor::parse(&text).ok_or_else(|| {
+    parse(&text).ok_or_else(|| {
         rusqlite::Error::FromSqlConversionFailure(
             column,
             Type::Text,
-            format!("unknown vendor {text}").into(),
+            format!("unknown value {text}").into(),
         )
     })
 }
