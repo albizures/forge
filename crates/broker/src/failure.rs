@@ -8,6 +8,8 @@ use std::fmt;
 pub enum Word {
     Refused,
     RecipientRetired,
+    /// It was begun, and something outside the broker did not do its part.
+    Failed,
     Usage,
     NoIdentity,
     NotRegistered,
@@ -15,6 +17,8 @@ pub enum Word {
     BrokerUnavailable,
     VersionMismatch,
     StorageError,
+    /// This system cannot do it.
+    Unsupported,
     Unknown,
     /// The daemon's database could not be moved to its schema. Only starting a daemon ends so.
     MigrationFailed,
@@ -23,12 +27,15 @@ pub enum Word {
 impl Word {
     /// The exit code that goes with the word.
     #[must_use]
-    pub fn exit_code(self) -> u8 {
+    pub const fn exit_code(self) -> u8 {
         match self {
-            Self::Refused | Self::RecipientRetired => 1,
+            Self::Refused | Self::RecipientRetired | Self::Failed => 1,
             Self::Usage => 2,
             Self::NoIdentity | Self::NotRegistered | Self::Displaced => 5,
-            Self::BrokerUnavailable | Self::VersionMismatch | Self::StorageError => 6,
+            Self::BrokerUnavailable
+            | Self::VersionMismatch
+            | Self::StorageError
+            | Self::Unsupported => 6,
             Self::Unknown => 7,
             // Its own code, so that the service manager can tell it from what a restart may cure.
             Self::MigrationFailed => 8,
@@ -39,6 +46,7 @@ impl Word {
         match self {
             Self::Refused => "refused",
             Self::RecipientRetired => "recipient retired",
+            Self::Failed => "failed",
             Self::Usage => "usage",
             Self::NoIdentity => "no identity",
             Self::NotRegistered => "not registered",
@@ -46,6 +54,7 @@ impl Word {
             Self::BrokerUnavailable => "broker unavailable",
             Self::VersionMismatch => "version mismatch",
             Self::StorageError => "storage error",
+            Self::Unsupported => "unsupported",
             Self::Unknown => "unknown",
             Self::MigrationFailed => "migration failed",
         }

@@ -6,6 +6,7 @@ pub(crate) mod read;
 pub(crate) mod register;
 pub(crate) mod reply;
 pub(crate) mod send;
+pub(crate) mod status;
 
 use serde::{Serialize, de::DeserializeOwned};
 

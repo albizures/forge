@@ -9,7 +9,7 @@ use crate::{
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, Response, body::Bytes, header::HeaderMap};
 use hyper_util::rt::TokioIo;
-use std::{path::PathBuf, time::Duration};
+use std::{io::ErrorKind, path::PathBuf, time::Duration};
 use tokio::{net::UnixStream, time::Instant};
 
 /// Pause between attempts to reach a daemon.
@@ -55,6 +55,18 @@ impl Client {
             .build()
             .map_err(|error| unavailable(&error.to_string()))?;
         runtime.block_on(self.call_until_answered(operation))
+    }
+
+    /// Why nothing accepts a connection, if nothing does.
+    pub(crate) fn why_unreachable(&self) -> Option<String> {
+        let error = std::os::unix::net::UnixStream::connect(&self.socket).err()?;
+        Some(match error.kind() {
+            ErrorKind::NotFound => "There is no such socket, so no daemon runs there.".to_owned(),
+            ErrorKind::ConnectionRefused => {
+                "The daemon that made this socket no longer runs.".to_owned()
+            }
+            _ => format!("The socket cannot be used ({error})."),
+        })
     }
 
     async fn call_until_answered<O: Operation>(&self, operation: &O) -> Result<O::Answer, Failure> {

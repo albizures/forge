@@ -3,7 +3,10 @@ use crate::{
     build::Build,
     failure::{Failure, Word},
     store::Store,
-    wire::{self, COMMIT_HEADER, Operation, PROTOCOL_HEADER},
+    wire::{
+        self, COMMIT_HEADER, Operation, PROTOCOL_HEADER,
+        status::{DaemonStatus, Status},
+    },
 };
 use axum::{
     Json, Router,
@@ -15,7 +18,7 @@ use axum::{
 };
 use std::sync::Arc;
 
-pub(super) fn router(store: Arc<Store>, build: Build) -> Router {
+pub(super) fn router(store: Arc<Store>, status: DaemonStatus) -> Router {
     let routes = Router::new();
     let routes = add(routes, |store, request: &wire::register::Register| {
         store.register(request)
@@ -38,6 +41,12 @@ pub(super) fn router(store: Arc<Store>, build: Build) -> Router {
     let routes = add(routes, |store, request: &wire::inbox::Inbox| {
         store.inbox(request)
     });
+    let build = status.build.clone();
+    // Without the store, so that it answers whatever the database does.
+    let routes = routes.route(
+        Status::PATH,
+        post(move |Json(Status {}): Json<Status>| async move { Json(status) }),
+    );
     routes
         .with_state(store)
         // Outside everything, including unknown paths and bodies that cannot be read.

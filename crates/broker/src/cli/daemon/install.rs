@@ -1,0 +1,25 @@
+//! `broker daemon install`.
+use super::{Caller, Stopped};
+use crate::{
+    paths,
+    service::{self, Systemctl},
+};
+
+pub(super) fn run(caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    service::check_caller("install", caller.env)?;
+    let systemctl = Systemctl::find(caller.env, caller.limits.service)?;
+    let installed = service::install(caller.env, &systemctl)?;
+    writeln!(
+        caller.stdout,
+        "installed: {}, enabled and started.\n\
+         It starts at boot if lingering is on for this user (loginctl enable-linger), else at login.\n\
+         next: {}",
+        paths::shown(&installed.unit, caller.env),
+        if installed.replaced {
+            "broker daemon restart, if it was already running"
+        } else {
+            "broker daemon status"
+        }
+    )?;
+    Ok(())
+}

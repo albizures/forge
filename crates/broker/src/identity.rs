@@ -97,7 +97,7 @@ pub(crate) enum Reader {
 
 /// Refuses an agent that says it is the Operator.
 pub(crate) fn check_operator(env: &Env) -> Result<(), Failure> {
-    if env.contains_key(OsStr::new("AI_AGENT")) {
+    if is_agent(env) {
         return Err(Failure::refused(
             "--operator is for people, and AI_AGENT is set.",
         ));
@@ -136,4 +136,9 @@ impl Session {
             .ok_or_else(|| no_identity(format!("{variable} does not hold a session ID.")))?;
         Ok(Self { vendor, id })
     }
+}
+
+/// Whether an agent's shell runs this, of whatever vendor. Such a caller is never the Operator.
+pub(crate) fn is_agent(env: &Env) -> bool {
+    env.contains_key(OsStr::new("AI_AGENT"))
 }

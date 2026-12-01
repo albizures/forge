@@ -17,6 +17,7 @@ mod limits;
 mod name;
 mod paths;
 mod reference;
+mod service;
 mod store;
 mod wire;
 

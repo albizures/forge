@@ -2,9 +2,11 @@
 
 mod process;
 mod proxy;
+mod systemctl;
 
 pub use process::DaemonProcess;
 pub use proxy::Proxy;
+pub use systemctl::Systemctl;
 
 use broker::{Build, Daemon, DaemonConfig, Invocation, Limits};
 use std::{
@@ -36,6 +38,7 @@ impl World {
     pub fn without_daemon() -> Self {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir(root.path().join("work")).unwrap();
+        std::fs::create_dir(root.path().join("bin")).unwrap();
         Self { daemon: None, root }
     }
 
@@ -83,6 +86,8 @@ impl World {
         Caller {
             env: BTreeMap::from([
                 ("HOME".into(), self.root.path().into()),
+                // Holds nothing that a test does not put there, so no test reaches a real systemctl.
+                ("PATH".into(), self.root.path().join("bin").into()),
                 ("BROKER_SOCKET".into(), self.socket().into()),
                 ("TZ".into(), "UTC".into()),
             ]),
