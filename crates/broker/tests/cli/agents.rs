@@ -5,6 +5,7 @@ fn names(listed: &str) -> Vec<&str> {
     listed
         .lines()
         .skip(1)
+        .take_while(|line| !line.is_empty())
         .map(|row| row.split_whitespace().next().unwrap())
         .collect()
 }

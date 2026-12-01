@@ -218,3 +218,36 @@ fn anything_but_two_participants_and_one_recipient_is_refused() {
         );
     }
 }
+
+#[test]
+fn mail_follows_the_agent_and_a_displaced_session_is_shown_none() {
+    let world = World::new();
+    let planner = world.agent("planner");
+    let old = world.agent("reviewer");
+    planner.send("reviewer", "One.");
+    old.run(&["read", "c1"]).ok();
+    planner.send("c1", "Two.");
+    let new = world.pi("after-clear");
+    new.run(&["register", "--continue", "reviewer"]).ok();
+    for args in [&["read", "c1"][..], &["read", "c1.1"], &["inbox"]] {
+        let failed = old.run(args).failed(5);
+        assert!(failed.starts_with("displaced: "), "{failed}");
+    }
+    let failed = old.run_input(&["send", "c1"], "Mine.").failed(5);
+    assert!(failed.starts_with("displaced: "), "{failed}");
+    assert_eq!(new.send("c1", "Three."), "c1.3");
+    assert_eq!(
+        untimed(&new.run(&["read", "c1"]).ok()),
+        "--- c1.2  Message from planner  TIME\n  Two.\n\n"
+    );
+    // No command shows which Session sent it.
+    let session: String = database(&world)
+        .query_row(
+            "SELECT session_id FROM messages JOIN sessions ON sessions.id = session
+             WHERE number = 3",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(session, "after-clear");
+}

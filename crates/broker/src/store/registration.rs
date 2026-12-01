@@ -1,80 +1,220 @@
 //! Giving a Session a Name.
-use super::{Store, agents, no_randomness};
+use super::{Abort, Store, agents, no_randomness};
 use crate::{
     clock,
     failure::Failure,
+    identity::{Session, Vendor},
     ids,
     name::Name,
     paths::printable,
-    wire::register::{Register, Registered},
+    wire::{
+        agents::{HowBegan, HowEnded},
+        register::{Change, Previous, Register, Registered, Wanted},
+    },
 };
 use rusqlite::{OptionalExtension, Transaction};
 
+/// Which Agent a Session wants to be, with a Name that follows the rules.
+enum Target {
+    New(Option<Name>),
+    Continue(Name),
+    Replace(Name),
+}
+
+impl Target {
+    fn parse(wanted: &Wanted) -> Result<Self, Failure> {
+        Ok(match wanted {
+            Wanted::New(name) => Self::New(name.as_deref().map(Name::parse).transpose()?),
+            Wanted::Continue(name) => Self::Continue(Name::parse(name)?),
+            Wanted::Replace(name) => Self::Replace(Name::parse(name)?),
+        })
+    }
+
+    /// Whether an Agent with this Name is what is wanted.
+    fn is(&self, name: &str) -> bool {
+        match self {
+            Self::New(wanted) => wanted.as_ref().is_none_or(|wanted| wanted.as_str() == name),
+            Self::Continue(wanted) | Self::Replace(wanted) => wanted.as_str() == name,
+        }
+    }
+}
+
 impl Store {
     pub(crate) fn register(&self, request: &Register) -> Result<Registered, Failure> {
-        let wanted = request.name.as_deref().map(Name::parse).transpose()?;
+        let target = Target::parse(&request.wanted)?;
         let id = ids::uuid().map_err(no_randomness)?;
         let now = clock::now();
         let registered = self.write(|transaction| {
-            if let Some(acting) = agents::acting(transaction, &request.session, now)? {
-                return match wanted {
-                    Some(wanted) if wanted.as_str() != acting.name => {
-                        Err(Failure::refused(format!(
-                            "this Session is already {}. There is no renaming.",
-                            acting.name
-                        ))
-                        .into())
-                    }
-                    _ => Ok(Registered {
-                        name: acting.name,
-                        already: true,
-                    }),
-                };
-            }
-            let name = match wanted {
-                Some(name) => match holder(transaction, &name)? {
-                    Some(holder) => return Err(taken(&name, &holder).into()),
-                    None => name,
-                },
-                None => loop {
-                    let name = Name::generate(request.session.vendor).map_err(no_randomness)?;
-                    if holder(transaction, &name)?.is_none() {
-                        break name;
-                    }
-                },
+            let acting = match target {
+                Target::New(_) => agents::acting(transaction, &request.session, now)?,
+                Target::Continue(_) | Target::Replace(_) => {
+                    agents::current(transaction, &request.session, now)?
+                }
             };
-            transaction.execute(
-                "INSERT INTO agents (id, name) VALUES (?1, ?2)",
-                (&id, name.as_str()),
-            )?;
-            transaction.execute(
-                "INSERT INTO sessions
-                     (agent_id, vendor, session_id, directory, started_at, last_seen_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-                (
-                    &id,
-                    request.session.vendor.as_str(),
-                    request.session.id.as_str(),
-                    &request.directory,
-                    now,
-                ),
-            )?;
+            if let Some(acting) = &acting
+                && target.is(&acting.name)
+            {
+                return Ok(Registered {
+                    name: acting.name.clone(),
+                    change: Change::Already,
+                    left: None,
+                });
+            }
+            let left = acting.map(|acting| acting.name);
+            let (name, change) = match target {
+                Target::New(name) => {
+                    if let Some(current) = left {
+                        return Err(Failure::refused(format!(
+                            "this Session is already {current}. There is no renaming."
+                        ))
+                        .into());
+                    }
+                    let name = unheld(transaction, request.session.vendor, name)?;
+                    create(transaction, &id, &name)?;
+                    begin(transaction, &id, request, HowBegan::Register, now)?;
+                    (name, Change::New)
+                }
+                Target::Continue(name) => {
+                    let agent = holder(transaction, &name)?
+                        .ok_or_else(|| free(&name))?
+                        .agent;
+                    move_away(transaction, &request.session, now)?;
+                    let previous = end_current(transaction, &agent, HowEnded::Displaced, now)?;
+                    begin(transaction, &agent, request, HowBegan::Continue, now)?;
+                    (name, Change::Continued(previous))
+                }
+                Target::Replace(name) => {
+                    let old = holder(transaction, &name)?
+                        .ok_or_else(|| free(&name))?
+                        .agent;
+                    move_away(transaction, &request.session, now)?;
+                    let previous = end_current(transaction, &old, HowEnded::Retired, now)?;
+                    retire(transaction, &old, now)?;
+                    create(transaction, &id, &name)?;
+                    begin(transaction, &id, request, HowBegan::Replace, now)?;
+                    (name, Change::Replaced(previous))
+                }
+            };
             Ok(Registered {
                 name: name.to_string(),
-                already: false,
+                change,
+                left,
             })
         })?;
-        if registered.already {
-            tracing::info!(name = registered.name, "already registered");
-        } else {
-            tracing::info!(agent = id, name = registered.name, "registered");
+        let name = &registered.name;
+        match registered.change {
+            Change::Already => tracing::info!(name, "already registered"),
+            Change::New => tracing::info!(agent = id, name, "registered"),
+            Change::Continued(_) => tracing::info!(name, "continued"),
+            Change::Replaced(_) => tracing::info!(agent = id, name, "replaced"),
         }
         Ok(registered)
     }
 }
 
-/// When and where the Agent that holds a Name was last seen.
+/// Makes sure that nobody holds a Name, or makes one up.
+fn unheld(
+    transaction: &Transaction<'_>,
+    vendor: Vendor,
+    name: Option<Name>,
+) -> Result<Name, Abort> {
+    if let Some(name) = name {
+        return match holder(transaction, &name)? {
+            Some(holder) => Err(taken(&name, &holder).into()),
+            None => Ok(name),
+        };
+    }
+    loop {
+        let name = Name::generate(vendor).map_err(no_randomness)?;
+        if holder(transaction, &name)?.is_none() {
+            return Ok(name);
+        }
+    }
+}
+
+fn create(transaction: &Transaction<'_>, agent: &str, name: &Name) -> rusqlite::Result<()> {
+    transaction.execute(
+        "INSERT INTO agents (id, name) VALUES (?1, ?2)",
+        (agent, name.as_str()),
+    )?;
+    Ok(())
+}
+
+fn retire(transaction: &Transaction<'_>, agent: &str, now: i64) -> rusqlite::Result<()> {
+    transaction.execute(
+        "UPDATE agents SET retired_at = ?2 WHERE id = ?1",
+        (agent, now),
+    )?;
+    Ok(())
+}
+
+/// Starts a period in which the caller's Session acts as an Agent.
+fn begin(
+    transaction: &Transaction<'_>,
+    agent: &str,
+    request: &Register,
+    how: HowBegan,
+    now: i64,
+) -> rusqlite::Result<()> {
+    transaction.execute(
+        "INSERT INTO sessions
+             (agent_id, vendor, session_id, directory, started_at, last_seen_at,
+              how_began)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
+        (
+            agent,
+            request.session.vendor.as_str(),
+            request.session.id.as_str(),
+            &request.directory,
+            now,
+            how.as_str(),
+        ),
+    )?;
+    Ok(())
+}
+
+/// Ends the period in which a Session acts as its Agent, if it has one, so that it can act as
+/// another.
+fn move_away(transaction: &Transaction<'_>, session: &Session, now: i64) -> rusqlite::Result<()> {
+    transaction.execute(
+        "UPDATE sessions SET ended_at = ?3, how_ended = ?4
+         WHERE vendor = ?1 AND session_id = ?2 AND ended_at IS NULL",
+        (
+            session.vendor.as_str(),
+            session.id.as_str(),
+            now,
+            HowEnded::Moved.as_str(),
+        ),
+    )?;
+    Ok(())
+}
+
+/// Ends the period in which an Agent's current Session acts as it, if it has one.
+fn end_current(
+    transaction: &Transaction<'_>,
+    agent: &str,
+    how: HowEnded,
+    now: i64,
+) -> rusqlite::Result<Option<Previous>> {
+    transaction
+        .query_row(
+            "UPDATE sessions SET ended_at = ?2, how_ended = ?3
+             WHERE agent_id = ?1 AND ended_at IS NULL
+             RETURNING session_id, last_seen_at",
+            (agent, now, how.as_str()),
+            |row| {
+                Ok(Previous {
+                    session: row.get(0)?,
+                    last_seen: row.get(1)?,
+                })
+            },
+        )
+        .optional()
+}
+
+/// The Agent that holds a Name, and when and where it was last seen.
 struct Holder {
+    agent: String,
     last_seen: i64,
     directory: String,
 }
@@ -82,15 +222,16 @@ struct Holder {
 fn holder(transaction: &Transaction<'_>, name: &Name) -> rusqlite::Result<Option<Holder>> {
     transaction
         .query_row(
-            "SELECT last_seen_at, directory FROM agents
+            "SELECT agents.id, last_seen_at, directory FROM agents
              JOIN sessions ON sessions.agent_id = agents.id
              WHERE name = ?1 AND retired_at IS NULL
              ORDER BY last_seen_at DESC LIMIT 1",
             [name.as_str()],
             |row| {
                 Ok(Holder {
-                    last_seen: row.get(0)?,
-                    directory: row.get(1)?,
+                    agent: row.get(0)?,
+                    last_seen: row.get(1)?,
+                    directory: row.get(2)?,
                 })
             },
         )
@@ -99,8 +240,66 @@ fn holder(transaction: &Transaction<'_>, name: &Name) -> rusqlite::Result<Option
 
 fn taken(name: &Name, holder: &Holder) -> Failure {
     Failure::refused(format!(
-        "{name} is taken, last seen {} in {}. Choose another Name.",
+        "{name} is taken, last seen {} in {}. Choose another Name. \
+         If you were {name} before /clear: broker register --continue {name}",
         clock::local(holder.last_seen),
         printable(&holder.directory)
     ))
+}
+
+fn free(name: &Name) -> Failure {
+    Failure::refused(format!(
+        "nobody is called {name}. To take it: broker register --name {name}"
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::store::{Abort, Store};
+    use std::time::Duration;
+
+    /// The commands never break these rules, so only statements made to break them show that the
+    /// database enforces them too.
+    #[test]
+    fn the_database_refuses_a_second_current_session_or_agent() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path(), Duration::from_secs(5)).unwrap();
+        let session = |agent: &str, vendor: &str, session: &str, ended: &str| {
+            store.write(|transaction| {
+                transaction
+                    .execute_batch(&format!(
+                        "INSERT INTO sessions (agent_id, vendor, session_id, directory, started_at,
+                             last_seen_at, how_began, ended_at, how_ended)
+                         VALUES ('{agent}', '{vendor}', '{session}', '/', 1, 1, 'register', {ended})"
+                    ))
+                    .map_err(Abort::Sqlite)
+            })
+        };
+        let refused = |result: Result<(), crate::Failure>, columns: &str| {
+            let message = result.unwrap_err().message;
+            let expected = format!("UNIQUE constraint failed: {columns}");
+            assert!(message.contains(&expected), "{message}");
+        };
+        store
+            .write(|transaction| {
+                transaction
+                    .execute_batch(
+                        "INSERT INTO agents (id, name) VALUES ('a', 'one'), ('b', 'two')",
+                    )
+                    .map_err(Abort::Sqlite)
+            })
+            .unwrap();
+        session("a", "claude", "s1", "NULL, NULL").unwrap();
+        refused(
+            session("b", "claude", "s1", "NULL, NULL"),
+            "sessions.vendor, sessions.session_id",
+        );
+        refused(
+            session("a", "claude", "s2", "NULL, NULL"),
+            "sessions.agent_id",
+        );
+        // Neither a past period nor another vendor's Session is in the way.
+        session("b", "claude", "s1", "2, 'moved'").unwrap();
+        session("b", "pi", "s1", "NULL, NULL").unwrap();
+    }
 }

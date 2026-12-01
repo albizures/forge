@@ -76,7 +76,7 @@ fn opening(
     name: &str,
     id: &str,
 ) -> Result<Destination, Abort> {
-    let recipient = agents::holder(transaction, name)?;
+    let recipient = agents::named(transaction, name)?;
     if recipient == sender {
         return Err(Failure::refused("you cannot send to yourself.").into());
     }
