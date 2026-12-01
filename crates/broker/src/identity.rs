@@ -87,6 +87,24 @@ pub(crate) struct Session {
     pub(crate) id: SessionId,
 }
 
+/// Who reads. A caller is the Operator only by saying so.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Reader {
+    Session(Session),
+    Operator,
+}
+
+/// Refuses an agent that says it is the Operator.
+pub(crate) fn check_operator(env: &Env) -> Result<(), Failure> {
+    if env.contains_key(OsStr::new("AI_AGENT")) {
+        return Err(Failure::refused(
+            "--operator is for people, and AI_AGENT is set.",
+        ));
+    }
+    Ok(())
+}
+
 impl Session {
     /// Takes the vendor from `AI_AGENT` and the ID from that vendor's variable only, because
     /// either agent may inherit the other's. Anything missing or unfamiliar fails; it is never

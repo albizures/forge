@@ -9,6 +9,7 @@ pub enum Word {
     Refused,
     Usage,
     NoIdentity,
+    NotRegistered,
     Displaced,
     BrokerUnavailable,
     VersionMismatch,
@@ -25,7 +26,7 @@ impl Word {
         match self {
             Self::Refused => 1,
             Self::Usage => 2,
-            Self::NoIdentity | Self::Displaced => 5,
+            Self::NoIdentity | Self::NotRegistered | Self::Displaced => 5,
             Self::BrokerUnavailable | Self::VersionMismatch | Self::StorageError => 6,
             Self::Unknown => 7,
             // Its own code, so that the service manager can tell it from what a restart may cure.
@@ -38,6 +39,7 @@ impl Word {
             Self::Refused => "refused",
             Self::Usage => "usage",
             Self::NoIdentity => "no identity",
+            Self::NotRegistered => "not registered",
             Self::Displaced => "displaced",
             Self::BrokerUnavailable => "broker unavailable",
             Self::VersionMismatch => "version mismatch",

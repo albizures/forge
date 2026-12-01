@@ -1,0 +1,69 @@
+use super::Operation;
+use crate::{
+    identity::{Reader, Session},
+    reference::{ConversationRef, MessageRef},
+};
+use serde::{Deserialize, Serialize};
+
+/// How much one run prints, in bytes, unless a single Message is larger.
+pub(crate) const PAGE: usize = 24 * 1024;
+
+/// Asks for Messages. Moves nothing.
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct Read {
+    pub(crate) reader: Reader,
+    pub(crate) what: What,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum What {
+    /// What its reader has not been given yet.
+    Unread(ConversationRef),
+    /// A Conversation from this Message on, read or not.
+    From(MessageRef),
+    /// One Message.
+    Message(MessageRef),
+    /// The Message with this UUID, for a sender who was not told its reference.
+    Stored(String),
+}
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct Messages {
+    /// The first of what was asked for, and no fewer than fill a page.
+    pub(crate) messages: Vec<Message>,
+    /// How many were asked for, with those left out here.
+    pub(crate) total: usize,
+}
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct Message {
+    pub(crate) reference: MessageRef,
+    pub(crate) sender: String,
+    pub(crate) sent_at: i64,
+    pub(crate) body: String,
+}
+
+impl Operation for Read {
+    const PATH: &'static str = "/read";
+    type Answer = Messages;
+}
+
+/// Moves the reader's Read Position forward to a Message it has printed.
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct MarkRead {
+    pub(crate) session: Session,
+    pub(crate) through: MessageRef,
+}
+
+impl Operation for MarkRead {
+    const PATH: &'static str = "/mark-read";
+    type Answer = ();
+
+    fn check_if_lost(&self) -> Option<String> {
+        Some(format!(
+            "broker read {}; it prints again what is not marked read.",
+            self.through.conversation
+        ))
+    }
+}

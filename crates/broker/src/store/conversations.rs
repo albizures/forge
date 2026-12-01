@@ -1,0 +1,104 @@
+//! Conversations and who takes part in them.
+use super::Abort;
+use crate::{failure::Failure, reference::ConversationRef};
+use rusqlite::{OptionalExtension, Transaction};
+
+/// The Conversations two Agents share, oldest first.
+pub(super) fn shared(
+    transaction: &Transaction<'_>,
+    one: &str,
+    other: &str,
+) -> rusqlite::Result<Vec<ConversationRef>> {
+    transaction
+        .prepare(
+            "SELECT conversation FROM participants WHERE agent_id = ?1
+             INTERSECT SELECT conversation FROM participants WHERE agent_id = ?2
+             ORDER BY conversation",
+        )?
+        .query_map((one, other), |row| row.get(0).map(ConversationRef))?
+        .collect()
+}
+
+pub(super) fn open(
+    transaction: &Transaction<'_>,
+    id: &str,
+    participants: [&str; 2],
+) -> Result<ConversationRef, Abort> {
+    transaction.execute("INSERT INTO conversations (id) VALUES (?1)", [id])?;
+    let conversation = ConversationRef(transaction.last_insert_rowid());
+    for participant in participants {
+        transaction.execute(
+            "INSERT INTO participants (conversation, agent_id) VALUES (?1, ?2)",
+            (conversation.0, participant),
+        )?;
+    }
+    Ok(conversation)
+}
+
+/// Finds the number of a Conversation's last Message.
+pub(super) fn last(
+    transaction: &Transaction<'_>,
+    conversation: ConversationRef,
+) -> Result<i64, Abort> {
+    let exists: bool = transaction.query_row(
+        "SELECT EXISTS (SELECT 1 FROM conversations WHERE number = ?1)",
+        [conversation.0],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        return Err(Failure::refused(format!("no Conversation {conversation}.")).into());
+    }
+    Ok(transaction.query_row(
+        "SELECT coalesce(max(number), 0) FROM messages WHERE conversation = ?1",
+        [conversation.0],
+        |row| row.get(0),
+    )?)
+}
+
+/// Finds a Participant's Read Position, and refuses anyone else.
+pub(super) fn position(
+    transaction: &Transaction<'_>,
+    conversation: ConversationRef,
+    agent: &str,
+) -> Result<i64, Abort> {
+    transaction
+        .query_row(
+            "SELECT read_position FROM participants WHERE conversation = ?1 AND agent_id = ?2",
+            (conversation.0, agent),
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| {
+            Failure::refused(format!("you are not a Participant of {conversation}.")).into()
+        })
+}
+
+/// Counts what a Participant has unread.
+pub(super) fn unread(
+    transaction: &Transaction<'_>,
+    conversation: ConversationRef,
+    agent: &str,
+) -> rusqlite::Result<i64> {
+    transaction.query_row(
+        "SELECT count(*) FROM messages
+         JOIN participants ON participants.conversation = messages.conversation
+             AND participants.agent_id = ?2
+         WHERE messages.conversation = ?1 AND number > read_position AND sender <> ?2",
+        (conversation.0, agent),
+        |row| row.get(0),
+    )
+}
+
+/// Finds the other Participant, and its Name.
+pub(super) fn peer(
+    transaction: &Transaction<'_>,
+    conversation: ConversationRef,
+    agent: &str,
+) -> rusqlite::Result<(String, String)> {
+    transaction.query_row(
+        "SELECT agents.id, name FROM participants JOIN agents ON agents.id = agent_id
+         WHERE conversation = ?1 AND agent_id <> ?2",
+        (conversation.0, agent),
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )
+}

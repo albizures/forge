@@ -2,12 +2,16 @@
 #![cfg(unix)]
 
 mod agents;
+mod conversations;
 mod history;
 mod identity;
+mod inbox;
 mod lost_answers;
 mod output;
+mod read;
 mod register;
 mod running_daemon;
+mod send;
 mod storage;
 mod support;
 mod takeover;
