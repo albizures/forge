@@ -134,7 +134,7 @@ impl Store {
                         "UPDATE sessions SET absent_since = coalesce(absent_since, ?4),
                              stopped_at = iif(?3 - absent_since >= ?5, ?4, NULL)
                          WHERE id = ?1 AND ended_at IS NULL AND herdr_socket = ?2
-                             AND stopped_at IS NULL AND sighted_at < ?3 AND last_seen_at < ?3",
+                             AND stopped_at IS NULL AND sighted_at IS NOT NULL AND last_seen_at < ?3",
                         params![row, socket, look.asked, look.answered, absence],
                     )?,
                 };
