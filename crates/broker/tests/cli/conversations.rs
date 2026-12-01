@@ -153,8 +153,8 @@ fn anything_but_two_participants_and_one_recipient_is_refused() {
     let database = database(&world);
     let agent = |name: &str| format!("(SELECT id FROM agents WHERE name = '{name}')");
     let insert_message = format!(
-        "INSERT INTO messages (id, conversation, number, sender, session, body, sent_at, sender_unread)
-         SELECT 'new', max(number), 1, {}, 1, 'Hello.', 0, 0 FROM conversations",
+        "INSERT INTO messages (id, conversation, number, sender, session, body, sent_at, sender_unread, kind)
+         SELECT 'new', max(number), 1, {}, 1, 'Hello.', 0, 0, 'message' FROM conversations",
         agent("planner")
     );
     let cases = [
@@ -178,8 +178,8 @@ fn anything_but_two_participants_and_one_recipient_is_refused() {
         (
             "a second Recipient",
             format!(
-                "INSERT INTO recipients (message, conversation, agent_id)
-                 SELECT id, 1, {} FROM messages",
+                "INSERT INTO recipients (message, conversation, agent_id, had_session)
+                 SELECT id, 1, {}, 1 FROM messages",
                 agent("planner")
             ),
         ),
@@ -187,8 +187,8 @@ fn anything_but_two_participants_and_one_recipient_is_refused() {
             "its sender as Recipient",
             format!(
                 "DELETE FROM recipients;
-                 INSERT INTO recipients (message, conversation, agent_id)
-                 SELECT id, 1, {} FROM messages",
+                 INSERT INTO recipients (message, conversation, agent_id, had_session)
+                 SELECT id, 1, {}, 1 FROM messages",
                 agent("planner")
             ),
         ),
@@ -196,8 +196,8 @@ fn anything_but_two_participants_and_one_recipient_is_refused() {
             "a Recipient who is no Participant",
             format!(
                 "DELETE FROM recipients;
-                 INSERT INTO recipients (message, conversation, agent_id)
-                 SELECT id, 1, {} FROM messages",
+                 INSERT INTO recipients (message, conversation, agent_id, had_session)
+                 SELECT id, 1, {}, 1 FROM messages",
                 agent("other")
             ),
         ),
@@ -216,6 +216,57 @@ fn anything_but_two_participants_and_one_recipient_is_refused() {
                 || error.contains("FOREIGN KEY"),
             "{case}: {error}"
         );
+    }
+}
+
+#[test]
+fn anything_but_one_reply_by_its_recipient_to_a_request_is_refused() {
+    let mut world = World::new();
+    let planner = world.agent("planner");
+    let reviewer = world.agent("reviewer");
+    for target in ["reviewer", "c1", "reviewer"] {
+        planner.request(target, "Review it.");
+    }
+    reviewer.run(&["read", "c1"]).ok();
+    reviewer.run_input(&["reply", "c1.1"], "Done.").ok();
+    reviewer.send("c1", "Anything else?");
+    world.stop();
+    // The commands refuse all this too, so only the database shows that it does.
+    let database = database(&world);
+    let reply = |conversation: u32, number: u32, sender: &str, outcome: &str| {
+        format!(
+            "INSERT INTO messages (id, conversation, number, sender, session, body, sent_at,
+                 sender_unread, kind, answers, outcome)
+             SELECT 'new', 1, 9, agents.id, 1, 'Done.', 0, 0, 'reply', request.id, {outcome}
+             FROM agents, messages AS request
+             WHERE name = '{sender}' AND conversation = {conversation} AND number = {number}"
+        )
+    };
+    let attempt = |sql: &str| {
+        let done = database.execute_batch(&format!("BEGIN; {sql}"));
+        database.execute_batch("ROLLBACK").unwrap();
+        done.map_err(|error| error.to_string())
+    };
+    attempt(&reply(1, 2, "reviewer", "'ok'")).unwrap();
+    for (sql, expected) in [
+        (reply(1, 1, "reviewer", "'ok'"), "UNIQUE"),
+        (reply(1, 2, "planner", "'ok'"), "FOREIGN KEY"),
+        (reply(2, 1, "reviewer", "'ok'"), "FOREIGN KEY"),
+        (reply(1, 4, "planner", "'ok'"), "answers a Request"),
+        (reply(1, 3, "planner", "'ok'"), "answers a Request"),
+        (reply(1, 2, "reviewer", "NULL"), "CHECK"),
+        (reply(1, 2, "reviewer", "'done'"), "CHECK"),
+        (
+            reply(1, 2, "reviewer", "'ok'").replace("request.id,", "NULL,"),
+            "CHECK",
+        ),
+        (
+            reply(1, 2, "reviewer", "'ok'").replace("'reply'", "'request'"),
+            "CHECK",
+        ),
+    ] {
+        let refused = attempt(&sql).expect_err(&sql);
+        assert!(refused.contains(expected), "{sql}: {refused}");
     }
 }
 

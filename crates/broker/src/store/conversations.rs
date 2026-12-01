@@ -1,5 +1,8 @@
 //! Conversations and who takes part in them.
-use super::Abort;
+use super::{
+    Abort,
+    agents::{self, Recipient},
+};
 use crate::{failure::Failure, reference::ConversationRef};
 use rusqlite::{OptionalExtension, Transaction};
 
@@ -89,16 +92,16 @@ pub(super) fn unread(
     )
 }
 
-/// Finds the other Participant, and its Name.
-pub(super) fn peer(
+/// Finds the other Participant, and refuses one that is Retired.
+pub(super) fn recipient(
     transaction: &Transaction<'_>,
     conversation: ConversationRef,
     agent: &str,
-) -> rusqlite::Result<(String, String)> {
-    transaction.query_row(
-        "SELECT agents.id, name FROM participants JOIN agents ON agents.id = agent_id
-         WHERE conversation = ?1 AND agent_id <> ?2",
+) -> Result<Recipient, Abort> {
+    let id: String = transaction.query_row(
+        "SELECT agent_id FROM participants WHERE conversation = ?1 AND agent_id <> ?2",
         (conversation.0, agent),
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )
+        |row| row.get(0),
+    )?;
+    agents::recipient(transaction, id)
 }

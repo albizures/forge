@@ -1,6 +1,7 @@
 use super::Operation;
 use crate::{
     body::Body,
+    call::Kind,
     identity::Session,
     reference::{ConversationRef, MessageRef},
 };
@@ -12,6 +13,8 @@ pub(crate) struct Send {
     pub(crate) id: String,
     pub(crate) session: Session,
     pub(crate) target: Target,
+    /// Whether it asks for a Reply.
+    pub(crate) request: bool,
     pub(crate) body: Body,
 }
 
@@ -28,10 +31,22 @@ pub(crate) enum Target {
 pub(crate) struct Sent {
     pub(crate) message: MessageRef,
     pub(crate) recipient: String,
+    /// Whether a Session acted as the Recipient when this was stored.
+    pub(crate) recipient_had_session: bool,
     /// What the sender has unread in this Conversation.
     pub(crate) unread: i64,
     /// For a new Conversation, those the two already shared.
     pub(crate) opened_beside: Option<Vec<ConversationRef>>,
+}
+
+impl Send {
+    pub(crate) fn kind(&self) -> Kind {
+        if self.request {
+            Kind::Request
+        } else {
+            Kind::Message
+        }
+    }
 }
 
 impl Operation for Send {
@@ -39,9 +54,6 @@ impl Operation for Send {
     type Answer = Sent;
 
     fn check_if_lost(&self) -> Option<String> {
-        Some(format!(
-            "broker read {}; it prints the Message if it was stored. Do this before sending again.",
-            self.id
-        ))
+        Some(super::check_if_stored(&self.id, "sending"))
     }
 }

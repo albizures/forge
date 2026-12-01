@@ -4,6 +4,7 @@ mod daemon;
 mod inbox;
 mod read;
 mod register;
+mod reply;
 mod send;
 mod text;
 
@@ -59,6 +60,8 @@ enum Command {
     Inbox(inbox::Args),
     /// Print unread Messages and mark them read
     Read(read::Args),
+    /// Answer a Request, once; the text goes on standard input
+    Reply(reply::Args),
     /// List Agents
     Agents(agents::Args),
     /// Run the daemon
@@ -128,6 +131,7 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
                 Command::Send(args) => send::run(args, &mut caller),
                 Command::Inbox(args) => inbox::run(&args, &mut caller),
                 Command::Read(args) => read::run(args, &mut caller),
+                Command::Reply(args) => reply::run(&args, &mut caller),
                 Command::Agents(args) => agents::run(args, &mut caller),
                 Command::Daemon(args) => daemon::run(args, &mut caller),
             };

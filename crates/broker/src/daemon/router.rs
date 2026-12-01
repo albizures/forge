@@ -26,6 +26,9 @@ pub(super) fn router(store: Arc<Store>, build: Build) -> Router {
     let routes = add(routes, |store, request: &wire::send::Send| {
         store.send(request)
     });
+    let routes = add(routes, |store, request: &wire::reply::Reply| {
+        store.reply(request)
+    });
     let routes = add(routes, |store, request: &wire::read::Read| {
         store.messages(request)
     });

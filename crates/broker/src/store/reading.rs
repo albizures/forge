@@ -1,16 +1,19 @@
 //! Reading Messages.
-use super::{Abort, Store, agents, conversations};
+use super::{
+    Abort, Store, agents, calls, conversations,
+    messages::{self, KIND, no_message},
+};
 use crate::{
     clock,
     failure::Failure,
     identity::Reader,
     reference::{ConversationRef, MessageRef},
-    wire::read::{MarkRead, Message, Messages, PAGE, Read, What},
+    wire::read::{MarkRead, Message, PAGE, Page, Read, What},
 };
 use rusqlite::{OptionalExtension, Params, Row, Transaction};
 
 impl Store {
-    pub(crate) fn messages(&self, request: &Read) -> Result<Messages, Failure> {
+    pub(crate) fn messages(&self, request: &Read) -> Result<Page, Failure> {
         match &request.reader {
             Reader::Session(session) => self.write(|transaction| {
                 let reader = agents::registered(transaction, session, clock::now())?;
@@ -45,11 +48,7 @@ impl Store {
 }
 
 /// Finds what an Agent, or else the Operator, asks for.
-fn find(
-    transaction: &Transaction<'_>,
-    what: &What,
-    reader: Option<&str>,
-) -> Result<Messages, Abort> {
+fn find(transaction: &Transaction<'_>, what: &What, reader: Option<&str>) -> Result<Page, Abort> {
     let conversation = match what {
         What::Unread(conversation) => *conversation,
         What::From(first) | What::Message(first) => first.conversation,
@@ -60,7 +59,7 @@ fn find(
         Some(agent) => conversations::position(transaction, conversation, agent)?,
         None => 0,
     };
-    match what {
+    let mut found = match what {
         What::Unread(_) => {
             let agent =
                 reader.ok_or_else(|| Failure::refused("the Operator has no Read Position."))?;
@@ -69,39 +68,52 @@ fn find(
                 conversations::unread(transaction, conversation, agent)?,
                 "WHERE conversation = ?1 AND number > ?2 AND sender <> ?3 ORDER BY number",
                 (conversation.0, position, agent),
-            )
+            )?
         }
-        What::From(first) if first.number > last => Err(no_message(*first).into()),
+        What::From(first) if first.number > last => return Err(no_message(*first).into()),
         What::From(first) => page(
             transaction,
             last - first.number + 1,
             "WHERE conversation = ?1 AND number >= ?2 ORDER BY number",
             (conversation.0, first.number),
-        ),
-        What::Message(reference) => Ok(single(one(transaction, *reference)?)),
-        What::Stored(id) => Ok(single(with_id(transaction, id)?)),
+        )?,
+        What::Message(reference) => return Ok(single(one(transaction, *reference)?)),
+        What::Stored(id) => return Ok(single(with_id(transaction, id)?)),
+    };
+    if let Some(agent) = reader {
+        let owed = calls::owed(transaction, agent, Some(conversation))?;
+        found.owed = owed.into_iter().map(|call| call.request).collect();
     }
+    Ok(found)
 }
 
-fn single(message: Message) -> Messages {
-    Messages {
+fn single(message: Message) -> Page {
+    Page {
         messages: vec![message],
         total: 1,
+        owed: Vec::new(),
     }
 }
 
-const SELECT: &str = "SELECT conversation, number, name, sent_at, body FROM messages
-     JOIN agents ON agents.id = sender ";
+/// Selects Messages as [`message`] reads them.
+fn select(which: &str) -> String {
+    format!(
+        "SELECT conversation, number, name, sent_at, body, {KIND} FROM messages
+         JOIN agents ON agents.id = sender {which}"
+    )
+}
 
 fn message(row: &Row<'_>) -> rusqlite::Result<Message> {
+    let conversation = ConversationRef(row.get(0)?);
     Ok(Message {
         reference: MessageRef {
-            conversation: ConversationRef(row.get(0)?),
+            conversation,
             number: row.get(1)?,
         },
         sender: row.get(2)?,
         sent_at: row.get(3)?,
         body: row.get(4)?,
+        kind: messages::kind(row, 5, conversation)?,
     })
 }
 
@@ -112,10 +124,10 @@ fn page(
     total: i64,
     which: &str,
     parameters: impl Params,
-) -> Result<Messages, Abort> {
+) -> Result<Page, Abort> {
     let mut messages = Vec::new();
     let mut bytes = 0;
-    let mut statement = transaction.prepare(&format!("{SELECT} {which}"))?;
+    let mut statement = transaction.prepare(&select(which))?;
     for found in statement.query_map(parameters, message)? {
         let found = found?;
         bytes += found.body.len();
@@ -124,16 +136,17 @@ fn page(
             break;
         }
     }
-    Ok(Messages {
+    Ok(Page {
         messages,
         total: usize::try_from(total).unwrap_or_default(),
+        owed: Vec::new(),
     })
 }
 
 fn one(transaction: &Transaction<'_>, reference: MessageRef) -> Result<Message, Abort> {
     transaction
         .query_row(
-            &format!("{SELECT} WHERE conversation = ?1 AND number = ?2"),
+            &select("WHERE conversation = ?1 AND number = ?2"),
             (reference.conversation.0, reference.number),
             message,
         )
@@ -143,11 +156,7 @@ fn one(transaction: &Transaction<'_>, reference: MessageRef) -> Result<Message, 
 
 fn with_id(transaction: &Transaction<'_>, id: &str) -> Result<Message, Abort> {
     transaction
-        .query_row(&format!("{SELECT} WHERE messages.id = ?1"), [id], message)
+        .query_row(&select("WHERE messages.id = ?1"), [id], message)
         .optional()?
         .ok_or_else(|| Failure::refused(format!("no Message {id} was stored.")).into())
-}
-
-fn no_message(reference: MessageRef) -> Failure {
-    Failure::refused(format!("no Message {reference}."))
 }

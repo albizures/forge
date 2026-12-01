@@ -6,11 +6,16 @@ use crate::{
     reference::{ConversationRef, Reference},
     wire::send::{Send, Target},
 };
+use std::io::{self, Write};
 
 #[derive(clap::Args)]
 pub(super) struct Args {
     /// A Name opens a new Conversation; c4 continues one
     to: String,
+
+    /// Ask for a Reply
+    #[arg(long)]
+    request: bool,
 
     #[command(flatten)]
     text: Source,
@@ -30,15 +35,17 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         None => Target::Name(args.to),
     };
     let body = args.text.read(caller)?;
-    let id = ids::uuid()
-        .map_err(|error| Failure::refused(format!("no identifier could be made ({error}).")))?;
     let sent = caller.client()?.call(&Send {
-        id,
+        id: ids::for_message()?,
         session,
         target,
+        request: args.request,
         body,
     })?;
     write!(caller.stdout, "sent {} to {}", sent.message, sent.recipient)?;
+    if args.request {
+        write!(caller.stdout, " as a Request")?;
+    }
     let conversation = sent.message.conversation;
     match sent.opened_beside {
         Some(others) => {
@@ -54,6 +61,7 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         }
         None => writeln!(caller.stdout)?,
     }
+    print_recipient(&sent.recipient, sent.recipient_had_session, caller.stdout)?;
     if sent.unread > 0 {
         writeln!(
             caller.stdout,
@@ -62,6 +70,21 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         )?;
     }
     Ok(())
+}
+
+/// Says what is known of the Recipient that may keep it from seeing a Message.
+pub(super) fn print_recipient(
+    name: &str,
+    had_session: bool,
+    out: &mut dyn Write,
+) -> io::Result<()> {
+    if had_session {
+        return Ok(());
+    }
+    writeln!(
+        out,
+        "note: {name} has no current Session; this is stored for one that continues {name}."
+    )
 }
 
 /// Names the latest, as many as a list has rows.

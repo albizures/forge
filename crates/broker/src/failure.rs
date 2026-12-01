@@ -7,6 +7,7 @@ use std::fmt;
 #[serde(rename_all = "kebab-case")]
 pub enum Word {
     Refused,
+    RecipientRetired,
     Usage,
     NoIdentity,
     NotRegistered,
@@ -24,7 +25,7 @@ impl Word {
     #[must_use]
     pub fn exit_code(self) -> u8 {
         match self {
-            Self::Refused => 1,
+            Self::Refused | Self::RecipientRetired => 1,
             Self::Usage => 2,
             Self::NoIdentity | Self::NotRegistered | Self::Displaced => 5,
             Self::BrokerUnavailable | Self::VersionMismatch | Self::StorageError => 6,
@@ -37,6 +38,7 @@ impl Word {
     pub(crate) fn text(self) -> &'static str {
         match self {
             Self::Refused => "refused",
+            Self::RecipientRetired => "recipient retired",
             Self::Usage => "usage",
             Self::NoIdentity => "no identity",
             Self::NotRegistered => "not registered",

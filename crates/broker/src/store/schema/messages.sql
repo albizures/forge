@@ -25,6 +25,10 @@ CREATE TABLE messages (
     conversation INTEGER NOT NULL,
     number INTEGER NOT NULL CHECK (number >= 1),
     sender TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('message', 'request', 'reply')),
+    -- Of a Reply: the Request it answers, and its Outcome.
+    answers TEXT,
+    outcome TEXT CHECK (outcome IN ('ok', 'failed')),
     session INTEGER NOT NULL REFERENCES sessions (id),
     body TEXT NOT NULL CHECK (length(CAST(body AS BLOB)) BETWEEN 1 AND 16384),
     sent_at INTEGER NOT NULL,
@@ -32,13 +36,23 @@ CREATE TABLE messages (
     sender_unread INTEGER NOT NULL,
     UNIQUE (conversation, number),
     UNIQUE (id, conversation),
+    -- A Request has one Reply from each Agent it was sent to, in its Conversation.
+    UNIQUE (answers, sender),
+    CHECK ((kind = 'reply') = (answers IS NOT NULL)),
+    CHECK ((kind = 'reply') = (outcome IS NOT NULL)),
+    FOREIGN KEY (answers, conversation) REFERENCES messages (id, conversation),
+    FOREIGN KEY (answers, sender) REFERENCES recipients (message, agent_id),
     FOREIGN KEY (conversation, sender) REFERENCES participants (conversation, agent_id)
 ) STRICT;
+
+CREATE INDEX requests_by_conversation ON messages (conversation) WHERE kind = 'request';
 
 CREATE TABLE recipients (
     message TEXT NOT NULL,
     conversation INTEGER NOT NULL,
     agent_id TEXT NOT NULL,
+    -- Whether it had a current Session when this was stored, as the sender was told.
+    had_session INTEGER NOT NULL CHECK (had_session IN (0, 1)),
     PRIMARY KEY (message, agent_id),
     FOREIGN KEY (message, conversation) REFERENCES messages (id, conversation),
     FOREIGN KEY (conversation, agent_id) REFERENCES participants (conversation, agent_id)
@@ -66,4 +80,12 @@ WHEN EXISTS (SELECT 1 FROM recipients WHERE message = new.message)
     OR new.agent_id = (SELECT sender FROM messages WHERE id = new.message)
 BEGIN
     SELECT raise(ABORT, 'a Message has one Recipient, who is not its sender');
+END;
+
+CREATE TRIGGER replies_answer_requests
+BEFORE INSERT ON messages
+WHEN new.answers IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM messages WHERE id = new.answers AND kind = 'request')
+BEGIN
+    SELECT raise(ABORT, 'a Reply answers a Request');
 END;

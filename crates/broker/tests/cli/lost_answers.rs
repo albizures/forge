@@ -72,10 +72,14 @@ fn a_listing_whose_answer_is_lost_is_only_unavailable() {
 
 /// The check that an `unknown` send prints, as arguments.
 fn check(failed: &str) -> Vec<&str> {
+    check_of("send", "sending", failed)
+}
+
+fn check_of<'a>(command: &str, doing: &str, failed: &'a str) -> Vec<&'a str> {
     let (what, next) = failed.split_once('\n').unwrap();
     assert_eq!(
         what,
-        "unknown: the answer to this send was lost; it may have been done."
+        format!("unknown: the answer to this {command} was lost; it may have been done.")
     );
     let (command, rest) = next
         .strip_prefix("next: broker ")
@@ -84,7 +88,7 @@ fn check(failed: &str) -> Vec<&str> {
         .unwrap();
     assert_eq!(
         rest,
-        " it prints the Message if it was stored. Do this before sending again.\n"
+        format!(" it prints the Message if it was stored. Do this before {doing} again.\n")
     );
     command.split(' ').collect()
 }
@@ -241,13 +245,8 @@ fn a_stored_uuid_with_other_content_is_refused() {
     let listener = UnixListener::bind(&socket).unwrap();
     let sender = planner.clone().env("BROKER_SOCKET", &socket);
     let sending = std::thread::spawn(move || sender.run_input(&["send", "painter1"], "The body."));
-    // Records the request, and answers with the daemon's answer.
-    let (mut client, _) = listener.accept().unwrap();
-    let request = read_request(&mut client);
-    let answer = post(&world.socket(), &request);
-    client.write_all(answer.as_bytes()).unwrap();
+    let (request, answer) = record(&listener, &world.socket());
     sending.join().unwrap().ok();
-    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
 
     let again = post(&world.socket(), &request);
     assert_eq!(body(&again), body(&answer));
@@ -257,22 +256,144 @@ fn a_stored_uuid_with_other_content_is_refused() {
         ("\"painter1\"", "\"painter2\""),
         ("\"painter1\"", "\"nobody00\""),
         ("session-of-planner", "session-of-another"),
+        ("\"request\":false", "\"request\": true"),
     ] {
-        // Of the same length, so that the header stays right.
-        assert_eq!(from.len(), to.len());
-        let changed = request.replace(from, to);
-        assert_ne!(changed, request);
-        let refused = post(&world.socket(), &changed);
-        assert!(refused.starts_with("HTTP/1.1 422 "), "{to}: {refused}");
-        assert!(
-            refused.contains("already stored with other content"),
-            "{to}: {refused}"
-        );
+        refused_as_other_content(&world, &request, from, to);
     }
     // Nothing more was stored.
     let printed = planner.run(&["read", "c1", "--from", "1"]).ok();
     assert_eq!(printed.matches("--- ").count(), 2, "{printed}");
     assert_eq!(planner.send("reviewer", "Hello."), "c2.1");
+}
+
+#[test]
+fn a_stored_reply_is_returned_again_and_refused_with_other_content() {
+    let world = World::new();
+    let planner = world.agent("planner");
+    let another = world.agent("another");
+    for body in ["One.", "Two."] {
+        planner.request("another", body);
+    }
+    planner.request("c1", "Three.");
+    another.run(&["read", "c1"]).ok();
+    let socket = world.root().join("recorder.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let replier = another.env("BROKER_SOCKET", &socket);
+    let replying =
+        std::thread::spawn(move || replier.run_input(&["reply", "c1.1", "--failed"], "The body."));
+    let (request, answer) = record(&listener, &world.socket());
+    replying.join().unwrap().ok();
+
+    // What arrived since does not refuse what was stored.
+    planner.send("c1", "Later.");
+    let again = post(&world.socket(), &request);
+    assert_eq!(body(&again), body(&answer));
+    for (from, to) in [
+        ("The body.", "Not body."),
+        ("\"failed\"", "\"ok\"    "),
+        ("\"number\":1", "\"number\":2"),
+        ("\"conversation\":1", "\"conversation\":2"),
+        ("session-of-another", "session-of-planner"),
+    ] {
+        refused_as_other_content(&world, &request, from, to);
+    }
+    let printed = planner.run(&["read", "c1", "--from", "1"]).ok();
+    assert_eq!(printed.matches("--- ").count(), 4, "{printed}");
+}
+
+/// Passes one request to the daemon and its answer back, and returns both.
+fn record(listener: &UnixListener, daemon: &Path) -> (String, String) {
+    let (mut client, _) = listener.accept().unwrap();
+    let request = read_request(&mut client);
+    let answer = post(daemon, &request);
+    client.write_all(answer.as_bytes()).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+    (request, answer)
+}
+
+#[track_caller]
+fn refused_as_other_content(world: &World, request: &str, from: &str, to: &str) {
+    // Of the same length, so that the header stays right.
+    assert_eq!(from.len(), to.len());
+    let changed = request.replace(from, to);
+    assert_ne!(changed, request);
+    let refused = post(&world.socket(), &changed);
+    assert!(refused.starts_with("HTTP/1.1 422 "), "{to}: {refused}");
+    assert!(
+        refused.contains("already stored with other content"),
+        "{to}: {refused}"
+    );
+}
+
+#[test]
+fn a_reply_is_stored_once_and_its_original_result_returned() {
+    let world = World::new();
+    let planner = world.agent("planner");
+    let reviewer = world.agent("reviewer");
+    planner.request("reviewer", "Review it.");
+    reviewer.run(&["read", "c1"]).ok();
+    let socket = world.root().join("proxy.sock");
+    let daemon = world.socket();
+    let writes = planner.clone();
+    let proxy = Proxy::route(&socket, 1, move |before| {
+        if before == 1 {
+            // Arrives between the first attempt and the second.
+            writes.send("c1", "Wait.");
+        }
+        daemon.clone()
+    });
+    let replied = reviewer
+        .env("BROKER_SOCKET", &socket)
+        .run_input(&["reply", "c1.1"], "Done.");
+    assert_eq!(
+        replied.ok(),
+        "replied c1.2 to c1.1 (ok); this is final\nnext: broker inbox\n"
+    );
+    assert_eq!(proxy.requests(), 2);
+    let printed = planner.run(&["read", "c1", "--from", "1"]).ok();
+    assert_eq!(printed.matches("Done.").count(), 1, "{printed}");
+}
+
+#[test]
+fn a_reply_whose_answer_is_lost_is_unknown_and_says_how_to_check() {
+    let world = World::new();
+    let planner = world.agent("planner");
+    let reviewer = world.agent("reviewer");
+    planner.request("reviewer", "Review it.");
+    reviewer.run(&["read", "c1"]).ok();
+    let reply = |socket: &Path| {
+        let failed = reviewer
+            .clone()
+            .env("BROKER_SOCKET", socket)
+            .run_build_input(short(), Build::current(), &["reply", "c1.1"], "Done.")
+            .failed(7);
+        reviewer.run(&check_of("reply", "replying", &failed))
+    };
+    let nowhere = world.root().join("nowhere.sock");
+    let _proxy = Proxy::start(&nowhere, &world.root().join("nobody.sock"), 0);
+    let refused = reply(&nowhere).failed(1);
+    assert!(refused.ends_with(" was stored.\n"), "{refused}");
+    let lossy = world.root().join("lossy.sock");
+    let _proxy = Proxy::start(&lossy, &world.socket(), usize::MAX);
+    let printed = reply(&lossy).ok();
+    assert!(
+        printed.starts_with("--- c1.2  Reply to c1.1 (ok) from reviewer  "),
+        "{printed}"
+    );
+    // On the retry a daemon answers that does not know this Session.
+    let other = World::new();
+    planner.request("c1", "Again.");
+    reviewer.run(&["read", "c1"]).ok();
+    let socket = world.root().join("other.sock");
+    let daemons = [world.socket(), other.socket()];
+    let _proxy = Proxy::route(&socket, 1, move |before| daemons[before.min(1)].clone());
+    let failed = reviewer
+        .clone()
+        .env("BROKER_SOCKET", &socket)
+        .run_input(&["reply", "c1.3"], "Done.")
+        .failed(7);
+    let printed = reviewer.run(&check_of("reply", "replying", &failed)).ok();
+    assert!(printed.starts_with("--- c1.4  Reply to c1.3 "), "{printed}");
 }
 
 fn body(message: &str) -> &str {

@@ -171,6 +171,14 @@ impl Caller {
         sent.split_whitespace().nth(1).unwrap().to_owned()
     }
 
+    /// The same for a Request.
+    #[track_caller]
+    pub fn request(&self, target: &str, body: &str) -> String {
+        let sent = self.run_input(&["send", target, "--request"], body).ok();
+        assert!(sent.contains(" as a Request"), "{sent}");
+        sent.split_whitespace().nth(1).unwrap().to_owned()
+    }
+
     /// Runs the same CLI through the library, where its time limits can be shortened.
     pub fn run_with(&self, limits: Limits, args: &[&str]) -> Ran {
         self.run_build(limits, Build::current(), args)

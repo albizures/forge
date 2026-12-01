@@ -4,6 +4,7 @@ pub(crate) mod agents;
 pub(crate) mod inbox;
 pub(crate) mod read;
 pub(crate) mod register;
+pub(crate) mod reply;
 pub(crate) mod send;
 
 use serde::{Serialize, de::DeserializeOwned};
@@ -21,4 +22,11 @@ pub(crate) trait Operation: Serialize + DeserializeOwned {
     fn check_if_lost(&self) -> Option<String> {
         None
     }
+}
+
+/// How a sender that was not told finds out whether its Message was stored.
+fn check_if_stored(id: &str, again: &str) -> String {
+    format!(
+        "broker read {id}; it prints the Message if it was stored. Do this before {again} again."
+    )
 }

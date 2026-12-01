@@ -1,4 +1,4 @@
-use super::{Caller, Stopped};
+use super::{Caller, ROWS, Stopped};
 use crate::{
     clock,
     failure::{Failure, Word},
@@ -6,7 +6,7 @@ use crate::{
     ids,
     paths::printable,
     reference::{MessageRef, Reference},
-    wire::read::{MarkRead, Message, Messages, PAGE, Read, What},
+    wire::read::{MarkRead, Message, PAGE, Page, Read, What},
 };
 use std::io::{self, Write};
 
@@ -44,6 +44,7 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
                 "nothing unread in {conversation} (broker read {conversation} --from 1 reprints all)"
             )?;
         }
+        print_owed(&found.owed, caller.stdout)?;
         return Ok(());
     };
     let MessageRef {
@@ -66,6 +67,9 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
                 }
             )?,
         }
+    }
+    if rest == 0 {
+        print_owed(&found.owed, caller.stdout)?;
     }
     if let (What::Unread(_), Reader::Session(session)) = (what, reader) {
         // Printed first, so that a failure prints these again rather than losing them.
@@ -106,7 +110,7 @@ fn what(args: Args) -> Result<What, Failure> {
 
 /// Prints a page of whole Messages. Returns the last one and how many come after it, unless there
 /// are none at all.
-fn print_page(found: &Messages, out: &mut dyn Write) -> io::Result<Option<(MessageRef, usize)>> {
+fn print_page(found: &Page, out: &mut dyn Write) -> io::Result<Option<(MessageRef, usize)>> {
     let mut last = None;
     let mut bytes = 0;
     for (before, message) in found.messages.iter().enumerate() {
@@ -121,12 +125,29 @@ fn print_page(found: &Messages, out: &mut dyn Write) -> io::Result<Option<(Messa
     Ok(last)
 }
 
+fn print_owed(owed: &[MessageRef], out: &mut dyn Write) -> io::Result<()> {
+    let Some(first) = owed.first() else {
+        return Ok(());
+    };
+    let shown: Vec<String> = owed.iter().take(ROWS).map(ToString::to_string).collect();
+    write!(out, "you owe a Reply to {}", shown.join(", "))?;
+    if shown.len() < owed.len() {
+        write!(out, " and {} more", owed.len() - shown.len())?;
+    }
+    writeln!(
+        out,
+        "\nnext: do it, then broker reply {first}; to ask first, broker send {}",
+        first.conversation
+    )
+}
+
 /// A Message as it is printed. Every line of its Body is indented, and characters that could move
 /// back over the indentation are escaped, so that none can imitate a header.
 fn shown(message: &Message) -> String {
     let mut text = format!(
-        "--- {}  Message from {}  {}\n",
+        "--- {}  {} from {}  {}\n",
         message.reference,
+        message.kind,
         message.sender,
         clock::local(message.sent_at)
     );

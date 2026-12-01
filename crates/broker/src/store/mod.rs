@@ -1,12 +1,15 @@
 //! The database. Only the holder of the daemon's lock opens it, on one connection.
 mod agents;
+mod calls;
 mod checks;
 mod conversations;
 mod inbox;
+mod messages;
 mod migration;
 mod open;
 mod reading;
 mod registration;
+mod replying;
 mod sending;
 
 pub(crate) use open::SCHEMA;

@@ -1,5 +1,6 @@
 use super::Operation;
 use crate::{
+    call::Kind,
     identity::{Reader, Session},
     reference::{ConversationRef, MessageRef},
 };
@@ -29,16 +30,20 @@ pub(crate) enum What {
 }
 
 #[derive(Deserialize, Serialize)]
-pub(crate) struct Messages {
+pub(crate) struct Page {
     /// The first of what was asked for, and no fewer than fill a page.
     pub(crate) messages: Vec<Message>,
     /// How many were asked for, with those left out here.
     pub(crate) total: usize,
+    /// The Requests in this Conversation that the reader has yet to answer, unless only one
+    /// Message was asked for.
+    pub(crate) owed: Vec<MessageRef>,
 }
 
 #[derive(Deserialize, Serialize)]
 pub(crate) struct Message {
     pub(crate) reference: MessageRef,
+    pub(crate) kind: Kind,
     pub(crate) sender: String,
     pub(crate) sent_at: i64,
     pub(crate) body: String,
@@ -46,7 +51,7 @@ pub(crate) struct Message {
 
 impl Operation for Read {
     const PATH: &'static str = "/read";
-    type Answer = Messages;
+    type Answer = Page;
 }
 
 /// Moves the reader's Read Position forward to a Message it has printed.

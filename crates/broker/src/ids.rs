@@ -1,4 +1,5 @@
 //! Permanent internal identifiers.
+use crate::failure::Failure;
 
 /// Makes a random (version 4) UUID.
 pub(crate) fn uuid() -> Result<String, getrandom::Error> {
@@ -16,6 +17,11 @@ pub(crate) fn uuid() -> Result<String, getrandom::Error> {
         &hex[16..20],
         &hex[20..]
     ))
+}
+
+/// Makes the UUID of a Message about to be sent.
+pub(crate) fn for_message() -> Result<String, Failure> {
+    uuid().map_err(|error| Failure::refused(format!("no identifier could be made ({error}).")))
 }
 
 /// Whether this is written as [`uuid`] writes them.

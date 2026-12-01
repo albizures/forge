@@ -103,8 +103,24 @@ fn it_logs_references_and_sizes_and_no_body() {
     reviewer.run(&["inbox"]).ok();
     reviewer.run(&["read", "c1"]).ok();
     reviewer.run(&["read", "c1.1"]).ok();
+    planner.request("c1", "requested-body");
+    reviewer
+        .run_input(&["reply", "c1.2"], "early-body")
+        .failed(1);
+    reviewer.run(&["read", "c1"]).ok();
+    reviewer.run_input(&["reply", "c1.2"], "replied-body").ok();
+    reviewer
+        .run_input(&["reply", "c1.2"], "second-body")
+        .failed(1);
     let log = daemon.terminate().failed(0);
-    for expected in ["c1.1", "bytes=11", "refused", "marked read"] {
+    for expected in [
+        "c1.1",
+        "bytes=11",
+        "refused",
+        "marked read",
+        "replied",
+        "c1.3",
+    ] {
         assert!(log.contains(expected), "no {expected} in: {log}");
     }
     assert!(!log.contains("-body"), "{log}");

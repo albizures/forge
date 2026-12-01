@@ -1,5 +1,5 @@
 //! What an Agent has yet to see to.
-use super::{Store, agents};
+use super::{Store, agents, calls};
 use crate::{
     clock,
     failure::Failure,
@@ -17,6 +17,8 @@ impl Store {
             let acting = agents::registered(transaction, &request.session, clock::now())?;
             Ok(Listed {
                 unread: unread(transaction, &acting.agent)?,
+                owed: calls::owed(transaction, &acting.agent, None)?,
+                awaited: calls::awaited(transaction, &acting.agent)?,
                 name: acting.name,
             })
         })
@@ -47,7 +49,7 @@ fn unread(transaction: &Transaction<'_>, agent: &str) -> rusqlite::Result<Vec<Un
 }
 
 /// The first line of a Body that is not blank, cut if it is long.
-fn preview(body: &str) -> String {
+pub(super) fn preview(body: &str) -> String {
     let line = body
         .lines()
         .map(str::trim)

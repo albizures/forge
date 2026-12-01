@@ -1,6 +1,7 @@
 //! Looking Agents up.
 use super::{Abort, Store};
 use crate::{
+    clock,
     failure::{Failure, Word},
     identity::{Session, Vendor},
     wire::agents::{AgentRow, HowBegan, HowEnded, SessionRow},
@@ -103,6 +104,37 @@ pub(super) fn registered(
     })
 }
 
+/// An Agent that can be sent to.
+pub(super) struct Recipient {
+    /// The Agent's UUID.
+    pub(super) agent: String,
+    pub(super) name: String,
+    pub(super) has_session: bool,
+}
+
+/// Looks an Agent up in order to send to it, and refuses one that is Retired.
+pub(super) fn recipient(transaction: &Transaction<'_>, agent: String) -> Result<Recipient, Abort> {
+    let (name, retired, has_session): (String, Option<i64>, bool) = transaction.query_row(
+        "SELECT name, retired_at,
+             EXISTS (SELECT 1 FROM sessions WHERE agent_id = agents.id AND ended_at IS NULL)
+         FROM agents WHERE id = ?1",
+        [&agent],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    match retired {
+        Some(retired) => Err(Failure::new(
+            Word::RecipientRetired,
+            format!("{name} was replaced at {}.", clock::local(retired)),
+        )
+        .into()),
+        None => Ok(Recipient {
+            agent,
+            name,
+            has_session,
+        }),
+    }
+}
+
 /// The Agent that holds a Name.
 pub(super) fn named(transaction: &Transaction<'_>, name: &str) -> Result<String, Abort> {
     transaction
@@ -187,15 +219,21 @@ fn history(transaction: &Transaction<'_>, agent: &str) -> rusqlite::Result<Vec<S
 }
 
 /// Reads a word that must be one of those this broker stores.
-fn parsed<T>(row: &Row<'_>, column: usize, parse: fn(&str) -> Option<T>) -> rusqlite::Result<T> {
+pub(super) fn parsed<T>(
+    row: &Row<'_>,
+    column: usize,
+    parse: fn(&str) -> Option<T>,
+) -> rusqlite::Result<T> {
     let text: String = row.get(column)?;
-    parse(&text).ok_or_else(|| {
-        rusqlite::Error::FromSqlConversionFailure(
-            column,
-            Type::Text,
-            format!("unknown value {text}").into(),
-        )
-    })
+    parse(&text).ok_or_else(|| unknown_value(column, &text))
+}
+
+pub(super) fn unknown_value(column: usize, text: &str) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(
+        column,
+        Type::Text,
+        format!("unknown value {text}").into(),
+    )
 }
 
 fn nobody(name: &str) -> Failure {
