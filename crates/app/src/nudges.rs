@@ -31,7 +31,7 @@ pub struct NudgeState {
     pub consecutive_no_commit: u32,
     /// HEAD observed at the last nudge; absent until the first nudge.
     pub last_head: Option<String>,
-    /// Operator explanation from `resume`, carried by the next Nudge.
+    /// Text an earlier revision's `resume` queued for the next Nudge; `resume` now refuses it.
     pub pending_explanation: Option<String>,
     /// Prompt intents ever recorded for this Assignment. Unlike `total` it never resets, so the
     /// next intent's sequence is this plus one.
@@ -437,8 +437,9 @@ impl Application {
             },
         );
         let reason = format!(
-            "Nudges exhausted: {}. The Assignment stays open and the Agent is not retired.{comment} Run plain `forge dispatcher resume` to clear the hold, or `forge task unstick --retire-working --agent-gone` to retire it and start over.",
-            limit.describe(role)
+            "Nudges exhausted: {}. The Assignment stays open and the Agent is not retired.{comment} Run plain `forge dispatcher resume` to clear the hold, or `forge task unstick --retire-working --agent-gone` to retire it; neither launches an Agent, only an explicit `forge dispatcher dispatch {}` does.",
+            limit.describe(role),
+            assignment.record_id
         );
         repository.hold_dispatch(assignment.record_id, &reason)?;
         repository

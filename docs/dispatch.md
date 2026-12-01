@@ -1,16 +1,52 @@
 # Dispatcher operations
 
-Forge's daemon owns dispatch state, provider resources, and reconciliation.
+> **Nothing runs automatically, and dispatch is unsupported.** The daemon never
+> starts work by itself: it selects no Task, launches no Agent or next Check, sends
+> no Nudge, watches no Agent and completes no Task
+> ([ADR 0013](../crates/docs/adr/0013-forge-never-starts-work-by-itself.md)).
+> Only `forge dispatcher dispatch` and `forge dispatcher task-check-acceptance` can
+> start an Agent, each for one named Record, until Reduce deletes them. Text below
+> about scans, reconciliation or Nudges describes internal code that nothing calls.
+
+## Explicit dispatch without a watcher
+
+`forge dispatcher dispatch <record-id>` launches one Agent for that Record. Forge
+does not watch, nudge, time out or complete that Agent: a lost Agent or a missed
+acknowledgement is not detected. Check it in Herdr yourself.
+
+After an accepted outcome, repeating `dispatch` on the Task retires that Agent and
+launches the next Check. Once every Check passes, repeating it retires the last Agent,
+reports `checks-passed` and launches nothing; the Task stays In Progress.
+
+To finish explicitly dispatched work: retire, switch to manual, complete.
+
+```sh
+forge dispatcher assignment-retire <assignment-id>
+forge record execution-mode <task-id> manual --expected dispatched \
+  --actor operator --message 'Finish by hand' --workspace personal
+forge record done <task-id> --resolution 'Implemented and verified' --workspace personal
+```
+
+Retire the Agent only when its work is safely committed or kept; unresolved resources
+need [Assignment recovery](assignment-recovery.md) first. The switch invalidates the
+Task's current Assessments, so pass its Checks again as
+[manual work](manual-release.md) before `record done`. If the Agent never started
+the Task, run `forge record start` after the switch. A remaining Dispatch Hold does
+not block manual completion.
+
+## Ownership of dispatch state
+
+Forge's daemon owns dispatch state and provider resources.
 The CLI neither opens dispatch storage nor contacts Herdr directly. Herdr is a
 provider adapter: provider state is never proof of Forge Task completion.
 
 ## Verified Check-driven Task dispatch
 
-Normal explicit and automatic Task dispatch is enabled following Spec #644's
+Explicit Task dispatch was enabled following Spec #644's
 retained deterministic verification (#660, renewed after provider fixes in #661)
 and six-attempt real-provider handback/remediation gate (#661 comment 2).
 Before those gates, normal dispatch rejected with
-`task-dispatch-unsupported-contract` and automatic scheduling made no Task claims.
+`task-dispatch-unsupported-contract`.
 The acceptance command did not enable dispatch or change Execution Mode. This is
 a source-release gate, not a per-store flag or a claim that an installed daemon
 has been upgraded. Use matched CLI/server builds and verify the deployed Revision.
@@ -54,12 +90,11 @@ ownership/resources. Resuming an In Progress Task additionally requires durable
 Check-bound Assignment history; lifecycle status or missing ownership alone is
 not sufficient. Normal `dispatcher dispatch <task-id>` uses the same guarded
 Check execution path, preparing a Managed Worktree first if needed for an eligible
-Open Task. Automatic scheduling starts eligible Open Tasks; after a current
-passing outcome (including an Implementation Review Request) or substantive review handback, daemon reconciliation retires the
+Open Task. After a current passing outcome (including an Implementation Review
+Request) or substantive review handback, repeating the explicit command retires the
 old agent, reconciles its retained resources, then launches the next required
-Check with its pinned profile. The explicit command does not create a worktree or
-complete the Task; daemon reconciliation can complete enrolled work only through
-the separate final gate below.
+Check with its pinned profile. `task-check-acceptance` does not create a worktree, and
+neither command completes the Task.
 Repeating dispatch or acceptance returns the existing Assignment without relaunching it while
 no accepted outcome or freshness invalidation is available; both use the same
 retirement gate.
@@ -103,8 +138,8 @@ validation, observed HEAD) and rejects a dirty or invalid worktree with
 change). On acceptance Forge records the Implementation Pass Assessment with the observed
 clean HEAD as evidence, attributed to the Assignment and its attempt, through the ordinary
 accepted-outcome path (output evidence set, interruption count reset, progress
-accounting); reconciliation then retires the Assignment and launches the next Check as for
-any accepted Implementation pass. An exact repeat returns the stored result, including
+accounting). The next explicit dispatch retires the Assignment and launches the next Check
+as for any accepted Implementation pass. An exact repeat returns the stored result, including
 after retirement. An Implementation session ends at its Review Request.
 
 Implementation Agents do not judge their own work ([ADR 0012](../crates/docs/adr/0012-implementation-agents-do-not-judge-their-own-work.md)).
@@ -117,8 +152,8 @@ enforces this, so RPC, CLI and in-process callers get the same rejection; the
 `assignmentInstructions` read returns the Forge-owned command contract, never the pinned
 profile body. Review Checks keep
 `pass/complete`, `fail/handback`, `fail/human-input` and `fail/interrupted` under the
-rules below. A handback launches a fresh Implementation Assignment whose minimal
-bootstrap lists every open Finding. Interruption of an Implementation attempt arises only
+rules below. After a handback, the next explicit dispatch launches a fresh Implementation
+Assignment whose minimal bootstrap lists every open Finding. Interruption of an Implementation attempt arises only
 from safe retirement without an outcome.
 
 A Review Request reports the observed clean HEAD, which may be a new output commit in
@@ -143,8 +178,11 @@ A false output commit claim is rejected without publishing an Assessment.
 
 ### Nudges for idle Check-bound Agents
 
-When a live Agent bound to any Check of a Task ends a turn without finishing its Agent
-Assignment, reconciliation sends exactly one **Nudge** to the same live Herdr session. Every
+**Forge sends no Nudges.** This section explains the counters, prompt intents and holds
+that earlier Forge Revisions recorded; the code it describes has no production caller.
+
+When a live Agent bound to any Check of a Task ended a turn without finishing its Agent
+Assignment, reconciliation sent exactly one **Nudge** to the same live Herdr session. Every
 open Check-bound Assignment is a candidate. The role comes from Check position: the Task's
 first Check is Implementation, finished by a Review Request, and any later Check (Review
 Implementation, Review Coding Standards, Publication, or a later template Check) is a review
@@ -208,19 +246,20 @@ moved on in that window nothing was sent, the intent is forgotten and the next f
 turn is nudged. Any other failure (timeout, lost response, malformed or foreign response,
 identity mismatch) records **Prompt Delivery Uncertainty**: the intent is settled as
 uncertain, the prompt still counts as spent, a Dispatch Hold with a comment on the Task
-is placed, and that prompt is never resent. A daemon restart that finds an intent
-without a confirmed response treats it the same way. The Assignment and its Agent stay
+is placed, and that prompt is never resent. The Assignment and its Agent stay
 open. Inspect the pane before resuming the Task.
 
 ### Absent Agents of Check-bound Assignments
 
-Reconciliation skips open Check-bound Task Assignments, so the same scan that evaluates
-Nudges also checks their liveness. When Herdr reports the Agent `Absent` (the agent name
+**Forge no longer looks for lost Agents.** Check Herdr yourself and retire a lost Agent.
+The rest explains closures and holds that earlier Forge Revisions recorded.
+
+The scan that evaluated Nudges also checked liveness. When Herdr reported the Agent `Absent` (the agent name
 is gone, for example after a reboot), Forge places a Dispatch Hold on the Task naming the
 Assignment (an existing hold keeps its reason), retires the Assignment's Herdr resources,
 and closes it as lost. It never relaunches automatically, because the worktree may hold
 unreported work; follow [retained-work recovery](assignment-recovery.md#lost-agent-holds).
-If retirement fails the Assignment stays open (the hold stands) and the next scan retries.
+If retirement failed the Assignment stayed open and the hold stands.
 `unknown`, `working`, `blocked`, `idle` and `done` observations are unchanged, and an
 Assignment still launching is never judged this way.
 
@@ -269,8 +308,8 @@ persistence failures retain uncertainty for explicit recovery; a restart does no
 infer that an old unresolved marker represented successful provisioning. Known
 provider resources still reserve capacity until verified retirement. Holds,
 dependencies, mode, capacity, worktree safety and provider prerequisites are
-rechecked before the next claim. An authenticated interrupted review retries the
-same Check at the same freshness and evidence only after confirmed retirement and
+rechecked before the next claim. After an authenticated interrupted review, an
+explicit dispatch retries the same Check at the same freshness and evidence only after confirmed retirement and
 complete resource reconciliation. It publishes no Assessment or Finding and does not
 invalidate earlier passes. An attempt retired explicitly before submitting a result
 can likewise retry only after its durable operator-retirement marker and all other
@@ -279,9 +318,10 @@ missing acknowledgement, absent provider resources or a lost launch response alo
 never authorize replacement. A review handback restarts at Implementation under the
 bounded remediation/no-progress policy; an Implementation attempt retired without a
 Review Request retries only Implementation as an interruption.
-The final passing outcome leaves the Task In Progress. Reconciliation first confirms
-agent retirement and all retained resources, then observes the clean active Managed
-Worktree again. A separate writer transaction rechecks Dispatched eligibility,
+The final passing outcome leaves the Task In Progress, and nothing completes it
+automatically: [finish it by hand](#explicit-dispatch-without-a-watcher). The internal
+completion gate, which nothing calls, confirms agent retirement and all retained
+resources, then observes the clean active Managed Worktree again. A separate writer transaction rechecks Dispatched eligibility,
 current evidence/freshness, every current Check's matching Assignment-attributed
 pass and confirmed retirement, no open attempt, no blocking Findings or Dispatch
 Hold (including bounded-progress holds), and satisfied dependencies before recording
@@ -303,7 +343,7 @@ no partial effects. Closed capabilities remain revoked.
 
 ## Bounded progress and operator intervention
 
-Check-driven dispatch permits **two automatic retries per interrupted Check**
+Check-driven dispatch permits **two retries per interrupted Check**, each an explicit dispatch
 (three interrupted attempts total) and **three remediation cycles per Task run**.
 A Check's successful outcome resets its interruption count. Explicit operator
 `resume` resets interruption counts for all Checks on that Task and clears its
@@ -447,9 +487,7 @@ The remaining examples assume cwd is inside the intended Forge Workspace; add
 `--workspace <id>` outside it, or use a qualified Project reference where accepted.
 Workspace routing is not authentication or OS/process isolation.
 
-Forge scans dependency-ready, single-Project Dispatched Open Tasks in ascending
-Record ID (creation order), skipping blocked candidates rather than starving later
-ready work. Before a new checkout it checks lifecycle, dependencies, holds,
+Forge never selects a Task: `dispatch` names it. Before a new checkout, dispatch checks lifecycle, dependencies, holds,
 ownership/resources, capacity, provider readiness and the next Check pin. It then
 prepares `feat/forge-<task-id>` in a Task Managed Worktree, using the immutable Base
 Commit. Non-stacked Tasks capture it from Project HEAD when opened; explicit
@@ -492,19 +530,17 @@ revision and provider identity when selections change.
 
 ## Explicit Record dispatch
 
-Automatic scheduling remains oldest-ready-first for Tasks only. To select a
-particular eligible Task, or launch a ready interactive Grilling, use:
+To launch one eligible Task or one ready interactive Grilling, use:
 
 ```sh
 forge dispatcher dispatch <record-id>
 forge dispatcher dispatch <record-id> --json
 ```
 
-Explicit Task selection attempts the requested Task even if an older Task is
-waiting. It still checks readiness, single-Project eligibility, dependencies,
+Dispatch attempts only the requested Record. It checks readiness, single-Project eligibility, dependencies,
 Project capacity, Dispatch Holds, assignment uniqueness, and retained-resource
 safety. Tasks use their Managed Worktrees; Grillings launch interactively without
-a Managed Worktree, use authenticated Assignment bootstrap, and are never scheduled automatically.
+a Managed Worktree, and use authenticated Assignment bootstrap.
 Grillings may span multiple Projects within their Workspace; each scoped Project
 must have capacity, and the Assignment reserves capacity in each, including while
 a closed Assignment retains resources. Projectless Records remain planning-only
@@ -556,12 +592,12 @@ Reads report effective values and default/override provenance. Timeout set and
 unset create immutable Agent Profile revisions for future Assignments only;
 existing Assignments retain their bound profiles. Unset restores **300000 ms**.
 
-A missed deadline or interrupted uncertain launch retains the Assignment,
+A missed deadline is not detected: nothing enforces it, and the Assignment stays open
+until the operator retires it. An interrupted uncertain launch retains the Assignment,
 evidence, and capacity with a Dispatch Hold. For a Check-bound Task Assignment
 the hold is placed at once when provisioning fails (an explicit Herdr error, a
 lost response, or a failure before the launch intent such as the probe, Workspace
-verification or `tab.create`), and as soon as a daemon scan sees the Assignment
-still `provisioning` after its acknowledgement deadline. Each writes an
+verification or `tab.create`). It writes an
 `agent-dispatch` comment with the cause and the recovery runbook, only when the
 Task has no Dispatch Hold yet. Forge never retries such a launch: it may have been
 partly delivered (Prompt Delivery Uncertainty). The cause is Herdr's error code in
@@ -600,18 +636,13 @@ bodies. The operator RPC surface remains trusted and unauthenticated; restrict
 access to trusted clients. Capabilities do not protect against hostile processes
 running as the same OS user.
 
-Pi admission, idle, done, or blocked provider states only inform reconciliation.
+Pi admission, idle, done, or blocked provider states never complete a Task.
 Herdr reports `idle` and `done` as "ready for input"; `done` only adds that the
 completed turn has not been seen. Forge treats both as a finished turn: the
-Assignment stays open (state Idle) and its Herdr resources are not retired, in
-normal reconciliation and in recovery, for Task and Grilling Assignments alike.
-Only an absent Agent closes an Assignment as lost (reconciliation) or crashed
-(recovery). Open Check-bound Assignments are closed as lost by the Nudge scan instead
-(see [Absent Agents of Check-bound Assignments](#absent-agents-of-check-bound-assignments)).
-Task completion requires an explicit authorized Forge action. Herdr observations
-are wake signals: the daemon subscribes before snapshotting and reconnects after
-failures, while authoritative scans recover from persisted identities. Events do
-not directly mutate Assignments.
+Assignment stays open and its Herdr resources are not retired. The daemon subscribes to
+no Herdr events and opens no connection on its own, so a stored Assignment state is the
+last one recorded, not a current observation. Task completion requires an explicit
+authorized Forge action.
 
 ## Investigation and recovery
 

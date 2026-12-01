@@ -1923,7 +1923,7 @@ fn record_dispatch_failure(
     }
     repository.add_record_comment(
         assignment.record_id,
-        "Automatic dispatch stopped after an uncertain provisioning attempt; the Assignment remains open because an Agent may still be live. A Dispatch Hold requires operator investigation.",
+        "Dispatch stopped after an uncertain provisioning attempt; the Assignment remains open because an Agent may still be live. A Dispatch Hold requires operator investigation.",
         Some("agent-dispatch"),
     )
     .map(|_| ())
@@ -2094,20 +2094,20 @@ pub struct DispatchPreflightSelection {
 pub trait AgentDispatchRepository: RecordRepository + WorkspaceDispatchRepository {
     /// Returns the greatest committed global Record Update identifier for read freshness.
     fn record_update_head(&self) -> Result<RecordUpdateId, RegistrationError>;
-    /// Returns the operator-cleared automatic-dispatch block, if any.
+    /// Returns the operator-cleared dispatch block, if any.
     fn dispatch_hold(&self, record_id: u64) -> Result<Option<DispatchHold>, RegistrationError>;
-    /// Creates or replaces the durable block on automatic dispatch.
+    /// Creates or replaces the durable block on dispatch.
     fn hold_dispatch(
         &self,
         record_id: u64,
         reason: &str,
     ) -> Result<DispatchHold, RegistrationError>;
-    /// Clears a durable automatic-dispatch block.
+    /// Clears a durable dispatch block.
     fn resume_dispatch(&self, record_id: u64) -> Result<(), RegistrationError> {
         self.resume_dispatch_with_explanation(record_id, None)
     }
     /// Clear the hold like `resume_dispatch`, restart the Nudge counters of the Task's open
-    /// Assignments, and queue the operator's explanation for the next Nudge.
+    /// Assignments, and store the explanation. The application never passes one.
     /// # Errors
     /// Returns persistence failures; nothing changes on failure.
     fn resume_dispatch_with_explanation(
@@ -3132,7 +3132,7 @@ impl Application {
         dispatch.reopen_record(task_id)
     }
 
-    /// Clears the operator-controlled automatic-dispatch hold for a Task. A blank explanation
+    /// Clears the operator-controlled Dispatch Hold for a Task. A blank explanation
     /// counts as none.
     ///
     /// # Errors
@@ -3298,7 +3298,7 @@ impl Application {
         })
     }
 
-    /// Requests one bounded reconciliation scan owned entirely by this daemon.
+    /// Runs one bounded reconciliation scan. No production caller remains (ADR-0013).
     ///
     /// # Errors
     ///

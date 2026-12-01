@@ -301,7 +301,7 @@ fn an_interrupted_review_is_retried_twice_and_then_held_while_implementation_sta
         );
     }
     let reason = w.hold().unwrap();
-    assert!(reason.contains("two automatic retries"), "{reason}");
+    assert!(reason.contains("exhausted its two retries"), "{reason}");
     // Three Reviews plus the Implementation Assignment; the passed Implementation is not redone.
     assert_eq!(w.f.store.list_agent_assignments(w.f.task).unwrap().len(), 4);
     assert_eq!(

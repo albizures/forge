@@ -1,0 +1,19 @@
+# Forge never starts work by itself
+
+Forge's daemon used to observe Herdr and run a periodic loop that nudged idle Agents, launched the next Check, completed Tasks and launched every eligible Dispatched Task. New Project Tasks were Dispatched by default, so creating one was enough to start an Agent. The operator wants Forge to be a tracker: work runs only when a person or Agent asks for that work at that moment.
+
+The daemon starts neither the observer nor the loop, permanently. `forge dispatcher reconcile` and its RPC method are removed, new Project Tasks are Manual, `task unstick` recovers without launching, and `resume` refuses text it can no longer deliver. Only `forge dispatcher dispatch` and `forge dispatcher task-check-acceptance` can start an Agent, each for one explicitly named Record. Both are unsupported and remain only until the Reduce work deletes dispatch.
+
+This amends [ADR-0005](0005-autonomous-task-dispatch-recovery.md) and ends the automatic Nudges and Check continuation described by [ADR-0012](0012-implementation-agents-do-not-judge-their-own-work.md). Their evidence-preservation, ownership and verdict rules still apply.
+
+## Considered Options
+
+- **A flag, setting or stored value that turns the loop off.** Rejected: whatever can be turned off can be turned back on by accident, and the decision is permanent.
+- **Keep watching explicitly dispatched Agents.** Rejected: it keeps the loop, and the step from watching to nudging and relaunching is small.
+- **Convert existing Dispatched Tasks in code.** Rejected: the operator converts the few unfinished ones, and the store schema stays unchanged.
+
+## Consequences
+
+- An explicitly dispatched Agent that dies, stalls or never acknowledges is not noticed. The operator watches it, retires it and finishes the work by hand.
+- The internal reconcile operation stays in the code without a production caller until Reduce.
+- The way back is an older Forge Revision. It has its own store and its own loop, so selecting one may launch work for Tasks still Dispatched there.

@@ -1,7 +1,7 @@
 # Complete a Task manually
 
-This workflow needs Manual Execution Mode, which every new Task has; normal
-Check-driven dispatch never falls back to Manual. Manual work needs neither a
+This workflow needs Manual Execution Mode, which every new Task has; dispatch
+never falls back to Manual. Manual work needs neither a
 provider nor a Managed Worktree. Evidence is caller-attested, not fetched or
 independently certified by Forge.
 
@@ -26,7 +26,8 @@ independently certified by Forge.
    pin immutable Task Agent Profile revisions; changing templates or Workspace
    selections later cannot repair or rebind existing Checks. Switching to
    Dispatched requires every pinned profile and its prerequisites to be valid,
-   but still does not enable Task dispatch in this release.
+   and launches nothing: only an explicit, unsupported
+   [`forge dispatcher dispatch`](dispatch.md) can.
 3. Open the Task, inspect its Check IDs, then start it:
 
    ```sh

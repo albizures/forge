@@ -72,6 +72,17 @@ class SkillPortabilityTests(unittest.TestCase):
         self.assertIn("npx skills add albizures/forge --skill forge", spec)
         self.assertIn("If unavailable, stop", spec)
 
+    def test_to_tasks_refuses_before_any_step(self):
+        mode = (SKILLS / "spec" / "to-tasks.md").read_text()
+        refusal = mode.split("## ", 1)[0]
+        self.assertIn("Refuse", refusal)
+        self.assertIn("planning into Forge returns with Reduce", refusal)
+        self.assertNotIn("```", refusal)
+
+    def test_define_stops_after_publication(self):
+        define = (SKILLS / "spec" / "define.md").read_text()
+        self.assertNotIn("to-tasks.md", define)
+
 
 if __name__ == "__main__":
     unittest.main()

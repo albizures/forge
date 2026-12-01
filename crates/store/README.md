@@ -50,12 +50,15 @@ is documented separately in [Records](../../docs/records.md),
 
 ## Nudge counters and prompt intents (revision 20)
 
+Forge no longer sends Nudges, so nothing adds prompt intents; operator resume still resets
+the counters. The tables retain earlier history.
+
 `assignment_nudges` holds one row per Assignment that has settled a Nudge:
 `assignment_id` (PK, FK to `agent_assignments`), `last_completion_seq` (Herdr finished-turn
 sequence last nudged), `total` (Nudges attempted, counting uncertain ones),
 `consecutive_no_commit` and `last_head` (HEAD observed at the last Nudge), and
-`pending_explanation` (operator text from `resume`, carried by the next Nudge and cleared when
-that Nudge settles). Operator resume zeroes `total` and `consecutive_no_commit` of the Task's
+`pending_explanation` (legacy text queued by an earlier `resume` and never delivered now;
+`resume` refuses new text and clears this column). Operator resume zeroes `total` and `consecutive_no_commit` of the Task's
 open Assignments in the hold-clearing transaction. A missing row
 means all zeros. `assignment_prompt_intents` is keyed by (`assignment_id`, `sequence`) and
 is written before any prompt is sent: `completion_seq`, the planned `consecutive_no_commit`
@@ -962,7 +965,7 @@ All other columns are nullable:
 
 The Workspace selection columns are retained legacy storage; current per-Workspace
 profile selections and provider bindings live in the next table. The scan lease
-coordinates dispatch scans.
+coordinated the removed automatic dispatch scans.
 
 ### `workspace_dispatch_configuration`
 

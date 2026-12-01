@@ -117,11 +117,11 @@ The reserved folder within a Forge Workspace beneath which Forge groups Managed 
 _Avoid_: Forge Workspace root, Project Root
 
 **Project Setup Hook**:
-An optional Project-configured shell command run in a newly created Managed Worktree. A failed hook leaves the worktree for explicit operator repair and prevents automatic dispatch retry.
+An optional Project-configured shell command run in a newly created Managed Worktree. A failed hook leaves the worktree for explicit operator repair, and Forge does not retry it.
 _Avoid_: install command, bootstrap script
 
 **Dispatch Hold**:
-A durable operator-cleared block on automatic dispatch of a Task, retaining its diagnostic and Git evidence.
+A durable operator-cleared block on explicit dispatch of a Task, retaining its diagnostic and Git evidence. Clearing it launches nothing.
 _Avoid_: pause, suspension
 
 **Worktree Safety Assessment**:
@@ -153,7 +153,7 @@ An opaque positive numeric identity that uniquely references a Record across For
 _Avoid_: record slug, record name
 
 **Execution Mode**:
-A Record-level policy distinguishing Dispatched execution through Forge-owned Agent Assignments from Manual execution without dispatch. It is independent of Record Type, Record Status and Agent Profile; Dispatched mode does not itself make a Record eligible for automatic execution.
+A Record-level policy distinguishing Dispatched execution through Forge-owned Agent Assignments from Manual execution without dispatch. It is independent of Record Type, Record Status and Agent Profile; Every new Record is Manual. Neither mode starts work: Dispatched mode only permits an explicit, unsupported dispatch of that Record.
 _Avoid_: task mode, dispatch status, ownership inferred from lifecycle
 
 **Spec**:
@@ -181,7 +181,7 @@ An Implementation Agent's submission of its committed work for judgment by the T
 _Avoid_: ready signal, implementation outcome, self-assessment
 
 **Nudge**:
-A Forge-sent prompt instructing a live Agent that ended its turn without finishing its Agent Assignment (a Review Request on the Implementation Check, an accepted verdict on a review Check) to continue its work. Nudges are bounded per Agent Assignment; exhausting them places a Dispatch Hold.
+A Forge-sent prompt instructing a live Agent that ended its turn without finishing its Agent Assignment (a Review Request on the Implementation Check, an accepted verdict on a review Check) to continue its work. Forge no longer sends Nudges; their counters, prompt history and the Dispatch Holds placed on exhausting them remain from earlier work.
 _Avoid_: retry, reminder
 
 **Assessment**:
@@ -217,7 +217,7 @@ A Forge-owned, durable association between one Record and an externally managed 
 _Avoid_: record agent metadata, agent link
 
 **Dispatcher**:
-Forge’s scheduling and dispatch application service that automatically selects eligible Tasks and accepts explicit dispatch requests for eligible Tasks and Grillings. It provisions their Agent Assignments, with Managed Worktrees required for Tasks; Grillings require explicit dispatch because they involve human participation.
+Forge’s application service that accepts an explicit dispatch request for one eligible Task or Grilling and provisions its Agent Assignment, with a Managed Worktree required for a Task. It never selects or starts work by itself and does not watch the Agent it launches. Dispatch is unsupported.
 _Avoid_: agent dispatcher, Herdr dispatcher
 
 **Assignment Session**:

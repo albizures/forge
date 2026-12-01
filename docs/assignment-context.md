@@ -257,7 +257,8 @@ Commit all work first: a dirty or invalid Managed Worktree is rejected with
 `review-request-worktree-invalid` and nothing is recorded. Forge records the clean HEAD it
 observes as the Implementation Check's pass and hands the work to the review Checks. Only
 the Implementation Check's Assignment may use it (`review-request-not-implementation`
-otherwise). After requesting review, end your turn and wait. See
+otherwise). After requesting review, end your turn; the next Check starts only when an
+operator explicitly dispatches it. See
 [Review Requests](dispatch.md#check-attempts-and-controlled-acceptance).
 
 Review outcomes use the actual `bound.checkAttempt` id/generation and repeat the bound
@@ -272,8 +273,8 @@ Exact replay of already accepted historical review outcomes remains supported an
 new authority; an Implementation Assignment cannot replay an outcome through `outcome`.
 See [outcome shape and handback rules](dispatch.md#check-attempts-and-controlled-acceptance).
 Implementation cannot self-verify review Findings. Reviews cannot modify the
-checkout. Final review acceptance leaves In Progress until Forge separately
-reconciles retirement/resources and every completion gate. Exact accepted replay
+checkout. Final review acceptance leaves the Task In Progress until the operator
+retires the Agent, switches the Task to manual and completes it. Exact accepted replay
 is replay-only after closure; closed Assignment reads/new mutations remain revoked.
 
 To complete a Grilling after the human confirms:

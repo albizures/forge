@@ -77,7 +77,7 @@ pub(super) fn retain_hold(c: &Connection, record: u64) -> Result<(), Registratio
         hold(
             c,
             record,
-            "Interrupted Check exhausted two automatic retries; investigate and explicitly resume to reset interrupted retries after safe retirement/resource reconciliation. Remediation reset does not reset interrupted retries.",
+            "Interrupted Check exhausted its two retries; investigate and explicitly resume to reset interrupted retries after safe retirement/resource reconciliation. Remediation reset does not reset interrupted retries.",
         )?;
     }
     Ok(())
