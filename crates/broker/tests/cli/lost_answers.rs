@@ -1,5 +1,7 @@
 //! Answers that do not arrive.
-use crate::support::{Proxy, World, body, post, record, refused_as_other_content, short};
+use crate::support::{
+    Proxy, Ran, World, body, herdr::claude, post, record, refused_as_other_content, short,
+};
 use broker::{Build, Limits};
 use std::{os::unix::net::UnixListener, path::Path};
 
@@ -25,7 +27,7 @@ fn a_change_whose_answer_is_lost_is_unknown_and_never_failed() {
             .run_with(short(), &["register", "--name", "planner"])
             .failed(7),
         "unknown: the answer to this register was lost; it may have been done.\n\
-         next: run the same command again; if this one was done, it only prints your Name.\n"
+         next: broker inbox; it says who you are now. Do this before registering again.\n"
     );
     world.person().run(&["agents", "planner"]).ok();
 }
@@ -64,6 +66,152 @@ fn a_listing_whose_answer_is_lost_is_only_unavailable() {
         .run_with(short(), &["agents"])
         .failed(6);
     assert!(failed.starts_with("broker unavailable: "), "{failed}");
+}
+
+/// Registers through a proxy that loses the first answer, and has another Session do this before
+/// the second attempt.
+fn register_twice(world: &World, session: &str, args: &[&str], meanwhile: Vec<&str>) -> Ran {
+    let socket = world.root().join(format!("proxy-{session}.sock"));
+    let daemon = world.socket();
+    let later = world.claude("later");
+    let meanwhile: Vec<String> = meanwhile.into_iter().map(str::to_owned).collect();
+    let proxy = Proxy::route(&socket, 1, move |before| {
+        if before == 1 && !meanwhile.is_empty() {
+            let args: Vec<&str> = meanwhile.iter().map(String::as_str).collect();
+            later.run(&args).ok();
+        }
+        daemon.clone()
+    });
+    let ran = world
+        .claude(session)
+        .env("BROKER_SOCKET", &socket)
+        .run(args);
+    assert!(proxy.requests() >= 2, "{ran:?}");
+    ran
+}
+
+#[test]
+fn a_takeover_that_comes_again_takes_nothing_from_a_later_holder() {
+    for (takeover, said) in [
+        (
+            "--continue",
+            "registered as reviewer, continuing it\nSession session-of-reviewer is displaced (last seen ",
+        ),
+        (
+            "--replace",
+            "registered as reviewer, a new Agent; the old reviewer is Retired\n\
+             Session session-of-reviewer is unregistered (last seen ",
+        ),
+    ] {
+        for later in ["--continue", "--replace"] {
+            let world = World::new();
+            world.agent("reviewer");
+            world.agent("planner");
+            let meanwhile = vec!["register", later, "reviewer"];
+            let again = ["register", takeover, "reviewer"];
+            // Having another Name until then, which it is also told again.
+            world
+                .claude("mine")
+                .run(&["register", "--name", "mine"])
+                .ok();
+            let ran = register_twice(&world, "mine", &again, meanwhile).ok();
+            assert!(ran.starts_with(said), "{ran}");
+            let kept = "mine keeps its Name and has no current Session\nnext: broker inbox\n";
+            assert!(ran.ends_with(kept), "{ran}");
+            world.claude("later").run(&["inbox"]).ok();
+            let lost = world.claude("mine").run(&["inbox"]).failed(5);
+            assert!(!lost.is_empty());
+            world
+                .claude("session-of-planner")
+                .run_input(&["send", "reviewer"], "To the later one.")
+                .ok();
+            let inbox = world.claude("later").run(&["inbox"]).ok();
+            assert!(inbox.contains("To the later one."), "{inbox}");
+        }
+    }
+}
+
+#[test]
+fn a_takeover_that_changed_nothing_changes_nothing_later() {
+    let world = World::new();
+    world.agent("reviewer");
+    let args = ["register", "--continue", "reviewer"];
+    let ran = register_twice(&world, "session-of-reviewer", &args, args.to_vec()).ok();
+    assert_eq!(ran, "registered as reviewer (already)\n");
+    world.claude("later").run(&["inbox"]).ok();
+}
+
+#[test]
+fn a_registration_that_comes_again_is_told_the_same() {
+    let world = World::new();
+    let ran = register_twice(&world, "s1", &["register", "--name", "planner"], vec![]).ok();
+    assert_eq!(ran, "registered as planner\nnext: broker inbox\n");
+    let continued = vec!["register", "--continue", "fixer"];
+    let ran = register_twice(&world, "s2", &["register", "--name", "fixer"], continued).ok();
+    assert_eq!(ran, "registered as fixer\nnext: broker inbox\n");
+    let ran = register_twice(&world, "s3", &["register"], vec![]).ok();
+    assert!(ran.starts_with("registered as claude-"), "{ran}");
+    let listed = world.person().run(&["agents"]).ok();
+    assert_eq!(listed.matches("claude-").count(), 1, "{listed}");
+}
+
+#[test]
+fn a_registration_tells_again_what_herdr_showed() {
+    let world = World::new();
+    let herdr = world.herdr();
+    herdr.list([claude("session-of-reviewer", "w1:p1", "idle")]);
+    world.agent_in_herdr("reviewer");
+    let args = ["register", "--continue", "reviewer"];
+    let ran = register_twice(&world, "mine", &args, vec![]).ok();
+    assert!(
+        ran.contains("; herdr shows it, so it may still run)"),
+        "{ran}"
+    );
+}
+
+#[test]
+fn a_stored_registration_with_other_content_is_refused() {
+    for takeover in [false, true] {
+        let world = World::new();
+        world.agent("another");
+        world.agent("painter1");
+        world.agent("painter2");
+        let socket = world.root().join("recorder.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let caller = world
+            .claude("session-of-nobody11")
+            .env("BROKER_SOCKET", &socket);
+        let args = if takeover {
+            ["register", "--continue", "painter1"]
+        } else {
+            ["register", "--name", "printer1"]
+        };
+        let registering = std::thread::spawn(move || caller.run(&args));
+        let (request, answer) = record(&listener, &world.socket());
+        registering.join().unwrap().ok();
+        assert_eq!(body(&post(&world.socket(), &request)), body(&answer));
+        let wanted = if takeover {
+            [
+                ("\"painter1\"", "\"painter2\""),
+                ("\"Continue\"", "\"Replace\" "),
+            ]
+        } else {
+            [
+                ("\"printer1\"", "\"printer2\""),
+                ("\"printer1\"", "null      "),
+            ]
+        };
+        for (from, to) in [
+            ("session-of-nobody11", "session-of-another1"),
+            ("\"claude\"", "\"pi\"    "),
+            ("/work\"", "/wurk\""),
+        ]
+        .into_iter()
+        .chain(wanted)
+        {
+            refused_as_other_content(&world, &request, from, to);
+        }
+    }
 }
 
 /// The check that an `unknown` send prints, as arguments.

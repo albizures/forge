@@ -35,7 +35,7 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     };
     let body = args.text.read(body::BODY, caller)?;
     let replied = caller.client()?.call(&Reply {
-        id: ids::for_message()?,
+        id: ids::make()?,
         session,
         request,
         outcome,

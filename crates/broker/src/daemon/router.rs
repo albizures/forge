@@ -4,10 +4,10 @@ use crate::{
     build::Build,
     clock,
     failure::{Failure, Word},
-    store::{Found, Whom},
+    store::{Accepted, Found, Whom},
     wire::{
         self, COMMIT_HEADER, Operation, PROTOCOL_HEADER,
-        register::{Change, Running},
+        register::Running,
         sighting::Sighting,
         spawn::Spawn,
         status::{DaemonStatus, Status},
@@ -28,20 +28,23 @@ use tokio::task::JoinError;
 pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
     let routes = Router::new();
     let routes = add(routes, |shared, request: &wire::register::Register| {
-        let mut registered = shared.store.register(request)?;
-        let previous = match &mut registered.change {
-            Change::Continued(previous) | Change::Replaced(previous) => previous.as_mut(),
-            Change::Already | Change::New => None,
-        };
-        let past = previous.as_ref().map(|previous| previous.row);
+        let Accepted {
+            mut registered,
+            past,
+        } = shared.store.register(request)?;
         let looks = shared.check(&Whom::Acting(&request.session, past));
-        if let Some(previous) = previous
-            && let Some(look) = looks.iter().find(|look| look.sought.row == previous.row)
+        let look = looks.iter().find(|look| Some(look.sought.row) == past);
+        if let Some(previous) = registered.change.previous_mut()
+            && let Some(look) = look
         {
-            match look.found {
-                Found::Present(_) => previous.running = Running::Shown,
-                Found::Absent if look.sought.sighted => previous.running = Running::NotFound,
-                Found::Absent => {}
+            let running = match look.found {
+                Found::Present(_) => Running::Shown,
+                Found::Absent if look.sought.sighted => Running::NotFound,
+                Found::Absent => Running::Unknown,
+            };
+            // Told only if a second attempt is told it too. What goes wrong is logged.
+            if shared.store.appears(&request.id, running).is_ok() {
+                previous.running = running;
             }
         }
         Ok(registered)

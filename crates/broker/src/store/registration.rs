@@ -1,5 +1,5 @@
 //! Giving a Session a Name.
-use super::{Abort, Store, agents, no_randomness, spawns};
+use super::{Abort, Store, agents, no_randomness, registrations, spawns};
 use crate::{
     clock,
     failure::Failure,
@@ -39,101 +39,139 @@ impl Target {
     }
 }
 
+/// A registration that is stored.
+pub(crate) struct Accepted {
+    pub(crate) registered: Registered,
+    /// The row of the period of the Session that lost its Name just now.
+    pub(crate) past: Option<i64>,
+}
+
+/// What a registration may need, made outside the transaction.
+struct Made {
+    /// The UUID of a new Agent.
+    id: String,
+    names: Vec<Name>,
+}
+
 impl Store {
-    pub(crate) fn register(&self, request: &Register) -> Result<Registered, Failure> {
+    pub(crate) fn register(&self, request: &Register) -> Result<Accepted, Failure> {
         let target = Target::parse(&request.wanted)?;
-        let id = ids::uuid().map_err(no_randomness)?;
+        let made = Made {
+            id: ids::uuid().map_err(no_randomness)?,
+            names: make_up(request.session.vendor)?,
+        };
         let now = clock::now()?;
-        let session = &request.session;
-        let registered = self.command(session, now, |transaction| {
-            let acting = match target {
-                Target::New(_) => agents::acting(transaction, &request.session, now)?,
-                Target::Continue(_) | Target::Replace(_) => {
-                    agents::current(transaction, &request.session, now)?
-                }
-            };
-            if let Some(acting) = &acting
-                && target.is(&acting.name)
-            {
-                return Ok(Registered {
-                    name: acting.name.clone(),
-                    change: Change::Already,
-                    left: None,
+        let mut again = false;
+        let accepted = self.command(&request.session, now, |transaction| {
+            // Whoever holds the Name by now.
+            if let Some(registered) = registrations::find(transaction, request)? {
+                agents::current(transaction, &request.session, now)?;
+                again = true;
+                return Ok(Accepted {
+                    registered,
+                    past: None,
                 });
             }
-            let left = acting.map(|acting| acting.name);
-            let (name, change) = match target {
-                Target::New(name) => {
-                    if let Some(current) = left {
-                        return Err(Failure::refused(format!(
-                            "this Session is already {current}. There is no renaming."
-                        ))
-                        .into());
-                    }
-                    let name = unheld(transaction, request.session.vendor, name)?;
-                    create(transaction, &id, &name, Claim::Holds)?;
-                    begin(
-                        transaction,
-                        &id,
-                        session,
-                        &request.directory,
-                        HowBegan::Register,
-                        now,
-                    )?;
-                    (name, Change::New)
-                }
-                Target::Continue(name) => {
-                    let agent = takeable(transaction, &name, free)?;
-                    move_away(transaction, &request.session, now)?;
-                    let previous = close_current(transaction, &agent, HowClosed::Displaced, now)?;
-                    begin(
-                        transaction,
-                        &agent,
-                        session,
-                        &request.directory,
-                        HowBegan::Continue,
-                        now,
-                    )?;
-                    (name, Change::Continued(previous))
-                }
-                Target::Replace(name) => {
-                    let old = replaceable(transaction, &name, free)?;
-                    move_away(transaction, &request.session, now)?;
-                    let previous = retire(transaction, &old, now)?;
-                    create(transaction, &id, &name, Claim::Holds)?;
-                    begin(
-                        transaction,
-                        &id,
-                        session,
-                        &request.directory,
-                        HowBegan::Replace,
-                        now,
-                    )?;
-                    (name, Change::Replaced(previous))
-                }
-            };
-            Ok(Registered {
-                name: name.to_string(),
-                change,
-                left,
-            })
+            let accepted = accept(transaction, request, target, &made, now)?;
+            registrations::insert(transaction, request, &accepted)?;
+            Ok(accepted)
         })?;
-        let name = &registered.name;
-        match registered.change {
-            Change::Already => tracing::info!(name, "already registered"),
-            Change::New => tracing::info!(agent = id, name, "registered"),
-            Change::Continued(_) => tracing::info!(name, "continued"),
-            Change::Replaced(_) => tracing::info!(agent = id, name, "replaced"),
+        let (registration, name) = (&request.id, &accepted.registered.name);
+        match accepted.registered.change {
+            _ if again => tracing::info!(registration, name, "told again"),
+            Change::Already => tracing::info!(registration, name, "already registered"),
+            Change::New => tracing::info!(registration, agent = made.id, name, "registered"),
+            Change::Continued(_) => tracing::info!(registration, name, "continued"),
+            Change::Replaced(_) => {
+                tracing::info!(registration, agent = made.id, name, "replaced");
+            }
         }
-        Ok(registered)
+        Ok(accepted)
     }
 }
 
-/// Makes sure that nobody holds a Name, or makes one up.
+fn accept(
+    transaction: &Transaction<'_>,
+    request: &Register,
+    target: Target,
+    made: &Made,
+    now: i64,
+) -> Result<Accepted, Abort> {
+    let session = &request.session;
+    let acting = match target {
+        Target::New(_) => agents::acting(transaction, session, now)?,
+        Target::Continue(_) | Target::Replace(_) => agents::current(transaction, session, now)?,
+    };
+    if let Some(acting) = &acting
+        && target.is(&acting.name)
+    {
+        return Ok(Accepted {
+            registered: Registered {
+                name: acting.name.clone(),
+                change: Change::Already,
+                left: None,
+            },
+            past: None,
+        });
+    }
+    let left = acting.map(|acting| acting.name);
+    let begin = |agent: &str, how| begin(transaction, agent, session, &request.directory, how, now);
+    let (name, change, past) = match target {
+        Target::New(name) => {
+            if let Some(current) = left {
+                return Err(Failure::refused(format!(
+                    "this Session is already {current}. There is no renaming."
+                ))
+                .into());
+            }
+            let name = unheld(transaction, name, &made.names)?;
+            create(transaction, &made.id, &name, Claim::Holds)?;
+            begin(&made.id, HowBegan::Register)?;
+            (name, Change::New, None)
+        }
+        Target::Continue(name) => {
+            let agent = takeable(transaction, &name, free)?;
+            move_away(transaction, session, now)?;
+            let lost = close_current(transaction, &agent, HowClosed::Displaced, now)?;
+            begin(&agent, HowBegan::Continue)?;
+            let (past, previous) = lost.unzip();
+            (name, Change::Continued(previous), past)
+        }
+        Target::Replace(name) => {
+            let old = replaceable(transaction, &name, free)?;
+            move_away(transaction, session, now)?;
+            let lost = retire(transaction, &old, now)?;
+            create(transaction, &made.id, &name, Claim::Holds)?;
+            begin(&made.id, HowBegan::Replace)?;
+            let (past, previous) = lost.unzip();
+            (name, Change::Replaced(previous), past)
+        }
+    };
+    Ok(Accepted {
+        registered: Registered {
+            name: name.to_string(),
+            change,
+            left,
+        },
+        past,
+    })
+}
+
+/// How many Names are made up, of which the first is all but always free.
+const MADE_UP: usize = 16;
+
+/// Makes up Names, outside the transaction that may take one.
+pub(super) fn make_up(vendor: Vendor) -> Result<Vec<Name>, Failure> {
+    (0..MADE_UP)
+        .map(|_| Name::generate(vendor).map_err(no_randomness))
+        .collect()
+}
+
+/// Makes sure that nobody holds a Name, or takes the first of those made up that nobody holds.
 pub(super) fn unheld(
     transaction: &Transaction<'_>,
-    vendor: Vendor,
     name: Option<Name>,
+    made_up: &[Name],
 ) -> Result<Name, Abort> {
     if let Some(name) = name {
         return match holder(transaction, &name)? {
@@ -141,12 +179,12 @@ pub(super) fn unheld(
             None => Ok(name),
         };
     }
-    loop {
-        let name = Name::generate(vendor).map_err(no_randomness)?;
-        if holder(transaction, &name)?.is_none() {
-            return Ok(name);
+    for name in made_up {
+        if holder(transaction, name)?.is_none() {
+            return Ok(name.clone());
         }
     }
+    Err(Failure::refused("every Name made up is taken. Give one, or run this again.").into())
 }
 
 /// What an Agent has of its Name.
@@ -175,7 +213,7 @@ pub(super) fn retire(
     transaction: &Transaction<'_>,
     agent: &str,
     now: i64,
-) -> rusqlite::Result<Option<Previous>> {
+) -> rusqlite::Result<Option<(i64, Previous)>> {
     let previous = close_current(transaction, agent, HowClosed::Retired, now)?;
     transaction.execute(
         "UPDATE agents SET retired_at = ?2 WHERE id = ?1",
@@ -228,13 +266,14 @@ fn move_away(transaction: &Transaction<'_>, session: &Session, now: i64) -> rusq
     Ok(())
 }
 
-/// Closes the period in which an Agent's current Session acts as it, if it has one.
+/// Closes the period in which an Agent's current Session acts as it, if it has one, and returns its
+/// row.
 fn close_current(
     transaction: &Transaction<'_>,
     agent: &str,
     how: HowClosed,
     now: i64,
-) -> rusqlite::Result<Option<Previous>> {
+) -> rusqlite::Result<Option<(i64, Previous)>> {
     transaction
         .query_row(
             "UPDATE sessions SET closed_at = ?2, how_closed = ?3
@@ -242,16 +281,16 @@ fn close_current(
              RETURNING session_id, last_seen_at, id, absent_since IS NOT NULL",
             (agent, now, how.as_str()),
             |row| {
-                Ok(Previous {
+                let previous = Previous {
                     session: row.get(0)?,
                     last_seen: row.get(1)?,
-                    row: row.get(2)?,
                     running: if row.get(3)? {
                         Running::NotFound
                     } else {
                         Running::Unknown
                     },
-                })
+                };
+                Ok((row.get(2)?, previous))
             },
         )
         .optional()

@@ -3,6 +3,7 @@ use crate::{
     clock,
     failure::Failure,
     identity::Session,
+    ids,
     wire::register::{Change, Previous, Register, Running, Wanted},
 };
 use std::io::{self, Write};
@@ -35,6 +36,7 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         (None, None) => Wanted::New(args.name),
     };
     let registered = caller.client()?.call(&Register {
+        id: ids::make()?,
         session,
         directory: directory.to_string_lossy().into_owned(),
         wanted,
@@ -71,7 +73,6 @@ fn lost(out: &mut dyn Write, previous: Option<Previous>, now: &str) -> io::Resul
         session,
         last_seen,
         running,
-        ..
     }) = previous
     else {
         return Ok(());

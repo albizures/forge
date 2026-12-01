@@ -19,8 +19,8 @@ pub(crate) fn uuid() -> Result<String, getrandom::Error> {
     ))
 }
 
-/// Makes the UUID of a Message about to be sent.
-pub(crate) fn for_message() -> Result<String, Failure> {
+/// Makes the UUID of what a command is about to ask for.
+pub(crate) fn make() -> Result<String, Failure> {
     uuid().map_err(|error| Failure::refused(format!("no identifier could be made ({error}).")))
 }
 

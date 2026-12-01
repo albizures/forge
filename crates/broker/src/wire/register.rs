@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Register {
+    /// The registration's UUID, the same on every attempt.
+    pub(crate) id: String,
     pub(crate) session: Session,
     pub(crate) directory: String,
     pub(crate) wanted: Wanted,
@@ -47,9 +49,23 @@ pub(crate) struct Previous {
     pub(crate) session: String,
     pub(crate) last_seen: i64,
     pub(crate) running: Running,
-    /// The row of the period that closed. Only the daemon knows it.
-    #[serde(skip)]
-    pub(crate) row: i64,
+}
+
+impl Change {
+    /// The Session that lost its Name, if one did.
+    pub(crate) fn previous(&self) -> Option<&Previous> {
+        match self {
+            Self::Already | Self::New => None,
+            Self::Continued(previous) | Self::Replaced(previous) => previous.as_ref(),
+        }
+    }
+
+    pub(crate) fn previous_mut(&mut self) -> Option<&mut Previous> {
+        match self {
+            Self::Already | Self::New => None,
+            Self::Continued(previous) | Self::Replaced(previous) => previous.as_mut(),
+        }
+    }
 }
 
 /// Whether a Session that lost its Name appears to run.
@@ -63,11 +79,27 @@ pub(crate) enum Running {
     NotFound,
 }
 
+impl Running {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Shown => "shown",
+            Self::NotFound => "not_found",
+        }
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        [Self::Unknown, Self::Shown, Self::NotFound]
+            .into_iter()
+            .find(|running| running.as_str() == text)
+    }
+}
+
 impl Operation for Register {
     const PATH: &'static str = "/register";
     type Answer = Registered;
 
     fn check_if_lost(&self) -> Option<String> {
-        Some("run the same command again; if this one was done, it only prints your Name.".into())
+        Some("broker inbox; it says who you are now. Do this before registering again.".into())
     }
 }

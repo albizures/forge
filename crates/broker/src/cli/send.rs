@@ -41,7 +41,7 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     };
     let body = args.text.read(body::BODY, caller)?;
     let sent = caller.client()?.call(&Send {
-        id: ids::for_message()?,
+        id: ids::make()?,
         session,
         target,
         request: args.request,

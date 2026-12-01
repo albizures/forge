@@ -9,6 +9,7 @@ mod migration;
 mod open;
 mod reading;
 mod registration;
+mod registrations;
 mod replying;
 mod sending;
 mod sightings;
@@ -17,6 +18,7 @@ mod spawns;
 mod waiting;
 
 pub(crate) use open::SCHEMA;
+pub(crate) use registration::Accepted;
 pub(crate) use sightings::{Found, InPane, Look, Sought, Whom};
 pub(crate) use spawning::{Begun, NewChild};
 

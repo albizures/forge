@@ -105,7 +105,7 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     };
     let instructions = args.text.read(body::INSTRUCTIONS, caller)?;
     let request = Spawn {
-        id: ids::for_message()?,
+        id: ids::make()?,
         parent,
         vendor,
         name: args.name,

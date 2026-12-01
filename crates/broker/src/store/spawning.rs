@@ -72,6 +72,7 @@ impl Store {
     pub(crate) fn begin_spawn(&self, request: &Spawn) -> Result<Begun, Failure> {
         let wanted = request.name.as_deref().map(Name::parse).transpose()?;
         let ids = NewIds::make()?;
+        let made_up = registration::make_up(request.vendor)?;
         let now = clock::now()?;
         let begun = self.parents_command(request, now, |transaction, parent| {
             if stored(transaction, request, parent.as_ref())? {
@@ -83,7 +84,7 @@ impl Store {
                     (name, Some(old))
                 }
                 wanted => {
-                    let name = registration::unheld(transaction, request.vendor, wanted)?;
+                    let name = registration::unheld(transaction, wanted, &made_up)?;
                     (name, None)
                 }
             };
