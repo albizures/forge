@@ -87,6 +87,7 @@ impl Fixture {
     }
 
     /// A Fixture whose Check Template has exactly `checks`, in order.
+    #[allow(clippy::too_many_lines)]
     pub fn with_checks(profile_body: &str, checks: &[&str]) -> Self {
         let root = std::env::temp_dir().join(format!(
             "forge-review-request-{}-{}",
