@@ -1,4 +1,4 @@
-//! Transactional execution-policy handoff; never retires ownership or clears safety state.
+//! Transactional execution-policy handoff; closes leftover attempts but never retires ownership or clears safety state.
 use super::{SqliteProjectRepository, insert_update, load_record, outcomes, storage_error};
 use forge_app::{
     ExecutionMode, Record, RecordStatus, RecordType, RecordUpdateKind, RegistrationError,
@@ -57,7 +57,7 @@ impl SqliteProjectRepository {
             if record.execution_mode == ExecutionMode::Dispatched {
                 return Err(RegistrationError::new(
                     "dispatched-start-forbidden",
-                    "ordinary operator start requires explicit Manual Execution Mode; start does not change mode",
+                    "ordinary operator start requires explicit Manual Execution Mode; start does not change mode; switch the Task with `forge record execution-mode`",
                 ));
             }
             safe_ownership(&tx, id)?;
@@ -141,7 +141,11 @@ impl SqliteProjectRepository {
                 |r| r.get(0),
             )
             .map_err(storage_error)?;
-        if open {
+        // Safe ownership proves that nobody works on a Dispatched Task's leftover attempt, so
+        // the invalidation below closes it. A Manual attempt has no Assignment to prove that.
+        let closes_attempt =
+            open && record.record_type == RecordType::Task && mode == ExecutionMode::Manual;
+        if open && !closes_attempt {
             return Err(RegistrationError::new(
                 "attempt-active",
                 "close or explicitly invalidate the current attempt before changing Execution Mode",
@@ -161,9 +165,9 @@ impl SqliteProjectRepository {
                     ));
                 }
             }
-            // A pristine Task has no work evidence or Assessments to invalidate.
+            // A pristine Task has no attempt, work evidence or Assessments to invalidate.
             let has_work: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM record_work WHERE record_id = ?1) OR EXISTS(SELECT 1 FROM check_assessments a JOIN record_checks c ON c.id = a.check_id WHERE c.record_id = ?1)", [id.cast_signed()], |r| r.get(0)).map_err(storage_error)?;
-            if has_work {
+            if has_work || closes_attempt {
                 outcomes::invalidate(&tx, id, actor, message, None)?;
             }
         }
