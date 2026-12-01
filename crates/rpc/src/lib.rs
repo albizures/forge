@@ -31,9 +31,9 @@ pub use record_selection::*;
 pub use forge_app::ExecutionMode;
 pub use forge_app::stacks::{StackDestination, StackSource, TaskStack};
 use forge_app::{
-    AgentDispatchProjectStatus, AgentDispatchReconcileResult, AgentDispatchStatus, AgentProfile,
-    ApplicationStatus, ManagedWorktreeInfo, Project, Record, RecordComment, RecordRelationshipKind,
-    RecordStatus, RecordUpdate, RecordUpdateKind, RegistrationError, WorktreeClaimState,
+    AgentDispatchProjectStatus, AgentDispatchStatus, AgentProfile, ApplicationStatus,
+    ManagedWorktreeInfo, Project, Record, RecordComment, RecordRelationshipKind, RecordStatus,
+    RecordUpdate, RecordUpdateKind, RegistrationError, WorktreeClaimState,
 };
 use jsonrpsee::{core::RpcResult, proc_macros::rpc};
 use serde::{Deserialize, Serialize};
@@ -78,7 +78,6 @@ pub const AGENT_DISPATCH_ENDPOINT_SET_METHOD: &str = "agentDispatch.endpointSet"
 pub const AGENT_DISPATCH_PROFILE_METHOD: &str = "agentDispatch.profile";
 pub const AGENT_DISPATCH_PROJECT_SET_METHOD: &str = "agentDispatch.projectSet";
 pub const AGENT_DISPATCH_STATUS_METHOD: &str = "agentDispatch.status";
-pub const AGENT_DISPATCH_RECONCILE_METHOD: &str = "agentDispatch.reconcile";
 pub const AGENT_DISPATCH_TASK_START_METHOD: &str = "agentDispatch.taskStart";
 pub const AGENT_DISPATCH_TASK_REOPEN_METHOD: &str = "agentDispatch.taskReopen";
 pub const AGENT_DISPATCH_RESUME_METHOD: &str = "agentDispatch.resume";
@@ -131,8 +130,6 @@ pub trait AgentDispatchApi {
         &self,
         request: SelectedRecordRequest<AgentDispatchStatusRequest>,
     ) -> RpcResult<AgentDispatchStatusResponse>;
-    #[method(name = "reconcile")]
-    async fn reconcile(&self) -> RpcResult<AgentDispatchReconcileResponse>;
     #[method(name = "taskCheckAcceptance")]
     async fn task_check_acceptance(
         &self,
@@ -991,20 +988,6 @@ pub struct ResolveUnknownAgentResourcesRequest {
     pub confirm_old_agent_cannot_act: bool,
     #[serde(default)]
     pub confirm_unknown_resources_safe: bool,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AgentDispatchReconcileResponse {
-    pub acquired_lease: bool,
-    pub reconciled_assignments: usize,
-}
-impl From<AgentDispatchReconcileResult> for AgentDispatchReconcileResponse {
-    fn from(value: AgentDispatchReconcileResult) -> Self {
-        Self {
-            acquired_lease: value.acquired_lease,
-            reconciled_assignments: value.reconciled_assignments,
-        }
-    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

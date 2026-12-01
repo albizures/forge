@@ -174,7 +174,6 @@ forge dispatcher config set project-limit 2 --project alpha
 forge dispatcher config get project-limit --project alpha
 forge dispatcher config unset project-limit --project alpha
 forge dispatcher status --project alpha --json
-forge dispatcher reconcile --json
 forge dispatcher dispatch 47 --json
 ```
 
@@ -184,7 +183,7 @@ Select the Forge Workspace by `--workspace <id>`, qualified Project reference or
 
 `project-limit` requires explicit `--project` scope for reads, sets and unsets; unset restores capacity 1. Aggregate configuration includes scoped capacity alongside Workspace selections and daemon socket. Timeout set/unset clones the selected Task profile into a new immutable revision selected only by this Workspace; existing Assignments retain their original revision and provider identity. Unset restores 300000 ms.
 
-Reconciliation can provision agents and worktrees; it is not a read-only health check. Automatic dispatch selects oldest-ready eligible Open Tasks within Project capacity, never Grillings. `dispatcher dispatch <record-id>` attempts the requested Task with its Managed Worktree, or an eligible Grilling interactively at its Forge Workspace root without a Managed Worktree. Grilling instructions include applicable Project paths; multi-Project Grillings reserve capacity in every scoped Project. Neither launch inherits Herdr's cwd policy. Projectless Records remain planning-only; other Record Types are unsupported. Readiness, capacity, Dispatch Holds, and recovery blockers still apply. Repeated/concurrent dispatch returns the existing open Assignment (`already_assigned: true`) without another launch or reservation. A closed Assignment with unresolved resources blocks replacement; follow the recovery runbook rather than dispatching around a hold.
+Dispatch is unsupported and nothing runs automatically. `dispatcher dispatch <record-id>` attempts the requested Task with its Managed Worktree, or an eligible Grilling interactively at its Forge Workspace root without a Managed Worktree. Grilling instructions include applicable Project paths; multi-Project Grillings reserve capacity in every scoped Project. Neither launch inherits Herdr's cwd policy. Projectless Records remain planning-only; other Record Types are unsupported. Readiness, capacity, Dispatch Holds, and recovery blockers still apply. Repeated/concurrent dispatch returns the existing open Assignment (`already_assigned: true`) without another launch or reservation. A closed Assignment with unresolved resources blocks replacement; follow the recovery runbook rather than dispatching around a hold.
 
 ## Assignment bootstrap and recovery
 

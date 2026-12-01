@@ -51,6 +51,31 @@ fn subtree_nested_and_leaf_paths_are_bounded() {
 }
 
 #[test]
+fn dispatch_help_promises_nothing_automatic() {
+    let words = |args: &[&str]| help(args).split_whitespace().collect::<Vec<_>>().join(" ");
+    for path in [
+        &["dispatcher", "--help"][..],
+        &["dispatcher", "-h"][..],
+        &["help", "dispatcher", "--all"][..],
+    ] {
+        assert!(
+            words(path).contains("dispatch is unsupported and nothing runs automatically"),
+            "{path:?}"
+        );
+    }
+    for path in [
+        &["dispatcher", "dispatch", "--help"][..],
+        &["dispatcher", "dispatch", "-h"][..],
+    ] {
+        assert!(
+            words(path)
+                .contains("launched Agent is not watched, nudged, timed out or completed by Forge"),
+            "{path:?}"
+        );
+    }
+}
+
+#[test]
 fn ordinary_help_remains_equivalent() {
     for path in [
         vec![],
