@@ -41,6 +41,9 @@ fn forced_prerequisite_reports_workflow_eligibility_without_bypassing_normal_dis
     }).unwrap();
     let prerequisite = open("Obsolete prerequisite");
     let dependent = open("Still needs dispatch configuration");
+    for task in [&prerequisite, &dependent] {
+        store.set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched).unwrap();
+    }
     store.relate_records(dependent.id, prerequisite.id, forge_app::RecordRelationshipKind::DependsOn).unwrap();
     let checks = store.list_record_checks(dependent.id).unwrap();
     provider.reset();

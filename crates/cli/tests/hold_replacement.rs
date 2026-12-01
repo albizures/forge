@@ -115,6 +115,9 @@ impl Fixture {
             })
             .unwrap();
         store
+            .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
+            .unwrap();
+        store
             .create_agent_assignment(&NewAgentAssignment {
                 id: "old".into(),
                 record_id: task.id,

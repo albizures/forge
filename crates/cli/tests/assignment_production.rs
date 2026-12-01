@@ -86,6 +86,9 @@ async fn production_daemon_bootstraps_grilling_through_delivered_cli() {
             generated_by_ids: vec![],
         })
         .unwrap();
+    store
+        .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
+        .unwrap();
     store.reserve_worktree_claim(task.id).unwrap();
     store.activate_worktree_claim(task.id).unwrap();
     store
@@ -105,6 +108,9 @@ async fn production_daemon_bootstraps_grilling_through_delivered_cli() {
         })
         .unwrap();
     store
+        .set_stored_execution_mode(missing.id, forge_app::ExecutionMode::Dispatched)
+        .unwrap();
+    store
         .create_agent_assignment(&NewAgentAssignment {
             id: "missing-worktree".into(),
             record_id: missing.id,
@@ -120,6 +126,9 @@ async fn production_daemon_bootstraps_grilling_through_delivered_cli() {
             generated_by_ids: vec![],
         })
         .unwrap();
+    store
+        .set_stored_execution_mode(prerequisite.id, forge_app::ExecutionMode::Manual)
+        .unwrap();
     let blocked = store
         .open_typed_record(&NewTypedRecord {
             record_type: RecordType::Task,
@@ -127,6 +136,9 @@ async fn production_daemon_bootstraps_grilling_through_delivered_cli() {
             project_slugs: vec!["alpha".into()],
             generated_by_ids: vec![],
         })
+        .unwrap();
+    store
+        .set_stored_execution_mode(blocked.id, forge_app::ExecutionMode::Dispatched)
         .unwrap();
     store
         .relate_records(
@@ -213,9 +225,6 @@ async fn production_daemon_bootstraps_grilling_through_delivered_cli() {
     assert!(blocked_output.stdout.is_empty());
     assert!(!String::from_utf8_lossy(&blocked_output.stderr).contains("blocked-secret"));
     let repair_store = SqliteProjectRepository::open(&db).unwrap();
-    repair_store
-        .set_stored_execution_mode(prerequisite.id, forge_app::ExecutionMode::Manual)
-        .unwrap();
     repair_store.start_record(prerequisite.id).unwrap();
     for check in repair_store.list_record_checks(prerequisite.id).unwrap() {
         manual::pass(&repair_store, prerequisite.id, check.id);

@@ -237,13 +237,7 @@ fn start_rechecks_configured_member_compatibility_without_repinning_checks() {
     let checks = store.list_record_checks(first).unwrap();
     // Current mode changes already reject incompatible pins; model retained legacy state.
     store
-        .connection
-        .lock()
-        .unwrap()
-        .execute(
-            "UPDATE records SET execution_mode = 'dispatched' WHERE id = ?1",
-            [first.cast_signed()],
-        )
+        .set_stored_execution_mode(first, ExecutionMode::Dispatched)
         .unwrap();
     let history = store.list_record_updates(parent).unwrap();
     let error = store.start_record(parent).unwrap_err();

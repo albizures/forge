@@ -1872,6 +1872,12 @@ fn run_case(case: &str) {
                             generated_by_ids: vec![],
                         })
                         .unwrap();
+                    store
+                        .set_stored_execution_mode(
+                            prerequisite.id,
+                            forge_app::ExecutionMode::Dispatched,
+                        )
+                        .unwrap();
                     app.relate_records(
                         task.id,
                         prerequisite.id,
