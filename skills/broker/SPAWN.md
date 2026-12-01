@@ -18,5 +18,5 @@ EOF
 |---|---|---|---|
 | `started` | 0 | Its session was seen, not that it read its Instructions | Wait for the Reply |
 | `refused` | 1 | A check failed before anything was opened | Read the reason. Trusting a directory, or `--skip-trust-check`, is your user's decision |
-| `failed` | 1 | Nothing was launched and nothing is kept | Look at the tab that `next:` names, if any; it was left open |
+| `failed` | 1 | Nothing was started and no record is kept | Look at the pane that `next:` names, if any: its tab may be open |
 | `uncertain` | 7 | It may be running; with `--replace`, the old Agent is already Retired | Look at the pane named, and at `broker agents reviewer`, before any other Spawn of this work |

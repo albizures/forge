@@ -64,7 +64,7 @@ Awaiting a Reply, **wait before you go idle**: nothing wakes an idle agent. `bro
 | Exit | Meaning | Do |
 |---|---|---|
 | 0 | Done; for `wait`, something arrived | Follow the `next:` line, if any |
-| 1 | Refused, or a Spawn failed; nothing changed | Read the reason |
+| 1 | `refused`: nothing changed. `failed`: a Spawn may leave a tab, and `daemon install` its unit | Read the reason, and look at what `next:` names |
 | 2 | Wrong usage | `--help` |
 | 3 | `wait` timed out; nothing is settled | Wait again, or tell your user |
 | 4 | `wait`: the Recipient has Ended, is Retired or has no Session | Tell your user; see below |

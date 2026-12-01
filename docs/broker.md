@@ -76,7 +76,9 @@ broker read c4 --from 20 --operator
 ```
 
 - `broker agents` lists who exists. With a Name it adds that Agent's Session history and, for a
-  Child, its original native arguments and result.
+  Child, its original native arguments and result. With the UUID of a Spawn, which the `next:` line
+  of one whose answer was lost names, it also finds a Child that is still hidden and a Spawn that
+  failed.
 - Reading as the Operator moves no Read Position. Conversations are not listed for the Operator, so
   it takes a reference such as `c4`.
 
@@ -89,7 +91,7 @@ Fix the failing test in crates/app. Stop when it passes.
 EOF
 ```
 
-- A Spawn that `failed` may leave its tab open, which its `next:` line names. The broker closes a tab
+- A Spawn that `failed` may leave its tab open; its `next:` line names the pane. The broker closes a tab
   only when it knows that it still holds a bare zsh or bash, and never one that may have run an
   agent.
 - A Spawn that is `uncertain` may be running. With `--replace`, the old Agent is already Retired.
