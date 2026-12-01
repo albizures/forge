@@ -3131,19 +3131,25 @@ impl Application {
         dispatch.reopen_record(task_id)
     }
 
-    /// Clears the operator-controlled automatic-dispatch hold for a Task.
+    /// Clears the operator-controlled automatic-dispatch hold for a Task. A blank explanation
+    /// counts as none.
     ///
     /// # Errors
     ///
-    /// Returns persistence failures.
+    /// Refuses a nonblank explanation before any write, because Forge no longer delivers text to
+    /// Agents. Returns persistence failures.
     pub fn resume_task_dispatch(
         &self,
         task_id: u64,
         explanation: Option<&str>,
     ) -> Result<(), RegistrationError> {
-        let explanation = explanation.map(str::trim).filter(|text| !text.is_empty());
-        self.dispatch()?
-            .resume_dispatch_with_explanation(task_id, explanation)
+        if explanation.is_some_and(|text| !text.trim().is_empty()) {
+            return Err(RegistrationError::new(
+                "resume-explanation-unsupported",
+                "Forge no longer delivers text to Agents, so nothing was changed; plain `resume` clears the hold",
+            ));
+        }
+        self.dispatch()?.resume_dispatch(task_id)
     }
 
     /// Inspects persisted Assignment evidence without contacting the provider or changing state.

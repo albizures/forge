@@ -255,9 +255,8 @@ not HEAD moved (the reason says "no-verdict limit"). For either, twenty Nudges i
 exhaust them. The reason names the limit and quotes the Task's latest
 comment, which is where a blocked Agent should have explained itself. The Assignment stays
 open and the Agent is not retired. Read the comment and the pane, then either
-`forge dispatcher resume <task-id> --explanation '<guidance>'`, which clears the hold,
-restarts the Nudge counters and sends one Nudge (review text for a review Agent) containing
-the guidance at the Agent's next finished turn, or `forge task unstick <task-id> --retire-working --agent-gone` to
+`forge dispatcher resume <task-id>`, which clears the hold and
+restarts the Nudge counters, or `forge task unstick <task-id> --retire-working --agent-gone` to
 retire the Agent (counted as an interruption) and start over.
 
 ## Clear the hold separately; eligibility is not a launch guarantee
@@ -279,8 +278,9 @@ forge dispatcher reconcile
 ```
 
 `resume` atomically clears the operator-controlled hold, resets the Task's
-interrupted-Check retry counts and the Nudge counters of its open Assignments. An optional
-`--explanation` is delivered to a live Check-bound Agent as its next Nudge. It leaves remediation budget unchanged and does not
+interrupted-Check retry counts and the Nudge counters of its open Assignments. A nonblank
+explanation is refused with `resume-explanation-unsupported` and changes nothing, because
+Forge no longer delivers text to Agents. Plain `resume` leaves remediation budget unchanged and does not
 resolve blockers, prove agent absence, redeliver a prompt or itself authorize
 replacement. Its JSON
 `resolves_recovery_blockers: false` and `authorizes_replacement: false` describe
