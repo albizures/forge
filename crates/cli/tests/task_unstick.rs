@@ -354,6 +354,10 @@ async fn active_agent_is_never_retired_without_explicit_flag() {
     assert_eq!(report["verdict"], "unstuck");
     assert_eq!(report["assignment_id"], "stuck");
     fixture.assert_names_dispatch(&report);
+    let summary = report["summary"].as_str().unwrap();
+    for text in ["Forge no longer checks", "--retire-working"] {
+        assert!(summary.contains(text), "{summary}");
+    }
     assert!(
         fixture
             .store
@@ -381,4 +385,27 @@ async fn active_agent_is_never_retired_without_explicit_flag() {
     // Opting in plans a retirement of the active agent.
     let (_, report) = fixture.unstick(&["--retire-working"]);
     assert_eq!(Fixture::steps(&report)[0], pair("retire", "pending"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_manual_task_is_stopped_with_advice_to_finish_it_by_hand() {
+    let fixture = Fixture::new(false).await;
+    fixture
+        .store
+        .set_stored_execution_mode(fixture.task, forge_app::ExecutionMode::Manual)
+        .unwrap();
+    for flags in [&[][..], &["--apply"][..]] {
+        let (output, report) = fixture.unstick(flags);
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(report["verdict"], "stopped");
+        assert!(Fixture::steps(&report).is_empty());
+        let summary = report["summary"].as_str().unwrap();
+        for text in ["manual-dispatch-forbidden", "is manual", "by hand"] {
+            assert!(summary.contains(text), "{summary}");
+        }
+        for text in ["Spec recovery runbook", "select Dispatched"] {
+            assert!(!summary.contains(text), "{summary}");
+        }
+        fixture.assert_untouched();
+    }
 }

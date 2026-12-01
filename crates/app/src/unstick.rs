@@ -4,8 +4,8 @@
 //! operations (retirement verification, salvage revalidation) applies. It never launches an
 //! Agent: the report only names the explicit command that would.
 use crate::{
-    AgentAssignmentInfo, AgentAssignmentState, Application, RecordStatus, RecordType,
-    RegistrationError, outcomes::Evidence, retained_work::RecoveryInput,
+    AgentAssignmentInfo, AgentAssignmentState, Application, ExecutionMode, RecordStatus,
+    RecordType, RegistrationError, outcomes::Evidence, retained_work::RecoveryInput,
 };
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -261,7 +261,7 @@ impl Application {
             report.verdict = UnstickVerdict::Unstuck;
             report.summary = match &report.assignment_id {
                 Some(id) => format!(
-                    "Task {record} recovered; Assignment {id} was last recorded as active, but Forge no longer checks."
+                    "Task {record} recovered; Assignment {id} was last recorded as active, but Forge no longer checks; if the Agent is gone, --retire-working retires it."
                 ),
                 None => format!("Task {record} recovered; no Agent was launched."),
             };
@@ -370,14 +370,18 @@ impl Application {
         if let Err(error) = crate::validate_task_dispatch_mode(&task)
             .and_then(|()| dispatch.validate_task_execution_plan(record))
         {
-            return Ok(done(
-                UnstickVerdict::Stopped,
+            let summary = if task.execution_mode == ExecutionMode::Manual {
+                format!(
+                    "{}: Task {record} is manual; work and complete it by hand. unstick recovers only Dispatched Tasks.",
+                    error.code
+                )
+            } else {
                 format!(
                     "{}: {} Retain the evidence and follow the Spec recovery runbook; unstick never repins or resets.",
                     error.code, error.message
-                ),
-                Vec::new(),
-            ));
+                )
+            };
+            return Ok(done(UnstickVerdict::Stopped, summary, Vec::new()));
         }
 
         let assignments = dispatch.list_agent_assignments(record)?;
