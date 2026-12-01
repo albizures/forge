@@ -938,6 +938,9 @@ fn run_case(case: &str) {
             generated_by_ids: vec![],
         })
         .unwrap();
+    let task = store
+        .set_stored_execution_mode(task.id, Dispatched)
+        .unwrap();
     if case == "profile-drift-handback" {
         let replacement = store
             .register_agent_profile("test", RecordType::Task, &policy)
@@ -1055,6 +1058,9 @@ fn run_case(case: &str) {
                 vec![],
             )
             .unwrap();
+        let next = store
+            .set_stored_execution_mode(next.id, Dispatched)
+            .unwrap();
         let waiting = app
             .records_in_workspace("test")
             .unwrap()
@@ -1064,6 +1070,9 @@ fn run_case(case: &str) {
                 vec!["test/api".into()],
                 vec![],
             )
+            .unwrap();
+        let waiting = store
+            .set_stored_execution_mode(waiting.id, Dispatched)
             .unwrap();
         app.relate_records(
             task.id,
@@ -1863,6 +1872,12 @@ fn run_case(case: &str) {
                             generated_by_ids: vec![],
                         })
                         .unwrap();
+                    store
+                        .set_stored_execution_mode(
+                            prerequisite.id,
+                            forge_app::ExecutionMode::Dispatched,
+                        )
+                        .unwrap();
                     app.relate_records(
                         task.id,
                         prerequisite.id,
@@ -2183,6 +2198,9 @@ fn run_case(case: &str) {
             body: "Manual work".into(),
             generated_by_ids: vec![],
         })
+        .unwrap();
+    let unmanaged = store
+        .set_stored_execution_mode(unmanaged.id, Dispatched)
         .unwrap();
     store
         .set_task_base_commit(unmanaged.id, &"a".repeat(40))

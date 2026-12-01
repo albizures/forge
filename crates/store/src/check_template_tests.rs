@@ -143,6 +143,9 @@ fn preflight_then_cumulative_plan_readback_and_start_uses_returned_ids() {
     repository.open_record(&NewRecord { body: "Interleaving writer".into(), project_slugs: vec![], generated_by_ids: vec![] }).unwrap();
     let review = repository.open_task_under_spec("Review without edits", parent.id, vec![]).unwrap();
     assert!(review.id > first.id + 1);
+    for id in [first.id, review.id] {
+        repository.set_stored_execution_mode(id, forge_app::ExecutionMode::Dispatched).unwrap();
+    }
     repository.relate_records(review.id, first.id, RecordRelationshipKind::BuildsOn).unwrap();
     // Missing root configuration is a partial plan, not implicit completion-only intent.
     assert_eq!(repository.start_record(parent.id).unwrap_err().code, "stack-blocked");

@@ -60,6 +60,13 @@ impl Fixture {
             })
             .unwrap()
     }
+    /// A Project Task stated to be Dispatched, whatever mode a new Task gets.
+    fn dispatched(&self) -> forge_app::Record {
+        let task = self.open(RecordType::Task, true);
+        self.store
+            .set_stored_execution_mode(task.id, ExecutionMode::Dispatched)
+            .unwrap()
+    }
     fn profiles(&self) {
         let workspace = self.root.join("workspace");
         std::fs::create_dir_all(workspace.join(".agents/skills/profile")).unwrap();
@@ -107,6 +114,28 @@ fn change(
     mode: ExecutionMode,
 ) -> Result<forge_app::Record, forge_app::RegistrationError> {
     store.set_record_execution_mode(id, expected, mode, "operator", "Explicit policy handoff")
+}
+
+#[test]
+fn fixture_mode_is_stored_from_any_mode_without_a_pinned_profile_or_history() {
+    use ExecutionMode::{Dispatched, Manual};
+    let f = Fixture::new();
+    let task = f.open(RecordType::Task, true);
+    let before = f.store.list_record_updates(task.id).unwrap();
+    for mode in [Manual, Dispatched, Dispatched, Manual] {
+        let set = f.store.set_stored_execution_mode(task.id, mode).unwrap();
+        assert_eq!(set.execution_mode, mode);
+        let reopened = SqliteProjectRepository::open(&f.root.join("store.sqlite")).unwrap();
+        assert_eq!(reopened.show_record(task.id).unwrap().execution_mode, mode);
+    }
+    assert_eq!(f.store.list_record_updates(task.id).unwrap(), before);
+    assert_eq!(
+        f.store
+            .set_stored_execution_mode(task.id + 1, Manual)
+            .unwrap_err()
+            .code,
+        "record-not-found"
+    );
 }
 
 #[test]
@@ -211,7 +240,7 @@ fn active_uncertain_and_retained_assignment_state_prevents_policy_handoff_until_
     use ExecutionMode::{Dispatched, Manual};
     let f = Fixture::new();
     let s = &f.store;
-    let task = f.open(RecordType::Task, true);
+    let task = f.dispatched();
     s.create_agent_assignment(&NewAgentAssignment {
         id: "old".into(),
         record_id: task.id,
@@ -283,7 +312,7 @@ fn active_uncertain_and_retained_assignment_state_prevents_policy_handoff_until_
 fn manual_completion_requires_confirmed_retirement_and_resource_reconciliation() {
     let f = Fixture::new();
     let s = &f.store;
-    let task = f.open(RecordType::Task, true);
+    let task = f.dispatched();
     change(s, task.id, ExecutionMode::Dispatched, ExecutionMode::Manual).unwrap();
     s.start_record(task.id).unwrap();
     let check = s.list_record_checks(task.id).unwrap().remove(0);
@@ -402,7 +431,7 @@ fn manual_completion_requires_confirmed_retirement_and_resource_reconciliation()
 #[test]
 fn dispatched_task_cannot_complete_through_operator_done() {
     let f = Fixture::new();
-    let task = f.open(RecordType::Task, true);
+    let task = f.dispatched();
     f.store
         .create_agent_assignment(&NewAgentAssignment {
             id: "historical".into(),
@@ -423,7 +452,7 @@ fn dispatched_task_cannot_complete_through_operator_done() {
 #[test]
 fn confirmed_retirement_without_resources_allows_explicit_manual_policy() {
     let f = Fixture::new();
-    let task = f.open(RecordType::Task, true);
+    let task = f.dispatched();
     f.store
         .create_agent_assignment(&NewAgentAssignment {
             id: "retired".into(),
@@ -455,7 +484,7 @@ fn between_attempt_mode_change_invalidates_current_work_but_preserves_history_fi
     let f = Fixture::new();
     f.profiles();
     let s = &f.store;
-    let task = f.open(RecordType::Task, true);
+    let task = f.dispatched();
     change(s, task.id, Dispatched, Manual).unwrap();
     s.start_record(task.id).unwrap();
     let check = s.list_record_checks(task.id).unwrap().remove(0);

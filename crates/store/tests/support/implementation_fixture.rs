@@ -87,6 +87,7 @@ impl Fixture {
     }
 
     /// A Fixture whose Check Template has exactly `checks`, in order.
+    #[allow(clippy::too_many_lines)]
     pub fn with_checks(profile_body: &str, checks: &[&str]) -> Self {
         let root = std::env::temp_dir().join(format!(
             "forge-review-request-{}-{}",
@@ -171,6 +172,9 @@ impl Fixture {
                 body: "Deliver work".into(),
                 generated_by_ids: vec![],
             })
+            .unwrap();
+        let task = store
+            .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
             .unwrap();
         store
             .set_task_base_commit(task.id, &"a".repeat(40))

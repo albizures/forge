@@ -32,6 +32,9 @@ async fn cli_explicit_mode_selection_is_scoped_recorded_and_never_implicit_in_st
             generated_by_ids: vec![],
         })
         .unwrap();
+    let task = store
+        .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
+        .unwrap();
     let id = task.id.to_string();
     let app = Application::new(
         Box::new(SqliteProjectRepository::open(&database).unwrap()),

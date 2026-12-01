@@ -95,6 +95,9 @@ async fn check_bound_outcome_inspection(kind: u8) {
         })
         .unwrap();
     let task = store.open_task_under_spec("Deliver", parent.id, vec![]).unwrap();
+    let task = store
+        .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
+        .unwrap();
     store.start_record(parent.id).unwrap();
     let check = store.list_record_checks(task.id).unwrap().remove(0);
     let checkout = store.reserve_worktree_claim(task.id).unwrap();

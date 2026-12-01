@@ -137,6 +137,9 @@ async fn the_implementation_agent_keeps_context_comments_and_review_request_but_
             generated_by_ids: vec![],
         })
         .unwrap();
+    let task = store
+        .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
+        .unwrap();
     let checkout = store.reserve_worktree_claim(task.id).unwrap().path;
     git(
         &repository,

@@ -125,6 +125,9 @@ fn an_idle_review_agent_is_nudged_once_through_the_daemon_adapter_wrapper() {
             generated_by_ids: vec![],
         })
         .unwrap();
+    let task = store
+        .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
+        .unwrap();
     let claim = store.reserve_worktree_claim(task.id).unwrap();
     std::fs::create_dir_all(&claim.path).unwrap();
     store

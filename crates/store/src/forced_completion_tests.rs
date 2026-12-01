@@ -150,6 +150,9 @@ fn legacy_invalid_plan_open_parent_dependencies_and_children_are_observed_not_ch
     let second = store
         .open_task_under_spec("Second", parent.id, vec![])
         .unwrap();
+    let second = store
+        .set_stored_execution_mode(second.id, forge_app::ExecutionMode::Dispatched)
+        .unwrap();
     store
         .relate_records(second.id, first.id, RecordRelationshipKind::DependsOn)
         .unwrap();
@@ -283,13 +286,16 @@ fn persisted_force_survives_reload_and_old_normal_snapshots_have_no_override() {
 
 fn project_task(store: &Repository) -> Record {
     store.register(&project("alpha", "/force-alpha")).unwrap();
-    store
+    let task = store
         .open_typed_record(&NewTypedRecord {
             record_type: RecordType::Task,
             body: "Retained work".into(),
             project_slugs: vec!["alpha".into()],
             generated_by_ids: vec![],
         })
+        .unwrap();
+    store
+        .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
         .unwrap()
 }
 

@@ -127,6 +127,9 @@ impl Fixture {
             .unwrap()
             .id;
         store
+            .set_stored_execution_mode(task, forge_app::ExecutionMode::Dispatched)
+            .unwrap();
+        store
             .create_agent_assignment(&NewAgentAssignment {
                 id: "stuck".into(),
                 record_id: task,
