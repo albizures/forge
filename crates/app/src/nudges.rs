@@ -414,7 +414,7 @@ impl Application {
     }
 
     /// Place a Dispatch Hold instead of a further Nudge. The Assignment stays open and the
-    /// Agent is not retired; the operator resumes with an explanation or retires via unstick.
+    /// Agent is not retired; the operator resumes or retires via unstick.
     fn hold_exhausted_nudges(
         &self,
         assignment: &AgentAssignment,
@@ -437,7 +437,7 @@ impl Application {
             },
         );
         let reason = format!(
-            "Nudges exhausted: {}. The Assignment stays open and the Agent is not retired.{comment} Resume with an explanation to nudge it again, or `forge task unstick --retire-working --agent-gone` to retire it and start over.",
+            "Nudges exhausted: {}. The Assignment stays open and the Agent is not retired.{comment} Run plain `forge dispatcher resume` to clear the hold, or `forge task unstick --retire-working --agent-gone` to retire it and start over.",
             limit.describe(role)
         );
         repository.hold_dispatch(assignment.record_id, &reason)?;

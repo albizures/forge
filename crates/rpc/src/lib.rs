@@ -1176,7 +1176,8 @@ pub struct ProjectScopeRequest {
 pub struct RecordIdRequest {
     pub id: u64,
 }
-/// Operator resume of a Task's dispatch, with an optional explanation for the warm Agent.
+/// Operator resume of a Task's dispatch. A nonblank explanation is refused with
+/// `resume-explanation-unsupported`.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 pub struct ResumeRequest {

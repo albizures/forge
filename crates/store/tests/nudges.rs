@@ -296,8 +296,8 @@ fn resume_with_an_explanation_on_a_review_hold_resets_counters_and_carries_it_in
     }
     assert_eq!(w.script.sent().len(), 3);
     assert!(w.hold().is_some());
-    w.app
-        .resume_task_dispatch(w.f.task, Some("Use the staging key."))
+    w.f.store
+        .resume_dispatch_with_explanation(w.f.task, Some("Use the staging key."))
         .unwrap();
     assert_eq!(w.nudges_of(&review).consecutive_no_commit, 0);
     w.scan();
@@ -542,6 +542,11 @@ fn the_hold_references_the_latest_agent_comment_and_keeps_the_assignment_open() 
     let hold = w.hold().unwrap();
     assert!(hold.contains(&format!("#{}", latest.id.0)), "{hold}");
     assert!(hold.contains("Blocked: need the API key"), "{hold}");
+    assert!(
+        hold.contains("plain `forge dispatcher resume` to clear"),
+        "{hold}"
+    );
+    assert!(!hold.contains("with an explanation"), "{hold}");
     assert!(!hold.contains("first thoughts"), "{hold}");
     assert!(
         w.f.store
@@ -559,8 +564,8 @@ fn resume_with_an_explanation_sends_exactly_one_nudge_and_restarts_the_counters(
     let mut w = World::new();
     exhaust_consecutive_no_commit(&mut w);
     let sequence_before = w.nudges().prompt_sequence;
-    w.app
-        .resume_task_dispatch(w.f.task, Some("  Use the staging key.  "))
+    w.f.store
+        .resume_dispatch_with_explanation(w.f.task, Some("Use the staging key."))
         .unwrap();
     assert!(w.hold().is_none());
     assert_eq!(w.nudges().total, 0);
@@ -591,7 +596,9 @@ fn resume_with_an_explanation_sends_exactly_one_nudge_and_restarts_the_counters(
 fn resume_with_an_explanation_waits_for_the_agent_to_finish_a_turn() {
     let mut w = World::new();
     exhaust_consecutive_no_commit(&mut w);
-    w.app.resume_task_dispatch(w.f.task, Some("Hint")).unwrap();
+    w.f.store
+        .resume_dispatch_with_explanation(w.f.task, Some("Hint"))
+        .unwrap();
     w.script.report(AgentObservation::Working, 4);
     w.scan();
     assert_eq!(w.script.sent().len(), 3);
@@ -629,6 +636,11 @@ fn unstick_with_retirement_retires_the_held_agent_and_counts_an_interruption() {
         )
         .unwrap();
     assert_eq!(format!("{:?}", report.verdict), "Unstuck", "{report:?}");
+    assert_eq!(report.assignment_id, None);
+    assert!(
+        w.f.store.list_open_agent_assignments().unwrap().is_empty(),
+        "recovery launches no Agent"
+    );
     assert!(
         w.f.store
             .agent_assignment(&w.assignment)
@@ -636,6 +648,8 @@ fn unstick_with_retirement_retires_the_held_agent_and_counts_an_interruption() {
             .closed_at_millis
             .is_some()
     );
+    // The interruption is counted when the retired Check is next dispatched, explicitly.
+    w.app.dispatch_record(w.f.task).unwrap();
     let interrupted = w
         .app
         .record_work_state(w.f.task)
