@@ -106,7 +106,7 @@ pub const IMPLEMENTATION_COMMAND_CONTRACT: &str = "\
 - Work only in the execution directory above.
 - There is no time, capacity or attempt limit on this Assignment; it continues across as many turns as needed.
 - Commit your work as you go. A commit is not a stopping point; keep going.
-- Run `forge assignment request-review` only when the Task and every open Finding above are fully met. After requesting review, end your turn and wait.
+- Run `forge assignment request-review` only when the Task and every open Finding above are fully met. After requesting review, end your turn; the next Check starts only when an operator explicitly dispatches it.
 - A blocker is only a missing prerequisite or a human decision; the size of the work or \"cannot finish in this attempt\" is never a blocker. If you hit a real blocker, explain it with `forge assignment comment --message '<explanation>'`, then end your turn.";
 
 /// One open Finding, in full, as shown to an Implementation Agent.

@@ -5,6 +5,8 @@ description: "Operate Forge records, project scope, relationships, lifecycle, ma
 
 # Forge workflow
 
+**Dispatch is unsupported and nothing runs automatically.** Every step is an explicit command: creating, readying or switching a Record starts no Agent, and Forge neither watches, nudges, times out nor completes one. Track and complete work manually; leave `forge dispatcher dispatch` and `task-check-acceptance`, which each launch one Agent for the named Record, to an operator who asks for them.
+
 ## Select the CLI and endpoint
 
 Use the installed `forge`. When the task identifies an operation, inspect that subcommand's `--help` directly. For discovery within a known area, use recursive subtree help; use full recursive help only for broad discovery:
@@ -46,7 +48,7 @@ Use the Record Body for Markdown work content, including research, prototype, an
 
 Specs remain Open while planning; validated `record start` authorizes child execution only after the complete persisted plan passes validation. Structural Task/prerequisite/root-configuration edits are initially restricted after start. Upgraded In Progress Specs are revalidated, not grandfathered. Open → In Progress → Done remain the three lifecycle statuses.
 
-Normal Task show/list expose Checks, persisted Assignment activity and Dispatch Holds separately. A closed historical Working Assignment is not active; uncertain retained resources are not proof of safe absence. Inspection does not launch or resume work. For a wrong checkout or legacy inheritance rejection, inspect the expected/verified Stack evidence and Assignment recovery facts, establish agent absence and safe resources, then use supported operator recovery. Clearing a hold or changing lifecycle alone does not repair lineage.
+Normal Task show/list expose Checks, persisted Assignment activity and Dispatch Holds separately. A closed historical Working Assignment is not active; uncertain retained resources are not proof of safe absence. Inspection does not launch or resume work. For a wrong checkout or legacy inheritance rejection, inspect the expected/verified Stack evidence and Assignment recovery facts, establish agent absence and safe resources, then use supported operator recovery; it launches nothing. Clearing a hold or changing lifecycle alone does not repair lineage.
 
 `record list --status open` is a Workspace-local inventory, not a readiness guarantee. `ready` checks direct prerequisites, parent-Spec execution and persisted inheritance configuration. Add `--planning`, `--include-hitl`, or `--blocked` as needed; inspect `blocked_by` separately from `execution_blockers`. Readiness is not a live hosting observation: authoritative execution operations revalidate required predecessor evidence. Workflow readiness is separate from provider dispatchability. Cross-Workspace scope, membership, dependency and provenance changes are rejected. This CLI does not expose `next` or store-management commands. If a required capability is absent, report that gap rather than inventing a command or editing persistence directly.
 
@@ -64,7 +66,7 @@ Work in the bound execution directory and follow the returned trusted constraint
 
 ## Operators
 
-Dispatch administration, recovery assertions, setup hooks, and destructive worktree actions are operator responsibilities. Inspect command help and persisted evidence before acting. Reconciliation can launch agents; it is not a read-only check. Verify that old agents cannot act and retained resources are safe before making recovery assertions. Clearing a Dispatch Hold alone does not establish safe replacement.
+Dispatch administration, recovery assertions, setup hooks, and destructive worktree actions are operator responsibilities. Inspect command help and persisted evidence before acting. Verify that old agents cannot act and retained resources are safe before making recovery assertions. Clearing a Dispatch Hold alone does not establish safe replacement.
 
 ### Agent Profiles
 

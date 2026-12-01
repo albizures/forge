@@ -1,9 +1,10 @@
 //! One-command Task recovery: plans and applies the documented Assignment recovery runbook
 //! by composing the existing explicit operations. It adds no new authority: every operator
 //! assertion still comes from an explicit consent flag, and every gate of the underlying
-//! operations (retirement verification, salvage revalidation, dispatch eligibility) applies.
+//! operations (retirement verification, salvage revalidation) applies. It never launches an
+//! Agent: the report only names the explicit command that would.
 use crate::{
-    AgentAssignment, AgentAssignmentInfo, AgentAssignmentState, Application, RecordStatus,
+    AgentAssignmentInfo, AgentAssignmentState, Application, ExecutionMode, RecordStatus,
     RecordType, RegistrationError, outcomes::Evidence, retained_work::RecoveryInput,
 };
 use serde::{Deserialize, Serialize};
@@ -21,7 +22,7 @@ pub struct UnstickConsent {
     pub keep_work: bool,
     /// Authorizes resetting exhausted remediation budgets.
     pub reset_budgets: bool,
-    /// Authorizes retiring an agent that persisted observations still report as active.
+    /// Authorizes retiring an agent last recorded as active; Forge no longer checks.
     pub retire_working: bool,
     pub actor: Option<String>,
     pub message: Option<String>,
@@ -47,7 +48,6 @@ pub enum UnstickStepKind {
     Salvage,
     ResetRemediation,
     Resume,
-    Dispatch,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -77,7 +77,7 @@ pub struct UnstickStep {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum UnstickVerdict {
-    /// The agent is alive and nothing blocks it.
+    /// The agent was last recorded as active and nothing blocks it.
     Healthy,
     /// A launch is still within its acknowledgement deadline.
     Launching,
@@ -102,9 +102,12 @@ pub struct UnstickReport {
     pub summary: String,
     pub applied: bool,
     pub steps: Vec<UnstickStep>,
-    /// The Assignment open after apply, if dispatch produced or found one.
+    /// The Assignment that was already open and that recovery leaves open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assignment_id: Option<String>,
+    /// The explicit next step for the operator; unstick never runs it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_command: Option<String>,
 }
 
 /// Planned salvage input, observed outside any transaction and revalidated by the operation.
@@ -126,6 +129,10 @@ fn now_millis() -> u64 {
         .as_millis()
         .try_into()
         .unwrap_or(u64::MAX)
+}
+
+fn dispatch_command(record: u64) -> String {
+    format!("forge dispatcher dispatch {record}")
 }
 
 fn step(kind: UnstickStepKind, reason: impl Into<String>) -> UnstickStep {
@@ -225,8 +232,10 @@ impl Application {
             .steps
             .iter()
             .any(|s| s.status != UnstickStepStatus::Pending)
+            || report.steps.is_empty()
         {
-            // Never apply a prefix of a plan that is already known not to finish.
+            // Never apply a prefix of a plan that is already known not to finish, and never
+            // call a plan without steps recovered: its own verdict stands.
             return Ok(report);
         }
         let mut failed = false;
@@ -235,12 +244,7 @@ impl Application {
             let result = self.apply_unstick_step(record, current, salvage.as_ref(), consent);
             let current = &mut report.steps[index];
             match result {
-                Ok(assignment) => {
-                    current.status = UnstickStepStatus::Done;
-                    if let Some(assignment) = assignment {
-                        report.assignment_id = Some(assignment.id);
-                    }
-                }
+                Ok(()) => current.status = UnstickStepStatus::Done,
                 Err(error) => {
                     current.status = UnstickStepStatus::Failed;
                     current.error = Some(format!("{}: {}", error.code, error.message));
@@ -256,9 +260,12 @@ impl Application {
         } else {
             report.verdict = UnstickVerdict::Unstuck;
             report.summary = match &report.assignment_id {
-                Some(id) => format!("Task {record} recovered; current Assignment {id}."),
-                None => format!("Task {record} recovered."),
+                Some(id) => format!(
+                    "Task {record} recovered; Assignment {id} was last recorded as active, but Forge no longer checks; if the Agent is gone, --retire-working retires it."
+                ),
+                None => format!("Task {record} recovered; no Agent was launched."),
             };
+            report.next_command = Some(dispatch_command(record));
         }
         Ok(report)
     }
@@ -269,7 +276,7 @@ impl Application {
         step: &UnstickStep,
         salvage: Option<&SalvagePlan>,
         consent: &UnstickConsent,
-    ) -> Result<Option<AgentAssignment>, RegistrationError> {
+    ) -> Result<(), RegistrationError> {
         let assignment = || {
             step.assignment_id
                 .clone()
@@ -288,7 +295,7 @@ impl Application {
                         "known resources remain after retirement; investigate the provider and retry",
                     ));
                 }
-                Ok(None)
+                Ok(())
             }
             UnstickStepKind::ResolveUnknown => {
                 self.resolve_unknown_agent_resources(
@@ -296,7 +303,7 @@ impl Application {
                     consent.agent_gone,
                     consent.agent_gone,
                 )?;
-                Ok(None)
+                Ok(())
             }
             UnstickStepKind::Salvage => {
                 let plan = salvage.ok_or_else(|| {
@@ -314,17 +321,16 @@ impl Application {
                         confirm_resources_safe: consent.agent_gone,
                     },
                 )?;
-                Ok(None)
+                Ok(())
             }
             UnstickStepKind::ResetRemediation => {
                 self.reset_task_remediation(record, &actor, &message)?;
-                Ok(None)
+                Ok(())
             }
             UnstickStepKind::Resume => {
                 self.resume_task_dispatch(record, None)?;
-                Ok(None)
+                Ok(())
             }
-            UnstickStepKind::Dispatch => Ok(Some(self.dispatch_record(record)?.0)),
         }
     }
 
@@ -344,6 +350,7 @@ impl Application {
                 applied: false,
                 steps,
                 assignment_id: None,
+                next_command: None,
             },
             salvage: None,
         };
@@ -363,14 +370,18 @@ impl Application {
         if let Err(error) = crate::validate_task_dispatch_mode(&task)
             .and_then(|()| dispatch.validate_task_execution_plan(record))
         {
-            return Ok(done(
-                UnstickVerdict::Stopped,
+            let summary = if task.execution_mode == ExecutionMode::Manual {
+                format!(
+                    "{}: Task {record} is manual; work and complete it by hand. unstick recovers only Dispatched Tasks.",
+                    error.code
+                )
+            } else {
                 format!(
                     "{}: {} Retain the evidence and follow the Spec recovery runbook; unstick never repins or resets.",
                     error.code, error.message
-                ),
-                Vec::new(),
-            ));
+                )
+            };
+            return Ok(done(UnstickVerdict::Stopped, summary, Vec::new()));
         }
 
         let assignments = dispatch.list_agent_assignments(record)?;
@@ -408,7 +419,7 @@ impl Application {
                 let mut retire = step(
                     UnstickStepKind::Retire,
                     if open && agent_active(assignment.state) {
-                        "operator asked to retire an agent still reported active"
+                        "operator asked to retire an agent last recorded as active"
                     } else if open {
                         "agent missed its acknowledgement deadline or its state is unknown"
                     } else {
@@ -508,13 +519,8 @@ impl Application {
                 },
             ));
         }
-        if alive.is_none() {
-            steps.push(step(
-                UnstickStepKind::Dispatch,
-                "launch the next attempt through normal dispatch gates",
-            ));
-        }
 
+        let mut next_command = None;
         let (verdict, summary) = if steps.iter().any(|s| s.status == UnstickStepStatus::Blocked) {
             (
                 UnstickVerdict::Stopped,
@@ -528,11 +534,21 @@ impl Application {
                 UnstickVerdict::NeedsFlag,
                 "Some steps need an explicit operator assertion; re-run with the listed flags only when they are true.".to_string(),
             )
-        } else if let (Some(id), true) = (&alive, steps.is_empty()) {
-            (
-                UnstickVerdict::Healthy,
-                format!("Assignment {id} is active and nothing blocks it."),
-            )
+        } else if steps.is_empty() {
+            if let Some(id) = &alive {
+                (
+                    UnstickVerdict::Healthy,
+                    format!(
+                        "Assignment {id} was last recorded as active and nothing blocks it, but Forge no longer checks; if the Agent is gone, --retire-working retires it."
+                    ),
+                )
+            } else {
+                next_command = Some(dispatch_command(record));
+                (
+                    UnstickVerdict::NothingToDo,
+                    format!("Task {record} has nothing to recover and no open Agent."),
+                )
+            }
         } else {
             (
                 UnstickVerdict::Stuck,
@@ -547,6 +563,7 @@ impl Application {
                 applied: false,
                 steps,
                 assignment_id: alive,
+                next_command,
             },
             salvage,
         })

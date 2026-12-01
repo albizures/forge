@@ -117,9 +117,9 @@ forge worktree recover 44 --confirm-no-active-agent --json
 forge worktree remove 44 --json
 ```
 
-Select a Forge Workspace with `--workspace` or canonical cwd; worktree IDs, lists and doctor operations stay within it. Placement is fixed at `<workspace-root>/.forge/worktrees/<project-slug>/<record-id>`, including nested Projects. Restore redirected/symlinked placement before retrying; force does not bypass containment or open-Assignment/resource guards. Inspect the Task's Base Commit and ownership before choosing branch/base; automatic dispatch uses the captured Base Commit and deterministic Task Branch. An example `main` is not authorization to change the dispatch base or bypass an existing Worktree Claim.
+Select a Forge Workspace with `--workspace` or canonical cwd; worktree IDs, lists and doctor operations stay within it. Placement is fixed at `<workspace-root>/.forge/worktrees/<project-slug>/<record-id>`, including nested Projects. Restore redirected/symlinked placement before retrying; force does not bypass containment or open-Assignment/resource guards. Inspect the Task's Base Commit and ownership before choosing branch/base; explicit dispatch uses the captured Base Commit and deterministic Task Branch. An example `main` is not authorization to change the dispatch base or bypass an existing Worktree Claim.
 
-Hooks execute shell commands in newly created Managed Worktrees. A failed hook retains evidence and blocks automatic retry. `doctor` diagnoses; `--repair` mutates. `recover --confirm-no-active-agent` is an operator assertion requiring verification that no agent is active. Removal is safety-checked; inspect dirty, missing, invalid, or agent-owned state rather than forcing cleanup. Forge does not automatically remove a Managed Worktree when its Task completes.
+Hooks execute shell commands in newly created Managed Worktrees. A failed hook retains evidence and is never retried automatically. `doctor` diagnoses; `--repair` mutates. `recover --confirm-no-active-agent` is an operator assertion requiring verification that no agent is active. Removal is safety-checked; inspect dirty, missing, invalid, or agent-owned state rather than forcing cleanup. Forge does not automatically remove a Managed Worktree when its Task completes.
 
 ## Agent Profile authoring and registration
 
@@ -174,7 +174,6 @@ forge dispatcher config set project-limit 2 --project alpha
 forge dispatcher config get project-limit --project alpha
 forge dispatcher config unset project-limit --project alpha
 forge dispatcher status --project alpha --json
-forge dispatcher reconcile --json
 forge dispatcher dispatch 47 --json
 ```
 
@@ -184,7 +183,7 @@ Select the Forge Workspace by `--workspace <id>`, qualified Project reference or
 
 `project-limit` requires explicit `--project` scope for reads, sets and unsets; unset restores capacity 1. Aggregate configuration includes scoped capacity alongside Workspace selections and daemon socket. Timeout set/unset clones the selected Task profile into a new immutable revision selected only by this Workspace; existing Assignments retain their original revision and provider identity. Unset restores 300000 ms.
 
-Reconciliation can provision agents and worktrees; it is not a read-only health check. Automatic dispatch selects oldest-ready eligible Open Tasks within Project capacity, never Grillings. `dispatcher dispatch <record-id>` attempts the requested Task with its Managed Worktree, or an eligible Grilling interactively at its Forge Workspace root without a Managed Worktree. Grilling instructions include applicable Project paths; multi-Project Grillings reserve capacity in every scoped Project. Neither launch inherits Herdr's cwd policy. Projectless Records remain planning-only; other Record Types are unsupported. Readiness, capacity, Dispatch Holds, and recovery blockers still apply. Repeated/concurrent dispatch returns the existing open Assignment (`already_assigned: true`) without another launch or reservation. A closed Assignment with unresolved resources blocks replacement; follow the recovery runbook rather than dispatching around a hold.
+Dispatch is unsupported and nothing runs automatically. `dispatcher dispatch <record-id>` attempts the requested Task with its Managed Worktree, or an eligible Grilling interactively at its Forge Workspace root without a Managed Worktree. Grilling instructions include applicable Project paths; multi-Project Grillings reserve capacity in every scoped Project. Neither launch inherits Herdr's cwd policy. Projectless Records remain planning-only; other Record Types are unsupported. Readiness, capacity, Dispatch Holds, and recovery blockers still apply. Repeated/concurrent dispatch returns the existing open Assignment (`already_assigned: true`) without another launch or reservation. A closed Assignment with unresolved resources blocks replacement; follow the recovery runbook rather than dispatching around a hold.
 
 ## Assignment bootstrap and recovery
 

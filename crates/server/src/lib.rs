@@ -21,14 +21,9 @@ use std::{
     process::Command,
     str::FromStr,
     sync::Arc,
-    time::Duration,
 };
 
-use tokio::{
-    io::AsyncReadExt,
-    sync::{mpsc, watch},
-    time::{self, MissedTickBehavior},
-};
+use tokio::io::AsyncReadExt;
 
 use axum::{
     Router,
@@ -44,14 +39,13 @@ use forge_app::{
 };
 use forge_rpc::{
     AddRecordCommentRequest, AgentAssignmentResponse, AgentDispatchApiServer,
-    AgentDispatchProfileResponse, AgentDispatchReconcileResponse, AgentDispatchStatusRequest,
-    AgentDispatchStatusResponse, CreateManagedWorktreeRequest, DeleteRecordCommentRequest,
-    DispatchRecordRequest, DispatchRecordResponse, DoctorManagedWorktreesRequest,
-    DoneRecordRequest, EditRecordRequest, ListManagedWorktreesRequest,
-    ListManagedWorktreesResponse, ListRecordCommentsResponse, ListRecordUpdatesResponse,
-    ListRecordsRequest, ListRecordsResponse, ManagedWorktreeResponse, ManagementStatus,
-    OpenGrillingUnderWayfinderRequest, OpenRecordRequest, OpenSpecRequest, OpenTaskRequest,
-    OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest, OpenWayfinderRequest,
+    AgentDispatchProfileResponse, AgentDispatchStatusRequest, AgentDispatchStatusResponse,
+    CreateManagedWorktreeRequest, DeleteRecordCommentRequest, DispatchRecordRequest,
+    DispatchRecordResponse, DoctorManagedWorktreesRequest, DoneRecordRequest, EditRecordRequest,
+    ListManagedWorktreesRequest, ListManagedWorktreesResponse, ListRecordCommentsResponse,
+    ListRecordUpdatesResponse, ListRecordsRequest, ListRecordsResponse, ManagedWorktreeResponse,
+    ManagementStatus, OpenGrillingUnderWayfinderRequest, OpenRecordRequest, OpenSpecRequest,
+    OpenTaskRequest, OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest, OpenWayfinderRequest,
     ProjectApiServer, ProjectHereRequest, ProjectHereResponse, RecordApiServer, RecordIdRequest,
     RecordResponse, RegisterProjectRequest, RegisterProjectResponse, RelateRecordRequest,
     RemoveManagedWorktreeRequest, RetireAgentAssignmentRequest, RevisionIdentity,
@@ -60,7 +54,7 @@ use forge_rpc::{
 };
 use forge_store::SqliteProjectRepository;
 use fs2::FileExt;
-use herdr::{HerdrAdapterFactory, observe_status_changes};
+use herdr::HerdrAdapterFactory;
 use jsonrpsee::{
     core::{RpcResult, async_trait},
     server::{Server, stop_channel},
@@ -1008,24 +1002,6 @@ impl AgentDispatchApiServer for Daemon {
             .workspace_dispatch_readiness(&workspace)
             .map_err(rpc_error)?;
         Ok((status, readiness).into())
-    }
-
-    async fn reconcile(&self) -> RpcResult<AgentDispatchReconcileResponse> {
-        let now_millis = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis()
-            .try_into()
-            .unwrap_or(u64::MAX);
-        let daemon_id = self
-            .management
-            .daemon_instance_id
-            .as_deref()
-            .unwrap_or("manual-daemon");
-        let result = self
-            .application
-            .reconcile_agent_dispatch(daemon_id, now_millis);
-        result.map(Into::into).map_err(rpc_error)
     }
 
     async fn task_check_acceptance(
@@ -2247,6 +2223,8 @@ pub fn router(daemon: Daemon) -> Router {
 
 /// Runs the daemon until Ctrl-C or SIGTERM requests graceful shutdown.
 ///
+/// The daemon only answers requests: it starts no work and contacts no provider by itself.
+///
 /// # Errors
 ///
 /// Returns an error when another daemon owns the configured store, or when the
@@ -2275,50 +2253,16 @@ pub async fn serve(config: DaemonConfig) -> Result<(), std::io::Error> {
         }
         .join("assignment-capabilities"),
     );
-    let (observer_shutdown, observer_shutdown_receiver) = watch::channel(false);
-    let (reconcile_wake, mut reconcile_wakes) = mpsc::channel(1);
-    let observer = tokio::spawn(observe_status_changes(
-        config.store_path.clone(),
-        reconcile_wake,
-        observer_shutdown_receiver.clone(),
-    ));
-    let reconciliation_daemon = daemon.clone();
-    let reconciliation_worker = tokio::spawn(async move {
-        let mut shutdown = observer_shutdown_receiver;
-        // The observer makes provider status changes prompt; this bounded fallback also picks up
-        // Task, dependency, and capacity mutations made through any transport or while Herdr is
-        // disconnected.
-        let mut periodic_reconcile = time::interval(Duration::from_secs(5));
-        periodic_reconcile.set_missed_tick_behavior(MissedTickBehavior::Skip);
-        loop {
-            tokio::select! {
-                wake = reconcile_wakes.recv() => {
-                    if wake.is_none() { return; }
-                    reconcile_daemon(&reconciliation_daemon).await;
-                }
-                _ = periodic_reconcile.tick() => {
-                    reconcile_daemon(&reconciliation_daemon).await;
-                }
-                changed = shutdown.changed() => {
-                    if changed.is_err() || *shutdown.borrow() { return; }
-                }
-            }
-        }
-    });
     let lifecycle_shutdown = match config.managed.as_ref() {
         Some(managed) => Some(bind_lifecycle_control(managed)?),
         None => None,
     };
-    let result = axum::serve(
+    axum::serve(
         listener,
         router(daemon).into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(wait_for_shutdown(lifecycle_shutdown))
-    .await;
-    let _ = observer_shutdown.send(true);
-    let _ = observer.await;
-    let _ = reconciliation_worker.await;
-    result
+    .await
 }
 
 /// Retains the exclusive advisory lock that gives a daemon sole ownership of a store.
@@ -2352,27 +2296,6 @@ impl StoreOwnershipLock {
             )
         })?;
         Ok(Self { _file: file })
-    }
-}
-
-async fn reconcile_daemon(daemon: &Daemon) {
-    let daemon = daemon.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        let now_millis = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis()
-            .try_into()
-            .unwrap_or(u64::MAX);
-        daemon
-            .application
-            .reconcile_agent_dispatch("herdr-observer", now_millis)
-    })
-    .await;
-    match result {
-        Ok(Err(error)) => warn!(code = error.code, "agent dispatch reconciliation failed"),
-        Err(_) => warn!("agent dispatch reconciliation task failed"),
-        Ok(Ok(_)) => {}
     }
 }
 
@@ -2783,9 +2706,14 @@ mod tests {
                     generated_by_ids: vec![],
                 })
                 .unwrap();
-            if kind == RecordType::Task {
+            let record = if kind == RecordType::Task {
                 store.set_task_base_commit(record.id, base.trim()).unwrap();
-            }
+                store
+                    .set_stored_execution_mode(record.id, forge_app::ExecutionMode::Dispatched)
+                    .unwrap()
+            } else {
+                record
+            };
             records.push(record);
         }
         (root, store, records)
@@ -3783,6 +3711,9 @@ mod tests {
                 project_slugs: vec!["alpha".into()],
                 generated_by_ids: vec![],
             })
+            .unwrap();
+        let task = store
+            .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
             .unwrap();
         store
             .create_agent_assignment(&NewAgentAssignment {

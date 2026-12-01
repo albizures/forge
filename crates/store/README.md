@@ -50,12 +50,15 @@ is documented separately in [Records](../../docs/records.md),
 
 ## Nudge counters and prompt intents (revision 20)
 
+Forge no longer sends Nudges, so nothing adds prompt intents; operator resume still resets
+the counters. The tables retain earlier history.
+
 `assignment_nudges` holds one row per Assignment that has settled a Nudge:
 `assignment_id` (PK, FK to `agent_assignments`), `last_completion_seq` (Herdr finished-turn
 sequence last nudged), `total` (Nudges attempted, counting uncertain ones),
 `consecutive_no_commit` and `last_head` (HEAD observed at the last Nudge), and
-`pending_explanation` (operator text from `resume`, carried by the next Nudge and cleared when
-that Nudge settles). Operator resume zeroes `total` and `consecutive_no_commit` of the Task's
+`pending_explanation` (legacy text queued by an earlier `resume` and never delivered now;
+`resume` refuses new text and clears this column). Operator resume zeroes `total` and `consecutive_no_commit` of the Task's
 open Assignments in the hold-clearing transaction. A missing row
 means all zeros. `assignment_prompt_intents` is keyed by (`assignment_id`, `sequence`) and
 is written before any prompt is sent: `completion_seq`, the planned `consecutive_no_commit`
@@ -676,7 +679,7 @@ updates to `slug`, `registered_folder`, `workspace_id`, or `local_slug`.
 | `body` | TEXT |
 | `status` | TEXT: `open`, `in_progress`, `done` |
 | `completion_resolution` | TEXT? |
-| `execution_mode` | TEXT: `manual`, `dispatched`; SQL default `manual`, Task provisioning selects `dispatched` when Project-scoped |
+| `execution_mode` | TEXT: `manual`, `dispatched`; SQL default `manual`, which every new Record keeps |
 
 `workspace_records` indexes `(workspace_id, id)`. Triggers require ownership on
 insert and prevent Workspace changes. Type applicability, lifecycle rules,
@@ -962,7 +965,7 @@ All other columns are nullable:
 
 The Workspace selection columns are retained legacy storage; current per-Workspace
 profile selections and provider bindings live in the next table. The scan lease
-coordinates dispatch scans.
+coordinated the removed automatic dispatch scans.
 
 ### `workspace_dispatch_configuration`
 
@@ -1081,7 +1084,8 @@ revision-4 stores are incompatible; no bindings or outcomes are inferred/backfil
 Revision 6 adds Record `execution_mode` and attributed `execution-mode-changed`
 updates. Revision-5 stores are incompatible; modes are not inferred from old
 lifecycle or Assignments. Mode changes preserve runtime history/resources and
-never clear holds or counters.
+never clear holds or counters. A safely owned Dispatched Task's switch to Manual
+closes its leftover open `record_attempts` row through work invalidation.
 Revision 7 adds durable `task_retry_counts`, `task_progress` cycle baselines,
 verified-resolution accounting and append-only `task_progress_resets`. Revision-6
 stores are incompatible: historical attempts cannot safely receive empty budgets.

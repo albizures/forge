@@ -1,13 +1,13 @@
 # Forge
 
-Forge manages project work from planning through agent execution. A local daemon
+Forge tracks project work from planning to completion. A local daemon
 keeps Projects, Specs, Tasks, managed Git worktrees, and agent assignments in
 SQLite; the `forge` CLI operates on that shared state.
 
 - **Plan work:** register a Forge Workspace and its Git Projects, then create Specs and Tasks.
 - **Isolate implementation:** give Tasks their own managed worktrees and branches.
-- **Dispatch agents:** run Pi through Herdr with durable assignments and explicit
-  recovery controls.
+- **Stay in control:** Forge never starts work by itself. Agent dispatch is
+  [unsupported](docs/dispatch.md); explicit recovery controls remain for earlier work.
 
 The daemon serves a read-only [Records dashboard](docs/development.md#browser-and-rpc)
 at `/records`, with Workspace selection, type/status filters, date sorting,
@@ -58,13 +58,14 @@ For manual work, use the returned Task ID to advance it:
 
 ```sh
 forge record start <task-id>
-# Do the work, then record its completion.
+# Do the work, pass its Checks, then record its completion.
 forge record done <task-id> --resolution 'Implemented and verified'
 ```
 
 Records normally advance from `open` to `in-progress` to `done`. A Spec can be
-completed after its Tasks are done. For automatic execution, configure
-[the Dispatcher](docs/dispatch.md) instead of manually starting the Task.
+completed after its Tasks are done. Start the Spec before its Tasks. Every Check must
+pass before a Task completes; see [manual completion](docs/manual-release.md).
+Nothing runs automatically: each step is an explicit command.
 
 ## Agent skills
 
@@ -82,8 +83,8 @@ npx skills add mattpocock/skills --skill grill-me writing-for-agents improve-cod
 
 | Skill | Description |
 | --- | --- |
-| [forge](skills/forge/SKILL.md) | Manage Forge records, worktrees, agent dispatch, and assignment recovery. |
-| [spec](skills/spec/SKILL.md) | Publish a Spec or create its linear Task plan. Requires the `forge` skill. |
+| [forge](skills/forge/SKILL.md) | Manage Forge records, worktrees, and assignment recovery; agent dispatch is unsupported. |
+| [spec](skills/spec/SKILL.md) | Publish a Spec. Planning its Tasks into Forge returns with Reduce, the planned later change that removes dispatch, Assignments, Agent Profiles, Stacks and blocking Checks. Requires the `forge` skill. |
 | [grilling](skills/grilling/SKILL.md) | Stress-test a plan or idea through structured questions and explicit decisions. |
 | [domain-modeling](skills/domain-modeling/SKILL.md) | Clarify domain terminology, maintain a glossary, and record architectural decisions. |
 
@@ -108,7 +109,7 @@ uses installed CLI help; no Forge source checkout or online manual is required.
 | [Records](docs/records.md) | Scope, lifecycle, hierarchy, and provenance |
 | [Task stacks](docs/stacks.md) | Linear branch inheritance and verified non-draft PR publication |
 | [Managed worktrees](docs/worktrees.md) | Manual checkout creation, safety checks, and repair |
-| [Dispatcher](docs/dispatch.md) | Configuration, explicit Record dispatch, launch, and ownership boundaries |
+| [Dispatcher](docs/dispatch.md) | Unsupported explicit Record dispatch: configuration, launch, and ownership boundaries |
 | [Assignment recovery](docs/assignment-recovery.md) | Investigation, retirement, unknown resources, and holds |
 | [Forgeup operations](crates/docs/forgeup.md) | Revision registration, selection, daemon lifecycle, and recovery |
 | [Revision State upgrades](docs/state-upgrades.md) | Explicit database copy-and-upgrade, activation, rollback, and crash recovery |

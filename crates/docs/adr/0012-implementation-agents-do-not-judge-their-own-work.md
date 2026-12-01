@@ -1,5 +1,7 @@
 # Implementation Agents do not judge their own work
 
+- **Amended by:** [ADR-013](0013-forge-never-starts-work-by-itself.md). Forge no longer sends Nudges, delivers resume explanations or continues Checks by itself; the verdict rules still apply.
+
 Implementation Agents dispatched by Forge reported their own Check outcome and repeatedly stopped after partial work through sanctioned paths: `interrupted`, `fail/complete` with "what remains", and Continuations. Tightening instructions moved the escape from one disposition to another; the outcome verb itself was the escape hatch, and every self-reported stop consumed retries or remediation cycles.
 
 Remove the verdict from the Implementation Agent. Its only finishing action is a Review Request, which records the Implementation Check's pass on committed, clean evidence and hands off to the Task's existing review Checks, which remain the sole judges and keep their handback and human-input outcomes. When the Agent ends a turn without a Review Request, Forge nudges the same live session through Herdr, bounded per Assignment (three consecutive nudges without a new commit or twenty in total place a Dispatch Hold). A blocked Agent explains itself with a comment; the operator answers by resuming with an explanation that Forge delivers as the next nudge. Agent-submitted Continuations are removed. Every post-bootstrap prompt is durably recorded before sending and an uncertain delivery holds rather than retries, extending ADR-0008's prompt rule to all prompts. Herdr `done` means a finished turn, not a lost Agent.

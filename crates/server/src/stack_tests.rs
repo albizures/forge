@@ -41,7 +41,7 @@ async fn stack_configuration_and_preparation_round_trip_through_scoped_rpc() {
         body: "Publish a slice".into(), project_slug: Some("alpha".into()), generated_by_ids: vec![],
     })).await.unwrap();
     client.execution_mode_set(forge_rpc::SelectedRecordRequest::selected("test", forge_rpc::SetExecutionModeRequest {
-        id: task.id, expected: forge_app::ExecutionMode::Dispatched, mode: forge_app::ExecutionMode::Manual,
+        id: task.id, expected: task.execution_mode, mode: forge_app::ExecutionMode::Manual,
         actor: "operator".into(), message: "Manual stack fixture".into(),
     })).await.unwrap();
     assert!(client.task_stack(selected(task.id, Action::Show)).await.unwrap().is_none());

@@ -120,10 +120,11 @@ The command contract is fixed Forge text in `forge_app::assignment`, identical f
 pinned profile revision: work only in the worktree; there is no time, capacity or attempt
 limit and the Assignment continues across as many turns as needed; commit as you go, and a
 commit is not a stopping point; run `forge assignment request-review` only when the Task
-and all open Findings are met; after requesting review, end your turn and wait; a blocker
-is only a missing prerequisite or a human decision (the size of the work or "cannot finish
-in this attempt" is never one), and a real blocker is explained with
-`forge assignment comment` before ending the turn. It names no other Forge command.
+and all open Findings are met; after requesting review, end your turn, since the next Check
+starts only when an operator explicitly dispatches it; a blocker is only a missing
+prerequisite or a human decision (the size of the work or "cannot finish in this attempt"
+is never one), and a real blocker is explained with `forge assignment comment` before
+ending the turn. It names no other Forge command.
 
 The pinned Implementation profile body is **omitted**, not rendered as guidance: existing
 revisions embed outcome and bootstrap instructions that would otherwise
@@ -257,7 +258,8 @@ Commit all work first: a dirty or invalid Managed Worktree is rejected with
 `review-request-worktree-invalid` and nothing is recorded. Forge records the clean HEAD it
 observes as the Implementation Check's pass and hands the work to the review Checks. Only
 the Implementation Check's Assignment may use it (`review-request-not-implementation`
-otherwise). After requesting review, end your turn and wait. See
+otherwise). After requesting review, end your turn; the next Check starts only when an
+operator explicitly dispatches it. See
 [Review Requests](dispatch.md#check-attempts-and-controlled-acceptance).
 
 Review outcomes use the actual `bound.checkAttempt` id/generation and repeat the bound
@@ -272,8 +274,8 @@ Exact replay of already accepted historical review outcomes remains supported an
 new authority; an Implementation Assignment cannot replay an outcome through `outcome`.
 See [outcome shape and handback rules](dispatch.md#check-attempts-and-controlled-acceptance).
 Implementation cannot self-verify review Findings. Reviews cannot modify the
-checkout. Final review acceptance leaves In Progress until Forge separately
-reconciles retirement/resources and every completion gate. Exact accepted replay
+checkout. Final review acceptance leaves the Task In Progress until the operator
+retires the Agent, switches the Task to manual and completes it. Exact accepted replay
 is replay-only after closure; closed Assignment reads/new mutations remain revoked.
 
 To complete a Grilling after the human confirms:

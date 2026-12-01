@@ -37,6 +37,8 @@ mod stacks;
 mod task_attempts;
 mod task_inspection;
 mod task_progress;
+#[cfg(any(test, feature = "test-support"))]
+mod test_support;
 pub mod upgrade;
 mod workspace_dispatch;
 mod workspaces;
@@ -1511,7 +1513,10 @@ impl RecordRepository for SqliteProjectRepository {
             if current.execution_mode != forge_app::ExecutionMode::Manual {
                 return Err(RegistrationError::new(
                     "dispatched-completion-forbidden",
-                    "Task completion requires an explicit human request in Manual Execution Mode; autonomous Task completion is unsupported",
+                    format!(
+                        "Task completion requires an explicit human request in Manual Execution Mode; autonomous Task completion is unsupported; {}",
+                        execution_modes::SWITCH_MODE_ADVICE
+                    ),
                 ));
             }
             checks::gate(&transaction, id)?;
@@ -3021,7 +3026,7 @@ impl AgentDispatchRepository for SqliteProjectRepository {
             .lock()
             .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
         connection.execute("INSERT OR IGNORE INTO agent_assignment_resources (assignment_id, resource_kind, resource_id, created_at_millis) SELECT id, 'provision-intent', 'once', ?2 FROM agent_assignments WHERE id = ?1 AND closed_at_millis IS NULL AND state = 'provisioning'", params![assignment_id, now_millis()?]).map_err(storage_error)?;
-        let changed = connection.execute("INSERT OR IGNORE INTO dispatch_holds (record_id, reason) SELECT record_id, 'Automatic dispatch stopped after an uncertain provisioning attempt; investigate the open Assignment and potentially live resources.' FROM agent_assignments WHERE id = ?1 AND closed_at_millis IS NULL AND state = 'provisioning'", [assignment_id]).map_err(storage_error)?;
+        let changed = connection.execute("INSERT OR IGNORE INTO dispatch_holds (record_id, reason) SELECT record_id, 'Dispatch stopped after an uncertain provisioning attempt; investigate the open Assignment and potentially live resources.' FROM agent_assignments WHERE id = ?1 AND closed_at_millis IS NULL AND state = 'provisioning'", [assignment_id]).map_err(storage_error)?;
         Ok(changed == 1)
     }
 
@@ -4407,7 +4412,9 @@ mod tests {
                 generated_by_ids: vec![],
             })
             .unwrap();
-        check_tests::manual(&store, task.id);
+        store
+            .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Manual)
+            .unwrap();
         // Shorten only the test connection's wait, not the production policy.
         store
             .connection
@@ -4428,13 +4435,13 @@ mod tests {
             store.show_record(task.id).unwrap().status,
             RecordStatus::Open
         );
-        assert_eq!(store.list_record_updates(task.id).unwrap().len(), 2);
+        assert_eq!(store.list_record_updates(task.id).unwrap().len(), 1);
         reserved.rollback().unwrap();
         assert_eq!(
             store.start_record(task.id).unwrap().status,
             RecordStatus::InProgress
         );
-        assert_eq!(store.list_record_updates(task.id).unwrap().len(), 3);
+        assert_eq!(store.list_record_updates(task.id).unwrap().len(), 2);
         drop(competing);
         drop(store);
         std::fs::remove_file(&path).unwrap();
@@ -6235,7 +6242,7 @@ mod tests {
         );
         assert_eq!(
             store.dispatch_hold(task.id).unwrap().unwrap().reason,
-            "Automatic dispatch stopped after an uncertain provisioning attempt; investigate the open Assignment and potentially live resources."
+            "Dispatch stopped after an uncertain provisioning attempt; investigate the open Assignment and potentially live resources."
         );
         assert_eq!(
             store.list_record_comments(task.id).unwrap().len(),

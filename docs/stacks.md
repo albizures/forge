@@ -80,7 +80,8 @@ services, credentials or state. Those require explicit handoff contracts.
 
 ## Preparation
 
-Dispatch prepares stacked Tasks automatically. For Manual execution, prepare first:
+Forge prepares no stacked Task by itself. Prepare one before Manual work (an explicit,
+unsupported dispatch also prepares the Task it names):
 
 ```sh
 forge task stack prepare 44 --json

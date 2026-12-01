@@ -6,7 +6,223 @@ use forge_server::{Daemon, GitInspector, router};
 use forge_store::SqliteProjectRepository;
 use jsonrpsee::core::client::ClientT;
 use serde_json::{Value, json};
-use std::process::Command;
+use std::process::{Command, Output};
+
+#[path = "support/daemon.rs"]
+mod daemon;
+#[path = "support/delivered_cli.rs"]
+mod delivered_cli;
+#[path = "../../store/tests/support/dispatch_setup.rs"]
+mod dispatch_setup;
+#[path = "support/manual_cli.rs"]
+mod manual_cli;
+
+use daemon::RunningDaemon;
+use delivered_cli::is_child_with_delivered_cli;
+use dispatch_setup::{pin_checks, register_profile};
+
+/// The real daemon over a throwaway store, driven by the delivered CLI. Its tests observe the
+/// mode a new Task gets, so they never set a stored mode.
+struct Served {
+    root: tempfile::TempDir,
+    daemon: RunningDaemon,
+}
+impl Served {
+    async fn new(seed: impl FnOnce(&SqliteProjectRepository, &std::path::Path)) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = root.path().canonicalize().unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &["config", "user.email", "test@example.test"],
+            &["config", "user.name", "Test"],
+            &["commit", "--allow-empty", "-qm", "base"],
+        ] {
+            assert!(
+                Command::new("git")
+                    .current_dir(&workspace)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        let database = workspace.join("forge.sqlite");
+        let store = SqliteProjectRepository::open(&database).unwrap();
+        store.create_workspace("test", "Test", &workspace).unwrap();
+        store
+            .register(&Project {
+                reference: "test/api".into(),
+                workspace_id: "test".into(),
+                slug: "api".into(),
+                project_root: workspace.clone(),
+                origin_url: "https://example.test/api.git".into(),
+            })
+            .unwrap();
+        seed(&store, &workspace);
+        drop(store);
+        let daemon = RunningDaemon::start(&database, &workspace).await;
+        Self { root, daemon }
+    }
+    fn run(&self, args: &[&str]) -> Output {
+        tokio::task::block_in_place(|| {
+            Command::new(env!("CARGO_BIN_EXE_forge"))
+                .args(args)
+                .args(["--server-url", &self.daemon.rpc_url()])
+                .current_dir(self.root.path())
+                .output()
+                .unwrap()
+        })
+    }
+    fn json(&self, args: &[&str]) -> Value {
+        let output = self.run(&[args, &["--json"]].concat());
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+    fn open(&self, args: &[&str]) -> String {
+        let opened = self.json(args);
+        let id = opened["id"].to_string();
+        if args[0] == "task" {
+            for record in [opened, self.json(&["record", "show", &id])] {
+                assert_eq!(record["execution_mode"], "manual", "{args:?}");
+            }
+        }
+        id
+    }
+    fn select(&self, id: &str, mode: &str, expected: &str) -> Output {
+        self.run(&[
+            "record",
+            "execution-mode",
+            id,
+            mode,
+            "--expected",
+            expected,
+            "--actor",
+            "human",
+            "--message",
+            "Explicit policy",
+            "--json",
+        ])
+    }
+}
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn new_project_tasks_are_manual_and_can_be_started_and_completed() {
+    let served = Served::new(|_, _| {}).await;
+    let spec = served.open(&["spec", "open", "--body", "Spec", "--project", "test/api"]);
+    let wayfinder = served.open(&[
+        "wayfinder",
+        "open",
+        "--body",
+        "Map",
+        "--project",
+        "test/api",
+    ]);
+    let standalone = served.open(&["task", "open", "--body", "Alone", "--project", "test/api"]);
+    let under_spec = served.open(&["task", "under-spec", "--body", "Child", "--spec", &spec]);
+    let under_wayfinder = served.open(&[
+        "task",
+        "under-wayfinder",
+        "--body",
+        "Child",
+        "--wayfinder",
+        &wayfinder,
+    ]);
+    served.json(&["record", "start", &spec]);
+    for id in [standalone, under_spec, under_wayfinder] {
+        let started = served.json(&["record", "start", &id]);
+        assert_eq!(started["status"], "in_progress");
+        assert_eq!(started["execution_mode"], "manual");
+        assert!(!served.run(&["record", "done", &id]).status.success());
+        let checks = served.json(&["record", "check", "list", &id]);
+        assert_eq!(checks.as_array().unwrap().len(), 1, "{checks}");
+        manual_cli::pass(
+            |args| served.run(args),
+            &id,
+            checks[0]["id"].as_u64().unwrap(),
+            served.root.path(),
+        );
+        assert_eq!(served.json(&["record", "done", &id])["status"], "done");
+        let updates = served.json(&["record", "updates", &id]);
+        assert!(
+            !updates["updates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|update| update["kind"] == "execution-mode-changed"),
+            "{updates}"
+        );
+    }
+}
+
+/// A Stack-ready Check Template whose Checks pin one launchable Task profile.
+fn pin_profiles(store: &SqliteProjectRepository, workspace: &std::path::Path) {
+    let skill = workspace.join(".agents/skills/entry");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: entry\ndescription: entry\n---\nbody",
+    )
+    .unwrap();
+    let profile = register_profile(
+        store,
+        RecordType::Task,
+        &workspace.join("operator"),
+        workspace,
+        "task.md",
+        "---\nversion: 1\nruntime: herdr/pi\nmodel: openai/gpt-5\nthinkingLevel: low\ntools: [read]\nskills: [{name: entry}]\n---\nDeliver.\n",
+    );
+    pin_checks(store, &["Implementation", "Publication"], profile);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn switching_a_new_task_to_dispatched_validates_its_check_profiles() {
+    // The daemon's profile preflight requires an installed CLI beside its own executable.
+    if !is_child_with_delivered_cli(
+        "switching_a_new_task_to_dispatched_validates_its_check_profiles",
+    ) {
+        return;
+    }
+    let served = Served::new(pin_profiles).await;
+    let spec = served.open(&["spec", "open", "--body", "Spec", "--project", "test/api"]);
+    let id = served.open(&[
+        "task",
+        "under-spec",
+        "--body",
+        "Guarded",
+        "--spec",
+        &spec,
+        "--expected-template-version",
+        "1",
+    ]);
+    let skill = served.root.path().join(".agents/skills/entry/SKILL.md");
+    let contents = std::fs::read(&skill).unwrap();
+    std::fs::remove_file(&skill).unwrap();
+    let refused = served.select(&id, "dispatched", "manual");
+    assert!(!refused.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("invalid-check-profile"),
+        "{refused:?}"
+    );
+    let stale = served.select(&id, "manual", "dispatched");
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("stale-execution-mode"));
+    assert_eq!(
+        served.json(&["record", "show", &id])["execution_mode"],
+        "manual"
+    );
+    std::fs::write(&skill, contents).unwrap();
+    let changed = served.select(&id, "dispatched", "manual");
+    assert!(
+        changed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&changed.stderr)
+    );
+    let shown = served.json(&["record", "show", &id]);
+    assert_eq!(shown["execution_mode"], "dispatched");
+    assert_eq!(shown["status"], "open");
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[allow(clippy::too_many_lines)]
@@ -32,6 +248,9 @@ async fn cli_explicit_mode_selection_is_scoped_recorded_and_never_implicit_in_st
             generated_by_ids: vec![],
         })
         .unwrap();
+    let task = store
+        .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
+        .unwrap();
     let id = task.id.to_string();
     let app = Application::new(
         Box::new(SqliteProjectRepository::open(&database).unwrap()),
@@ -56,6 +275,7 @@ async fn cli_explicit_mode_selection_is_scoped_recorded_and_never_implicit_in_st
     let start = run(&["record", "start", &id]);
     assert!(!start.status.success());
     assert!(String::from_utf8_lossy(&start.stderr).contains("dispatched-start-forbidden"));
+    assert!(String::from_utf8_lossy(&start.stderr).contains("forge record execution-mode"));
     let shown: Value =
         serde_json::from_slice(&run(&["record", "show", &id, "--json"]).stdout).unwrap();
     assert_eq!(shown["execution_mode"], "dispatched");

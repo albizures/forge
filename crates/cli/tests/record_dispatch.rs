@@ -108,18 +108,20 @@ fn dispatch_fixture() -> (std::path::PathBuf, SqliteProjectRepository, Vec<Strin
     support::register_project(&store, "alpha");
     let mut ids = Vec::new();
     for kind in [RecordType::Grilling, RecordType::Spec, RecordType::Task] {
-        ids.push(
+        let record = store
+            .open_typed_record(&NewTypedRecord {
+                record_type: kind,
+                body: "work".into(),
+                project_slugs: vec!["alpha".into()],
+                generated_by_ids: vec![],
+            })
+            .unwrap();
+        if kind == RecordType::Task {
             store
-                .open_typed_record(&NewTypedRecord {
-                    record_type: kind,
-                    body: "work".into(),
-                    project_slugs: vec!["alpha".into()],
-                    generated_by_ids: vec![],
-                })
-                .unwrap()
-                .id
-                .to_string(),
-        );
+                .set_stored_execution_mode(record.id, forge_app::ExecutionMode::Dispatched)
+                .unwrap();
+        }
+        ids.push(record.id.to_string());
     }
     (db, store, ids)
 }
@@ -136,7 +138,7 @@ async fn configuration_dispatch_and_recovery_round_trip_without_duplicate_launch
         Box::new(NoInspector),
     )
     .with_workspace_repository(Box::new(SqliteProjectRepository::open(&db).unwrap()));
-    // Automatic scheduling must not claim a Task even with provider configuration absent.
+    // The internal reconcile operation claims no Task while provider configuration is absent.
     let task_id = ids[2].parse().unwrap();
     let before = store.show_record(task_id).unwrap();
     app.reconcile_agent_dispatch("closed-contract", 1).unwrap();

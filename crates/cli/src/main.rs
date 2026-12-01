@@ -17,18 +17,18 @@ use forge_cli::{
     render_agent_dispatch_status, render_human_status, render_json_status, render_managed_worktree,
     render_managed_worktrees, render_project_here, render_project_registered, render_record,
     render_record_comments, render_record_list, render_record_opened, render_record_updates,
-    request_add_record_comment, request_agent_dispatch_profile, request_agent_dispatch_reconcile,
-    request_agent_dispatch_status, request_delete_record_comment, request_dispatch_record,
-    request_edit_record, request_list_records, request_managed_worktree_create,
-    request_managed_worktree_doctor, request_managed_worktree_info, request_managed_worktree_list,
-    request_managed_worktree_recover, request_managed_worktree_remove,
-    request_open_grilling_under_wayfinder, request_open_record, request_open_spec,
-    request_open_task, request_open_task_under_spec, request_open_task_under_wayfinder,
-    request_open_wayfinder, request_project_setup_hook, request_record_comments,
-    request_record_updates, request_register_project_selected, request_relate_record,
-    request_reopen_dispatch_task, request_resume_dispatch_task, request_retire_agent_assignment,
-    request_select_project, request_show_record, request_start_record, request_status,
-    request_unrelate_record, resolve_endpoint as resolve_managed_endpoint,
+    request_add_record_comment, request_agent_dispatch_profile, request_agent_dispatch_status,
+    request_delete_record_comment, request_dispatch_record, request_edit_record,
+    request_list_records, request_managed_worktree_create, request_managed_worktree_doctor,
+    request_managed_worktree_info, request_managed_worktree_list, request_managed_worktree_recover,
+    request_managed_worktree_remove, request_open_grilling_under_wayfinder, request_open_record,
+    request_open_spec, request_open_task, request_open_task_under_spec,
+    request_open_task_under_wayfinder, request_open_wayfinder, request_project_setup_hook,
+    request_record_comments, request_record_updates, request_register_project_selected,
+    request_relate_record, request_reopen_dispatch_task, request_resume_dispatch_task,
+    request_retire_agent_assignment, request_select_project, request_show_record,
+    request_start_record, request_status, request_unrelate_record,
+    resolve_endpoint as resolve_managed_endpoint,
 };
 use std::io::Read;
 
@@ -132,7 +132,7 @@ enum Command {
         #[command(subcommand)]
         command: WorktreeCommand,
     },
-    /// Configure Workspace dispatch selections and inspect daemon-owned Agent Dispatch.
+    /// Configure and inspect Agent Dispatch; dispatch is unsupported and nothing runs automatically.
     #[command(
         after_long_help = "Dispatch requires both Task and Grilling profile selections and an exclusive existing Herdr binding. Status distinguishes configured completeness from current dispatchability. Task cwd is its bound Managed Worktree; Grilling cwd is its Forge Workspace root. Binding changes are guarded by live Assignments and retained resources in that Workspace; socket changes apply the guard daemon-wide and invalidate every Workspace's provider verification. Profile changes affect future Assignments only. Planning remains available without dispatch configuration."
     )]
@@ -304,6 +304,7 @@ enum TaskCommand {
     /// Open a Task beneath a Wayfinder, selecting one scoped Project.
     UnderWayfinder(OpenTaskUnderWayfinderArgs),
     /// Plan, or with --apply perform, the Assignment recovery runbook for a stuck Task.
+    /// Never launches an Agent.
     Unstick(unstick::UnstickArgs),
 }
 #[derive(Debug, Subcommand)]
@@ -356,7 +357,8 @@ enum AssignmentCommand {
     ///
     /// Run only when the Task and every open Finding are met and all work is committed.
     /// Forge records the commit it observes, without any verdict from you. A dirty or
-    /// invalid worktree is rejected. After requesting review, end your turn and wait.
+    /// invalid worktree is rejected. After requesting review, end your turn; the next Check
+    /// starts only when an operator explicitly dispatches it.
     #[command(name = "request-review")]
     RequestReview {
         #[arg(long)]
@@ -421,12 +423,12 @@ enum AgentDispatchCommand {
     Profile(AgentDispatchProfileArgs),
     /// Inspect configured completeness and probe current provider dispatchability.
     Status(AgentDispatchStatusArgs),
-    /// Reconcile Assignments and provision eligible Tasks; not a read-only check.
-    Reconcile(AgentDispatchRequestArgs),
-    /// Dispatch an eligible Task or interactive Grilling; return an existing open Assignment.
+    /// Unsupported: dispatch one eligible Task or Grilling, or return its open Assignment.
+    /// The launched Agent is not watched, nudged, timed out or completed by Forge.
     /// Readiness, capacity, Dispatch Holds, and recovery safety checks still apply.
     Dispatch(DispatchRecordArgs),
-    /// Controlled acceptance only: execute one Check using an already prepared Managed Worktree.
+    /// Unsupported, for controlled acceptance only: execute one Check in a prepared Managed Worktree.
+    /// The launched Agent is not watched, nudged, timed out or completed by Forge.
     TaskCheckAcceptance(DispatchRecordArgs),
     /// Return an unassigned In Progress Task to Open.
     TaskReopen(DispatchTaskArgs),
@@ -434,7 +436,7 @@ enum AgentDispatchCommand {
     ResetRemediation(ResetRemediationArgs),
     /// Authorize clean or content-bound dirty/staged/untracked salvage after verified retirement; retains holds.
     RecoverRetainedWork(RecoverRetainedWorkArgs),
-    /// Clear a Dispatch Hold, reset interrupted-Check retries and Nudge counters, and optionally nudge the warm Agent with an operator explanation.
+    /// Clear a Dispatch Hold, and reset interrupted-Check retries and Nudge counters.
     Resume(ResumeArgs),
     /// Inspect persisted Assignment evidence without contacting the provider.
     AssignmentInfo(AssignmentRetireArgs),
@@ -507,13 +509,6 @@ struct AgentDispatchProfileArgs {
     json: bool,
 }
 #[derive(Args, Debug)]
-struct AgentDispatchRequestArgs {
-    #[arg(long, value_name = "URL")]
-    server_url: Option<String>,
-    #[arg(long)]
-    json: bool,
-}
-#[derive(Args, Debug)]
 struct DispatchRecordArgs {
     record_id: u64,
     #[arg(long, value_name = "URL")]
@@ -532,7 +527,7 @@ struct DispatchTaskArgs {
 #[derive(Args, Debug)]
 struct ResumeArgs {
     task_id: u64,
-    /// Operator explanation delivered to the open Check-bound Agent as its next Nudge.
+    /// Unsupported: nonblank text is refused and nothing changes, because Forge no longer delivers text to Agents.
     #[arg(long, value_name = "TEXT")]
     explanation: Option<String>,
     #[arg(long, value_name = "URL")]
@@ -616,6 +611,7 @@ enum RecordCommand {
     /// Edit a non-Done Record Body.
     Edit(EditRecordArgs),
     /// Explicitly change Execution Mode after safe ownership/resource handoff.
+    /// Switching to Dispatched launches nothing.
     ExecutionMode(ExecutionModeArgs),
     /// Advance an open Record to in-progress (Tasks require Manual mode).
     Start(RecordIdArgs),
@@ -1199,7 +1195,9 @@ async fn request_review(json: bool) -> i32 {
             if json {
                 println!("{value}");
             } else {
-                println!("Review requested. End your turn and wait.");
+                println!(
+                    "Review requested. End your turn; the next Check starts only when an operator explicitly dispatches it."
+                );
             }
             0
         }
@@ -1354,12 +1352,6 @@ async fn agent_dispatch(command: AgentDispatchCommand, workspace: Option<String>
             )
             .await
             .map(|value| serde_json::to_value(value).unwrap()),
-            args.json,
-        ),
-        AgentDispatchCommand::Reconcile(args) => (
-            request_agent_dispatch_reconcile(&resolve_endpoint(args.server_url.as_deref()).await)
-                .await
-                .map(|value| serde_json::to_value(value).unwrap()),
             args.json,
         ),
         AgentDispatchCommand::Dispatch(args) => (
@@ -2229,7 +2221,7 @@ mod tests {
     }
 
     #[test]
-    fn dispatcher_resume_accepts_an_operator_explanation() {
+    fn dispatcher_resume_still_parses_an_explanation() {
         let cli = Cli::try_parse_from([
             "forge",
             "dispatcher",
@@ -2253,7 +2245,6 @@ mod tests {
         use clap::CommandFactory;
         for args in [
             vec!["forge", "dispatcher", "status"],
-            vec!["forge", "dispatcher", "reconcile"],
             vec!["forge", "dispatcher", "profile"],
             vec!["forge", "dispatcher", "resume", "42"],
             vec!["forge", "dispatcher", "task-reopen", "42"],
@@ -2281,6 +2272,7 @@ mod tests {
             vec!["forge", "agent-dispatch", "bootstrap"],
             vec!["forge", "agent-dispatch", "task-start", "42"],
             vec!["forge", "dispatcher", "bootstrap"],
+            vec!["forge", "dispatcher", "reconcile"],
             vec!["forge", "dispatcher", "task-start", "42"],
             vec!["forge", "assignment", "task-start", "42"],
         ] {
@@ -2303,7 +2295,6 @@ mod tests {
             "dispatch",
             "profile",
             "status",
-            "reconcile",
             "assignment-retire",
         ] {
             assert!(

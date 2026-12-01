@@ -12,10 +12,10 @@ use record_selection::record_client;
 
 use forge_rpc::{
     AddRecordCommentRequest, AgentDispatchApiClient, AgentDispatchProfileResponse,
-    AgentDispatchReconcileResponse, AgentDispatchStatusRequest, AgentDispatchStatusResponse,
-    DeleteRecordCommentRequest, DispatchRecordRequest, DispatchRecordResponse, DoneRecordRequest,
-    EditRecordRequest, ListManagedWorktreesResponse, ListRecordCommentsResponse,
-    ListRecordUpdatesResponse, ListRecordsRequest, ListRecordsResponse, ManagedWorktreeResponse,
+    AgentDispatchStatusRequest, AgentDispatchStatusResponse, DeleteRecordCommentRequest,
+    DispatchRecordRequest, DispatchRecordResponse, DoneRecordRequest, EditRecordRequest,
+    ListManagedWorktreesResponse, ListRecordCommentsResponse, ListRecordUpdatesResponse,
+    ListRecordsRequest, ListRecordsResponse, ManagedWorktreeResponse,
     OpenGrillingUnderWayfinderRequest, OpenRecordRequest, OpenSpecRequest, OpenTaskRequest,
     OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest, OpenWayfinderRequest,
     ProjectApiClient, ProjectHereRequest, ProjectHereResponse, ProjectScopeRequest,
@@ -455,19 +455,6 @@ pub async fn request_agent_dispatch_status(
         })
 }
 
-/// Requests one daemon-owned reconciliation pass.
-///
-/// # Errors
-///
-/// Returns endpoint or daemon failures.
-pub async fn request_agent_dispatch_reconcile(
-    url: &str,
-) -> Result<AgentDispatchReconcileResponse, String> {
-    client(url)?.reconcile().await.map_err(|error| {
-        format!("could not request Agent Dispatch reconciliation through Forge daemon: {error}")
-    })
-}
-
 /// Explicitly dispatches a Task or interactive Grilling Assignment.
 ///
 /// # Errors
@@ -716,10 +703,10 @@ pub async fn request_recover_retained_work(
         .map_err(|error| error.to_string())
 }
 
-/// Clear only the operator-controlled Dispatch Hold. An explanation is delivered to the warm
-/// Check-bound Agent as its next Nudge.
+/// Clear only the operator-controlled Dispatch Hold.
 /// # Errors
-/// Returns endpoint or daemon hold-clearing failures.
+/// Returns endpoint or daemon hold-clearing failures, including the daemon's refusal of a
+/// nonblank explanation.
 pub async fn request_resume_dispatch_task(
     url: &str,
     task_id: u64,

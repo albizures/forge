@@ -359,6 +359,9 @@ fn findings_survive_restart_and_application_compares_evidence_without_git() {
             generated_by_ids: vec![],
         })
         .unwrap();
+    repository
+        .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
+        .unwrap();
     let finding = repository
         .raise_record_finding(task.id, &raise(Severity::Major))
         .unwrap();

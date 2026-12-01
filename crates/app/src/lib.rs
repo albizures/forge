@@ -1087,7 +1087,8 @@ pub trait RecordRepository: ProjectRepository {
         self.start_record(id)
     }
 
-    /// Change explicit execution policy at a safe between-attempt boundary.
+    /// Change explicit execution policy under safe ownership. Switching a Task to Manual
+    /// closes its leftover open attempt; every other change refuses an open attempt.
     ///
     /// # Errors
     /// Rejects unsafe ownership/resources, open attempts, invalid profiles or stale mode.
@@ -1922,7 +1923,7 @@ fn record_dispatch_failure(
     }
     repository.add_record_comment(
         assignment.record_id,
-        "Automatic dispatch stopped after an uncertain provisioning attempt; the Assignment remains open because an Agent may still be live. A Dispatch Hold requires operator investigation.",
+        "Dispatch stopped after an uncertain provisioning attempt; the Assignment remains open because an Agent may still be live. A Dispatch Hold requires operator investigation.",
         Some("agent-dispatch"),
     )
     .map(|_| ())
@@ -2093,20 +2094,20 @@ pub struct DispatchPreflightSelection {
 pub trait AgentDispatchRepository: RecordRepository + WorkspaceDispatchRepository {
     /// Returns the greatest committed global Record Update identifier for read freshness.
     fn record_update_head(&self) -> Result<RecordUpdateId, RegistrationError>;
-    /// Returns the operator-cleared automatic-dispatch block, if any.
+    /// Returns the operator-cleared dispatch block, if any.
     fn dispatch_hold(&self, record_id: u64) -> Result<Option<DispatchHold>, RegistrationError>;
-    /// Creates or replaces the durable block on automatic dispatch.
+    /// Creates or replaces the durable block on dispatch.
     fn hold_dispatch(
         &self,
         record_id: u64,
         reason: &str,
     ) -> Result<DispatchHold, RegistrationError>;
-    /// Clears a durable automatic-dispatch block.
+    /// Clears a durable dispatch block.
     fn resume_dispatch(&self, record_id: u64) -> Result<(), RegistrationError> {
         self.resume_dispatch_with_explanation(record_id, None)
     }
     /// Clear the hold like `resume_dispatch`, restart the Nudge counters of the Task's open
-    /// Assignments, and queue the operator's explanation for the next Nudge.
+    /// Assignments, and store the explanation. The application never passes one.
     /// # Errors
     /// Returns persistence failures; nothing changes on failure.
     fn resume_dispatch_with_explanation(
@@ -3131,19 +3132,25 @@ impl Application {
         dispatch.reopen_record(task_id)
     }
 
-    /// Clears the operator-controlled automatic-dispatch hold for a Task.
+    /// Clears the operator-controlled Dispatch Hold for a Task. A blank explanation
+    /// counts as none.
     ///
     /// # Errors
     ///
-    /// Returns persistence failures.
+    /// Refuses a nonblank explanation before any write, because Forge no longer delivers text to
+    /// Agents. Returns persistence failures.
     pub fn resume_task_dispatch(
         &self,
         task_id: u64,
         explanation: Option<&str>,
     ) -> Result<(), RegistrationError> {
-        let explanation = explanation.map(str::trim).filter(|text| !text.is_empty());
-        self.dispatch()?
-            .resume_dispatch_with_explanation(task_id, explanation)
+        if explanation.is_some_and(|text| !text.trim().is_empty()) {
+            return Err(RegistrationError::new(
+                "resume-explanation-unsupported",
+                "Forge no longer delivers text to Agents, so nothing was changed; plain `resume` clears the hold",
+            ));
+        }
+        self.dispatch()?.resume_dispatch(task_id)
     }
 
     /// Inspects persisted Assignment evidence without contacting the provider or changing state.
@@ -3291,7 +3298,7 @@ impl Application {
         })
     }
 
-    /// Requests one bounded reconciliation scan owned entirely by this daemon.
+    /// Runs one bounded reconciliation scan. No production caller remains (ADR-0013).
     ///
     /// # Errors
     ///
@@ -4348,13 +4355,7 @@ mod tests {
                 workspace_id: "test".into(),
                 id: (records.len() + 1) as u64,
                 record_type: record.record_type,
-                execution_mode: if record.record_type == RecordType::Task
-                    && !record.project_slugs.is_empty()
-                {
-                    ExecutionMode::Dispatched
-                } else {
-                    ExecutionMode::Manual
-                },
+                execution_mode: ExecutionMode::Manual,
                 body: record.body.clone(),
                 project_slugs: record.project_slugs.clone(),
                 status: RecordStatus::Open,
@@ -4401,7 +4402,7 @@ mod tests {
                 record_type: RecordType::Task,
                 body: body.to_owned(),
                 project_slugs: spec.project_slugs,
-                execution_mode: ExecutionMode::Dispatched,
+                execution_mode: ExecutionMode::Manual,
                 workspace_id: spec.workspace_id,
                 status: RecordStatus::Open,
                 completion_resolution: None,
@@ -4461,7 +4462,7 @@ mod tests {
                 record_type: RecordType::Task,
                 body: body.to_owned(),
                 project_slugs: vec![project_slug],
-                execution_mode: ExecutionMode::Dispatched,
+                execution_mode: ExecutionMode::Manual,
                 workspace_id: wayfinder.workspace_id,
                 status: RecordStatus::Open,
                 completion_resolution: None,

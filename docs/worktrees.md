@@ -26,7 +26,7 @@ forge worktree list --all --workspace personal
 ```
 
 All worktree commands accept `--json`. Explicit creation chooses branch and base;
-automatic dispatch uses the Task's persisted Base Commit and deterministic Task
+explicit dispatch uses the Task's persisted Base Commit and deterministic Task
 Branch `feat/forge-<record-id>`. Explicit [Task stacks](stacks.md) resolve their
 Base Commit at preparation from the selected root branch or completed predecessor;
 stacked worktrees require that pinned commit and deterministic branch even for
@@ -75,7 +75,7 @@ forge project setup-hook clear --workspace personal --project alpha
 Hooks receive `FORGE_PROJECT_SLUG` (the qualified Project reference),
 `FORGE_RECORD_ID`, `FORGE_WORKTREE_PATH`, `FORGE_BRANCH`, and `FORGE_BASE`.
 A nonzero exit retains the checkout and cleanup-required claim for investigation
-and prevents automatic preparation retry; there is no implicit rollback.
+and blocks preparation until repaired; there is no automatic retry or implicit rollback.
 
 ```sh
 forge worktree recover <task-id> --confirm-no-active-agent

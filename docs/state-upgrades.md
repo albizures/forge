@@ -10,7 +10,7 @@ The 19 → 20 step adds the empty `assignment_nudges` and `assignment_prompt_int
 tables for [Nudge](dispatch.md#nudges-for-idle-check-bound-agents) counters and
 durable prompt intents. No Nudge or prompt intent is invented for existing Assignments;
 ordinary schema-19 opening rejects before writes. The `pending_explanation` column
-(operator resume text) belongs to this same unreleased revision rather than a 21st step;
+(resume text from earlier revisions) belongs to this same unreleased revision rather than a 21st step;
 stores created from an earlier revision-20 development build must be recreated.
 The same step removes the retired agent-submitted handoff state (formerly
 "Continuations"). It **drops** the `check_continuations` and `check_continuation_resets`

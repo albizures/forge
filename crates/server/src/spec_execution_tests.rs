@@ -10,6 +10,9 @@ fn open_parent_explicit_acceptance_and_automatic_dispatch_never_allocate() {
         project_slugs: vec!["one/api".into()], generated_by_ids: vec![],
     }).unwrap();
     let task = store.open_task_under_spec("Do not execute yet", parent.id, vec![]).unwrap();
+    let task = store
+        .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
+        .unwrap();
     provider.reset();
     assert_eq!(app.dispatch_record(task.id).unwrap_err().code, "spec-execution-blocked");
     assert_eq!(app.execute_task_check_acceptance(task.id).unwrap_err().code, "spec-execution-blocked");
@@ -38,6 +41,9 @@ fn forced_prerequisite_reports_workflow_eligibility_without_bypassing_normal_dis
     }).unwrap();
     let prerequisite = open("Obsolete prerequisite");
     let dependent = open("Still needs dispatch configuration");
+    for task in [&prerequisite, &dependent] {
+        store.set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched).unwrap();
+    }
     store.relate_records(dependent.id, prerequisite.id, forge_app::RecordRelationshipKind::DependsOn).unwrap();
     let checks = store.list_record_checks(dependent.id).unwrap();
     provider.reset();
@@ -69,6 +75,9 @@ fn legacy_started_plan_missing_inheritance_blocks_before_git_or_provider_work() 
     }).unwrap();
     let first = store.open_task_under_spec("First", parent.id, vec![]).unwrap();
     let second = store.open_task_under_spec("Second", parent.id, vec![]).unwrap();
+    let second = store
+        .set_stored_execution_mode(second.id, forge_app::ExecutionMode::Dispatched)
+        .unwrap();
     store.relate_records(second.id, first.id, forge_app::RecordRelationshipKind::DependsOn).unwrap();
     // Reproduce a pre-gate snapshot using a separate connection, not a live recovery action.
     rusqlite::Connection::open(&fixture.database).unwrap().execute(

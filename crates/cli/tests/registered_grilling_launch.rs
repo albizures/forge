@@ -1,20 +1,17 @@
 //! Production dispatch through Herdr's socket seam and the delivered real Forge CLI.
+#[path = "support/herdr.rs"]
+mod herdr;
 use forge_app::{
     AgentDispatchRepository, DispatchWorkspace, NewTypedRecord, Project, ProjectRepository,
     RecordRepository, RecordType, WorkspaceDispatchRepository, WorkspaceRepository,
 };
 use forge_server::{DaemonConfig, serve};
 use forge_store::SqliteProjectRepository;
-use serde_json::{Value, json};
+use herdr::FakeHerdr;
+use serde_json::Value;
 use std::{
-    io::{BufRead, BufReader, Write},
-    os::unix::net::UnixListener,
     path::{Path, PathBuf},
     process::Command,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -102,77 +99,8 @@ async fn exercise_launch() {
     .unwrap();
     let db = fixture.0.join("store.sqlite");
     let socket = fixture.0.join("provider.sock");
-    let listener = UnixListener::bind(&socket).unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let calls: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
-    let stop = Arc::new(AtomicBool::new(false));
-    let worker = {
-        let calls = calls.clone();
-        let stop = stop.clone();
-        std::thread::spawn(move || {
-            while !stop.load(Ordering::SeqCst) {
-                let (mut stream, _) = match listener.accept() {
-                    Ok(stream) => stream,
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(Duration::from_millis(1));
-                        continue;
-                    }
-                    Err(error) => panic!("{error}"),
-                };
-                let mut line = String::new();
-                BufReader::new(stream.try_clone().unwrap())
-                    .read_line(&mut line)
-                    .unwrap();
-                let request: Value = serde_json::from_str(&line).unwrap();
-                let result = match request["method"].as_str().unwrap() {
-                    "ping" => json!({"type":"pong","protocol":22}),
-                    "session.snapshot" => {
-                        json!({"type":"session_snapshot","snapshot":{"protocol":22,"schema_version":1,"workspaces":[]}})
-                    }
-                    "workspace.get" => json!({"workspace":{"workspace_id":"provider-workspace"}}),
-                    "tab.create" => json!({"tab":{"tab_id":"tab"},"root_pane":{"pane_id":"pane"}}),
-                    "agent.start" => json!({"type":"agent_started","agent":{
-                        "name":request["params"]["name"],"agent":"pi","workspace_id":"provider-workspace",
-                        "tab_id":"tab","pane_id":"pane","terminal_id":"terminal","agent_status":"unknown","launch_pending":true
-                    }}),
-                    "agent.get" => json!({"type":"agent_info","agent":{
-                        "name":request["params"]["target"],"agent":"pi","workspace_id":"provider-workspace",
-                        "tab_id":"tab","pane_id":"pane","terminal_id":"terminal","agent_status":"idle","interactive_ready":true
-                    }}),
-                    "agent.prompt" => {
-                        // Authenticate while the one-shot bootstrap delivery is still in flight.
-                        let env = {
-                            let calls = calls.lock().unwrap();
-                            calls.iter().rfind(|c| c["method"] == "tab.create").unwrap()["params"]["env"].as_object().unwrap().clone()
-                        };
-                        let cli = env["FORGE_ASSIGNMENT_FORGE_CLI"].as_str().unwrap();
-                        let mut command = Command::new(cli);
-                        command.args(["assignment", "bootstrap", "--json"]);
-                        for (key, value) in env {
-                            command.env(key, value.as_str().unwrap());
-                        }
-                        let output = command.output().unwrap();
-                        assert!(
-                            output.status.success(),
-                            "{}",
-                            String::from_utf8_lossy(&output.stderr)
-                        );
-                        let bootstrap: Value = serde_json::from_slice(&output.stdout).unwrap();
-                        assert_eq!(bootstrap["context"]["record"]["status"], "in_progress");
-                        assert!(bootstrap["behavior"].is_string());
-                        json!({"type":"agent_prompted","agent":{
-                            "name":request["params"]["target"],"agent":"pi","workspace_id":"provider-workspace",
-                            "tab_id":"tab","pane_id":"pane","terminal_id":"terminal","agent_status":"working"
-                        }})
-                    }
-                    method => panic!("unexpected provider call {method}"),
-                };
-                calls.lock().unwrap().push(request);
-                serde_json::to_writer(&mut stream, &json!({"result":result})).unwrap();
-                stream.write_all(b"\n").unwrap();
-            }
-        })
-    };
+    let herdr = FakeHerdr::new(&socket);
+    let calls = herdr.calls.clone();
     let store = SqliteProjectRepository::open(&db).unwrap();
     store.create_workspace("test", "test", &workspace).unwrap();
     store
@@ -335,6 +263,9 @@ async fn exercise_launch() {
             generated_by_ids: vec![],
         })
         .unwrap();
+    let task = store
+        .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
+        .unwrap();
     store.set_task_base_commit(task.id, base.trim()).unwrap();
     drop(store);
     let task_id = task.id.to_string();
@@ -461,16 +392,12 @@ async fn exercise_launch() {
         let duplicate: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(duplicate["already_assigned"], true);
     }
-    assert_eq!(
-        calls
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|call| call["method"] == "agent.start")
-            .count(),
-        2
-    );
+    assert_eq!(herdr.calls_of("agent.start"), 2);
+    let bootstraps = herdr.bootstraps.lock().unwrap();
+    assert_eq!(bootstraps.len(), 2);
+    for bootstrap in bootstraps.iter() {
+        assert_eq!(bootstrap["context"]["record"]["status"], "in_progress");
+        assert!(bootstrap["behavior"].is_string());
+    }
     daemon.abort();
-    stop.store(true, Ordering::SeqCst);
-    worker.join().unwrap();
 }

@@ -87,7 +87,10 @@ fn gates(c: &Connection, record: &Record) -> Result<Vec<BypassedGate>, Registrat
         if record.execution_mode == forge_app::ExecutionMode::Dispatched {
             gates.push(BypassedGate {
                 code: "dispatched-completion-forbidden".into(),
-                message: "ordinary Task completion requires Manual Execution Mode".into(),
+                message: format!(
+                    "ordinary Task completion requires Manual Execution Mode; {}",
+                    super::execution_modes::SWITCH_MODE_ADVICE
+                ),
             });
         }
         super::checks::completion_bypasses(c, record.id, &mut gates)?;

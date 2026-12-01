@@ -330,13 +330,7 @@ async fn fixed_layout_selection_and_lifecycle_survive_reopen_without_dispatch_co
     assert!(!nested_path.exists());
     // Completion retains the Claim, and a new application can inspect/remove it.
     store
-        .set_record_execution_mode(
-            task.id,
-            forge_rpc::ExecutionMode::Dispatched,
-            forge_rpc::ExecutionMode::Manual,
-            "fixture",
-            "Manual lifecycle",
-        )
+        .set_stored_execution_mode(task.id, forge_rpc::ExecutionMode::Manual)
         .unwrap();
     store.start_record(task.id).unwrap();
     for check in store.list_record_checks(task.id).unwrap() {
@@ -353,6 +347,9 @@ async fn fixed_layout_selection_and_lifecycle_survive_reopen_without_dispatch_co
     assert!(other_path.exists());
     let invalid_task = reopened
         .open_task("invalid metadata", Some("one/tools".into()))
+        .unwrap();
+    store
+        .set_stored_execution_mode(invalid_task.id, forge_app::ExecutionMode::Dispatched)
         .unwrap();
     let invalid = reopened.prepare_dispatch_worktree(invalid_task.id).unwrap();
     std::fs::remove_file(invalid.path.join(".git")).unwrap();
@@ -409,8 +406,14 @@ async fn fixed_layout_selection_and_lifecycle_survive_reopen_without_dispatch_co
     let failed_one = reopened
         .open_task("failed hook", Some("one/api".into()))
         .unwrap();
+    let failed_one = store
+        .set_stored_execution_mode(failed_one.id, forge_app::ExecutionMode::Dispatched)
+        .unwrap();
     let failed_two = reopened
         .open_task("failed hook", Some("two/api".into()))
+        .unwrap();
+    let failed_two = store
+        .set_stored_execution_mode(failed_two.id, forge_app::ExecutionMode::Dispatched)
         .unwrap();
     store
         .set_project_setup_hook("one/api", Some("exit 9"))
@@ -457,6 +460,9 @@ fn assignment_and_retained_resource_guards_precede_even_forced_git_cleanup() {
     app.register_workspace_project("one", &root, "api").unwrap();
     let task = app
         .open_task("retained by agent", Some("one/api".into()))
+        .unwrap();
+    let task = store
+        .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
         .unwrap();
     let claim = app.prepare_dispatch_worktree(task.id).unwrap();
     store
@@ -570,6 +576,9 @@ fn symlink_redirection_is_rejected_before_git_effects_and_during_recovery_or_rem
         std::fs::remove_file(link).unwrap();
     }
     let task = app.open_task("retained", Some("one/api".into())).unwrap();
+    let task = store
+        .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
+        .unwrap();
     let claim = app.prepare_dispatch_worktree(task.id).unwrap();
     let moved = outside.join("retained");
     std::fs::rename(&claim.path, &moved).unwrap();

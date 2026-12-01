@@ -35,7 +35,7 @@ pub struct TemplatePage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stack_preflight: Option<StackTemplatePreflight>,
 }
-/// Read-only compatibility observation for future default Dispatched Stack Tasks.
+/// Read-only compatibility observation for future Dispatched Stack Tasks.
 /// This does not certify hosting/provider readiness or reserve the template version.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct StackTemplatePreflight {

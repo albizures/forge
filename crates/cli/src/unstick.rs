@@ -24,7 +24,7 @@ pub struct UnstickArgs {
     /// Reset exhausted remediation budgets (requires --actor and --message).
     #[arg(long)]
     reset_budgets: bool,
-    /// Retire an agent that Forge still reports as active.
+    /// Retire an agent last recorded as active; Forge no longer checks.
     #[arg(long)]
     retire_working: bool,
     /// Operator attribution for salvage and budget resets.
@@ -106,7 +106,6 @@ fn kind(kind: UnstickStepKind) -> &'static str {
         UnstickStepKind::Salvage => "Keep leftover work",
         UnstickStepKind::ResetRemediation => "Reset remediation budget",
         UnstickStepKind::Resume => "Clear Dispatch Hold",
-        UnstickStepKind::Dispatch => "Dispatch",
     }
 }
 
@@ -169,6 +168,9 @@ fn render(report: &UnstickReport) -> String {
     if let Some(id) = report.assignment_id.as_ref().filter(|_| report.applied) {
         let _ = writeln!(out, "Inspect: forge dispatcher assignment-info {id}");
     }
+    if let Some(command) = &report.next_command {
+        let _ = writeln!(out, "Next, only if you want to launch an Agent: {command}");
+    }
     out
 }
 
@@ -185,6 +187,17 @@ mod tests {
             applied,
             steps,
             assignment_id: None,
+            next_command: None,
+        }
+    }
+
+    #[test]
+    fn human_output_ends_with_the_next_command() {
+        for verdict in [UnstickVerdict::Unstuck, UnstickVerdict::NothingToDo] {
+            let mut report = report(true, Vec::new(), verdict);
+            report.next_command = Some("forge dispatcher dispatch 38".into());
+            assert!(render(&report).ends_with(": forge dispatcher dispatch 38\n"));
+            assert_eq!(exit_code(verdict), 0);
         }
     }
 
@@ -216,7 +229,7 @@ mod tests {
         let text = render(&report(
             false,
             vec![UnstickStep {
-                kind: UnstickStepKind::Dispatch,
+                kind: UnstickStepKind::Resume,
                 status: UnstickStepStatus::Pending,
                 reason: "r".into(),
                 assignment_id: None,
@@ -225,7 +238,7 @@ mod tests {
             }],
             UnstickVerdict::Stuck,
         ));
-        assert!(text.contains("1. Dispatch: will run"));
+        assert!(text.contains("1. Clear Dispatch Hold: will run"));
         assert!(text.contains("Run: forge task unstick 38 --apply"));
     }
 }

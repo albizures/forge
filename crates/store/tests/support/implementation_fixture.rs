@@ -1,13 +1,9 @@
 //! Shared Implementation Check fixture: a launched Task with a controllable HEAD and dirty flag.
 #![allow(dead_code)]
 use forge_app::{
-    Application, DispatchWorkspace, ManagedWorktreeAdapter, ManagedWorktreeRepository,
-    NewTypedRecord, Project, ProjectRepository, RecordRepository, RecordType, RegistrationError,
-    RepositoryInspector, WorkspaceDispatchRepository, WorkspaceRepository,
-    WorktreeSafetyAssessment,
-    agent_profiles::ResourceCatalog,
-    check_templates::{CheckCriterion, TemplateReplacement},
-    outcomes::Evidence,
+    Application, ManagedWorktreeAdapter, ManagedWorktreeRepository, NewTypedRecord, Project,
+    ProjectRepository, RecordRepository, RecordType, RegistrationError, RepositoryInspector,
+    WorkspaceDispatchRepository, WorkspaceRepository, WorktreeSafetyAssessment, outcomes::Evidence,
 };
 use forge_store::SqliteProjectRepository;
 use std::path::{Path, PathBuf};
@@ -17,7 +13,10 @@ use std::sync::{
 };
 #[path = "task_attempt_adapters.rs"]
 mod adapters;
+#[path = "dispatch_setup.rs"]
+mod dispatch_setup;
 pub use adapters::{Local, Provider};
+use dispatch_setup::{bind_provider, pin_checks, register_profile};
 
 pub struct Head(Arc<Mutex<String>>);
 impl RepositoryInspector for Head {
@@ -67,6 +66,12 @@ impl ManagedWorktreeAdapter for Checkout {
     }
 }
 
+fn work_profile(body: &str) -> String {
+    format!(
+        "---\nversion: 1\nruntime: herdr/pi\nmodel: openai/gpt-5\nthinkingLevel: low\ntools: [read]\n---\n{body}"
+    )
+}
+
 pub struct Fixture {
     pub root: PathBuf,
     pub store: SqliteProjectRepository,
@@ -102,12 +107,6 @@ impl Fixture {
             "---\nname: work\ndescription: work\n---\nWork",
         )
         .unwrap();
-        std::fs::create_dir_all(root.join(".agents/profiles")).unwrap();
-        std::fs::write(
-            root.join(".agents/profiles/work.md"),
-            format!("---\nversion: 1\nruntime: herdr/pi\nmodel: openai/gpt-5\nthinkingLevel: low\ntools: [read]\n---\n{profile_body}"),
-        )
-        .unwrap();
         let path = root.join("store.sqlite");
         let store = SqliteProjectRepository::open(&path).unwrap();
         store.create_workspace("test", "Test", &root).unwrap();
@@ -120,50 +119,22 @@ impl Fixture {
                 origin_url: "https://example.test/api.git".into(),
             })
             .unwrap();
-        let policy = ResourceCatalog::discover(&root.join("operator"), &root)
-            .unwrap()
-            .resolve(&root, ".agents/profiles/work.md")
-            .unwrap();
-        let pinned = store
-            .register_agent_profile("test", RecordType::Task, &policy)
-            .unwrap();
+        let pinned = register_profile(
+            &store,
+            RecordType::Task,
+            &root.join("operator"),
+            &root,
+            "work.md",
+            &work_profile(profile_body),
+        );
         store
-            .select_workspace_profile("test", RecordType::Task, Some(pinned.revision))
+            .select_workspace_profile("test", RecordType::Task, Some(pinned))
             .unwrap();
         store
             .select_workspace_profile("test", RecordType::Grilling, Some(1))
             .unwrap();
-        let generation = store
-            .workspace_dispatch_configuration("test")
-            .unwrap()
-            .provider_generation;
-        store
-            .retain_verified_workspace_binding(
-                "test",
-                Some(&DispatchWorkspace {
-                    id: "provider".into(),
-                }),
-                generation,
-            )
-            .unwrap();
-        store
-            .replace_check_template(
-                "test/api",
-                &TemplateReplacement {
-                    expected_version: 0,
-                    actor: "operator".into(),
-                    message: "Pin".into(),
-                    criteria: checks
-                        .iter()
-                        .map(|name| CheckCriterion {
-                            name: (*name).into(),
-                            description: (*name).into(),
-                            profile_revision: Some(pinned.revision),
-                        })
-                        .collect(),
-                },
-            )
-            .unwrap();
+        bind_provider(&store, "provider");
+        pin_checks(&store, checks, pinned);
         let task = store
             .open_typed_record(&NewTypedRecord {
                 record_type: RecordType::Task,
@@ -171,6 +142,9 @@ impl Fixture {
                 body: "Deliver work".into(),
                 generated_by_ids: vec![],
             })
+            .unwrap();
+        let task = store
+            .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
             .unwrap();
         store
             .set_task_base_commit(task.id, &"a".repeat(40))
@@ -192,23 +166,18 @@ impl Fixture {
     /// Register a newer Task profile revision with `body` and make it the Workspace default; the
     /// Check Template keeps pinning the revision the Fixture started with.
     pub fn select_newer_profile(&self, body: &str) -> u32 {
-        std::fs::write(
-            self.root.join(".agents/profiles/work.md"),
-            format!("---\nversion: 1\nruntime: herdr/pi\nmodel: openai/gpt-5\nthinkingLevel: low\ntools: [read]\n---\n{body}"),
-        )
-        .unwrap();
-        let policy = ResourceCatalog::discover(&self.root.join("operator"), &self.root)
-            .unwrap()
-            .resolve(&self.root, ".agents/profiles/work.md")
-            .unwrap();
-        let newer = self
-            .store
-            .register_agent_profile("test", RecordType::Task, &policy)
-            .unwrap();
+        let newer = register_profile(
+            &self.store,
+            RecordType::Task,
+            &self.root.join("operator"),
+            &self.root,
+            "work.md",
+            &work_profile(body),
+        );
         self.store
-            .select_workspace_profile("test", RecordType::Task, Some(newer.revision))
+            .select_workspace_profile("test", RecordType::Task, Some(newer))
             .unwrap();
-        newer.revision
+        newer
     }
 
     pub fn app(&self) -> Application {

@@ -148,6 +148,9 @@ fn reject_unpinned_implementation(store: &SqliteProjectRepository, revision: u32
         .open_task_under_spec("Incomplete implementation pin", parent.id, vec![])
         .unwrap();
     store
+        .set_stored_execution_mode(child.id, forge_app::ExecutionMode::Dispatched)
+        .unwrap();
+    store
         .configure_task_stack(
             child.id,
             &StackSource::Root {
@@ -275,6 +278,9 @@ fn dispatched_publication(unchanged: bool) {
                     body: "Deliver a slice".into(),
                     generated_by_ids: vec![],
                 })
+                .unwrap();
+            let task = store
+                .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
                 .unwrap();
             store
                 .set_task_base_commit(task.id, &"c".repeat(40))

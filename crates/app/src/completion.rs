@@ -21,7 +21,7 @@ impl DependencyConsequences {
     pub fn new(newly_eligible_record_ids: Vec<u64>) -> Self {
         Self {
             newly_eligible_record_ids,
-            warning: "Normal reconciliation may dispatch newly eligible dependents. Eligibility is not dispatchability or a launch promise; Stack and publication evidence remain independent. Completion neither pauses dispatch nor launches work.".into(),
+            warning: "Nothing runs automatically: newly eligible dependents wait for an explicit command. Eligibility is not dispatchability; Stack and publication evidence remain independent.".into(),
         }
     }
 }

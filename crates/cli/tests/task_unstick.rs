@@ -103,6 +103,10 @@ impl Fixture {
     /// An Open Task whose agent missed its acknowledgement deadline and holds a pane,
     /// optionally with a crash-left provisioning marker.
     async fn new(unknown: bool) -> Self {
+        Self::with_deadline(unknown, 1000).await
+    }
+
+    async fn with_deadline(unknown: bool, deadline_millis: u64) -> Self {
         let path = std::env::temp_dir().join(format!(
             "forge-unstick-{}-{}.sqlite3",
             std::process::id(),
@@ -123,6 +127,9 @@ impl Fixture {
             .unwrap()
             .id;
         store
+            .set_stored_execution_mode(task, forge_app::ExecutionMode::Dispatched)
+            .unwrap();
+        store
             .create_agent_assignment(&NewAgentAssignment {
                 id: "stuck".into(),
                 record_id: task,
@@ -130,7 +137,7 @@ impl Fixture {
                 profile_revision: 1,
             })
             .unwrap();
-        store.begin_agent_launch("stuck", 1000).unwrap();
+        store.begin_agent_launch("stuck", deadline_millis).unwrap();
         let mut resources = vec![("pane", "persisted-pane")];
         if unknown {
             resources.push(("provision-intent", "once"));
@@ -204,6 +211,13 @@ impl Fixture {
             .collect()
     }
 
+    fn assert_names_dispatch(&self, report: &Value) {
+        assert_eq!(
+            report["next_command"],
+            format!("forge dispatcher dispatch {}", self.task)
+        );
+    }
+
     fn assert_untouched(&self) {
         let assignment = self.store.agent_assignment("stuck").unwrap();
         assert!(
@@ -238,7 +252,6 @@ async fn plan_changes_nothing_and_names_required_flags() {
             pair("retire", "pending"),
             pair("resolve-unknown", "needs-flag"),
             pair("resume", "pending"),
-            pair("dispatch", "pending"),
         ]
     );
     assert_eq!(report["steps"][1]["required_flags"][0], "agent-gone");
@@ -253,36 +266,56 @@ async fn plan_changes_nothing_and_names_required_flags() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn apply_runs_runbook_in_order_and_stops_at_first_failure() {
+async fn apply_recovers_in_order_without_launching_and_names_the_next_step() {
     let fixture = Fixture::new(true).await;
     let (output, report) = fixture.unstick(&["--apply", "--agent-gone"]);
-    // This daemon has no Managed Worktrees, so the final dispatch gate rejects the launch.
-    assert_eq!(output.status.code(), Some(1));
-    assert_eq!(report["verdict"], "failed");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(report["verdict"], "unstuck");
     assert_eq!(
         Fixture::steps(&report),
         vec![
             pair("retire", "done"),
             pair("resolve-unknown", "done"),
             pair("resume", "done"),
-            pair("dispatch", "failed"),
         ]
     );
-    assert!(
-        report["steps"][3]["error"]
-            .as_str()
-            .unwrap()
-            .contains("managed-worktrees-unavailable")
-    );
+    fixture.assert_names_dispatch(&report);
+    assert!(report.get("assignment_id").is_none());
     let info = fixture.store.agent_assignment_info("stuck").unwrap();
     assert!(info.assignment.closed_at_millis.is_some());
     assert!(!info.capacity_reserved(), "all resources reconciled");
     assert!(info.unknown_resource_resolution.is_some());
     assert!(fixture.store.dispatch_hold(fixture.task).unwrap().is_none());
 
-    // A re-run sees the reconciled state and only retries the launch.
-    let (_, report) = fixture.unstick(&[]);
-    assert_eq!(Fixture::steps(&report), vec![pair("dispatch", "pending")]);
+    // Once recovered, neither a plan nor an apply has anything left to do.
+    for (flags, applied) in [(&[][..], false), (&["--apply"][..], true)] {
+        let (output, report) = fixture.unstick(flags);
+        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(report["verdict"], "nothing-to-do");
+        assert_eq!(report["applied"], applied);
+        assert!(Fixture::steps(&report).is_empty());
+        fixture.assert_names_dispatch(&report);
+        assert!(report.get("assignment_id").is_none());
+    }
+    assert_eq!(
+        fixture
+            .store
+            .list_agent_assignments(fixture.task)
+            .unwrap()
+            .len(),
+        1,
+        "recovery never claims a new Assignment"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn apply_without_steps_reports_the_plan_verdict() {
+    let fixture = Fixture::with_deadline(false, u64::MAX >> 1).await;
+    let (output, report) = fixture.unstick(&["--apply"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(report["verdict"], "launching");
+    assert!(report.get("next_command").is_none());
+    fixture.assert_untouched();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -293,11 +326,7 @@ async fn provider_failure_stops_before_later_steps_and_keeps_hold() {
     assert_eq!(output.status.code(), Some(1));
     assert_eq!(
         Fixture::steps(&report),
-        vec![
-            pair("retire", "failed"),
-            pair("resume", "pending"),
-            pair("dispatch", "pending"),
-        ]
+        vec![pair("retire", "failed"), pair("resume", "pending"),]
     );
     let info = fixture.store.agent_assignment_info("stuck").unwrap();
     assert!(info.capacity_reserved(), "failed cleanup retains capacity");
@@ -323,6 +352,12 @@ async fn active_agent_is_never_retired_without_explicit_flag() {
 
     let (_, report) = fixture.unstick(&["--apply"]);
     assert_eq!(report["verdict"], "unstuck");
+    assert_eq!(report["assignment_id"], "stuck");
+    fixture.assert_names_dispatch(&report);
+    let summary = report["summary"].as_str().unwrap();
+    for text in ["Forge no longer checks", "--retire-working"] {
+        assert!(summary.contains(text), "{summary}");
+    }
     assert!(
         fixture
             .store
@@ -331,12 +366,46 @@ async fn active_agent_is_never_retired_without_explicit_flag() {
             .closed_at_millis
             .is_none()
     );
-    let (output, report) = fixture.unstick(&[]);
-    assert_eq!(output.status.code(), Some(0));
-    assert_eq!(report["verdict"], "healthy");
-    assert!(Fixture::steps(&report).is_empty());
+    for flags in [&[][..], &["--apply"][..]] {
+        let (output, report) = fixture.unstick(flags);
+        assert_eq!(output.status.code(), Some(0));
+        assert_eq!(report["verdict"], "healthy");
+        assert!(Fixture::steps(&report).is_empty());
+        assert_eq!(report["assignment_id"], "stuck");
+        let summary = report["summary"].as_str().unwrap();
+        for text in [
+            "Assignment stuck was last recorded as active",
+            "Forge no longer checks",
+            "--retire-working",
+        ] {
+            assert!(summary.contains(text), "{summary}");
+        }
+    }
 
     // Opting in plans a retirement of the active agent.
     let (_, report) = fixture.unstick(&["--retire-working"]);
     assert_eq!(Fixture::steps(&report)[0], pair("retire", "pending"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_manual_task_is_stopped_with_advice_to_finish_it_by_hand() {
+    let fixture = Fixture::new(false).await;
+    fixture
+        .store
+        .set_stored_execution_mode(fixture.task, forge_app::ExecutionMode::Manual)
+        .unwrap();
+    for flags in [&[][..], &["--apply"][..]] {
+        let (output, report) = fixture.unstick(flags);
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(report["verdict"], "stopped");
+        assert!(Fixture::steps(&report).is_empty());
+        let summary = report["summary"].as_str().unwrap();
+        for text in ["manual-dispatch-forbidden", "is manual", "by hand"] {
+            assert!(summary.contains(text), "{summary}");
+        }
+        for text in ["Spec recovery runbook", "select Dispatched"] {
+            assert!(!summary.contains(text), "{summary}");
+        }
+        fixture.assert_untouched();
+    }
 }

@@ -1,5 +1,7 @@
 # Permit explicit operator-forced completion without rewriting assessment evidence
 
+- **Amended by:** [ADR-013](0013-forge-never-starts-work-by-itself.md). The forced-completion warning now says that newly eligible dependents wait for an explicit command; the verdict and evidence rules still apply.
+
 Obsolete Records can remain unclosable after replacement work is complete because their original Checks, parent execution gates, or legacy plans no longer apply. Retrofitting historical execution plans or inventing passing assessments would distort evidence; a separate terminal status would expand the lifecycle and its scheduling semantics.
 
 Retain Done and permit an explicit operator-only completion override with a required Completion Resolution. It can close Open or In Progress Records despite unmet workflow/completion requirements, but cannot bypass active execution, unresolved ownership, open Manual attempts, or unsafe retained resources. Preserve all Checks, Assessments, Findings, configuration pins, and publication evidence. Persist the forced nature, operator attribution, resolution, and bypassed gates atomically with closure.

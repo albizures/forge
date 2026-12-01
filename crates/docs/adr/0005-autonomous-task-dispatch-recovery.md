@@ -4,6 +4,7 @@
 - **Date:** 2026-10-25
 - **Decision scope:** Dispatcher lifecycle, Git worktree safety, and Herdr provider ownership
 - **Partially superseded by:** [ADR-008](0008-operator-selected-dispatch-workspaces.md) for provider-container ownership and conservative replacement. The Forge-created neutral-root container described below is historical, not current setup guidance; see [Workspaces](../../../docs/workspaces.md).
+- **Amended by:** [ADR-013](0013-forge-never-starts-work-by-itself.md). Forge no longer selects, launches, continues or reconciles work by itself; the automatic behavior described below is historical. Evidence preservation and ownership safety still apply to an explicitly dispatched Record.
 
 ## Context
 

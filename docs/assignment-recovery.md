@@ -1,5 +1,14 @@
 # Assignment recovery
 
+> **Nothing runs automatically, and dispatch is unsupported.** The daemon never
+> starts work by itself: it selects no Task, launches no Agent or next Check, sends
+> no Nudge, watches no Agent and completes no Task
+> ([ADR 0013](../crates/docs/adr/0013-forge-never-starts-work-by-itself.md)).
+> Forge no longer detects a lost, idle or unacknowledged Agent, so a stored
+> Assignment state may be out of date: check Herdr before acting. Every recovery step,
+> and any relaunch after it, is an explicit command. To finish dispatched work, see
+> [explicit dispatch without a watcher](dispatch.md#explicit-dispatch-without-a-watcher).
+
 Use this ordered runbook to investigate uncertain launches, revoke Assignments,
 verify provider cleanup, and safely restore dispatch eligibility. For initial
 configuration and launch behavior, see [dispatch operations](dispatch.md).
@@ -18,14 +27,18 @@ forge task unstick <task-id> --apply --agent-gone --keep-work --actor <operator>
 
 Without `--apply` it changes nothing and lists the steps that apply, in order:
 retire old attempts, resolve unknown resources, salvage retained work, reset
-exhausted budgets, clear the hold, then dispatch. With `--apply` it refuses to
+exhausted budgets, then clear the hold. It never launches an Agent: a successful
+apply ends by naming `forge dispatcher dispatch <task-id>` as the explicit next
+step. With no step and no open Agent, plan and apply both report `nothing-to-do`
+and name the same command. With `--apply` it refuses to
 start when any step still needs a flag or is blocked, and otherwise stops at the
 first failed step, leaving holds and evidence in place for the steps it did not
 reach. Exit status is 0 when nothing blocks progress, 2 when waiting on an
 operator flag or an in-progress launch, and 1 when recovery stopped or failed.
 
-- An agent still reported Working, Idle, Done (a finished turn, equivalent to
-  Idle) or Blocked is never retired unless you pass `--retire-working`; a late
+- An agent last recorded as Working, Idle, Done (a finished turn, equivalent to
+  Idle) or Blocked is never retired unless you pass `--retire-working`. Forge no longer
+  checks that state; pass the flag if the Agent is gone. A late
   acknowledgement only needs the hold cleared.
 - `--agent-gone` asserts **both** that the old agent cannot act and that its
   known and unknown resources are safe. It feeds both confirmations of
@@ -34,8 +47,8 @@ operator flag or an in-progress launch, and 1 when recovery stopped or failed.
 - Retained work is never discarded: without `--keep-work` recovery stops.
 - `--reset-budgets` covers exhausted remediation budgets and
   requires `--actor` and `--message` like the underlying operations.
-- Spec execution problems (`stack-blocked`, `invalid-spec-plan`) and Manual Tasks
-  stop recovery; follow the sections below.
+- Spec execution problems (`stack-blocked`, `invalid-spec-plan`) stop recovery; follow
+  the sections below. A Manual Task also stops it: work and complete that Task by hand.
 
 ## Trust and upgrade boundary
 
@@ -86,10 +99,8 @@ identifier is not proof of absence or current ownership. Investigate the actual
 provider resources and external processes separately; retain evidence without
 copying capabilities or prompt contents into logs or tickets.
 
-A missed acknowledgement deadline retains the Assignment and capacity, and holds
-a Check-bound Task as soon as a scan sees it, with the runbook in a comment. Clearing
-the hold cannot replay a launch or prompt; reconciliation may reapply the timeout
-hold. Late acknowledgement can still make the existing Assignment Working and
+A missed acknowledgement deadline retains the Assignment and capacity, and Forge no
+longer detects it. Clearing a hold cannot replay a launch or prompt. Late acknowledgement can still make the existing Assignment Working and
 allow its Task to start without clearing that hold. Do not retire an otherwise
 healthy agent just because its acknowledgement was late.
 
@@ -224,46 +235,43 @@ Task checkout**, not interrupted In Progress work or unexplained commits.
 ## Prompt Delivery Uncertainty after a Nudge
 
 A Dispatch Hold whose reason begins with `Prompt Delivery Uncertainty` means Forge
-recorded a [Nudge](dispatch.md#nudges-for-idle-check-bound-agents) and could not
+recorded a [Nudge](dispatch.md#nudges-for-idle-check-bound-agents) while Forge still sent them, and could not
 establish that Herdr admitted it (timeout, lost response, identity mismatch, or a daemon
 restart before confirmation). The Assignment stays open and keeps its capacity because the
 Agent may still be live. Forge never resends that prompt. Look at the Agent's pane to see
-whether it received the instruction, then resume or `task unstick` as appropriate; a
-resume is the explicit resolution that lets later finished turns be nudged again.
+whether it received the instruction, then resume or `task unstick` as appropriate.
+Resume clears the hold; no later turn is nudged.
 
 ## Lost Agent holds
 
-A Dispatch Hold whose reason begins with `Agent lost` means Herdr no longer has the Agent
-of an open Check-bound Assignment (for example after a reboot or a closed pane). Forge
-closed that Assignment as lost, retired its Herdr resources and holds the Task. It does not
-relaunch, because the Managed Worktree may contain unreported work. Inspect the worktree,
+A Dispatch Hold whose reason begins with `Agent lost` means that, while Forge still looked
+for lost Agents, Herdr no longer had the Agent of an open Check-bound Assignment. Forge
+closed that Assignment as lost, retired its Herdr resources and held the Task, because the Managed Worktree may contain unreported work. Inspect the worktree,
 then follow [Authorize retained Implementation work for
 salvage](#authorize-retained-implementation-work-for-salvage) if the work is worth keeping,
 and clear the hold with `forge dispatcher resume <task-id>` once resources are safe.
 
 ## Nudge exhaustion holds
 
-A Dispatch Hold whose reason begins with `Nudges exhausted` means a Check-bound Agent
-kept ending turns without finishing its Assignment. For an Implementation Agent (no Review
+A Dispatch Hold whose reason begins with `Nudges exhausted` means a Check-bound Agent,
+while Forge still sent Nudges, kept ending turns without finishing its Assignment. For an Implementation Agent (no Review
 Request) three Nudges in a row produced no new commit; for a review Agent (no accepted
 verdict, including Publication) three Nudges in a row ended without a verdict, whether or
 not HEAD moved (the reason says "no-verdict limit"). For either, twenty Nudges in total also
 exhaust them. The reason names the limit and quotes the Task's latest
 comment, which is where a blocked Agent should have explained itself. The Assignment stays
 open and the Agent is not retired. Read the comment and the pane, then either
-`forge dispatcher resume <task-id> --explanation '<guidance>'`, which clears the hold,
-restarts the Nudge counters and sends one Nudge (review text for a review Agent) containing
-the guidance at the Agent's next finished turn, or `forge task unstick <task-id> --retire-working --agent-gone` to
-retire the Agent (counted as an interruption) and start over.
+`forge dispatcher resume <task-id>`, which clears the hold, or `forge task unstick <task-id> --retire-working --agent-gone` to
+retire the Agent (counted as an interruption). Neither launches an Agent.
 
 ## Clear the hold separately; eligibility is not a launch guarantee
 
 After the previous Assignment is closed and all known and uncertain resources
 are safely resolved, review Task state, dependency readiness, Project capacity,
 Workspace and worktree health. Forge-managed In Progress Tasks with durable
-Check-bound Assignment history continue without reopening: accepted interruption
-or safely reconciled explicit retirement retries the same Check, within its
-persisted budget, after the hold is explicitly cleared. Manual/unmanaged In
+Check-bound Assignment history continue without reopening: after an
+accepted interruption or safely reconciled explicit retirement, and once the hold is
+explicitly cleared, an explicit dispatch retries the same Check within its persisted budget. Manual/unmanaged In
 Progress status or missing ownership alone never authorizes resuming it.
 Retirement does not complete or automatically reopen a Task. Use explicit safe
 mode handoff for Manual work; do not invent Check history to resume dispatch.
@@ -271,12 +279,12 @@ mode handoff for Manual work; do not invent Check history to resume dispatch.
 ```sh
 forge dispatcher resume <task-id>
 forge dispatcher status --project <slug>
-forge dispatcher reconcile
 ```
 
 `resume` atomically clears the operator-controlled hold, resets the Task's
-interrupted-Check retry counts and the Nudge counters of its open Assignments. An optional
-`--explanation` is delivered to a live Check-bound Agent as its next Nudge. It leaves remediation budget unchanged and does not
+interrupted-Check retry counts and the Nudge counters of its open Assignments. A nonblank
+explanation is refused with `resume-explanation-unsupported` and changes nothing, because
+Forge no longer delivers text to Agents. Plain `resume` leaves remediation budget unchanged and does not
 resolve blockers, prove agent absence, redeliver a prompt or itself authorize
 replacement. Its JSON
 `resolves_recovery_blockers: false` and `authorizes_replacement: false` describe
@@ -285,8 +293,7 @@ normal dispatch checks, including an eligible Open or Forge-managed In Progress
 Task and no unresolved old Assignment/resource evidence. `forge dispatcher dispatch <record-id>` applies
 the same safety checks: it returns an existing open Assignment rather than
 launching a duplicate and rejects replacement while old resource blockers remain.
-It does not bypass a Dispatch Hold. Grillings require explicit dispatch; they are
-never selected by automatic reconciliation. Inspect the resulting Assignment;
+It does not bypass a Dispatch Hold. Nothing is dispatched automatically. Inspect the resulting Assignment;
 never create a manual duplicate to work around withheld capacity.
 
 ## Check evidence, bounded progress and completion
@@ -298,7 +305,7 @@ can retain diagnostic holds. Forge never commits or discards changes to recover.
 Description edits and substantive handback invalidate current passes without
 removing Findings/history; both original reviews rerun after Implementation.
 
-Two automatic retries per interrupted Check and three remediation cycles per Task
+Two explicitly dispatched retries per interrupted Check and three remediation cycles per Task
 run bound progress across restart, redispatch and mode changes. No progress stops
 earlier. `resume` renews interrupted retries, but cannot bypass remediation
 exhaustion or no-progress state. Only a recorded operator
@@ -308,9 +315,9 @@ not reset interruption counts or clear holds, Findings or other safety state.
 See [bounded progress](dispatch.md#bounded-progress-and-operator-intervention)
 for interrupted-Check recovery through explicit resume; Manual handoff is not required.
 
-A final pass is not Done. Reconciliation separately requires confirmed retirement,
-all resources reconciled, clean current evidence/freshness, all current passes,
-no blockers/holds and satisfied dependencies. Managed Worktrees/branches remain
+A final pass is not Done, and nothing completes the Task automatically. Retire the Agent,
+switch the Task to manual and complete it as in
+[explicit dispatch](dispatch.md#explicit-dispatch-without-a-watcher). Managed Worktrees/branches remain
 retained after completion; no automatic Git integration or cleanup occurs.
 
 ## Spec parent and inheritance rejections
@@ -334,7 +341,7 @@ not edit SQLite or reopen the Spec to bypass structural protection.
 
 If configuration and immutable pins are already correct, a safe checkout/evidence
 correction need not replan the Spec. After confirming retirement and resources,
-inspect and correct deliverables deliberately outside automatic dispatch, then
+inspect and correct deliverables deliberately outside dispatch, then
 use the existing explicit work invalidation operation with current generation,
 verified Repository evidence and attribution. This advances freshness, invalidates
 current passes and closes stale attempts while retaining historical outcomes,

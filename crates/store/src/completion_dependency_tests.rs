@@ -7,7 +7,7 @@ fn force(store: &SqliteProjectRepository, id: u64) -> Vec<u64> {
         .force_done_record(id, Some("Obsolete"), "operator")
         .unwrap();
     let consequences = result.dependency_consequences.unwrap();
-    assert!(consequences.warning.contains("may dispatch"));
+    assert!(consequences.warning.contains("Nothing runs automatically"));
     assert!(consequences.warning.contains("not dispatchability"));
     consequences.newly_eligible_record_ids
 }
