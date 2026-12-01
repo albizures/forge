@@ -11,15 +11,18 @@ mod reading;
 mod registration;
 mod replying;
 mod sending;
+mod waiting;
 
 pub(crate) use open::SCHEMA;
 
 use crate::failure::{Failure, Word};
 use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
 use std::sync::{Mutex, PoisonError};
+use tokio::sync::watch;
 
 pub(crate) struct Store {
     connection: Mutex<Connection>,
+    changed: watch::Sender<()>,
 }
 
 /// Why a transaction stops. None of its effects remain.
@@ -49,8 +52,16 @@ impl Store {
         &self,
         command: impl FnOnce(&Transaction<'_>) -> Result<T, Abort>,
     ) -> Result<T, Failure> {
-        self.transaction(TransactionBehavior::Immediate, command)
-            .map_err(|abort| failure(abort, "store this", " Nothing was accepted."))
+        let written = self
+            .transaction(TransactionBehavior::Immediate, command)
+            .map_err(|abort| failure(abort, "store this", " Nothing was accepted."))?;
+        self.changed.send_replace(());
+        Ok(written)
+    }
+
+    /// Tells whenever a command has changed something, from now on.
+    pub(crate) fn changes(&self) -> watch::Receiver<()> {
+        self.changed.subscribe()
     }
 
     /// Runs a command that only reads, from one consistent state.

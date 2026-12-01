@@ -14,8 +14,8 @@ use std::{
     ffi::OsString,
     io::{Cursor, Write},
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
-    time::Duration,
+    process::{Child, Command, Output, Stdio},
+    time::{Duration, Instant},
 };
 
 /// A daemon, its directory and a home directory, all temporary.
@@ -33,6 +33,14 @@ impl World {
         let mut world = Self::without_daemon();
         world.start(limits);
         world
+    }
+
+    /// One whose daemon looks at a pending wait only when something changes, or its time is over.
+    pub fn without_signs() -> Self {
+        Self::with_limits(Limits {
+            sign: Duration::from_secs(600),
+            ..Limits::default()
+        })
     }
 
     pub fn without_daemon() -> Self {
@@ -69,6 +77,25 @@ impl World {
 
     pub fn daemon_directory(&self) -> PathBuf {
         self.root.path().join("broker")
+    }
+
+    /// Returns once `agents` shows whether this Agent has a pending wait as expected.
+    #[track_caller]
+    pub fn until_waiting(&self, name: &str, expected: bool) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let expected = if expected { "yes" } else { "no" };
+        loop {
+            let listed = self.person().run(&["agents"]).ok();
+            let shown = listed.lines().find_map(|line| {
+                let mut cells = line.split_whitespace();
+                (cells.next() == Some(name)).then(|| cells.nth_back(1).unwrap())
+            });
+            if shown == Some(expected) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "not {expected}: {listed}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     pub fn socket(&self) -> PathBuf {
@@ -156,6 +183,13 @@ impl Caller {
         Ran::from(self.command(args).output().unwrap())
     }
 
+    /// Starts the real binary, which goes on by itself.
+    pub fn start(&self, args: &[&str]) -> Started {
+        let mut command = self.command(args);
+        let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        Started(Some(command.spawn().unwrap()))
+    }
+
     /// Runs the real binary with this text on standard input.
     pub fn run_input(&self, args: &[&str], input: impl AsRef<[u8]>) -> Ran {
         let mut command = self.command(args);
@@ -229,6 +263,32 @@ impl Caller {
             &mut stderr,
         );
         (code.into(), String::from_utf8(stderr).unwrap())
+    }
+}
+
+/// A command that may not have ended.
+pub struct Started(Option<Child>);
+
+impl Started {
+    /// Returns once it has ended.
+    pub fn end(mut self) -> Ran {
+        Ran::from(self.0.take().unwrap().wait_with_output().unwrap())
+    }
+
+    pub fn kill(mut self) {
+        let mut child = self.0.take().unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+}
+
+impl Drop for Started {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            // Both fail only for a process that has already ended.
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 

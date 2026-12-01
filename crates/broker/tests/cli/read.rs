@@ -19,7 +19,7 @@ fn unread_messages_are_printed_once_and_answered_in_the_same_conversation() {
     );
     assert_eq!(
         reviewer.run_input(&["send", "c1"], "Almost.").ok(),
-        "sent c1.2 to planner\n"
+        "sent c1.2 to planner\nplanner is not waiting right now; it will see this when it next checks.\n"
     );
     // Its own Messages are never unread for an Agent.
     assert_eq!(
@@ -43,7 +43,9 @@ fn sending_moves_no_position_past_anothers_message_and_reports_the_unread() {
     planner.send("c1", "Two.");
     assert_eq!(
         reviewer.run_input(&["send", "c1"], "Three.").ok(),
-        "sent c1.3 to planner\nnext: broker read c1 (2 unread)\n"
+        "sent c1.3 to planner\n\
+         planner is not waiting right now; it will see this when it next checks.\n\
+         next: broker read c1 (2 unread)\n"
     );
     assert_eq!(
         untimed(&reviewer.run(&["read", "c1"]).ok()),

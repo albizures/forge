@@ -1,4 +1,4 @@
-use super::{Caller, ROWS, Stopped};
+use super::{Caller, ROWS, Stopped, wait};
 use crate::{
     clock,
     failure::{Failure, Word},
@@ -44,7 +44,7 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
                 "nothing unread in {conversation} (broker read {conversation} --from 1 reprints all)"
             )?;
         }
-        print_owed(&found.owed, caller.stdout)?;
+        print_owed(&found.owed, &reader, caller.stdout)?;
         return Ok(());
     };
     let MessageRef {
@@ -69,7 +69,7 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         }
     }
     if rest == 0 {
-        print_owed(&found.owed, caller.stdout)?;
+        print_owed(&found.owed, &reader, caller.stdout)?;
     }
     if let (What::Unread(_), Reader::Session(session)) = (what, reader) {
         // Printed first, so that a failure prints these again rather than losing them.
@@ -125,8 +125,9 @@ fn print_page(found: &Page, out: &mut dyn Write) -> io::Result<Option<(MessageRe
     Ok(last)
 }
 
-fn print_owed(owed: &[MessageRef], out: &mut dyn Write) -> io::Result<()> {
-    let Some(first) = owed.first() else {
+fn print_owed(owed: &[MessageRef], reader: &Reader, out: &mut dyn Write) -> io::Result<()> {
+    // The Operator owes none.
+    let (Some(first), Reader::Session(session)) = (owed.first(), reader) else {
         return Ok(());
     };
     let shown: Vec<String> = owed.iter().take(ROWS).map(ToString::to_string).collect();
@@ -136,8 +137,9 @@ fn print_owed(owed: &[MessageRef], out: &mut dyn Write) -> io::Result<()> {
     }
     writeln!(
         out,
-        "\nnext: do it, then broker reply {first}; to ask first, broker send {}",
-        first.conversation
+        "\nnext: do it, then broker reply {first}; to ask first, broker send {}, then {}",
+        first.conversation,
+        wait::long(session.vendor, &first.conversation.to_string())
     )
 }
 

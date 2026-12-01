@@ -1,4 +1,4 @@
-use super::{Caller, ROWS, Stopped};
+use super::{Caller, ROWS, Stopped, wait};
 use crate::{
     clock,
     identity::Session,
@@ -20,6 +20,7 @@ pub(super) struct Args {
 
 pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     let session = Session::from_env(caller.env)?;
+    let vendor = session.vendor;
     let listed = caller.client()?.call(&Inbox { session })?;
     writeln!(caller.stdout, "you are {}\n", listed.name)?;
     let Listed {
@@ -50,7 +51,8 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     let (unanswerable, awaited): (Vec<_>, Vec<_>) =
         awaited.into_iter().partition(|call| call.other_retired);
     let rows: Vec<Cells> = awaited.iter().map(call_row).collect();
-    print("you await a Reply", "", &rows, args.all, out)?;
+    let what_to_do = format!(", with: {}", wait::long(vendor, "<request>"));
+    print("you await a Reply", &what_to_do, &rows, args.all, out)?;
     if unanswerable.is_empty() {
         return Ok(());
     }

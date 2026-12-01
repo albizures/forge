@@ -10,20 +10,26 @@ fn a_request_is_marked_and_may_open_or_continue_a_conversation() {
         planner
             .run_input(&["send", "reviewer", "--request"], "Review it.")
             .ok(),
-        "sent c1.1 to reviewer as a Request, opening Conversation c1\n"
+        "sent c1.1 to reviewer as a Request, opening Conversation c1\n\
+         reviewer is not waiting right now; it will see this when it next checks.\n\
+         next: broker wait c1.1 --timeout 12h (run in the background)\n"
     );
     assert_eq!(
         planner
             .run_input(&["send", "c1", "--request"], "And this.")
             .ok(),
-        "sent c1.2 to reviewer as a Request\n"
+        "sent c1.2 to reviewer as a Request\n\
+         reviewer is not waiting right now; it will see this when it next checks.\n\
+         next: broker wait c1.2 --timeout 12h (run in the background)\n"
     );
     reviewer.send("c1", "Both?");
     assert_eq!(
         reviewer
             .run_input(&["send", "c1", "--request"], "Where is it?")
             .ok(),
-        "sent c1.4 to planner as a Request\nnext: broker read c1 (2 unread)\n"
+        "sent c1.4 to planner as a Request\n\
+         planner is not waiting right now; it will see this when it next checks.\n\
+         next: broker read c1 (2 unread), then broker wait c1.4 --timeout 12h (run in the background)\n"
     );
     let printed = untimed(&world.person().run(&["read", "c1", "--operator"]).ok());
     assert_eq!(
@@ -46,14 +52,18 @@ fn a_reply_settles_its_call_with_an_outcome() {
     // Any of them, not the latest.
     assert_eq!(
         reviewer.run_input(&["reply", "c1.1"], "None found.").ok(),
-        "replied c1.3 to c1.1 (ok); this is final\nnext: broker inbox\n"
+        "replied c1.3 to c1.1 (ok); this is final\n\
+         planner is not waiting right now; it will see this when it next checks.\n\
+         next: broker inbox\n"
     );
     std::fs::write(world.root().join("work/why.md"), "No access.\n").unwrap();
     assert_eq!(
         reviewer
             .run(&["reply", "c1.2", "--failed", "--file", "why.md"])
             .ok(),
-        "replied c1.4 to c1.2 (failed); this is final\nnext: broker inbox\n"
+        "replied c1.4 to c1.2 (failed); this is final\n\
+         planner is not waiting right now; it will see this when it next checks.\n\
+         next: broker inbox\n"
     );
     assert_eq!(
         untimed(&planner.run(&["read", "c1"]).ok()),
@@ -329,7 +339,8 @@ fn reading_names_the_replies_owed() {
     planner.send("c1", "Not urgent.");
     planner.request("reviewer", "Elsewhere.");
     let owed = "you owe a Reply to c1.1\n\
-                next: do it, then broker reply c1.1; to ask first, broker send c1\n";
+                next: do it, then broker reply c1.1; to ask first, broker send c1, \
+         then broker wait c1 --timeout 12h (run in the background)\n";
     let message = "--- c1.1  Request from planner  TIME\n  Review it.\n\n";
     let rest = "--- c1.3  Message from planner  TIME\n  Not urgent.\n\n";
     assert_eq!(
@@ -354,7 +365,8 @@ fn reading_names_the_replies_owed() {
     assert!(
         printed.ends_with(
             "you owe a Reply to c1.1, c1.4\n\
-             next: do it, then broker reply c1.1; to ask first, broker send c1\n"
+             next: do it, then broker reply c1.1; to ask first, broker send c1, \
+         then broker wait c1 --timeout 12h (run in the background)\n"
         ),
         "{printed}"
     );

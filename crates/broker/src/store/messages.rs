@@ -8,6 +8,8 @@ use crate::{
     call::{Kind, Outcome},
     failure::Failure,
     reference::{ConversationRef, MessageRef},
+    waits::Waits,
+    wire::send::Attention,
 };
 use rusqlite::{OptionalExtension, Row, Transaction};
 
@@ -50,6 +52,18 @@ pub(super) struct New<'a> {
 }
 
 impl New<'_> {
+    /// Whether the Recipient is about to see it. This is for before the Message is committed, as
+    /// that ends the waits for it.
+    pub(super) fn attention(&self, waits: &Waits) -> Attention {
+        if !self.recipient.has_session {
+            Attention::NoSession
+        } else if waits.cover(&self.recipient.agent, self.message.conversation) {
+            Attention::Waiting
+        } else {
+            Attention::NotWaiting
+        }
+    }
+
     pub(super) fn insert(&self, transaction: &Transaction<'_>) -> rusqlite::Result<()> {
         let MessageRef {
             conversation,
@@ -103,7 +117,7 @@ pub(super) struct Stored {
     pub(super) unread: i64,
     pub(super) recipient: String,
     pub(super) recipient_name: String,
-    pub(super) recipient_had_session: bool,
+    recipient_had_session: bool,
 }
 
 pub(super) fn stored(transaction: &Transaction<'_>, id: &str) -> rusqlite::Result<Option<Stored>> {
@@ -139,6 +153,15 @@ pub(super) fn stored(transaction: &Transaction<'_>, id: &str) -> rusqlite::Resul
 }
 
 impl Stored {
+    /// What its sender is told again of the Recipient.
+    pub(super) fn attention(&self) -> Attention {
+        if self.recipient_had_session {
+            Attention::Unknown
+        } else {
+            Attention::NoSession
+        }
+    }
+
     /// Refuses a repeated UUID that does not come with what was stored under it.
     pub(super) fn check(
         &self,

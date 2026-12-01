@@ -103,9 +103,10 @@ fn a_message_is_stored_once_and_its_original_result_returned() {
         (
             "reviewer",
             "sent c2.1 to reviewer, opening Conversation c2\n\
-             note: you also share c1 with reviewer; to continue one, send to it instead of the Name.\n",
+             note: you also share c1 with reviewer; to continue one, send to it instead of the Name.\n\
+             unknown whether reviewer was waiting for this.\n",
         ),
-        ("c2", "sent c2.2 to reviewer\n"),
+        ("c2", "sent c2.2 to reviewer\nunknown whether reviewer was waiting for this.\n"),
     ]
     .into_iter()
     .enumerate()
@@ -145,7 +146,9 @@ fn what_happens_after_the_first_attempt_changes_nothing_in_its_result() {
         .run_input(&["send", "c1"], "Second.");
     assert_eq!(
         sent.ok(),
-        "sent c1.2 to planner\nnext: broker read c1 (1 unread)\n"
+        "sent c1.2 to planner\n\
+         unknown whether planner was waiting for this.\n\
+         next: broker read c1 (1 unread)\n"
     );
     assert_eq!(proxy.requests(), 2);
 }
@@ -249,7 +252,7 @@ fn a_stored_uuid_with_other_content_is_refused() {
     sending.join().unwrap().ok();
 
     let again = post(&world.socket(), &request);
-    assert_eq!(body(&again), body(&answer));
+    assert_eq!(body(&again), without_wait(body(&answer)));
     planner.send("c1", "Later.");
     for (from, to) in [
         ("The body.", "Not body."),
@@ -287,7 +290,7 @@ fn a_stored_reply_is_returned_again_and_refused_with_other_content() {
     // What arrived since does not refuse what was stored.
     planner.send("c1", "Later.");
     let again = post(&world.socket(), &request);
-    assert_eq!(body(&again), body(&answer));
+    assert_eq!(body(&again), without_wait(body(&answer)));
     for (from, to) in [
         ("The body.", "Not body."),
         ("\"failed\"", "\"ok\"    "),
@@ -299,6 +302,12 @@ fn a_stored_reply_is_returned_again_and_refused_with_other_content() {
     }
     let printed = planner.run(&["read", "c1", "--from", "1"]).ok();
     assert_eq!(printed.matches("--- ").count(), 4, "{printed}");
+}
+
+/// An answer whose repetition knows nothing of a wait, which is not stored.
+fn without_wait(answer: &str) -> String {
+    assert!(answer.contains("\"not_waiting\""), "{answer}");
+    answer.replace("\"not_waiting\"", "\"unknown\"")
 }
 
 /// Passes one request to the daemon and its answer back, and returns both.
@@ -347,7 +356,9 @@ fn a_reply_is_stored_once_and_its_original_result_returned() {
         .run_input(&["reply", "c1.1"], "Done.");
     assert_eq!(
         replied.ok(),
-        "replied c1.2 to c1.1 (ok); this is final\nnext: broker inbox\n"
+        "replied c1.2 to c1.1 (ok); this is final\n\
+         unknown whether planner was waiting for this.\n\
+         next: broker inbox\n"
     );
     assert_eq!(proxy.requests(), 2);
     let printed = planner.run(&["read", "c1", "--from", "1"]).ok();

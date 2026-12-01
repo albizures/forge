@@ -13,6 +13,7 @@ use std::{
     sync::Mutex,
     time::Duration,
 };
+use tokio::sync::watch;
 
 /// The schema this broker uses, stored as the database's `user_version`.
 pub(crate) const SCHEMA: u32 = CURRENT.number();
@@ -74,6 +75,7 @@ impl Store {
         }
         Ok(Self {
             connection: Mutex::new(connection),
+            changed: watch::Sender::new(()),
         })
     }
 }

@@ -5,6 +5,7 @@ mod listener;
 pub(crate) mod log;
 mod peer;
 mod router;
+mod waiting;
 
 use crate::{
     build::Build,
@@ -12,6 +13,7 @@ use crate::{
     failure::{Failure, Word},
     limits::Limits,
     store::Store,
+    waits::Waits,
     wire::status::DaemonStatus,
 };
 use directory::LockedDirectory;
@@ -20,9 +22,10 @@ use tokio::{
     net::UnixListener,
     runtime::Runtime,
     signal::unix::{SignalKind, signal},
-    sync::oneshot,
+    sync::{oneshot, watch},
     task::JoinHandle,
 };
+use waiting::Waiting;
 
 /// What a daemon needs to know to start.
 pub struct DaemonConfig {
@@ -43,9 +46,17 @@ pub struct Daemon {
 struct Running {
     runtime: Runtime,
     stop: oneshot::Sender<()>,
+    /// Dropped to end all pending waits.
+    waits: watch::Sender<()>,
     server: JoinHandle<std::io::Result<()>>,
     // Dropped last: the socket and the lock outlive everything that uses them.
     directory: LockedDirectory,
+}
+
+/// What commands act on.
+struct Shared {
+    store: Store,
+    waits: Arc<Waits>,
 }
 
 impl Daemon {
@@ -62,7 +73,7 @@ impl Daemon {
             build,
         } = config;
         let locked = LockedDirectory::lock(&directory)?;
-        let store = Arc::new(Store::open(&directory, limits.database)?);
+        let store = Store::open(&directory, limits.database)?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
@@ -84,10 +95,19 @@ impl Daemon {
             directory: directory.to_string_lossy().into_owned(),
         };
         let (stop, stopped) = oneshot::channel();
+        let (waits, stopping) = watch::channel(());
+        let waiting = Waiting {
+            shared: Arc::new(Shared {
+                store,
+                waits: Arc::default(),
+            }),
+            sign: limits.sign,
+            stopping,
+        };
         let server = runtime.spawn(
             axum::serve(
                 listener::OwnerOnly::new(listener),
-                router::router(store, status),
+                router::router(status, waiting),
             )
             .with_graceful_shutdown(async {
                 // A dropped sender also means stop.
@@ -99,6 +119,7 @@ impl Daemon {
             running: Some(Running {
                 runtime,
                 stop,
+                waits,
                 server,
                 directory: locked,
             }),
@@ -119,9 +140,11 @@ impl Daemon {
         let Running {
             runtime,
             stop,
+            waits,
             server,
             directory,
         } = running;
+        drop(waits);
         // Fails only if the server has already ended.
         let _ = stop.send(());
         let drain = self.limits.drain;

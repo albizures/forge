@@ -4,6 +4,7 @@ use crate::{
     clock,
     failure::{Failure, Word},
     identity::{Session, Vendor},
+    waits::Waits,
     wire::agents::{AgentRow, HowBegan, HowEnded, SessionRow},
 };
 use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
@@ -82,13 +83,75 @@ fn displaced(
     let Some((name, acts)): Option<(String, Option<String>)> = lost else {
         return Ok(None);
     };
+    Ok(Some(taken_over(&name, acts)))
+}
+
+/// What a Session is to do that lost its Agent.
+const STOP: &str = "stop using the broker and tell your user.";
+
+fn taken_over(name: &str, acts: Option<String>) -> Failure {
     let message = match acts {
         Some(session) => format!("Session {session} now acts as {name}."),
         None => format!("another Session took {name} over, and none acts as {name} now."),
     };
-    Ok(Some(
-        Failure::new(Word::Displaced, message).next("stop using the broker and tell your user."),
-    ))
+    Failure::new(Word::Displaced, message).next(STOP)
+}
+
+fn not_registered() -> Failure {
+    Failure::new(Word::NotRegistered, "this Session has no Name.")
+        .next("broker register --name <name>")
+}
+
+/// Fails unless a Session still acts as the Agent it did, and says who acts as that now. Records
+/// nothing.
+pub(super) fn still_acting(
+    transaction: &Transaction<'_>,
+    session: &Session,
+    agent: &str,
+) -> Result<(), Abort> {
+    let acts_as: Option<(String, String)> = transaction
+        .query_row(
+            "SELECT agents.id, name FROM sessions JOIN agents ON agents.id = agent_id
+             WHERE vendor = ?1 AND session_id = ?2 AND ended_at IS NULL",
+            (session.vendor.as_str(), session.id.as_str()),
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let moved_to = match acts_as {
+        Some((id, _)) if id == agent => return Ok(()),
+        Some((_, name)) => Some(name),
+        None => None,
+    };
+    let left: Option<(String, Option<i64>, Option<String>)> = transaction
+        .query_row(
+            "SELECT name, retired_at,
+                 (SELECT session_id FROM sessions WHERE agent_id = agents.id AND ended_at IS NULL)
+             FROM agents WHERE id = ?1",
+            [agent],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((name, retired, acts)) = left else {
+        return Err(not_registered().into());
+    };
+    Err(match (retired, moved_to) {
+        (Some(retired), _) => Failure::new(
+            Word::AgentRetired,
+            format!("{name} was replaced at {}.", clock::local(retired)),
+        )
+        .next(STOP),
+        (None, None) => taken_over(&name, acts),
+        (None, Some(other)) => Failure::new(
+            Word::Displaced,
+            match acts {
+                Some(session) => {
+                    format!("this Session now acts as {other}, and Session {session} as {name}.")
+                }
+                None => format!("this Session now acts as {other}, and none as {name}."),
+            },
+        ),
+    }
+    .into())
 }
 
 /// Like [`acting`], for commands that only an Agent may give.
@@ -97,11 +160,7 @@ pub(super) fn registered(
     session: &Session,
     now: i64,
 ) -> Result<Acting, Abort> {
-    acting(transaction, session, now)?.ok_or_else(|| {
-        Failure::new(Word::NotRegistered, "this Session has no Name.")
-            .next("broker register --name <name>")
-            .into()
-    })
+    acting(transaction, session, now)?.ok_or_else(|| not_registered().into())
 }
 
 /// An Agent that can be sent to.
@@ -153,6 +212,7 @@ impl Store {
         &self,
         name: Option<&str>,
         retired: bool,
+        waits: &Waits,
     ) -> Result<Vec<AgentRow>, Failure> {
         self.read(|transaction| {
             let mut statement = transaction.prepare(
@@ -166,6 +226,9 @@ impl Store {
             let mut rows = statement
                 .query_map((name, retired), agent_row)?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
+            for (agent, row) in &mut rows {
+                row.waiting = waits.any(agent);
+            }
             if let Some(name) = name {
                 if rows.is_empty() {
                     return Err(Abort::Failure(nobody(name)));
@@ -188,6 +251,7 @@ fn agent_row(row: &Row<'_>) -> rusqlite::Result<(String, AgentRow)> {
         directory: row.get(3)?,
         last_seen: row.get(4)?,
         retired: row.get(5)?,
+        waiting: false,
         sessions: Vec::new(),
     };
     Ok((row.get(0)?, agent))

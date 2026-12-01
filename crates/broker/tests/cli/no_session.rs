@@ -39,7 +39,7 @@ fn mail_to_an_agent_with_no_current_session_is_stored_and_the_sender_told() {
     // It awaits the Reply like any other, and the Session that left is shown none of it.
     let listed = planner.run(&["inbox"]).ok();
     assert!(
-        listed.contains("\nyou await a Reply\n  c2.1  fixer  "),
+        listed.contains("\nyou await a Reply, with: broker wait <request> --timeout 12h (run in the background)\n  c2.1  fixer  "),
         "{listed}"
     );
     assert!(!listed.contains("Retired"), "{listed}");
@@ -57,7 +57,7 @@ fn mail_to_an_agent_with_no_current_session_is_stored_and_the_sender_told() {
     assert!(new.run(&["read", "c2"]).ok().contains("  Fix it.\n"));
     assert_eq!(
         planner.run_input(&["send", "c2"], "Now.").ok(),
-        "sent c2.3 to fixer\n"
+        "sent c2.3 to fixer\nfixer is not waiting right now; it will see this when it next checks.\n"
     );
 }
 
@@ -72,7 +72,7 @@ fn a_session_that_continues_an_agent_keeps_its_inbox_and_calls() {
     planner.send("c1", "Wait.");
     let before = old.run(&["inbox"]).ok();
     assert!(before.contains("\"Wait.\""), "{before}");
-    let new = world.pi("after-clear");
+    let new = world.claude("after-clear");
     new.run(&["register", "--continue", "fixer"]).ok();
     assert_eq!(new.run(&["inbox"]).ok(), before);
     for args in [&["reply", "c1.1"][..], &["inbox"]] {

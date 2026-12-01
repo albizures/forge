@@ -7,6 +7,7 @@ mod register;
 mod reply;
 mod send;
 mod text;
+mod wait;
 
 use crate::{
     build::Build,
@@ -62,6 +63,8 @@ enum Command {
     Read(read::Args),
     /// Answer a Request, once; the text goes on standard input
     Reply(reply::Args),
+    /// Block until mail, a Reply or a problem; marks nothing read
+    Wait(wait::Args),
     /// List Agents
     Agents(agents::Args),
     /// Run the daemon
@@ -74,6 +77,8 @@ const ROWS: usize = 20;
 /// Why a command stopped early.
 enum Stopped {
     Failure(Failure),
+    /// It printed its result, which is not plain success and exits so.
+    Printed(u8),
     /// Its output could not be written.
     Output(io::Error),
 }
@@ -136,10 +141,16 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
                 Command::Inbox(args) => inbox::run(&args, &mut caller),
                 Command::Read(args) => read::run(args, &mut caller),
                 Command::Reply(args) => reply::run(&args, &mut caller),
+                Command::Wait(args) => wait::run(&args, &mut caller),
                 Command::Agents(args) => agents::run(args, &mut caller),
                 Command::Daemon(args) => daemon::run(args, &mut caller),
             };
-            done.and_then(|()| Ok(stdout.flush()?))
+            match done {
+                Ok(()) | Err(Stopped::Printed(_)) => {
+                    stdout.flush().map_err(Stopped::from).and(done)
+                }
+                Err(Stopped::Failure(_) | Stopped::Output(_)) => done,
+            }
         }
         Err(Unparsed::Printed(text)) => write!(stdout, "{text}")
             .and_then(|()| stdout.flush())
@@ -148,6 +159,7 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
     };
     let failure = match stopped {
         Ok(()) => return 0,
+        Err(Stopped::Printed(code)) => return code,
         Err(Stopped::Failure(failure)) => failure,
         Err(Stopped::Output(error)) => Failure::new(
             Word::Unknown,

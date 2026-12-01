@@ -16,6 +16,8 @@ pub(crate) struct AgentRow {
     pub(crate) directory: String,
     pub(crate) last_seen: i64,
     pub(crate) retired: Option<i64>,
+    /// Whether it has a pending wait.
+    pub(crate) waiting: bool,
     /// Its Session history, the latest first, if one Name was asked for.
     pub(crate) sessions: Vec<SessionRow>,
 }

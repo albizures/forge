@@ -57,7 +57,8 @@ fn nobody_sends_or_replies_to_a_retired_agent() {
     );
     assert_eq!(
         planner.run_input(&["send", "reviewer"], "Hello.").ok(),
-        "sent c2.1 to reviewer, opening Conversation c2\n"
+        "sent c2.1 to reviewer, opening Conversation c2\n\
+         reviewer is not waiting right now; it will see this when it next checks.\n"
     );
 }
 
@@ -123,7 +124,7 @@ fn the_lists_leave_out_what_cannot_be_settled_and_count_what_will_not_be() {
     for args in [&["inbox"][..], &["inbox", "--retired"]] {
         let listed = planner.run(args).ok();
         assert!(
-            listed.contains("\nyou await a Reply\n  c2.1  reviewer  "),
+            listed.contains("\nyou await a Reply, with: broker wait <request> --timeout 12h (run in the background)\n  c2.1  reviewer  "),
             "{listed}"
         );
     }
@@ -156,11 +157,17 @@ fn retired_lists_every_row() {
 #[test]
 fn what_was_stored_before_its_recipient_retired_is_not_refused_by_the_retry() {
     for (name, args, expected) in [
-        ("send", &["send", "c1"][..], "sent c1.2 to planner\n"),
+        (
+            "send",
+            &["send", "c1"][..],
+            "sent c1.2 to planner\nunknown whether planner was waiting for this.\n",
+        ),
         (
             "reply",
             &["reply", "c1.1"],
-            "replied c1.2 to c1.1 (ok); this is final\nnext: broker inbox\n",
+            "replied c1.2 to c1.1 (ok); this is final\n\
+             unknown whether planner was waiting for this.\n\
+             next: broker inbox\n",
         ),
     ] {
         let world = World::new();

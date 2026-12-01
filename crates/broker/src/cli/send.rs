@@ -1,10 +1,10 @@
-use super::{Caller, ROWS, Stopped, text::Source};
+use super::{Caller, ROWS, Stopped, text::Source, wait};
 use crate::{
     failure::Failure,
     identity::Session,
     ids,
     reference::{ConversationRef, Reference},
-    wire::send::{Send, Target},
+    wire::send::{Attention, Send, Target},
 };
 use std::io::{self, Write};
 
@@ -23,6 +23,7 @@ pub(super) struct Args {
 
 pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     let session = Session::from_env(caller.env)?;
+    let vendor = session.vendor;
     let target = match Reference::find(&args.to) {
         Some(Reference::Conversation(conversation)) => Target::Conversation(conversation),
         Some(Reference::Message(message)) => {
@@ -61,13 +62,19 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         }
         None => writeln!(caller.stdout)?,
     }
-    print_recipient(&sent.recipient, sent.recipient_had_session, caller.stdout)?;
+    print_recipient(&sent.recipient, sent.attention, caller.stdout)?;
+    let mut next = Vec::new();
     if sent.unread > 0 {
-        writeln!(
-            caller.stdout,
-            "next: broker read {conversation} ({} unread)",
+        next.push(format!(
+            "broker read {conversation} ({} unread)",
             sent.unread
-        )?;
+        ));
+    }
+    if args.request && sent.attention != Attention::NoSession {
+        next.push(wait::long(vendor, &sent.message.to_string()));
+    }
+    if !next.is_empty() {
+        writeln!(caller.stdout, "next: {}", next.join(", then "))?;
     }
     Ok(())
 }
@@ -75,16 +82,21 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
 /// Says what is known of the Recipient that may keep it from seeing a Message.
 pub(super) fn print_recipient(
     name: &str,
-    had_session: bool,
+    attention: Attention,
     out: &mut dyn Write,
 ) -> io::Result<()> {
-    if had_session {
-        return Ok(());
+    match attention {
+        Attention::NoSession => writeln!(
+            out,
+            "note: {name} has no current Session; this is stored for one that continues {name}."
+        ),
+        Attention::Waiting => writeln!(out, "{name} is waiting for this."),
+        Attention::NotWaiting => writeln!(
+            out,
+            "{name} is not waiting right now; it will see this when it next checks."
+        ),
+        Attention::Unknown => writeln!(out, "unknown whether {name} was waiting for this."),
     }
-    writeln!(
-        out,
-        "note: {name} has no current Session; this is stored for one that continues {name}."
-    )
 }
 
 /// Names the latest, as many as a list has rows.

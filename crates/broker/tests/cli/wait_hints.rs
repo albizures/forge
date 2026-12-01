@@ -1,0 +1,88 @@
+//! Where other commands suggest a `wait`: in the background on Claude, in the foreground on Pi.
+use crate::support::{Caller, World};
+
+fn vendors(world: &World) -> [(Caller, &'static str); 2] {
+    [
+        (world.claude("a"), "--timeout 12h (run in the background)"),
+        (world.pi("b"), "--timeout 12h (in the foreground)"),
+    ]
+}
+
+#[test]
+fn send_suggests_to_wait_for_the_reply() {
+    let world = World::new();
+    world.agent("reviewer");
+    let reviewer = world.claude("session-of-reviewer");
+    for (conversation, (caller, how)) in ["c1", "c2"].into_iter().zip(vendors(&world)) {
+        caller.run(&["register"]).ok();
+        let sent = caller
+            .run_input(&["send", "reviewer", "--request"], "Review it.")
+            .ok();
+        assert!(
+            sent.ends_with(&format!("\nnext: broker wait {conversation}.1 {how}\n")),
+            "{sent}"
+        );
+        let sent = caller.run_input(&["send", conversation], "And that.").ok();
+        assert!(!sent.contains("broker wait"), "{sent}");
+        reviewer.send(conversation, "Later.");
+        let sent = caller
+            .run_input(&["send", conversation, "--request"], "Another.")
+            .ok();
+        assert!(
+            sent.ends_with(&format!(
+                "\nnext: broker read {conversation} (1 unread), then broker wait {conversation}.4 {how}\n"
+            )),
+            "{sent}"
+        );
+    }
+}
+
+#[test]
+fn send_suggests_no_wait_that_would_end_at_once() {
+    let world = World::new();
+    let planner = world.agent("planner");
+    let reviewer = world.agent("reviewer");
+    world.agent("fixer");
+    reviewer.run(&["register", "--continue", "fixer"]).ok();
+    let sent = planner
+        .run_input(&["send", "reviewer", "--request"], "Review it.")
+        .ok();
+    assert!(!sent.contains("broker wait"), "{sent}");
+}
+
+#[test]
+fn inbox_suggests_to_wait_for_replies() {
+    let world = World::new();
+    world.agent("reviewer");
+    for (caller, how) in vendors(&world) {
+        caller.run(&["register"]).ok();
+        caller.request("reviewer", "Review it.");
+        let listed = caller.run(&["inbox"]).ok();
+        assert!(
+            listed.contains(&format!(
+                "\nyou await a Reply, with: broker wait <request> {how}\n  c"
+            )),
+            "{listed}"
+        );
+    }
+}
+
+#[test]
+fn read_suggests_to_wait_for_the_answer_to_a_question() {
+    let world = World::new();
+    let planner = world.agent("planner");
+    for (number, (caller, how)) in (1..).zip(vendors(&world)) {
+        caller
+            .run(&["register", "--name", &format!("r{number}")])
+            .ok();
+        planner.request(&format!("r{number}"), "Review it.");
+        let read = caller.run(&["read", &format!("c{number}")]).ok();
+        assert!(
+            read.ends_with(&format!(
+                "next: do it, then broker reply c{number}.1; to ask first, broker send c{number}, \
+                 then broker wait c{number} {how}\n"
+            )),
+            "{read}"
+        );
+    }
+}

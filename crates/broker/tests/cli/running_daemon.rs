@@ -104,6 +104,9 @@ fn it_logs_references_and_sizes_and_no_body() {
     reviewer.run(&["read", "c1"]).ok();
     reviewer.run(&["read", "c1.1"]).ok();
     planner.request("c1", "requested-body");
+    reviewer.run(&["wait", "c1"]).ok();
+    reviewer.run(&["wait", "c1.2"]).failed(1);
+    planner.run(&["wait", "c1.2", "--timeout", "1s"]);
     reviewer
         .run_input(&["reply", "c1.2"], "early-body")
         .failed(1);

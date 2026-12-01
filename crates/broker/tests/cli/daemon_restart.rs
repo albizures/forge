@@ -166,6 +166,7 @@ fn no_other_command_starts_a_daemon() {
         &["send", "planner"],
         &["inbox"],
         &["read", "c1"],
+        &["wait", "--timeout", "1s"],
         &["daemon", "status"],
         &["--version"],
     ] {

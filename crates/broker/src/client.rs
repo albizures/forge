@@ -1,4 +1,6 @@
 //! The CLI's side of the socket.
+mod waiting;
+
 use crate::{
     build::{self, Build},
     failure::{Failure, Word},
@@ -7,10 +9,15 @@ use crate::{
     wire::{COMMIT_HEADER, Operation, PROTOCOL_HEADER},
 };
 use http_body_util::{BodyExt, Full};
-use hyper::{Request, Response, body::Bytes, header::HeaderMap};
+use hyper::{
+    Request, Response,
+    body::{Bytes, Incoming},
+    client::conn::http1::SendRequest,
+    header::HeaderMap,
+};
 use hyper_util::rt::TokioIo;
 use std::{io::ErrorKind, path::PathBuf, time::Duration};
-use tokio::{net::UnixStream, time::Instant};
+use tokio::{net::UnixStream, runtime::Runtime, task::JoinHandle, time::Instant};
 
 /// Pause between attempts to reach a daemon.
 const RETRY: Duration = Duration::from_millis(50);
@@ -34,6 +41,25 @@ enum Attempt {
     Mismatch(Failure),
 }
 
+/// A connection for one request.
+struct Connection {
+    sender: SendRequest<Full<Bytes>>,
+    request: Request<Full<Bytes>>,
+    task: JoinHandle<hyper::Result<()>>,
+}
+
+impl Connection {
+    async fn response(&mut self) -> hyper::Result<Response<Incoming>> {
+        self.sender.send_request(self.request.clone()).await
+    }
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
 impl Client {
     pub(crate) fn new(env: &Env, limits: Limits, build: &Build) -> Result<Self, Failure> {
         let socket = paths::client_socket(env).ok_or_else(|| {
@@ -50,11 +76,7 @@ impl Client {
     /// Sends a request, retrying while no daemon answers. An operation that changes something
     /// must be safe to send again.
     pub(crate) fn call<O: Operation>(&self, operation: &O) -> Result<O::Answer, Failure> {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|error| unavailable(&error.to_string()))?;
-        runtime.block_on(self.call_until_answered(operation))
+        runtime()?.block_on(self.call_until_answered(operation))
     }
 
     /// Why nothing accepts a connection, if nothing does.
@@ -120,28 +142,13 @@ impl Client {
         &self,
         body: Bytes,
     ) -> Result<Result<O::Answer, Failure>, Attempt> {
-        let stream = UnixStream::connect(&self.socket)
-            .await
-            .map_err(|_| Attempt::NotSent)?;
-        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
-            .await
-            .map_err(|_| Attempt::NotSent)?;
-        let connection = tokio::spawn(connection);
-        let request = Request::post(O::PATH)
-            .header("host", "broker")
-            .header("content-type", "application/json")
-            .header(PROTOCOL_HEADER, self.build.protocol)
-            .header(COMMIT_HEADER, &self.build.commit)
-            .body(Full::new(body))
-            .map_err(|_| Attempt::NotSent)?;
+        let mut connection = self.connect(O::PATH, body).await?;
         let answer = tokio::time::timeout(self.limits.answer, async {
-            let response = sender.send_request(request).await?;
-            let (parts, body) = response.into_parts();
+            let (parts, body) = connection.response().await?.into_parts();
             let body = body.collect().await?.to_bytes();
             Ok::<_, hyper::Error>(Response::from_parts(parts, body))
         })
         .await;
-        connection.abort();
         let Ok(Ok(response)) = answer else {
             return Err(Attempt::Lost);
         };
@@ -155,6 +162,29 @@ impl Client {
                 .map(Err)
                 .map_err(|_| Attempt::Foreign)
         }
+    }
+
+    /// Connects for a request, which is sent by waiting for its response.
+    async fn connect(&self, path: &str, body: Bytes) -> Result<Connection, Attempt> {
+        let stream = UnixStream::connect(&self.socket)
+            .await
+            .map_err(|_| Attempt::NotSent)?;
+        let (sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+            .await
+            .map_err(|_| Attempt::NotSent)?;
+        let task = tokio::spawn(connection);
+        let request = Request::post(path)
+            .header("host", "broker")
+            .header("content-type", "application/json")
+            .header(PROTOCOL_HEADER, self.build.protocol)
+            .header(COMMIT_HEADER, &self.build.commit)
+            .body(Full::new(body))
+            .map_err(|_| Attempt::NotSent)?;
+        Ok(Connection {
+            sender,
+            request,
+            task,
+        })
     }
 
     /// Compares protocols before looking at anything else in the answer.
@@ -180,6 +210,13 @@ impl Client {
             }),
         ))
     }
+}
+
+fn runtime() -> Result<Runtime, Failure> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| unavailable(&error.to_string()))
 }
 
 fn unavailable(message: &str) -> Failure {

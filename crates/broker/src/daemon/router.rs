@@ -1,11 +1,12 @@
 //! From requests to the store and back.
+use super::{Shared, waiting::Waiting};
 use crate::{
     build::Build,
     failure::{Failure, Word},
-    store::Store,
     wire::{
         self, COMMIT_HEADER, Operation, PROTOCOL_HEADER,
         status::{DaemonStatus, Status},
+        wait::Wait,
     },
 };
 use axum::{
@@ -18,29 +19,36 @@ use axum::{
 };
 use std::sync::Arc;
 
-pub(super) fn router(store: Arc<Store>, status: DaemonStatus) -> Router {
+pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
     let routes = Router::new();
-    let routes = add(routes, |store, request: &wire::register::Register| {
-        store.register(request)
+    let routes = add(routes, |shared, request: &wire::register::Register| {
+        shared.store.register(request)
     });
-    let routes = add(routes, |store, request: &wire::agents::Agents| {
-        store.agents(request.name.as_deref(), request.retired)
+    let routes = add(routes, |shared, request: &wire::agents::Agents| {
+        shared
+            .store
+            .agents(request.name.as_deref(), request.retired, &shared.waits)
     });
-    let routes = add(routes, |store, request: &wire::send::Send| {
-        store.send(request)
+    let routes = add(routes, |shared, request: &wire::send::Send| {
+        shared.store.send(request, &shared.waits)
     });
-    let routes = add(routes, |store, request: &wire::reply::Reply| {
-        store.reply(request)
+    let routes = add(routes, |shared, request: &wire::reply::Reply| {
+        shared.store.reply(request, &shared.waits)
     });
-    let routes = add(routes, |store, request: &wire::read::Read| {
-        store.messages(request)
+    let routes = add(routes, |shared, request: &wire::read::Read| {
+        shared.store.messages(request)
     });
-    let routes = add(routes, |store, request: &wire::read::MarkRead| {
-        store.mark_read(request)
+    let routes = add(routes, |shared, request: &wire::read::MarkRead| {
+        shared.store.mark_read(request)
     });
-    let routes = add(routes, |store, request: &wire::inbox::Inbox| {
-        store.inbox(request)
+    let routes = add(routes, |shared, request: &wire::inbox::Inbox| {
+        shared.store.inbox(request)
     });
+    let shared = Arc::clone(&waiting.shared);
+    let routes = routes.route(
+        Wait::PATH,
+        post(move |Json(request): Json<Wait>| async move { waiting.answer(request) }),
+    );
     let build = status.build.clone();
     // Without the store, so that it answers whatever the database does.
     let routes = routes.route(
@@ -48,7 +56,7 @@ pub(super) fn router(store: Arc<Store>, status: DaemonStatus) -> Router {
         post(move |Json(Status {}): Json<Status>| async move { Json(status) }),
     );
     routes
-        .with_state(store)
+        .with_state(shared)
         // Outside everything, including unknown paths and bodies that cannot be read.
         .layer(middleware::from_fn_with_state(
             Arc::new(build),
@@ -56,11 +64,11 @@ pub(super) fn router(store: Arc<Store>, status: DaemonStatus) -> Router {
         ))
 }
 
-/// Serves an operation with a function of the store, which may block on it.
+/// Serves an operation with a function that may block on the store.
 fn add<O>(
-    routes: Router<Arc<Store>>,
-    serve: fn(&Store, &O) -> Result<O::Answer, Failure>,
-) -> Router<Arc<Store>>
+    routes: Router<Arc<Shared>>,
+    serve: fn(&Shared, &O) -> Result<O::Answer, Failure>,
+) -> Router<Arc<Shared>>
 where
     O: Operation + Send + 'static,
     O::Answer: Send + 'static,
@@ -68,9 +76,9 @@ where
     routes.route(
         O::PATH,
         post(
-            move |State(store): State<Arc<Store>>, Json(request): Json<O>| async move {
+            move |State(shared): State<Arc<Shared>>, Json(request): Json<O>| async move {
                 let check = request.check_if_lost();
-                let served = tokio::task::spawn_blocking(move || serve(&store, &request)).await;
+                let served = tokio::task::spawn_blocking(move || serve(&shared, &request)).await;
                 match served {
                     Ok(Ok(answer)) => Ok(Json(answer)),
                     Ok(Err(failure)) => {

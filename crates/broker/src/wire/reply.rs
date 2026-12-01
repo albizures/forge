@@ -1,4 +1,4 @@
-use super::Operation;
+use super::{Operation, send::Attention};
 use crate::{body::Body, call::Outcome, identity::Session, reference::MessageRef};
 use serde::{Deserialize, Serialize};
 
@@ -18,8 +18,7 @@ pub(crate) struct Reply {
 pub(crate) struct Replied {
     pub(crate) message: MessageRef,
     pub(crate) recipient: String,
-    /// Whether a Session acted as the Recipient when this was stored.
-    pub(crate) recipient_had_session: bool,
+    pub(crate) attention: Attention,
 }
 
 impl Operation for Reply {

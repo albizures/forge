@@ -25,7 +25,8 @@ impl fmt::Display for MessageRef {
 }
 
 /// Either of them.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum Reference {
     Conversation(ConversationRef),
     Message(MessageRef),

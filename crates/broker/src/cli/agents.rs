@@ -44,7 +44,7 @@ fn print_agents(
     out: &mut dyn Write,
 ) -> io::Result<()> {
     let (shown, rest) = rows.split_at(limit.min(rows.len()));
-    let mut head = vec!["NAME", "VENDOR", "SEEN"];
+    let mut head = vec!["NAME", "VENDOR", "SEEN", "WAITING"];
     if retired {
         head.push("RETIRED");
     }
@@ -53,6 +53,7 @@ fn print_agents(
             row.name.clone(),
             row.vendor.as_str().to_owned(),
             clock::local(row.last_seen),
+            if row.waiting { "yes" } else { "no" }.to_owned(),
         ];
         if retired {
             cells.push(row.retired.map_or_else(|| "-".to_owned(), clock::local));

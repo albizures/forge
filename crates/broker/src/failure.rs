@@ -14,6 +14,7 @@ pub enum Word {
     NoIdentity,
     NotRegistered,
     Displaced,
+    AgentRetired,
     BrokerUnavailable,
     VersionMismatch,
     StorageError,
@@ -31,7 +32,7 @@ impl Word {
         match self {
             Self::Refused | Self::RecipientRetired | Self::Failed => 1,
             Self::Usage => 2,
-            Self::NoIdentity | Self::NotRegistered | Self::Displaced => 5,
+            Self::NoIdentity | Self::NotRegistered | Self::Displaced | Self::AgentRetired => 5,
             Self::BrokerUnavailable
             | Self::VersionMismatch
             | Self::StorageError
@@ -51,6 +52,7 @@ impl Word {
             Self::NoIdentity => "no identity",
             Self::NotRegistered => "not registered",
             Self::Displaced => "displaced",
+            Self::AgentRetired => "agent retired",
             Self::BrokerUnavailable => "broker unavailable",
             Self::VersionMismatch => "version mismatch",
             Self::StorageError => "storage error",

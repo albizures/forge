@@ -31,12 +31,24 @@ pub(crate) enum Target {
 pub(crate) struct Sent {
     pub(crate) message: MessageRef,
     pub(crate) recipient: String,
-    /// Whether a Session acted as the Recipient when this was stored.
-    pub(crate) recipient_had_session: bool,
+    pub(crate) attention: Attention,
     /// What the sender has unread in this Conversation.
     pub(crate) unread: i64,
     /// For a new Conversation, those the two already shared.
     pub(crate) opened_beside: Option<Vec<ConversationRef>>,
+}
+
+/// Whether the Recipient was about to see a Message when it was stored.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Attention {
+    /// No Session acted as it.
+    NoSession,
+    /// It had a pending wait that covers the Message.
+    Waiting,
+    NotWaiting,
+    /// An earlier attempt stored the Message, and no wait is remembered.
+    Unknown,
 }
 
 impl Send {

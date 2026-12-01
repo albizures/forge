@@ -10,12 +10,13 @@ use crate::{
     failure::Failure,
     paths::printable,
     reference::MessageRef,
+    waits::Waits,
     wire::reply::{Replied, Reply},
 };
 use rusqlite::{OptionalExtension, Transaction};
 
 impl Store {
-    pub(crate) fn reply(&self, request: &Reply) -> Result<Replied, Failure> {
+    pub(crate) fn reply(&self, request: &Reply, waits: &Waits) -> Result<Replied, Failure> {
         let now = clock::now();
         let kind = Kind::Reply {
             to: request.request,
@@ -27,8 +28,8 @@ impl Store {
                 stored.check(&replier, kind, &request.body, true)?;
                 return Ok(Replied {
                     message: stored.message,
+                    attention: stored.attention(),
                     recipient: stored.recipient_name,
-                    recipient_had_session: stored.recipient_had_session,
                 });
             }
             let conversation = request.request.conversation;
@@ -48,7 +49,7 @@ impl Store {
                 conversation,
                 number: last + 1,
             };
-            New {
+            let new = New {
                 id: &request.id,
                 message,
                 kind,
@@ -57,12 +58,13 @@ impl Store {
                 body: &request.body,
                 sent_at: now,
                 unread,
-            }
-            .insert(transaction)?;
+            };
+            new.insert(transaction)?;
+            let attention = new.attention(waits);
             Ok(Replied {
                 message,
                 recipient: recipient.name,
-                recipient_had_session: recipient.has_session,
+                attention,
             })
         })?;
         tracing::info!(

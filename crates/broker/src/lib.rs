@@ -19,6 +19,7 @@ mod paths;
 mod reference;
 mod service;
 mod store;
+mod waits;
 mod wire;
 
 pub use build::Build;
