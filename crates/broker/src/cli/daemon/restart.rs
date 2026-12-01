@@ -17,6 +17,9 @@ use std::{
 /// Pause between looks at which daemon answers.
 const LOOK: Duration = Duration::from_millis(50);
 
+/// How long a daemon that is there has to answer, however little time is left.
+const ANSWER: Duration = Duration::from_secs(1);
+
 pub(super) fn run(caller: &mut Caller<'_>) -> Result<(), Stopped> {
     service::check_caller("restart", caller.env)?;
     if caller.build.commit == UNKNOWN {
@@ -61,7 +64,9 @@ pub(super) fn run(caller: &mut Caller<'_>) -> Result<(), Stopped> {
 
 /// Asks once which daemon there is, or says why none can be told.
 fn look(caller: &Caller<'_>, deadline: Instant) -> Result<Result<DaemonStatus, String>, Failure> {
-    let left = deadline.saturating_duration_since(Instant::now()).max(LOOK);
+    let left = deadline
+        .saturating_duration_since(Instant::now())
+        .max(ANSWER);
     let client = caller.client_with(Limits {
         unavailable: Duration::ZERO,
         answer: caller.limits.answer.min(left),

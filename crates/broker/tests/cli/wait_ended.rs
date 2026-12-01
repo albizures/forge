@@ -156,12 +156,14 @@ fn a_reply_that_comes_as_it_is_found_wins() {
 
 #[test]
 fn mail_wins_over_it_and_a_late_reply_settles_the_call() {
-    let world = World::with_limits(quick());
+    let world = World::with_limits(Limits {
+        absence: Duration::ZERO,
+        ..quick()
+    });
     let (herdr, planner, reviewer) = asked(&world);
     reviewer.send("c1", "Which branch?");
     herdr.list([]);
     world.assert_state("reviewer", "unknown, not found in herdr");
-    thread::sleep(Duration::from_millis(50));
     world.assert_state("reviewer", "Ended");
     assert_eq!(
         planner.run(&["wait", "c1.1"]).ok(),
@@ -171,7 +173,9 @@ fn mail_wins_over_it_and_a_late_reply_settles_the_call() {
     assert_ended(&planner.run(&["wait", "c1.1"]));
     reviewer.run_input(&["reply", "c1.1"], "Late.").ok();
     planner.run(&["read", "c1"]).ok();
-    thread::sleep(Duration::from_millis(50));
+    for state in ["unknown, not found in herdr", "Ended"] {
+        world.assert_state("reviewer", state);
+    }
     assert_eq!(
         planner.run(&["wait", "c1.1"]).ok(),
         "settled: c1.1 was answered by c1.3 (ok), already read\n"
@@ -286,20 +290,21 @@ fn a_slow_herdr_holds_up_neither_mail_nor_another_problem() {
 
 #[test]
 fn a_restarted_daemon_goes_on_from_what_was_observed() {
-    let mut world = World::with_limits(Limits {
+    // The first daemon never finds that it Ended, and the second looks for it once in this wait.
+    let limits = |absence| Limits {
+        absence,
         check: Duration::from_secs(600),
-        ..quick()
-    });
+        ..Limits::default()
+    };
+    let mut world = World::with_limits(limits(Duration::from_secs(600)));
     let (herdr, planner, _) = asked(&world);
+    let wait = planner.start(&["wait", "c1.1", "--timeout", "20s"]);
+    world.until_waiting("planner", true);
     herdr.list([]);
-    let before = herdr.requests();
-    let wait = planner.start(&["wait", "c1.1"]);
-    while herdr.requests() == before {
-        thread::sleep(Duration::from_millis(1));
-    }
-    // Enough for it to be stored; if not, the rest only takes longer.
-    thread::sleep(Duration::from_millis(100));
+    world.assert_state("reviewer", "unknown, not found in herdr");
     world.stop();
-    world.start(quick());
+    let before = herdr.requests();
+    world.start(limits(Duration::ZERO));
     assert_ended(&wait.end());
+    assert_eq!(herdr.requests(), before + 1);
 }

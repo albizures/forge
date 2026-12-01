@@ -17,11 +17,11 @@ fn build(commit: &str, protocol: u32) -> Build {
     }
 }
 
-/// Enough for a restart that fails.
+/// Enough for a fake `systemctl`, and little enough to wait out.
 fn limits() -> Limits {
     Limits {
-        service: Duration::from_millis(400),
-        ..short()
+        service: Duration::from_secs(3),
+        ..Limits::default()
     }
 }
 
@@ -65,29 +65,40 @@ fn the_real_binary_reaches_a_daemon_of_its_own_build() {
     });
 }
 
+const JOURNAL: &str = "\nnext: journalctl --user -u broker\n";
+const START: &str = "failed: no daemon of commit aaaaaaa answered within 3s of the restart. ";
+
 #[test]
-fn a_daemon_of_another_commit_or_none_is_a_failure_that_names_the_journal() {
+fn no_daemon_is_a_failure_that_names_the_journal() {
+    let world = World::without_daemon();
+    Systemctl::in_world(&world);
+    let failed = restart(&world, limits(), OURS).failed(1);
+    assert!(failed.starts_with(START), "{failed}");
+    assert!(failed.contains("no such socket"), "{failed}");
+    assert!(failed.ends_with(JOURNAL), "{failed}");
+}
+
+#[test]
+fn a_daemon_of_another_commit_is_a_failure() {
     let mut world = World::without_daemon();
     Systemctl::in_world(&world);
-    let journal = "\nnext: journalctl --user -u broker\n";
-    let start = "failed: no daemon of commit aaaaaaa answered within 400ms of the restart. ";
-
-    let failed = restart(&world, limits(), OURS).failed(1);
-    assert!(failed.starts_with(start), "{failed}");
-    assert!(failed.contains("no such socket"), "{failed}");
-    assert!(failed.ends_with(journal), "{failed}");
-
     // Started by the restart, as a binary that was not replaced would be.
     world.answer_restart_with(build(THEIRS, 1), |failed| {
-        assert_eq!(failed, format!("{start}The daemon is bbbbbbb.{journal}"));
+        assert_eq!(failed, format!("{START}The daemon is bbbbbbb.{JOURNAL}"));
     });
+}
+
+#[test]
+fn a_daemon_of_another_protocol_is_a_failure() {
+    let mut world = World::without_daemon();
+    Systemctl::in_world(&world);
     world.answer_restart_with(build(THEIRS, 2), |failed| {
-        assert!(failed.starts_with(start), "{failed}");
+        assert!(failed.starts_with(START), "{failed}");
         assert!(
             failed.contains("the daemon bbbbbbb (protocol 2)"),
             "{failed}"
         );
-        assert!(failed.ends_with(journal), "{failed}");
+        assert!(failed.ends_with(JOURNAL), "{failed}");
     });
 }
 
@@ -125,8 +136,12 @@ fn a_failing_systemctl_is_reported() {
     );
     // It is not waited for without end.
     systemctl.answer("while :; do :; done");
+    let short = Limits {
+        service: Duration::from_millis(400),
+        ..limits()
+    };
     assert_eq!(
-        restart(&world, limits(), OURS).failed(1),
+        restart(&world, short, OURS).failed(1),
         "failed: systemctl --user restart broker.service did not finish within 400ms.\n\
          next: journalctl --user -u broker\n"
     );
