@@ -1,6 +1,9 @@
 //! The commands, as agents and the Operator run them.
 mod agents;
 mod daemon;
+#[cfg(test)]
+mod documents;
+mod guide;
 mod inbox;
 mod instructions;
 mod read;
@@ -45,7 +48,7 @@ pub struct Invocation {
 #[derive(Parser)]
 #[command(
     name = "broker",
-    about = "Carries Messages between coding agents on this machine",
+    about = "Carries Messages between coding agents on this machine. Agents: run broker guide first.",
     arg_required_else_help = false
 )]
 struct Cli {
@@ -55,11 +58,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Print how to use the broker, for agents
+    Guide(guide::Args),
     /// Give this Session a Name others can write to
     Register(register::Args),
     /// Send a Message; its text goes on standard input
     Send(send::Args),
-    /// List what is unread; marks nothing read
+    /// List what is unread, owed and awaited; marks nothing read
     Inbox(inbox::Args),
     /// Print unread Messages and mark them read
     Read(read::Args),
@@ -142,6 +147,7 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
                 stdout: &mut *stdout,
             };
             let done = match command {
+                Command::Guide(args) => guide::run(&args, &mut caller),
                 Command::Register(args) => register::run(args, &mut caller),
                 Command::Send(args) => send::run(args, &mut caller),
                 Command::Inbox(args) => inbox::run(&args, &mut caller),

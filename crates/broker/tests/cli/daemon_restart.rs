@@ -162,7 +162,8 @@ fn no_other_command_starts_a_daemon() {
     let systemctl = Systemctl::in_world(&world);
     std::fs::write(world.root().join("work/text"), "Fix it.").unwrap();
     for args in [
-        &["register"][..],
+        &["guide"][..],
+        &["register"],
         &["agents"],
         &["send", "planner"],
         &["inbox"],

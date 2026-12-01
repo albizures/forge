@@ -9,6 +9,7 @@ mod daemon_restart;
 mod daemon_status;
 mod ended;
 mod ended_reports;
+mod guide;
 mod herdr_failures;
 mod history;
 mod identity;

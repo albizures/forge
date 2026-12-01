@@ -276,3 +276,20 @@ fn the_lock_comes_before_the_database_and_the_database_before_the_socket() {
     let refused = refused_start(&world);
     assert!(refused.message.contains("not a socket"), "{refused}");
 }
+
+#[test]
+fn the_document_that_a_refused_database_points_to_has_that_heading() {
+    let mut world = World::new();
+    world.stop();
+    fs::write(database(&world), "foreign").unwrap();
+    let pointer = refused_start(&world).next.unwrap();
+    let (heading, document) = pointer
+        .strip_prefix("see ")
+        .and_then(|rest| rest.strip_suffix(" of the Forge repository."))
+        .and_then(|rest| rest.split_once(" in "))
+        .unwrap();
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let document = fs::read_to_string(repository.join(document)).unwrap();
+    let heading = format!("## {heading}");
+    assert!(document.lines().any(|line| line == heading), "{heading}");
+}
