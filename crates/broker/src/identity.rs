@@ -119,3 +119,8 @@ impl Session {
         Ok(Self { vendor, id })
     }
 }
+
+/// Whether an agent's shell runs this, of whatever vendor. Such a caller is never the Operator.
+pub(crate) fn is_agent(env: &Env) -> bool {
+    env.contains_key(OsStr::new("AI_AGENT"))
+}

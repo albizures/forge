@@ -1,11 +1,15 @@
 //! Which broker this is.
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// Raised on every incompatible change to what the CLI and the daemon say to each other.
 const PROTOCOL: u32 = 1;
 
+/// Stands for the commit when the build could not tell it.
+pub(crate) const UNKNOWN: &str = "unknown";
+
 /// Facts that tell one broker build from another.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Build {
     /// Source commit the binary was built from.
     pub commit: String,

@@ -14,6 +14,7 @@ mod ids;
 mod limits;
 mod name;
 mod paths;
+mod service;
 mod store;
 mod wire;
 

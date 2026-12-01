@@ -1,0 +1,8 @@
+#!/bin/sh
+# Stands in for systemctl. A test links to it, so that no test has a script open for writing while
+# another one starts a process. It writes down its arguments and does what the test put beside it.
+here=${0%/*}
+call=
+for argument in "$@"; do call="$call[$argument]"; done
+printf '%s\n' "$call" >>"$here/calls"
+if [ -e "$here/answer" ]; then . "$here/answer"; fi

@@ -83,7 +83,11 @@ struct Caller<'a> {
 
 impl Caller<'_> {
     fn client(&self) -> Result<Client, Failure> {
-        Client::new(self.env, self.limits, self.build)
+        self.client_with(self.limits)
+    }
+
+    fn client_with(&self, limits: Limits) -> Result<Client, Failure> {
+        Client::new(self.env, limits, self.build)
     }
 }
 

@@ -8,9 +8,11 @@ mod router;
 
 use crate::{
     build::Build,
+    clock,
     failure::{Failure, Word},
     limits::Limits,
     store::Store,
+    wire::status::DaemonStatus,
 };
 use directory::LockedDirectory;
 use std::{path::PathBuf, sync::Arc};
@@ -76,11 +78,16 @@ impl Daemon {
             schema = build.schema,
             "started"
         );
+        let status = DaemonStatus {
+            build,
+            started: clock::now(),
+            directory: directory.to_string_lossy().into_owned(),
+        };
         let (stop, stopped) = oneshot::channel();
         let server = runtime.spawn(
             axum::serve(
                 listener::OwnerOnly::new(listener),
-                router::router(store, build),
+                router::router(store, status),
             )
             .with_graceful_shutdown(async {
                 // A dropped sender also means stop.

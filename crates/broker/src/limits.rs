@@ -13,6 +13,8 @@ pub struct Limits {
     pub database: Duration,
     /// How long a stopping daemon lets commands it has received finish.
     pub drain: Duration,
+    /// How long the CLI waits for the service manager, and for a restarted daemon.
+    pub service: Duration,
 }
 
 impl Default for Limits {
@@ -22,6 +24,7 @@ impl Default for Limits {
             answer: Duration::from_secs(10),
             database: Duration::from_secs(5),
             drain: Duration::from_secs(1),
+            service: Duration::from_secs(30),
         }
     }
 }

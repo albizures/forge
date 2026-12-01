@@ -2,6 +2,9 @@
 #![cfg(unix)]
 
 mod agents;
+mod daemon_install;
+mod daemon_restart;
+mod daemon_status;
 mod history;
 mod identity;
 mod lost_answers;

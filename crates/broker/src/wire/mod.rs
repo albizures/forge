@@ -2,6 +2,7 @@
 //! is no public contract; an incompatible change raises the protocol number.
 pub(crate) mod agents;
 pub(crate) mod register;
+pub(crate) mod status;
 
 use serde::{Serialize, de::DeserializeOwned};
 
