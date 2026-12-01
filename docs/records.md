@@ -128,12 +128,12 @@ retry counters. A pristine Task has no attempt or work to invalidate. No-op
 selections do not rewrite history. Neither mode selection nor a passing outcome
 clears a hold.
 
-Manual Tasks reject explicit dispatch with `manual-dispatch-forbidden` and are
-excluded from automatic scheduling. A Dispatched Projectless Task is ineligible
+Manual Tasks reject explicit dispatch with `manual-dispatch-forbidden`. Nothing is
+scheduled automatically in either mode. A Dispatched Projectless Task is ineligible
 with `dispatch-requires-project`; Dispatched metadata cannot supply a Project.
-Eligible Task dispatch now advances immutable ordered Checks with their pinned
-profiles, after the verified rollout gates. See [dispatch operations](dispatch.md)
-for prerequisites, bounded progress and the separate final completion gate.
+Each explicit dispatch of an eligible Task launches its next ordered Check with the
+pinned profile; dispatch is unsupported. See [dispatch operations](dispatch.md)
+for prerequisites, bounded progress and how to finish dispatched work by hand.
 It never silently falls back to Manual.
 
 ## Relationships and lifecycle
@@ -213,7 +213,7 @@ not make Spec plans inherently immutable. See
 [the Spec-start decision](../crates/docs/adr/0009-spec-start-gates-initial-plan-execution.md).
 
 Spec child Tasks execute only while their parent is In Progress. Manual start,
-Manual attempt begin, Assignment-bound start, automatic/explicit claims and
+Manual attempt begin, Assignment-bound start, explicit claims and
 Check-bound dispatch revalidate the persisted plan at authorization, including
 upgraded In Progress plans. An Open parent reports `spec-execution-blocked`; missing
 required inheritance reports Task/prerequisite identities with `invalid-spec-plan`.
@@ -243,9 +243,7 @@ and [Managed Worktrees](worktrees.md), not force. Missing heartbeats are not pro
 of retirement; a clean retained historical checkout is not a cleanup target merely
 because its Record is obsolete.
 
-If newly eligible work must not launch, use the existing
-[dispatch controls](dispatch.md) **before** closure. Completion neither pauses
-dispatch nor launches work; ordinary reconciliation remains responsible.
+Completion launches no work: newly eligible work waits for an explicit command.
 
 ```sh
 forge record done 44 --force --resolution 'Superseded by replacement work' --workspace personal --json
@@ -290,8 +288,7 @@ eligibility is **not dispatchability**, a launch promise, passing Checks or veri
 publication. Provider configuration, Execution Mode, holds and execution safety
 remain independent dispatch gates. Stack inheritance still requires its own verified
 repository result: forcing a predecessor Done supplies no missing commit or
-publication evidence. Normal reconciliation may dispatch newly eligible work without
-further confirmation. Closing a parent leaves every child unchanged (and a Spec's
+publication evidence. Newly eligible work never launches by itself. Closing a parent leaves every child unchanged (and a Spec's
 children still require an In Progress parent for execution).
 
 Done is closure, not assessment certification. Completion without force retains all
@@ -330,7 +327,7 @@ and children are Done, requires In Progress status and Manual mode, and rejects 
 uncertain Assignment ownership, unreconciled retained resources and open attempts.
 Idle or absent Assignments are not proof of safe retirement. Dispatched Tasks reject
 completion with `dispatched-completion-forbidden`; historical Assignment credentials
-cannot bypass these gates or authorize autonomous completion. Completion never
+cannot bypass these gates. Completion never
 fabricates an Assessment. Assessments and invalidations are frozen once the Task is Done (`record-done`). Other Record
 Types are unchanged.
 
@@ -839,7 +836,7 @@ responses expose immutable `workspace_id` and qualified Project references.
 The application/store contracts enforce ownership and relationship confinement,
 not just the CLI. Scoped application instances and repository handles are
 request-local; they never persist a default. Internal unselected repositories
-remain available for daemon-wide scheduling/diagnostic scans, not operator Record
+remain available for daemon-wide diagnostic scans, not operator Record
 request routing. SQLite constraints protect immutable ownership and prevent
 cross-Workspace scope/relationship insertion. Retained Records, including
 Projectless Records and Initiatives, prevent Workspace removal.

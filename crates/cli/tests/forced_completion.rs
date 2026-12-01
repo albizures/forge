@@ -172,11 +172,11 @@ async fn operator_force_is_noninteractive_inspectable_and_idempotent_for_every_t
                 done["dependency_consequences"]["warning"]
                     .as_str()
                     .unwrap()
-                    .contains("may dispatch")
+                    .contains("Nothing runs automatically")
             );
             let response: forge_rpc::RecordResponse = serde_json::from_value(done.clone()).unwrap();
             let readable_result = forge_cli::render_record(&response);
-            assert!(readable_result.contains("Warning: Normal reconciliation may dispatch"));
+            assert!(readable_result.contains("Warning: Nothing runs automatically"));
             assert!(readable_result.contains(if dependent.is_some() {
                 "Newly workflow-eligible dependent IDs:"
             } else {

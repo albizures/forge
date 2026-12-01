@@ -159,7 +159,7 @@ fn retry_budget(
             .unwrap()
             .unwrap()
             .reason
-            .contains("two automatic retries")
+            .contains("exhausted its two retries")
     );
     assert_eq!(
         application()

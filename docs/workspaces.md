@@ -97,7 +97,8 @@ Workspace-local planning, not daemon-wide work.
 | Immutable Task Check | Pinned Task profile revision used for every attempt/retry/remediation |
 | Immutable profile revision | Acknowledgement timeout and other supported profile configuration |
 
-Use [dispatch setup](dispatch.md#configure-dispatch) after local planning.
+Dispatch is unsupported and nothing runs automatically; these settings serve only an
+explicit [dispatch](dispatch.md#configure-dispatch).
 `dispatcher config get` labels ownership and effective values. Both supported
 profile selections and a binding are required, even for only one dispatch type.
 `dispatcher status` distinguishes configuration completeness from current

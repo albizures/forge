@@ -3023,7 +3023,7 @@ impl AgentDispatchRepository for SqliteProjectRepository {
             .lock()
             .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
         connection.execute("INSERT OR IGNORE INTO agent_assignment_resources (assignment_id, resource_kind, resource_id, created_at_millis) SELECT id, 'provision-intent', 'once', ?2 FROM agent_assignments WHERE id = ?1 AND closed_at_millis IS NULL AND state = 'provisioning'", params![assignment_id, now_millis()?]).map_err(storage_error)?;
-        let changed = connection.execute("INSERT OR IGNORE INTO dispatch_holds (record_id, reason) SELECT record_id, 'Automatic dispatch stopped after an uncertain provisioning attempt; investigate the open Assignment and potentially live resources.' FROM agent_assignments WHERE id = ?1 AND closed_at_millis IS NULL AND state = 'provisioning'", [assignment_id]).map_err(storage_error)?;
+        let changed = connection.execute("INSERT OR IGNORE INTO dispatch_holds (record_id, reason) SELECT record_id, 'Dispatch stopped after an uncertain provisioning attempt; investigate the open Assignment and potentially live resources.' FROM agent_assignments WHERE id = ?1 AND closed_at_millis IS NULL AND state = 'provisioning'", [assignment_id]).map_err(storage_error)?;
         Ok(changed == 1)
     }
 
@@ -6239,7 +6239,7 @@ mod tests {
         );
         assert_eq!(
             store.dispatch_hold(task.id).unwrap().unwrap().reason,
-            "Automatic dispatch stopped after an uncertain provisioning attempt; investigate the open Assignment and potentially live resources."
+            "Dispatch stopped after an uncertain provisioning attempt; investigate the open Assignment and potentially live resources."
         );
         assert_eq!(
             store.list_record_comments(task.id).unwrap().len(),

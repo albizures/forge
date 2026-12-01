@@ -73,6 +73,13 @@ fn dispatch_help_promises_nothing_automatic() {
             "{path:?}"
         );
     }
+    for path in [
+        &["dispatcher", "dispatch", "--help"][..],
+        &["dispatcher", "task-check-acceptance", "--help"][..],
+    ] {
+        assert!(words(path).contains("Unsupported"), "{path:?}");
+    }
+    assert!(words(&["record", "execution-mode", "--help"]).contains("Dispatched launches nothing"),);
 }
 
 #[test]

@@ -422,11 +422,12 @@ enum AgentDispatchCommand {
     Profile(AgentDispatchProfileArgs),
     /// Inspect configured completeness and probe current provider dispatchability.
     Status(AgentDispatchStatusArgs),
-    /// Dispatch one eligible Task or interactive Grilling; return an existing open Assignment.
+    /// Unsupported: dispatch one eligible Task or Grilling, or return its open Assignment.
     /// The launched Agent is not watched, nudged, timed out or completed by Forge.
     /// Readiness, capacity, Dispatch Holds, and recovery safety checks still apply.
     Dispatch(DispatchRecordArgs),
-    /// Controlled acceptance only: execute one Check using an already prepared Managed Worktree.
+    /// Unsupported, for controlled acceptance only: execute one Check in a prepared Managed Worktree.
+    /// The launched Agent is not watched, nudged, timed out or completed by Forge.
     TaskCheckAcceptance(DispatchRecordArgs),
     /// Return an unassigned In Progress Task to Open.
     TaskReopen(DispatchTaskArgs),
@@ -609,6 +610,7 @@ enum RecordCommand {
     /// Edit a non-Done Record Body.
     Edit(EditRecordArgs),
     /// Explicitly change Execution Mode after safe ownership/resource handoff.
+    /// Switching to Dispatched launches nothing.
     ExecutionMode(ExecutionModeArgs),
     /// Advance an open Record to in-progress (Tasks require Manual mode).
     Start(RecordIdArgs),
