@@ -27,5 +27,8 @@ form_urlencoded = "1.2.2"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 time = { version = "0.3", features = ["formatting"] }
 
+[dev-dependencies]
+forge-store = { path = "../store", features = ["test-support"] }
+
 [lints]
 workspace = true

@@ -530,6 +530,10 @@ fn registered_profile_blocker_is_durable_redacted_and_clears_on_input_repair() {
             generated_by_ids: vec![],
         })
         .unwrap();
+    let task = fixture
+        .store()
+        .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
+        .unwrap();
     let store = fixture.store();
     let sentinel = fixture.root.join("setup-hook-ran");
     store
@@ -675,6 +679,9 @@ fn automatic_scheduling_has_no_global_readiness_or_latest_profile_bypass() {
                 project_slugs: vec![format!("{workspace}/api")],
                 generated_by_ids: vec![],
             })
+            .unwrap();
+        let task = store
+            .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
             .unwrap();
         store.set_task_base_commit(task.id, base.trim()).unwrap();
         records.push(task);
@@ -964,6 +971,9 @@ fn workspace_launch_context_and_recovery_stay_with_the_original_owner_after_rest
             project_slugs: vec!["two/web".into()],
             generated_by_ids: vec![],
         })
+        .unwrap();
+    let task = store
+        .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
         .unwrap();
     assert!(
         store

@@ -106,6 +106,9 @@ fn acceptance_claim_snapshots_first_unpassed_check_and_pinned_profile_atomically
             generated_by_ids: vec![],
         })
         .unwrap();
+    let task = store
+        .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
+        .unwrap();
     let checks = store.list_record_checks(task.id).unwrap();
     store
         .set_task_base_commit(task.id, &"a".repeat(40))
@@ -407,6 +410,9 @@ fn acceptance_claim_snapshots_first_unpassed_check_and_pinned_profile_atomically
                 body: "Blocked profile".into(),
                 generated_by_ids: vec![],
             })
+            .unwrap();
+        store
+            .set_stored_execution_mode(invalid.id, forge_app::ExecutionMode::Dispatched)
             .unwrap();
         store
             .set_task_base_commit(invalid.id, &"a".repeat(40))

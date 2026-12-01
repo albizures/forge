@@ -128,6 +128,7 @@ impl ImplementationRig {
             })
             .unwrap();
         let task = self.store.open_task_under_spec("Deliver", parent.id, vec![]).unwrap();
+        self.store.set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched).unwrap();
         self.store.start_record(parent.id).unwrap();
         let checks = self.store.list_record_checks(task.id).unwrap();
         let checkout = self.store.reserve_worktree_claim(task.id).unwrap().path;

@@ -101,13 +101,16 @@ fn pinned_configuration_survives_template_selection_changes_and_restart_without_
         .replace_check_template("test/api", &replacement(0, &revisions[..3]))
         .unwrap();
     let open = || {
-        store
+        let task = store
             .open_typed_record(&NewTypedRecord {
                 record_type: RecordType::Task,
                 project_slugs: vec!["test/api".into()],
                 body: "Research, review or implementation deliverables".into(),
                 generated_by_ids: vec![],
             })
+            .unwrap();
+        store
+            .set_stored_execution_mode(task.id, Dispatched)
             .unwrap()
     };
     let first = open();

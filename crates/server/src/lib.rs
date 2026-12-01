@@ -2783,9 +2783,14 @@ mod tests {
                     generated_by_ids: vec![],
                 })
                 .unwrap();
-            if kind == RecordType::Task {
+            let record = if kind == RecordType::Task {
                 store.set_task_base_commit(record.id, base.trim()).unwrap();
-            }
+                store
+                    .set_stored_execution_mode(record.id, forge_app::ExecutionMode::Dispatched)
+                    .unwrap()
+            } else {
+                record
+            };
             records.push(record);
         }
         (root, store, records)
@@ -3783,6 +3788,9 @@ mod tests {
                 project_slugs: vec!["alpha".into()],
                 generated_by_ids: vec![],
             })
+            .unwrap();
+        let task = store
+            .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
             .unwrap();
         store
             .create_agent_assignment(&NewAgentAssignment {

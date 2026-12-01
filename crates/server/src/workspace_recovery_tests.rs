@@ -44,6 +44,9 @@ async fn selected_mode_rpc_uses_configured_profile_validation_without_launching(
         criteria: vec![forge_app::check_templates::CheckCriterion { name: "Implementation".into(), description: "Deliver work".into(), profile_revision: Some(profile.revision) }],
     }).unwrap();
     let task = store.open_typed_record(&NewTypedRecord { record_type: RecordType::Task, body: "Manual and dispatched policy".into(), project_slugs: vec!["one/api".into()], generated_by_ids: vec![] }).unwrap();
+    let task = store
+        .set_stored_execution_mode(task.id, Dispatched)
+        .unwrap();
     let daemon = Daemon::new(fixture.app());
     let request = |workspace: &str, expected, mode| forge_rpc::SelectedRecordRequest {
         selection: forge_rpc::RecordSelection { workspace: Some(workspace.into()), cwd: None },
@@ -81,6 +84,7 @@ fn claim_attempt(fixture: &Fixture, kind: RecordType) -> forge_app::AgentAssignm
         })
         .unwrap();
     if kind == RecordType::Task {
+        store.set_stored_execution_mode(record.id, forge_app::ExecutionMode::Dispatched).unwrap();
         let claim = store.reserve_worktree_claim(record.id).unwrap();
         std::fs::create_dir_all(claim.path).unwrap();
         store.activate_worktree_claim(record.id).unwrap();

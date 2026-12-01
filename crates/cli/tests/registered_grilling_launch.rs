@@ -335,6 +335,9 @@ async fn exercise_launch() {
             generated_by_ids: vec![],
         })
         .unwrap();
+    let task = store
+        .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
+        .unwrap();
     store.set_task_base_commit(task.id, base.trim()).unwrap();
     drop(store);
     let task_id = task.id.to_string();

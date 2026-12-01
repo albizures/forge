@@ -27,6 +27,7 @@ fn open_spec_blocks_every_claim_preparation_and_manual_start_without_mutation() 
     let parent = spec(&store);
     let manual = child(&store, parent);
     let dispatched = store.open_task_under_spec("Dispatched", parent, vec![]).unwrap().id;
+    store.set_stored_execution_mode(dispatched, forge_app::ExecutionMode::Dispatched).unwrap();
     let checks = store.list_record_checks(dispatched).unwrap();
     let updates = store.list_record_updates(manual).unwrap();
     assert_eq!(store.start_record(manual).unwrap_err().code, "spec-execution-blocked");
@@ -96,6 +97,7 @@ fn legacy_assignment_start_and_restart_launch_recheck_parent_including_idempoten
     let store = fixture();
     let parent = spec(&store);
     let id = store.open_task_under_spec("Deliver", parent, vec![]).unwrap().id;
+    store.set_stored_execution_mode(id, forge_app::ExecutionMode::Dispatched).unwrap();
     store.start_record(parent).unwrap();
     store.create_agent_assignment(&NewAgentAssignment { id: "legacy".into(), record_id: id,
         project_slug: "alpha".into(), profile_revision: 1 }).unwrap();

@@ -67,13 +67,7 @@ async fn cli_publishes_atomic_handback_then_only_the_owning_review_verifies() {
         })
         .unwrap();
     selected
-        .set_record_execution_mode(
-            task.id,
-            forge_app::ExecutionMode::Dispatched,
-            forge_app::ExecutionMode::Manual,
-            "fixture",
-            "Manual review workflow",
-        )
+        .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Manual)
         .unwrap();
     selected.start_record(task.id).unwrap();
     let checks = selected.list_record_checks(task.id).unwrap();

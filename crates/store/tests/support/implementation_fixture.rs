@@ -172,6 +172,9 @@ impl Fixture {
                 generated_by_ids: vec![],
             })
             .unwrap();
+        let task = store
+            .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
+            .unwrap();
         store
             .set_task_base_commit(task.id, &"a".repeat(40))
             .unwrap();

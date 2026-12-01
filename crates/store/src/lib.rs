@@ -37,6 +37,8 @@ mod stacks;
 mod task_attempts;
 mod task_inspection;
 mod task_progress;
+#[cfg(any(test, feature = "test-support"))]
+mod test_support;
 pub mod upgrade;
 mod workspace_dispatch;
 mod workspaces;
@@ -4407,7 +4409,9 @@ mod tests {
                 generated_by_ids: vec![],
             })
             .unwrap();
-        check_tests::manual(&store, task.id);
+        store
+            .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Manual)
+            .unwrap();
         // Shorten only the test connection's wait, not the production policy.
         store
             .connection
@@ -4428,13 +4432,13 @@ mod tests {
             store.show_record(task.id).unwrap().status,
             RecordStatus::Open
         );
-        assert_eq!(store.list_record_updates(task.id).unwrap().len(), 2);
+        assert_eq!(store.list_record_updates(task.id).unwrap().len(), 1);
         reserved.rollback().unwrap();
         assert_eq!(
             store.start_record(task.id).unwrap().status,
             RecordStatus::InProgress
         );
-        assert_eq!(store.list_record_updates(task.id).unwrap().len(), 3);
+        assert_eq!(store.list_record_updates(task.id).unwrap().len(), 2);
         drop(competing);
         drop(store);
         std::fs::remove_file(&path).unwrap();

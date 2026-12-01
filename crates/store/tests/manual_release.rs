@@ -138,13 +138,7 @@ fn complete_manual_release_survives_restart_with_repository_and_artifact_evidenc
             .unwrap()
             .id;
         store
-            .set_record_execution_mode(
-                task,
-                ExecutionMode::Dispatched,
-                ExecutionMode::Manual,
-                "human",
-                "No agents required",
-            )
+            .set_stored_execution_mode(task, ExecutionMode::Manual)
             .unwrap();
         store.start_record(task).unwrap();
         let checks = store.list_record_checks(task).unwrap();
