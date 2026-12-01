@@ -138,7 +138,7 @@ async fn configuration_dispatch_and_recovery_round_trip_without_duplicate_launch
         Box::new(NoInspector),
     )
     .with_workspace_repository(Box::new(SqliteProjectRepository::open(&db).unwrap()));
-    // Automatic scheduling must not claim a Task even with provider configuration absent.
+    // The internal reconcile operation claims no Task while provider configuration is absent.
     let task_id = ids[2].parse().unwrap();
     let before = store.show_record(task_id).unwrap();
     app.reconcile_agent_dispatch("closed-contract", 1).unwrap();

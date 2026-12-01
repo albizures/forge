@@ -357,7 +357,8 @@ enum AssignmentCommand {
     ///
     /// Run only when the Task and every open Finding are met and all work is committed.
     /// Forge records the commit it observes, without any verdict from you. A dirty or
-    /// invalid worktree is rejected. After requesting review, end your turn and wait.
+    /// invalid worktree is rejected. After requesting review, end your turn; the next Check
+    /// starts only when an operator explicitly dispatches it.
     #[command(name = "request-review")]
     RequestReview {
         #[arg(long)]
@@ -1194,7 +1195,9 @@ async fn request_review(json: bool) -> i32 {
             if json {
                 println!("{value}");
             } else {
-                println!("Review requested. End your turn and wait.");
+                println!(
+                    "Review requested. End your turn; the next Check starts only when an operator explicitly dispatches it."
+                );
             }
             0
         }

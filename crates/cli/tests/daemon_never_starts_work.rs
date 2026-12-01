@@ -1,21 +1,26 @@
 //! A running daemon starts no Agent and contacts no Herdr unless a command asks.
+#[path = "support/daemon.rs"]
+mod daemon;
+#[path = "support/delivered_cli.rs"]
+mod delivered_cli;
+#[path = "../../store/tests/support/dispatch_setup.rs"]
+mod dispatch_setup;
 #[path = "support/herdr.rs"]
 mod herdr;
 
+use daemon::RunningDaemon;
+use delivered_cli::is_child_with_delivered_cli;
+use dispatch_setup::{bind_provider, pin_checks, register_profile};
 use forge_app::{
-    AgentDispatchRepository, DispatchWorkspace, ExecutionMode, ManagedWorktreeRepository,
-    NewTypedRecord, Project, ProjectRepository, RecordRepository, RecordType,
-    WorkspaceDispatchRepository, WorkspaceRepository,
-    check_templates::{CheckCriterion, TemplateReplacement},
+    AgentDispatchRepository, ExecutionMode, ManagedWorktreeRepository, NewTypedRecord, Project,
+    ProjectRepository, RecordRepository, RecordType, WorkspaceDispatchRepository,
+    WorkspaceRepository,
 };
-use forge_server::{DaemonConfig, ManagedLaunchInputs, serve};
 use forge_store::SqliteProjectRepository;
 use herdr::FakeHerdr;
 use jsonrpsee::core::client::ClientT;
 use serde_json::Value;
 use std::{
-    io::Write,
-    net::SocketAddr,
     path::{Path, PathBuf},
     process::{Command, Output},
     time::{Duration, Instant},
@@ -26,31 +31,6 @@ const OLD_LOOP_WOULD_HAVE_ACTED: Duration = Duration::from_secs(3);
 
 /// A change made while the daemon runs had to wait for the removed loop's next 5-second pass.
 const OLD_LOOP_WOULD_HAVE_PASSED_AGAIN: Duration = Duration::from_secs(8);
-
-/// Runs the named test again from a directory holding the CLI the daemon delivers to Agents.
-/// Returns whether this process is that child.
-fn is_child_with_delivered_cli(test: &str) -> bool {
-    if std::env::var_os("FORGE_DELIVERED_CLI_CHILD").is_some() {
-        return true;
-    }
-    let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-    let child = bin.path().join("forge-server");
-    // Same filesystem: a link is never open for writing, so it cannot be "Text file busy".
-    std::fs::hard_link(std::env::current_exe().unwrap(), &child).unwrap();
-    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_forge"), bin.path().join("forge")).unwrap();
-    let output = Command::new(child)
-        .args(["--exact", test, "--nocapture"])
-        .env("FORGE_DELIVERED_CLI_CHILD", "1")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    false
-}
 
 fn git(directory: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -102,50 +82,24 @@ impl World {
     }
 
     fn configure_dispatch(&self, store: &SqliteProjectRepository, workspace: &Path, socket: &Path) {
-        std::fs::create_dir_all(workspace.join(".agents/profiles")).unwrap();
-        std::fs::write(workspace.join(".agents/profiles/worker.md"), "---\nversion: 1\nruntime: herdr/pi\nmodel: openai/gpt-5\nthinkingLevel: low\ntools: []\n---\nWORKER BEHAVIOR").unwrap();
-        let policy =
-            forge_app::agent_profiles::ResourceCatalog::discover(self.root.path(), workspace)
-                .unwrap()
-                .resolve(workspace, ".agents/profiles/worker.md")
-                .unwrap();
         for kind in [RecordType::Task, RecordType::Grilling] {
-            let profile = store.register_agent_profile("test", kind, &policy).unwrap();
+            let profile = register_profile(
+                store,
+                kind,
+                self.root.path(),
+                workspace,
+                "worker.md",
+                "---\nversion: 1\nruntime: herdr/pi\nmodel: openai/gpt-5\nthinkingLevel: low\ntools: []\n---\nWORKER BEHAVIOR",
+            );
             store
-                .select_workspace_profile("test", kind, Some(profile.revision))
+                .select_workspace_profile("test", kind, Some(profile))
                 .unwrap();
             if kind == RecordType::Task {
-                store
-                    .replace_check_template(
-                        "test/api",
-                        &TemplateReplacement {
-                            expected_version: 0,
-                            actor: "operator".into(),
-                            message: "Pin a launchable profile".into(),
-                            criteria: vec![CheckCriterion {
-                                name: "Implementation".into(),
-                                description: "Implementation".into(),
-                                profile_revision: Some(profile.revision),
-                            }],
-                        },
-                    )
-                    .unwrap();
+                pin_checks(store, &["Implementation"], profile);
             }
         }
         store.set_herdr_socket_path(Some(socket)).unwrap();
-        let generation = store
-            .workspace_dispatch_configuration("test")
-            .unwrap()
-            .provider_generation;
-        store
-            .retain_verified_workspace_binding(
-                "test",
-                Some(&DispatchWorkspace {
-                    id: "provider-workspace".into(),
-                }),
-                generation,
-            )
-            .unwrap();
+        bind_provider(store, "provider-workspace");
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -176,31 +130,7 @@ impl World {
     }
 
     async fn daemon(&self) -> Running {
-        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = probe.local_addr().unwrap();
-        drop(probe);
-        let control = self.path("control.sock");
-        let config = DaemonConfig::managed(ManagedLaunchInputs {
-            bind_addr: address.to_string(),
-            store_path: self.path("store.sqlite").to_string_lossy().into_owned(),
-            runtime_record_path: self.path("runtime.json").to_string_lossy().into_owned(),
-            lifecycle_control_endpoint: control.to_string_lossy().into_owned(),
-            lifecycle_credential: "credential".into(),
-            daemon_instance_id: "instance".into(),
-        })
-        .unwrap();
-        let server = tokio::spawn(serve(config));
-        for _ in 0..250 {
-            if control.exists() {
-                return Running {
-                    address,
-                    control,
-                    server,
-                };
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        panic!("daemon did not start: {:?}", server.await);
+        Running(RunningDaemon::start(&self.path("store.sqlite"), self.root.path()).await)
     }
 
     /// Watches for longer than the removed loop needed to act, and sees nothing happen.
@@ -216,28 +146,15 @@ impl World {
     }
 }
 
-struct Running {
-    address: SocketAddr,
-    control: PathBuf,
-    server: tokio::task::JoinHandle<Result<(), std::io::Error>>,
-}
+struct Running(RunningDaemon);
 
 impl Running {
     async fn stop(self) {
-        std::os::unix::net::UnixStream::connect(&self.control)
-            .unwrap()
-            .write_all(b"credential\n")
-            .unwrap();
-        tokio::time::timeout(Duration::from_secs(10), self.server)
-            .await
-            .expect("daemon shuts down when asked")
-            .unwrap()
-            .unwrap();
-        assert!(!self.control.exists());
+        self.0.stop().await;
     }
 
     fn rpc_url(&self) -> String {
-        format!("http://{}/rpc", self.address)
+        self.0.rpc_url()
     }
 
     async fn forge(&self, args: &[&str]) -> Output {

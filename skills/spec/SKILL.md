@@ -1,6 +1,6 @@
 ---
 name: spec
-description: Define a Forge Spec from settled grilling or Wayfinder findings. Creating a published Spec's Tasks is refused until planning into Forge returns with Reduce.
+description: Define a Forge Spec from settled grilling or Wayfinder findings. Creating a published Spec's Tasks is refused until planning into Forge returns with Reduce, the planned later change that removes dispatch, Assignments, Agent Profiles, Stacks and blocking Checks.
 ---
 
 # Spec
@@ -8,7 +8,7 @@ description: Define a Forge Spec from settled grilling or Wayfinder findings. Cr
 Select the mode from the user's request, then read its companion document completely:
 
 - **define** — synthesize settled discussion or Wayfinder findings into one published Spec: [define.md](define.md).
-- **to tasks** — refused; planning into Forge returns with Reduce: [to-tasks.md](to-tasks.md).
+- **to tasks** — refused; planning into Forge returns with Reduce (the planned later change that removes dispatch, Assignments, Agent Profiles, Stacks and blocking Checks): [to-tasks.md](to-tasks.md).
 
 A published Spec is approved for planning. Merely naming a Spec or finding that it has no Tasks does not request task creation. If the intended mode or target is ambiguous, ask rather than choosing work to execute.
 

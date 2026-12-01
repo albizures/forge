@@ -47,8 +47,8 @@ operator flag or an in-progress launch, and 1 when recovery stopped or failed.
 - Retained work is never discarded: without `--keep-work` recovery stops.
 - `--reset-budgets` covers exhausted remediation budgets and
   requires `--actor` and `--message` like the underlying operations.
-- Spec execution problems (`stack-blocked`, `invalid-spec-plan`) and Manual Tasks
-  stop recovery; follow the sections below.
+- Spec execution problems (`stack-blocked`, `invalid-spec-plan`) stop recovery; follow
+  the sections below. A Manual Task also stops it: work and complete that Task by hand.
 
 ## Trust and upgrade boundary
 

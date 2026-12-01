@@ -84,7 +84,7 @@ npx skills add mattpocock/skills --skill grill-me writing-for-agents improve-cod
 | Skill | Description |
 | --- | --- |
 | [forge](skills/forge/SKILL.md) | Manage Forge records, worktrees, and assignment recovery; agent dispatch is unsupported. |
-| [spec](skills/spec/SKILL.md) | Publish a Spec. Planning its Tasks into Forge returns with Reduce. Requires the `forge` skill. |
+| [spec](skills/spec/SKILL.md) | Publish a Spec. Planning its Tasks into Forge returns with Reduce, the planned later change that removes dispatch, Assignments, Agent Profiles, Stacks and blocking Checks. Requires the `forge` skill. |
 | [grilling](skills/grilling/SKILL.md) | Stress-test a plan or idea through structured questions and explicit decisions. |
 | [domain-modeling](skills/domain-modeling/SKILL.md) | Clarify domain terminology, maintain a glossary, and record architectural decisions. |
 

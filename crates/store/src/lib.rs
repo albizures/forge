@@ -1513,7 +1513,10 @@ impl RecordRepository for SqliteProjectRepository {
             if current.execution_mode != forge_app::ExecutionMode::Manual {
                 return Err(RegistrationError::new(
                     "dispatched-completion-forbidden",
-                    "Task completion requires an explicit human request in Manual Execution Mode; autonomous Task completion is unsupported; switch the Task with `forge record execution-mode`",
+                    format!(
+                        "Task completion requires an explicit human request in Manual Execution Mode; autonomous Task completion is unsupported; {}",
+                        execution_modes::SWITCH_MODE_ADVICE
+                    ),
                 ));
             }
             checks::gate(&transaction, id)?;

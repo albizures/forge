@@ -153,7 +153,7 @@ An opaque positive numeric identity that uniquely references a Record across For
 _Avoid_: record slug, record name
 
 **Execution Mode**:
-A Record-level policy distinguishing Dispatched execution through Forge-owned Agent Assignments from Manual execution without dispatch. It is independent of Record Type, Record Status and Agent Profile; Every new Record is Manual. Neither mode starts work: Dispatched mode only permits an explicit, unsupported dispatch of that Record.
+A Record-level policy distinguishing Dispatched execution through Forge-owned Agent Assignments from Manual execution without dispatch. It is independent of Record Type, Record Status and Agent Profile. Every new Record is Manual. Neither mode starts work: Dispatched mode only permits an explicit, unsupported dispatch of that Record.
 _Avoid_: task mode, dispatch status, ownership inferred from lifecycle
 
 **Spec**:
