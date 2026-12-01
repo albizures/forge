@@ -24,6 +24,9 @@ use std::{
 /// The removed loop ran its first pass as the daemon started, so this is ample to see it act.
 const OLD_LOOP_WOULD_HAVE_ACTED: Duration = Duration::from_secs(3);
 
+/// A change made while the daemon runs had to wait for the removed loop's next 5-second pass.
+const OLD_LOOP_WOULD_HAVE_PASSED_AGAIN: Duration = Duration::from_secs(8);
+
 /// Runs the named test again from a directory holding the CLI the daemon delivers to Agents.
 /// Returns whether this process is that child.
 fn is_child_with_delivered_cli(test: &str) -> bool {
@@ -201,8 +204,8 @@ impl World {
     }
 
     /// Watches for longer than the removed loop needed to act, and sees nothing happen.
-    async fn assert_left_alone(&self, task: u64) {
-        let deadline = Instant::now() + OLD_LOOP_WOULD_HAVE_ACTED;
+    async fn assert_left_alone(&self, task: u64, wait: Duration) {
+        let deadline = Instant::now() + wait;
         while Instant::now() < deadline {
             assert_eq!(self.herdr.methods(), Vec::<String>::new());
             let store = self.store();
@@ -247,17 +250,20 @@ impl Running {
             .unwrap()
     }
 
-    async fn dispatch(&self, record: u64) -> Value {
-        let id = record.to_string();
-        let output = self
-            .forge(&["dispatcher", "dispatch", &id, "--workspace", "test"])
-            .await;
+    async fn json(&self, args: &[&str]) -> Value {
+        let output = self.forge(args).await;
         assert!(
             output.status.success(),
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
         serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    async fn dispatch(&self, record: u64) -> Value {
+        let id = record.to_string();
+        self.json(&["dispatcher", "dispatch", &id, "--workspace", "test"])
+            .await
     }
 }
 
@@ -269,7 +275,9 @@ async fn an_eligible_task_is_launched_only_by_explicit_dispatch() {
     let world = World::new();
     let task = world.eligible_task();
     let daemon = world.daemon().await;
-    world.assert_left_alone(task).await;
+    world
+        .assert_left_alone(task, OLD_LOOP_WOULD_HAVE_ACTED)
+        .await;
 
     let dispatched = daemon.dispatch(task).await;
     assert_eq!(dispatched["already_assigned"], false);
@@ -291,6 +299,49 @@ async fn an_eligible_task_is_launched_only_by_explicit_dispatch() {
     daemon.stop().await;
 }
 
+/// The Task keeps the mode it was created with until the command under test changes it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn switching_a_new_task_to_dispatched_launches_nothing() {
+    if !is_child_with_delivered_cli("switching_a_new_task_to_dispatched_launches_nothing") {
+        return;
+    }
+    let world = World::new();
+    let daemon = world.daemon().await;
+    let opened = daemon
+        .json(&["task", "open", "--body", "New", "--project", "test/api"])
+        .await;
+    assert_eq!(opened["execution_mode"], "manual");
+    let task = opened["id"].as_u64().unwrap();
+    let id = task.to_string();
+    let switched = daemon
+        .json(&[
+            "record",
+            "execution-mode",
+            &id,
+            "dispatched",
+            "--expected",
+            "manual",
+            "--actor",
+            "human",
+            "--message",
+            "Opt in",
+            "--workspace",
+            "test",
+        ])
+        .await;
+    assert_eq!(switched["execution_mode"], "dispatched");
+    assert_eq!(switched["status"], "open");
+    world
+        .assert_left_alone(task, OLD_LOOP_WOULD_HAVE_PASSED_AGAIN)
+        .await;
+
+    // Nothing but the missing request kept it from launching.
+    assert_eq!(daemon.dispatch(task).await["already_assigned"], false);
+    assert_eq!(world.herdr.calls_of("agent.start"), 1);
+    assert_eq!(world.store().list_agent_assignments(task).unwrap().len(), 1);
+    daemon.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_daemon_restart_launches_nothing() {
     if !is_child_with_delivered_cli("a_daemon_restart_launches_nothing") {
@@ -301,7 +352,9 @@ async fn a_daemon_restart_launches_nothing() {
     let task = world.eligible_task();
 
     let daemon = world.daemon().await;
-    world.assert_left_alone(task).await;
+    world
+        .assert_left_alone(task, OLD_LOOP_WOULD_HAVE_ACTED)
+        .await;
 
     assert_eq!(daemon.dispatch(task).await["already_assigned"], false);
     assert_eq!(world.herdr.calls_of("agent.start"), 1);

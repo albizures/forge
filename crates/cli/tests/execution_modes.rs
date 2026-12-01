@@ -1,7 +1,6 @@
 use forge_app::{
-    AgentDispatchRepository, Application, ManagedWorktreeRepository, NewTypedRecord, Project,
-    ProjectRepository, RecordRepository, RecordType, WorkspaceDispatchRepository,
-    WorkspaceRepository,
+    Application, NewTypedRecord, Project, ProjectRepository, RecordRepository, RecordType,
+    WorkspaceDispatchRepository, WorkspaceRepository,
     agent_profiles::ResourceCatalog,
     check_templates::{CheckCriterion, TemplateReplacement},
 };
@@ -18,7 +17,6 @@ mod manual_cli;
 /// mode a new Task gets, so they never set a stored mode.
 struct Served {
     root: tempfile::TempDir,
-    database: std::path::PathBuf,
     endpoint: String,
     daemon: tokio::task::JoinHandle<Result<(), std::io::Error>>,
 }
@@ -60,7 +58,7 @@ impl Served {
         drop(listener);
         let daemon = tokio::spawn(serve(DaemonConfig {
             bind_addr,
-            store_path: database.clone(),
+            store_path: database,
             managed: None,
         }));
         for _ in 0..100 {
@@ -71,7 +69,6 @@ impl Served {
         }
         Self {
             root,
-            database,
             endpoint: format!("http://{bind_addr}/rpc"),
             daemon,
         }
@@ -221,9 +218,10 @@ fn pin_profiles(store: &SqliteProjectRepository, workspace: &std::path::Path) {
 async fn switching_a_new_task_to_dispatched_validates_its_check_profiles() {
     // The daemon's profile preflight requires an installed CLI beside its own executable.
     if std::env::var_os("FORGE_MODE_SWITCH_CHILD").is_none() {
-        let install = tempfile::tempdir().unwrap();
+        let install = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
         let child = install.path().join("forge-server");
-        std::fs::copy(std::env::current_exe().unwrap(), &child).unwrap();
+        // Same filesystem: a link is never open for writing, so it cannot be "Text file busy".
+        std::fs::hard_link(std::env::current_exe().unwrap(), &child).unwrap();
         std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_forge"), install.path().join("forge"))
             .unwrap();
         let output = tokio::task::block_in_place(|| {
@@ -282,10 +280,6 @@ async fn switching_a_new_task_to_dispatched_validates_its_check_profiles() {
     let shown = served.json(&["record", "show", &id]);
     assert_eq!(shown["execution_mode"], "dispatched");
     assert_eq!(shown["status"], "open");
-    let store = SqliteProjectRepository::open(&served.database).unwrap();
-    let id: u64 = id.parse().unwrap();
-    assert!(store.list_agent_assignments(id).unwrap().is_empty());
-    assert!(store.worktree_claim(id).unwrap().is_none());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
