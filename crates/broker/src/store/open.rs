@@ -20,7 +20,10 @@ pub(crate) const SCHEMA: u32 = 1;
 const APPLICATION_ID: u32 = 0x4252_4b52;
 
 /// The whole schema, one file per capability, in dependency order.
-const TABLES: &[&str] = &[include_str!("schema/agents.sql")];
+const TABLES: &[&str] = &[
+    include_str!("schema/agents.sql"),
+    include_str!("schema/messages.sql"),
+];
 
 impl Store {
     /// Opens the database in a directory whose lock the caller holds, creating it if it is

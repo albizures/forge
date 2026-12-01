@@ -23,6 +23,18 @@ pub(super) fn router(store: Arc<Store>, build: Build) -> Router {
     let routes = add(routes, |store, request: &wire::agents::Agents| {
         store.agents(request.name.as_deref(), request.retired)
     });
+    let routes = add(routes, |store, request: &wire::send::Send| {
+        store.send(request)
+    });
+    let routes = add(routes, |store, request: &wire::read::Read| {
+        store.messages(request)
+    });
+    let routes = add(routes, |store, request: &wire::read::MarkRead| {
+        store.mark_read(request)
+    });
+    let routes = add(routes, |store, request: &wire::inbox::Inbox| {
+        store.inbox(request)
+    });
     routes
         .with_state(store)
         // Outside everything, including unknown paths and bodies that cannot be read.
@@ -45,6 +57,7 @@ where
         O::PATH,
         post(
             move |State(store): State<Arc<Store>>, Json(request): Json<O>| async move {
+                let check = request.check_if_lost();
                 let served = tokio::task::spawn_blocking(move || serve(&store, &request)).await;
                 match served {
                     Ok(Ok(answer)) => Ok(Json(answer)),
@@ -55,7 +68,7 @@ where
                     }
                     Err(error) => {
                         tracing::error!(operation = O::PATH, %error, "a command did not finish");
-                        Err(Refusal(unfinished::<O>()))
+                        Err(Refusal(unfinished(check)))
                     }
                 }
             },
@@ -63,9 +76,9 @@ where
     )
 }
 
-fn unfinished<O: Operation>() -> Failure {
+fn unfinished(check: Option<String>) -> Failure {
     let message = "the daemon failed while doing this.";
-    match O::CHECK_IF_LOST {
+    match check {
         Some(check) => Failure::new(Word::Unknown, message).next(check),
         None => Failure::new(Word::BrokerUnavailable, message),
     }

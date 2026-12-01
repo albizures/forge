@@ -18,7 +18,9 @@ pub(crate) struct Registered {
 
 impl Operation for Register {
     const PATH: &'static str = "/register";
-    const CHECK_IF_LOST: Option<&'static str> =
-        Some("run the same command again; if this one was done, it only prints your Name.");
     type Answer = Registered;
+
+    fn check_if_lost(&self) -> Option<String> {
+        Some("run the same command again; if this one was done, it only prints your Name.".into())
+    }
 }

@@ -43,7 +43,7 @@ pub(crate) fn shown(path: &Path, env: &Env) -> String {
 pub(crate) fn printable(text: &str) -> String {
     text.chars()
         .flat_map(|character| {
-            let escaped = character.is_control();
+            let escaped = character.is_control() || matches!(character, '\u{2028}' | '\u{2029}');
             escaped
                 .then(|| character.escape_default())
                 .into_iter()

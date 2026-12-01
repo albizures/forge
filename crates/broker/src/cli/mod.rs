@@ -1,7 +1,11 @@
 //! The commands, as agents and the Operator run them.
 mod agents;
 mod daemon;
+mod inbox;
+mod read;
 mod register;
+mod send;
+mod text;
 
 use crate::{
     build::Build,
@@ -14,7 +18,7 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, error::ErrorKind}
 use std::{
     collections::BTreeMap,
     ffi::OsString,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::PathBuf,
 };
 
@@ -26,6 +30,8 @@ pub struct Invocation {
     pub env: BTreeMap<OsString, OsString>,
     /// The working directory, if there is one.
     pub directory: Option<PathBuf>,
+    /// Where a command's text comes from, unless it names a file.
+    pub stdin: Box<dyn Read>,
     /// Time limits. The binary always uses the defaults.
     pub limits: Limits,
     /// Which broker to be. The binary is always its own build.
@@ -47,11 +53,20 @@ struct Cli {
 enum Command {
     /// Give this Session a Name others can write to
     Register(register::Args),
+    /// Send a Message; its text goes on standard input
+    Send(send::Args),
+    /// List what is unread; marks nothing read
+    Inbox(inbox::Args),
+    /// Print unread Messages and mark them read
+    Read(read::Args),
     /// List Agents
     Agents(agents::Args),
     /// Run the daemon
     Daemon(daemon::Args),
 }
+
+/// Rows a list shows before it only counts the rest.
+const ROWS: usize = 20;
 
 /// Why a command stopped early.
 enum Stopped {
@@ -76,6 +91,7 @@ impl From<io::Error> for Stopped {
 struct Caller<'a> {
     env: &'a Env,
     directory: Option<PathBuf>,
+    stdin: Box<dyn Read>,
     limits: Limits,
     build: &'a Build,
     stdout: &'a mut dyn Write,
@@ -93,6 +109,7 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
         args,
         env,
         directory,
+        stdin,
         limits,
         build,
     } = invocation;
@@ -101,12 +118,16 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
             let mut caller = Caller {
                 env: &env,
                 directory,
+                stdin,
                 limits,
                 build: &build,
                 stdout: &mut *stdout,
             };
             let done = match command {
                 Command::Register(args) => register::run(args, &mut caller),
+                Command::Send(args) => send::run(args, &mut caller),
+                Command::Inbox(args) => inbox::run(&args, &mut caller),
+                Command::Read(args) => read::run(args, &mut caller),
                 Command::Agents(args) => agents::run(args, &mut caller),
                 Command::Daemon(args) => daemon::run(args, &mut caller),
             };

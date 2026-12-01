@@ -65,8 +65,11 @@ impl Client {
         let mut lost = false;
         let failure = loop {
             let reason = match self.attempt::<O>(body.clone()).await {
-                // Once an answer was lost, "nothing changed" is only true of the last attempt.
-                Ok(Err(failure)) if lost && failure.word.exit_code() == 6 => break failure,
+                // Once an answer was lost, that nothing changed is only true of the last attempt. A
+                // caller's identity is looked at before what an earlier attempt did.
+                Ok(Err(failure)) if lost && matches!(failure.word.exit_code(), 5 | 6) => {
+                    break failure;
+                }
                 Ok(result) => return result,
                 Err(Attempt::Mismatch(failure)) => break failure,
                 Err(Attempt::Foreign) => {
@@ -88,7 +91,7 @@ impl Client {
             }
             tokio::time::sleep(RETRY.min(deadline - now)).await;
         };
-        match O::CHECK_IF_LOST {
+        match operation.check_if_lost() {
             Some(check) if lost => Err(Failure::new(
                 Word::Unknown,
                 format!(

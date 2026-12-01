@@ -1,7 +1,11 @@
 //! The database. Only the holder of the daemon's lock opens it, on one connection.
 mod agents;
+mod conversations;
+mod inbox;
 mod open;
+mod reading;
 mod registration;
+mod sending;
 
 pub(crate) use open::SCHEMA;
 
@@ -68,6 +72,13 @@ impl Store {
         transaction.commit()?;
         Ok(result)
     }
+}
+
+fn no_randomness(error: getrandom::Error) -> Failure {
+    Failure::new(
+        Word::StorageError,
+        format!("the daemon could not make an identifier ({error}). Nothing was accepted."),
+    )
 }
 
 fn failure(abort: Abort, doing: &str, consequence: &str) -> Failure {

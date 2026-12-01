@@ -1,8 +1,8 @@
 //! Giving a Session a Name.
-use super::{Store, agents};
+use super::{Store, agents, no_randomness};
 use crate::{
     clock,
-    failure::{Failure, Word},
+    failure::Failure,
     ids,
     name::Name,
     paths::printable,
@@ -103,11 +103,4 @@ fn taken(name: &Name, holder: &Holder) -> Failure {
         clock::local(holder.last_seen),
         printable(&holder.directory)
     ))
-}
-
-fn no_randomness(error: getrandom::Error) -> Failure {
-    Failure::new(
-        Word::StorageError,
-        format!("the daemon could not make an identifier ({error}). Nothing was accepted."),
-    )
 }

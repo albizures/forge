@@ -82,3 +82,31 @@ fn it_has_no_tcp_listener() {
     assert_eq!(listed("tcp") + listed("tcp6"), 0);
     assert!(listed("unix") > 0);
 }
+
+#[test]
+fn it_logs_references_and_sizes_and_no_body() {
+    let world = World::without_daemon();
+    let directory = world.daemon_directory();
+    let person = world.person().env("BROKER_LOG", "trace");
+    let daemon = DaemonProcess::start(&person, &["--dir", directory.to_str().unwrap()]);
+    let planner = world.agent("planner");
+    let reviewer = world.agent("reviewer");
+    planner.send("reviewer", "stored-body");
+    planner
+        .run_input(&["send", "nobody"], "refused-body")
+        .failed(1);
+    planner.run_input(&["send", "c9"], "refused-body").failed(1);
+    world
+        .claude("s1")
+        .run_input(&["send", "reviewer"], "refused-body")
+        .failed(5);
+    reviewer.run(&["inbox"]).ok();
+    reviewer.run(&["read", "c1"]).ok();
+    reviewer.run(&["read", "c1.1"]).ok();
+    let log = daemon.terminate().failed(0);
+    for expected in ["c1.1", "bytes=11", "refused", "marked read"] {
+        assert!(log.contains(expected), "no {expected} in: {log}");
+    }
+    assert!(!log.contains("-body"), "{log}");
+    assert!(!log.contains("session-of"), "{log}");
+}

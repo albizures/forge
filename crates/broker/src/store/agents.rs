@@ -1,7 +1,7 @@
 //! Looking Agents up.
 use super::{Abort, Store};
 use crate::{
-    failure::Failure,
+    failure::{Failure, Word},
     identity::{Session, Vendor},
     wire::agents::AgentRow,
 };
@@ -9,6 +9,10 @@ use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
 
 /// The Agent a caller acts as.
 pub(super) struct Acting {
+    /// The Agent's UUID.
+    pub(super) agent: String,
+    /// The row of this period in which its Session acts as it.
+    pub(super) session: i64,
     pub(super) name: String,
 }
 
@@ -23,12 +27,43 @@ pub(super) fn acting(
         .query_row(
             "UPDATE sessions SET last_seen_at = max(last_seen_at, ?3)
              WHERE vendor = ?1 AND session_id = ?2 AND ended_at IS NULL
-             RETURNING (SELECT name FROM agents WHERE agents.id = agent_id)",
+             RETURNING agent_id, id, (SELECT name FROM agents WHERE agents.id = agent_id)",
             (session.vendor.as_str(), session.id.as_str(), now),
-            |row| Ok(Acting { name: row.get(0)? }),
+            |row| {
+                Ok(Acting {
+                    agent: row.get(0)?,
+                    session: row.get(1)?,
+                    name: row.get(2)?,
+                })
+            },
         )
         .optional()?;
     Ok(found)
+}
+
+/// Like [`acting`], for commands that only an Agent may give.
+pub(super) fn registered(
+    transaction: &Transaction<'_>,
+    session: &Session,
+    now: i64,
+) -> Result<Acting, Abort> {
+    acting(transaction, session, now)?.ok_or_else(|| {
+        Failure::new(Word::NotRegistered, "this Session has no Name.")
+            .next("broker register --name <name>")
+            .into()
+    })
+}
+
+/// The Agent that holds a Name.
+pub(super) fn holder(transaction: &Transaction<'_>, name: &str) -> Result<String, Abort> {
+    transaction
+        .query_row(
+            "SELECT id FROM agents WHERE name = ?1 AND retired_at IS NULL",
+            [name],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| nobody(name).into())
 }
 
 impl Store {

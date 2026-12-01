@@ -1,4 +1,4 @@
-use super::{Caller, Stopped};
+use super::{Caller, ROWS, Stopped};
 use crate::{
     clock,
     paths::printable,
@@ -15,9 +15,6 @@ pub(super) struct Args {
     #[arg(long)]
     retired: bool,
 }
-
-/// Rows a list shows before it only counts the rest.
-const ROWS: usize = 20;
 
 pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     let rows = caller.client()?.call(&Agents {

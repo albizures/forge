@@ -1,6 +1,11 @@
 //! Answers that do not arrive.
 use crate::support::{Proxy, World, short};
 use broker::{Build, Limits};
+use std::{
+    io::{Read, Write},
+    os::unix::net::{UnixListener, UnixStream},
+    path::Path,
+};
 
 #[test]
 fn a_retry_finds_what_the_first_attempt_did() {
@@ -63,4 +68,240 @@ fn a_listing_whose_answer_is_lost_is_only_unavailable() {
         .run_with(short(), &["agents"])
         .failed(6);
     assert!(failed.starts_with("broker unavailable: "), "{failed}");
+}
+
+/// The check that an `unknown` send prints, as arguments.
+fn check(failed: &str) -> Vec<&str> {
+    let (what, next) = failed.split_once('\n').unwrap();
+    assert_eq!(
+        what,
+        "unknown: the answer to this send was lost; it may have been done."
+    );
+    let (command, rest) = next
+        .strip_prefix("next: broker ")
+        .unwrap()
+        .split_once(';')
+        .unwrap();
+    assert_eq!(
+        rest,
+        " it prints the Message if it was stored. Do this before sending again.\n"
+    );
+    command.split(' ').collect()
+}
+
+#[test]
+fn a_message_is_stored_once_and_its_original_result_returned() {
+    let world = World::new();
+    let planner = world.agent("planner");
+    let reviewer = world.agent("reviewer");
+    planner.send("reviewer", "First.");
+    for (number, (target, expected)) in [
+        (
+            "reviewer",
+            "sent c2.1 to reviewer, opening Conversation c2\n\
+             note: you also share c1 with reviewer; to continue one, send to it instead of the Name.\n",
+        ),
+        ("c2", "sent c2.2 to reviewer\n"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let socket = world.root().join(format!("proxy-{number}.sock"));
+        let proxy = Proxy::start(&socket, &world.socket(), 2);
+        let sent = planner
+            .clone()
+            .env("BROKER_SOCKET", &socket)
+            .run_input(&["send", target], "Hello.");
+        assert_eq!(sent.ok(), expected);
+        assert_eq!(proxy.requests(), 3);
+    }
+    let printed = reviewer.run(&["read", "c2"]).ok();
+    assert_eq!(printed.matches("Hello.").count(), 2, "{printed}");
+}
+
+#[test]
+fn what_happens_after_the_first_attempt_changes_nothing_in_its_result() {
+    let world = World::new();
+    let planner = world.agent("planner");
+    let reviewer = world.agent("reviewer");
+    planner.send("reviewer", "First.");
+    let socket = world.root().join("proxy.sock");
+    let daemon = world.socket();
+    let (reads, writes) = (reviewer.clone(), planner.clone());
+    let proxy = Proxy::route(&socket, 1, move |before| {
+        if before == 1 {
+            reads.run(&["read", "c1"]).ok();
+            writes.send("c1", "Third.");
+            writes.send("c1", "Fourth.");
+        }
+        daemon.clone()
+    });
+    let sent = reviewer
+        .env("BROKER_SOCKET", &socket)
+        .run_input(&["send", "c1"], "Second.");
+    assert_eq!(
+        sent.ok(),
+        "sent c1.2 to planner\nnext: broker read c1 (1 unread)\n"
+    );
+    assert_eq!(proxy.requests(), 2);
+}
+
+#[test]
+fn a_send_whose_answer_is_lost_is_unknown_and_says_how_to_check() {
+    let world = World::new();
+    let planner = world.agent("planner");
+    world.agent("reviewer");
+    let socket = world.root().join("proxy.sock");
+    let _proxy = Proxy::start(&socket, &world.socket(), usize::MAX);
+    let through_proxy = planner.clone().env("BROKER_SOCKET", &socket);
+    for (target, reference) in [("reviewer", "c1.1"), ("c1", "c1.2")] {
+        let failed = through_proxy
+            .run_build_input(short(), Build::current(), &["send", target], "Hello.")
+            .failed(7);
+        let printed = planner.run(&check(&failed)).ok();
+        assert!(
+            printed.starts_with(&format!("--- {reference}  Message from planner  ")),
+            "{printed}"
+        );
+    }
+    assert_eq!(planner.send("c1", "Next."), "c1.3");
+}
+
+#[test]
+fn a_send_that_may_never_have_arrived_is_unknown_too_and_the_check_tells() {
+    let world = World::new();
+    let planner = world.agent("planner");
+    world.agent("reviewer");
+    let socket = world.root().join("proxy.sock");
+    // It takes the request, and nothing is behind it.
+    let _proxy = Proxy::start(&socket, &world.root().join("nobody.sock"), 0);
+    let failed = planner
+        .clone()
+        .env("BROKER_SOCKET", &socket)
+        .run_build_input(short(), Build::current(), &["send", "reviewer"], "Hello.")
+        .failed(7);
+    let refused = planner.run(&check(&failed)).failed(1);
+    assert!(
+        refused.starts_with("refused: no Message ") && refused.ends_with(" was stored.\n"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn a_send_whose_retry_meets_another_protocol_is_unknown() {
+    let world = World::new();
+    let planner = world.agent("planner");
+    world.agent("reviewer");
+    let mut upgraded = World::without_daemon();
+    upgraded.start_build(
+        Limits::default(),
+        Build {
+            protocol: 2,
+            ..Build::current()
+        },
+    );
+    let socket = world.root().join("proxy.sock");
+    let daemons = [world.socket(), upgraded.socket()];
+    let _proxy = Proxy::route(&socket, 1, move |before| daemons[before.min(1)].clone());
+    let failed = planner
+        .clone()
+        .env("BROKER_SOCKET", &socket)
+        .run_input(&["send", "reviewer"], "Hello.")
+        .failed(7);
+    let printed = planner.run(&check(&failed)).ok();
+    assert!(printed.starts_with("--- c1.1  "), "{printed}");
+}
+
+#[test]
+fn a_send_whose_retry_is_refused_as_someone_else_is_unknown() {
+    let world = World::new();
+    let planner = world.agent("planner");
+    world.agent("reviewer");
+    // On the retry a daemon answers that does not know this Session.
+    let other = World::new();
+    let socket = world.root().join("proxy.sock");
+    let daemons = [world.socket(), other.socket()];
+    let _proxy = Proxy::route(&socket, 1, move |before| daemons[before.min(1)].clone());
+    let failed = planner
+        .env("BROKER_SOCKET", &socket)
+        .run_input(&["send", "reviewer"], "Hello.")
+        .failed(7);
+    check(&failed);
+}
+
+#[test]
+fn a_stored_uuid_with_other_content_is_refused() {
+    let world = World::new();
+    let planner = world.agent("planner");
+    world.agent("reviewer");
+    world.agent("another");
+    world.agent("painter1");
+    world.agent("painter2");
+    let socket = world.root().join("recorder.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let sender = planner.clone().env("BROKER_SOCKET", &socket);
+    let sending = std::thread::spawn(move || sender.run_input(&["send", "painter1"], "The body."));
+    // Records the request, and answers with the daemon's answer.
+    let (mut client, _) = listener.accept().unwrap();
+    let request = read_request(&mut client);
+    let answer = post(&world.socket(), &request);
+    client.write_all(answer.as_bytes()).unwrap();
+    sending.join().unwrap().ok();
+    assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+
+    let again = post(&world.socket(), &request);
+    assert_eq!(body(&again), body(&answer));
+    planner.send("c1", "Later.");
+    for (from, to) in [
+        ("The body.", "Not body."),
+        ("\"painter1\"", "\"painter2\""),
+        ("\"painter1\"", "\"nobody00\""),
+        ("session-of-planner", "session-of-another"),
+    ] {
+        // Of the same length, so that the header stays right.
+        assert_eq!(from.len(), to.len());
+        let changed = request.replace(from, to);
+        assert_ne!(changed, request);
+        let refused = post(&world.socket(), &changed);
+        assert!(refused.starts_with("HTTP/1.1 422 "), "{to}: {refused}");
+        assert!(
+            refused.contains("already stored with other content"),
+            "{to}: {refused}"
+        );
+    }
+    // Nothing more was stored.
+    let printed = planner.run(&["read", "c1", "--from", "1"]).ok();
+    assert_eq!(printed.matches("--- ").count(), 2, "{printed}");
+    assert_eq!(planner.send("reviewer", "Hello."), "c2.1");
+}
+
+fn body(message: &str) -> &str {
+    message.split_once("\r\n\r\n").unwrap().1
+}
+
+fn read_request(stream: &mut UnixStream) -> String {
+    let mut request = Vec::new();
+    let mut buffer = [0; 4096];
+    loop {
+        let read = stream.read(&mut buffer).unwrap();
+        assert!(read > 0, "the request is cut off");
+        request.extend_from_slice(&buffer[..read]);
+        let text = String::from_utf8(request.clone()).unwrap();
+        let length = text
+            .split_once("\r\n\r\n")
+            .map(|(head, body)| (head.to_lowercase(), body.len()));
+        if let Some((head, length)) = length
+            && head.contains(&format!("content-length: {length}"))
+        {
+            return text.replacen("\r\n", "\r\nconnection: close\r\n", 1);
+        }
+    }
+}
+
+fn post(socket: &Path, request: &str) -> String {
+    let mut stream = UnixStream::connect(socket).unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    answer
 }
