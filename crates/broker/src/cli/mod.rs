@@ -2,10 +2,12 @@
 mod agents;
 mod daemon;
 mod inbox;
+mod instructions;
 mod read;
 mod register;
 mod reply;
 mod send;
+mod spawn;
 mod text;
 mod wait;
 
@@ -67,6 +69,10 @@ enum Command {
     Wait(wait::Args),
     /// List Agents
     Agents(agents::Args),
+    /// Start a new agent; its Instructions go on standard input
+    Spawn(spawn::Args),
+    /// Print what the Operator told this Agent to do
+    Instructions(instructions::Args),
     /// Run the daemon
     Daemon(daemon::Args),
 }
@@ -143,6 +149,8 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
                 Command::Reply(args) => reply::run(&args, &mut caller),
                 Command::Wait(args) => wait::run(&args, &mut caller),
                 Command::Agents(args) => agents::run(args, &mut caller),
+                Command::Spawn(args) => spawn::run(args, &mut caller),
+                Command::Instructions(args) => instructions::run(&args, &mut caller),
                 Command::Daemon(args) => daemon::run(args, &mut caller),
             };
             match done {

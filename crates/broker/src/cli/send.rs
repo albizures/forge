@@ -1,6 +1,6 @@
 use super::{Caller, ROWS, Stopped, text::Source, wait};
 use crate::{
-    clock,
+    body, clock,
     failure::Failure,
     identity::Session,
     ids,
@@ -39,7 +39,7 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         }
         None => Target::Name(args.to),
     };
-    let body = args.text.read(caller)?;
+    let body = args.text.read(body::BODY, caller)?;
     let sent = caller.client()?.call(&Send {
         id: ids::for_message()?,
         session,

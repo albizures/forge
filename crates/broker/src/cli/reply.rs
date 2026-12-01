@@ -1,6 +1,6 @@
 use super::{Caller, Stopped, send::print_recipient, text::Source};
 use crate::{
-    call::Outcome, failure::Failure, identity::Session, ids, reference::Reference,
+    body, call::Outcome, failure::Failure, identity::Session, ids, reference::Reference,
     wire::reply::Reply,
 };
 
@@ -33,7 +33,7 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     } else {
         Outcome::Ok
     };
-    let body = args.text.read(caller)?;
+    let body = args.text.read(body::BODY, caller)?;
     let replied = caller.client()?.call(&Reply {
         id: ids::for_message()?,
         session,

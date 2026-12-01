@@ -2,6 +2,7 @@
 use super::{
     Abort, Store,
     sightings::{self, SIGHTING},
+    spawns,
 };
 use crate::{
     clock,
@@ -73,6 +74,9 @@ pub(super) fn current(
             },
         )
         .optional()?;
+    if let Some(acting) = &found {
+        spawns::seen(transaction, acting.session, now)?;
+    }
     Ok(found)
 }
 
@@ -189,7 +193,7 @@ pub(super) struct Recipient {
     pub(super) has_session: bool,
 }
 
-/// Looks an Agent up in order to send to it, and refuses one that is Retired.
+/// Looks an Agent up in order to send to it, and refuses one that is Retired or hidden.
 pub(super) fn recipient(transaction: &Transaction<'_>, agent: String) -> Result<Recipient, Abort> {
     let (name, retired, has_session): (String, Option<i64>, bool) = transaction.query_row(
         "SELECT name, retired_at,
@@ -198,6 +202,9 @@ pub(super) fn recipient(transaction: &Transaction<'_>, agent: String) -> Result<
         [&agent],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
+    if spawns::is_hidden(transaction, &agent)? {
+        return Err(being_spawned(&name).into());
+    }
     match retired {
         Some(retired) => Err(Failure::new(
             Word::RecipientRetired,
@@ -236,13 +243,16 @@ impl Store {
     ) -> Result<Vec<AgentRow>, Failure> {
         self.read(|transaction| {
             let mut statement = transaction.prepare(&format!(
-                "SELECT agents.id, name, vendor, directory, last_seen_at, retired_at,
-                     ended_at IS NULL, herdr_socket, pane, {SIGHTING} FROM agents
+                "SELECT agents.id, agents.name, sessions.vendor, sessions.directory, last_seen_at, agents.retired_at,
+                     ended_at IS NULL, sessions.herdr_socket, sessions.pane, {SIGHTING},
+                     spawns.id IS NOT NULL, (SELECT name FROM agents AS parents WHERE parents.id = parent)
+                 FROM agents
                  JOIN sessions ON sessions.id =
                      (SELECT id FROM sessions AS latest WHERE latest.agent_id = agents.id
                       ORDER BY ended_at IS NULL DESC, id DESC LIMIT 1)
-                 WHERE (?2 OR retired_at IS NULL) AND (?1 IS NULL OR name = ?1)
-                 ORDER BY retired_at IS NOT NULL, last_seen_at DESC, name"
+                 LEFT JOIN spawns ON child = agents.id
+                 WHERE (spawns.id IS NULL OR shown_at IS NOT NULL) AND (?2 OR agents.retired_at IS NULL) AND (?1 IS NULL OR agents.name = ?1)
+                 ORDER BY agents.retired_at IS NOT NULL, last_seen_at DESC, agents.name"
             ))?;
             let mut rows = statement
                 .query_map((name, retired), |row| agent_row(row, since))?
@@ -256,6 +266,7 @@ impl Store {
                 }
                 for (agent, row) in &mut rows {
                     row.sessions = history(transaction, agent)?;
+                    row.spawn = spawns::of(transaction, agent)?;
                 }
             }
             Ok(rows.into_iter().map(|(_, row)| row).collect())
@@ -291,7 +302,14 @@ fn agent_row(row: &Row<'_>, since: i64) -> rusqlite::Result<(String, AgentRow)> 
         sighting,
         route,
         waiting: false,
+        parent: if row.get(14)? {
+            let agent: Option<String> = row.get(15)?;
+            Some(agent.unwrap_or_else(|| "Operator".to_owned()))
+        } else {
+            None
+        },
         sessions: Vec::new(),
+        spawn: None,
     };
     Ok((row.get(0)?, agent))
 }
@@ -337,6 +355,11 @@ pub(super) fn unknown_value(column: usize, text: &str) -> rusqlite::Error {
         Type::Text,
         format!("unknown value {text}").into(),
     )
+}
+
+/// What is said of a Child that is hidden.
+pub(super) fn being_spawned(name: &str) -> Failure {
+    Failure::refused(format!("{name} is being spawned, and cannot be used yet."))
 }
 
 fn nobody(name: &str) -> Failure {

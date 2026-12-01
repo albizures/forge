@@ -160,6 +160,7 @@ fn no_systemctl_is_no_restart() {
 fn no_other_command_starts_a_daemon() {
     let world = World::without_daemon();
     let systemctl = Systemctl::in_world(&world);
+    std::fs::write(world.root().join("work/text"), "Fix it.").unwrap();
     for args in [
         &["register"][..],
         &["agents"],
@@ -167,10 +168,15 @@ fn no_other_command_starts_a_daemon() {
         &["inbox"],
         &["read", "c1"],
         &["wait", "--timeout", "1s"],
+        &["spawn", "claude", "--skip-trust-check", "--file", "text"],
+        &["instructions"],
         &["daemon", "status"],
         &["--version"],
     ] {
-        world.claude("s1").run_with(short(), args);
+        let agent = world.claude("s1").in_herdr(&world.herdr_socket());
+        agent
+            .env("HERDR_WORKSPACE_ID", "w1")
+            .run_with(short(), args);
         world.person().run_with(short(), args);
     }
     assert!(systemctl.calls().is_empty());

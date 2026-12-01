@@ -332,7 +332,7 @@ fn one_of_several_racing_to_replace_an_agent_has_its_name() {
     let all = world.person().run(&["agents", "--retired"]).ok();
     assert_eq!(all.lines().count(), 10, "{all}");
     let all = world.person().run(&["agents", "planner", "--retired"]).ok();
-    assert_eq!(all.matches(" no       -  ").count(), 1, "{all}");
+    assert_eq!(all.matches(" no       -       -  ").count(), 1, "{all}");
     assert_eq!(all.matches(" replace  -  ").count(), 1, "{all}");
     assert_eq!(all.matches(" retired  ").count(), 8, "{all}");
     let registered = (0..8)

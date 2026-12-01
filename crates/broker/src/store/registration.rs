@@ -1,5 +1,5 @@
 //! Giving a Session a Name.
-use super::{Abort, Store, agents, no_randomness};
+use super::{Abort, Store, agents, no_randomness, spawns};
 use crate::{
     clock,
     failure::Failure,
@@ -44,7 +44,8 @@ impl Store {
         let target = Target::parse(&request.wanted)?;
         let id = ids::uuid().map_err(no_randomness)?;
         let now = clock::now();
-        let registered = self.command(&request.session, now, |transaction| {
+        let session = &request.session;
+        let registered = self.command(session, now, |transaction| {
             let acting = match target {
                 Target::New(_) => agents::acting(transaction, &request.session, now)?,
                 Target::Continue(_) | Target::Replace(_) => {
@@ -71,27 +72,44 @@ impl Store {
                     }
                     let name = unheld(transaction, request.session.vendor, name)?;
                     create(transaction, &id, &name)?;
-                    begin(transaction, &id, request, HowBegan::Register, now)?;
+                    begin(
+                        transaction,
+                        &id,
+                        session,
+                        &request.directory,
+                        HowBegan::Register,
+                        now,
+                    )?;
                     (name, Change::New)
                 }
                 Target::Continue(name) => {
-                    let agent = holder(transaction, &name)?
-                        .ok_or_else(|| free(&name))?
-                        .agent;
+                    let agent = takeable(transaction, &name)?;
                     move_away(transaction, &request.session, now)?;
                     let previous = end_current(transaction, &agent, HowEnded::Displaced, now)?;
-                    begin(transaction, &agent, request, HowBegan::Continue, now)?;
+                    begin(
+                        transaction,
+                        &agent,
+                        session,
+                        &request.directory,
+                        HowBegan::Continue,
+                        now,
+                    )?;
                     (name, Change::Continued(previous))
                 }
                 Target::Replace(name) => {
-                    let old = holder(transaction, &name)?
-                        .ok_or_else(|| free(&name))?
-                        .agent;
+                    let old = takeable(transaction, &name)?;
                     move_away(transaction, &request.session, now)?;
                     let previous = end_current(transaction, &old, HowEnded::Retired, now)?;
                     retire(transaction, &old, now)?;
                     create(transaction, &id, &name)?;
-                    begin(transaction, &id, request, HowBegan::Replace, now)?;
+                    begin(
+                        transaction,
+                        &id,
+                        session,
+                        &request.directory,
+                        HowBegan::Replace,
+                        now,
+                    )?;
                     (name, Change::Replaced(previous))
                 }
             };
@@ -113,7 +131,7 @@ impl Store {
 }
 
 /// Makes sure that nobody holds a Name, or makes one up.
-fn unheld(
+pub(super) fn unheld(
     transaction: &Transaction<'_>,
     vendor: Vendor,
     name: Option<Name>,
@@ -132,7 +150,11 @@ fn unheld(
     }
 }
 
-fn create(transaction: &Transaction<'_>, agent: &str, name: &Name) -> rusqlite::Result<()> {
+pub(super) fn create(
+    transaction: &Transaction<'_>,
+    agent: &str,
+    name: &Name,
+) -> rusqlite::Result<()> {
     transaction.execute(
         "INSERT INTO agents (id, name) VALUES (?1, ?2)",
         (agent, name.as_str()),
@@ -148,11 +170,12 @@ fn retire(transaction: &Transaction<'_>, agent: &str, now: i64) -> rusqlite::Res
     Ok(())
 }
 
-/// Starts a period in which the caller's Session acts as an Agent.
-fn begin(
+/// Starts a period in which a Session acts as an Agent.
+pub(super) fn begin(
     transaction: &Transaction<'_>,
     agent: &str,
-    request: &Register,
+    session: &Session,
+    directory: &str,
     how: HowBegan,
     now: i64,
 ) -> rusqlite::Result<()> {
@@ -163,12 +186,12 @@ fn begin(
          VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)",
         (
             agent,
-            request.session.vendor.as_str(),
-            request.session.id.as_str(),
-            &request.directory,
+            session.vendor.as_str(),
+            session.id.as_str(),
+            directory,
             now,
             how.as_str(),
-            &request.session.herdr,
+            &session.herdr,
         ),
     )?;
     Ok(())
@@ -243,6 +266,15 @@ fn holder(transaction: &Transaction<'_>, name: &Name) -> rusqlite::Result<Option
             },
         )
         .optional()
+}
+
+/// The Agent that holds a Name which may be taken over.
+fn takeable(transaction: &Transaction<'_>, name: &Name) -> Result<String, Abort> {
+    let agent = holder(transaction, name)?.ok_or_else(|| free(name))?.agent;
+    if spawns::is_hidden(transaction, &agent)? {
+        return Err(agents::being_spawned(name.as_str()).into());
+    }
+    Ok(agent)
 }
 
 fn taken(name: &Name, holder: &Holder) -> Failure {

@@ -1,5 +1,5 @@
 //! What herdr showed of current Sessions. Only the latest is kept.
-use super::{Store, agents::parsed};
+use super::{Store, agents::parsed, spawns};
 use crate::{
     failure::Failure,
     identity::{Session, Vendor},
@@ -21,6 +21,8 @@ pub(crate) enum Whom<'a> {
     AwaitedBy(&'a Session),
     /// The Recipients of these Requests, unless they were answered.
     Asked(&'a [MessageRef]),
+    /// The Child of the Spawn with this UUID.
+    Spawned(&'a str),
 }
 
 /// A Session to look for in herdr.
@@ -91,6 +93,10 @@ impl Store {
                          (SELECT id FROM agents WHERE name = ?1 AND retired_at IS NULL))",
                     params![name],
                 ),
+                Whom::Spawned(spawn) => select(
+                    "ended_at IS NULL AND id = (SELECT session FROM spawns WHERE spawns.id = ?1)",
+                    params![spawn],
+                ),
                 Whom::SentTo(message) => select(
                     "ended_at IS NULL AND agent_id IN
                          (SELECT agent_id FROM recipients WHERE message = ?1)",
@@ -122,22 +128,27 @@ impl Store {
             for look in looks {
                 let Sought { row, socket, .. } = &look.sought;
                 match &look.found {
-                    Found::Present { pane, state } => transaction.execute(
+                    Found::Present { pane, state } => {
+                        let current = transaction.execute(
                         // It clears an absence whenever that was, as the clock may have been set.
                         "UPDATE sessions SET last_seen_at = max(last_seen_at, ?3),
                              sighted_at = ?3, pane = ?4, herdr_state = ?5,
                              absent_since = NULL, stopped_at = NULL
                          WHERE id = ?1 AND ended_at IS NULL AND herdr_socket = ?2",
                         params![row, socket, look.answered, pane, state],
-                    )?,
-                    Found::Absent => transaction.execute(
+                    )?;
+                        if current > 0 {
+                            spawns::seen(transaction, *row, look.answered)?;
+                        }
+                    }
+                    Found::Absent => drop(transaction.execute(
                         "UPDATE sessions SET absent_since = coalesce(absent_since, ?4),
                              stopped_at = iif(?3 - absent_since >= ?5, ?4, NULL)
                          WHERE id = ?1 AND ended_at IS NULL AND herdr_socket = ?2
                              AND stopped_at IS NULL AND sighted_at IS NOT NULL AND last_seen_at < ?3",
                         params![row, socket, look.asked, look.answered, absence],
-                    )?,
-                };
+                    )?),
+                }
             }
             Ok(())
         })

@@ -1,13 +1,16 @@
 use super::{Caller, ROWS, Stopped};
 use crate::{
     clock,
-    paths::printable,
+    paths::{self, Env, printable},
     wire::{
-        agents::{AgentRow, Agents},
+        agents::{AgentRow, Agents, ParentRow, SpawnRow},
         sighting::{Route, Sighting},
     },
 };
-use std::io::{self, Write};
+use std::{
+    io::{self, Write},
+    path::Path,
+};
 
 #[derive(clap::Args)]
 pub(super) struct Args {
@@ -35,6 +38,9 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     if let Some(name) = name {
         for row in &rows {
             print_route(row, out)?;
+            if let Some(spawn) = &row.spawn {
+                print_spawn(spawn, caller.env, out)?;
+            }
             print_history(row, &name, limit, out)?;
         }
     }
@@ -48,7 +54,9 @@ fn print_agents(
     out: &mut dyn Write,
 ) -> io::Result<()> {
     let (shown, rest) = rows.split_at(limit.min(rows.len()));
-    let mut head = vec!["NAME", "VENDOR", "SEEN", "STATE", "ROUTE", "WAITING"];
+    let mut head = vec![
+        "NAME", "VENDOR", "SEEN", "STATE", "ROUTE", "WAITING", "PARENT",
+    ];
     if retired {
         head.push("RETIRED");
     }
@@ -60,6 +68,7 @@ fn print_agents(
             state(row),
             pane(row).unwrap_or_else(|| "-".to_owned()),
             if row.waiting { "yes" } else { "no" }.to_owned(),
+            row.parent.clone().unwrap_or_else(|| "-".to_owned()),
         ];
         if retired {
             cells.push(row.retired.map_or_else(|| "-".to_owned(), clock::local));
@@ -115,6 +124,52 @@ fn print_route(agent: &AgentRow, out: &mut dyn Write) -> io::Result<()> {
         ),
         printable(socket)
     )
+}
+
+/// Says how it was spawned, and what became of that.
+fn print_spawn(spawn: &SpawnRow, env: &Env, out: &mut dyn Write) -> io::Result<()> {
+    let parent = match &spawn.parent {
+        Some(ParentRow { name, session }) => format!("{name} (Session {session})"),
+        None => "the Operator".to_owned(),
+    };
+    let result = match spawn.result {
+        Some((result, at)) => format!("{} at {}", result.as_str(), clock::local(at)),
+        None => "not known yet".to_owned(),
+    };
+    writeln!(
+        out,
+        "\nspawned by {parent} at {}: {result}",
+        clock::local(spawn.began)
+    )?;
+    writeln!(
+        out,
+        "  {}, account {}, in {}",
+        spawn.vendor.as_str(),
+        paths::shown(Path::new(&spawn.account), env),
+        printable(&spawn.directory)
+    )?;
+    let place = spawn.place.as_ref().map_or_else(
+        || "unknown whether a tab was opened".to_owned(),
+        |place| {
+            format!(
+                "tab {}, pane {}",
+                printable(&place.tab),
+                printable(&place.pane)
+            )
+        },
+    );
+    writeln!(
+        out,
+        "  {place} in workspace {} of {}",
+        printable(&spawn.workspace),
+        printable(&spawn.herdr)
+    )?;
+    let arguments = serde_json::Value::from(spawn.arguments.clone()).to_string();
+    writeln!(out, "  arguments {}", printable(&arguments))?;
+    if let Some(message) = &spawn.message {
+        writeln!(out, "  Instructions are {message}")?;
+    }
+    Ok(())
 }
 
 fn print_history(

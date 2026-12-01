@@ -21,6 +21,8 @@ pub enum Word {
     /// This system cannot do it.
     Unsupported,
     Unknown,
+    /// A Spawn may have started an Agent, which was not seen.
+    Uncertain,
     /// The daemon's database could not be moved to its schema. Only starting a daemon ends so.
     MigrationFailed,
 }
@@ -37,7 +39,7 @@ impl Word {
             | Self::VersionMismatch
             | Self::StorageError
             | Self::Unsupported => 6,
-            Self::Unknown => 7,
+            Self::Unknown | Self::Uncertain => 7,
             // Its own code, so that the service manager can tell it from what a restart may cure.
             Self::MigrationFailed => 8,
         }
@@ -58,6 +60,7 @@ impl Word {
             Self::StorageError => "storage error",
             Self::Unsupported => "unsupported",
             Self::Unknown => "unknown",
+            Self::Uncertain => "uncertain",
             Self::MigrationFailed => "migration failed",
         }
     }

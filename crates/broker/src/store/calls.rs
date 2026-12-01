@@ -3,6 +3,7 @@
 use super::{
     inbox::preview,
     sightings::{self, SIGHTING},
+    spawns,
 };
 use crate::{
     reference::{ConversationRef, MessageRef},
@@ -49,6 +50,7 @@ fn open(
     role: &str,
     other: &str,
 ) -> rusqlite::Result<Vec<OpenCall>> {
+    let hidden = spawns::hidden(other);
     transaction
         .prepare(&format!(
             "SELECT messages.conversation, number, name, sent_at, body, number > read_position,
@@ -59,7 +61,7 @@ fn open(
              JOIN recipients ON recipients.message = messages.id
              JOIN agents ON agents.id = {other}
              LEFT JOIN sessions ON sessions.agent_id = agents.id AND ended_at IS NULL
-             WHERE participants.agent_id = ?1 AND {role} = ?1
+             WHERE participants.agent_id = ?1 AND {role} = ?1 AND NOT {hidden}
                  AND (?2 IS NULL OR messages.conversation = ?2)
                  AND NOT EXISTS (SELECT 1 FROM messages AS reply
                      WHERE reply.answers = messages.id AND reply.sender = recipients.agent_id)

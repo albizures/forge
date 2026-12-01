@@ -1,8 +1,8 @@
 //! herdr's socket: one request per connection, each a line of JSON, as is its answer.
-use crate::identity::Vendor;
-use serde::Deserialize;
+use crate::{identity::Vendor, wire::spawn::Place};
+use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::{fmt, io, path::Path};
+use std::{fmt, io, path::Path, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::UnixStream,
@@ -102,8 +102,7 @@ struct Refusal {
 /// Lists every agent in the herdr with this socket.
 pub(crate) async fn agents(socket: &Path) -> Result<Vec<Shown>, Unanswered> {
     let answer = request(socket, "agent.list", &json!({})).await?;
-    let List::AgentList { agents } =
-        serde_json::from_value(answer).map_err(|_| Unanswered::Unreadable)?;
+    let List::AgentList { agents } = read(answer)?;
     agents
         .into_iter()
         .map(|agent| {
@@ -163,4 +162,128 @@ impl AgentSession {
         };
         Ok(Some((vendor, id)))
     }
+}
+
+/// Asks which protocol the herdr with this socket speaks.
+pub(crate) async fn protocol(socket: &Path) -> Result<u64, Unanswered> {
+    let Pong::Pong { protocol } = read(request(socket, "ping", &json!({})).await?)?;
+    Ok(protocol)
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Pong {
+    Pong { protocol: u64 },
+}
+
+/// A tab to open, which takes no focus.
+pub(crate) struct NewTab<'a> {
+    pub(crate) workspace: &'a str,
+    pub(crate) directory: &'a str,
+    pub(crate) label: &'a str,
+    pub(crate) environment: Value,
+}
+
+pub(crate) async fn open_tab(socket: &Path, tab: NewTab<'_>) -> Result<Place, Unanswered> {
+    let params = json!({
+        "workspace_id": tab.workspace,
+        "cwd": tab.directory,
+        "label": tab.label,
+        "focus": false,
+        "env": tab.environment,
+    });
+    let Opened::TabCreated { tab, root_pane } =
+        read(request(socket, "tab.create", &params).await?)?;
+    Ok(Place {
+        tab: tab.id,
+        pane: root_pane.id,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Opened {
+    TabCreated { tab: Tab, root_pane: Pane },
+}
+
+#[derive(Deserialize)]
+struct Tab {
+    #[serde(rename = "tab_id")]
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct Pane {
+    #[serde(rename = "pane_id")]
+    id: String,
+}
+
+/// Finds the shell of a pane, as a process, if nothing else is in the foreground there. It need
+/// not be at its prompt.
+pub(crate) async fn bare_shell(socket: &Path, pane: &str) -> Result<Option<u32>, Unanswered> {
+    let params = json!({"pane_id": pane});
+    let Processes::PaneProcessInfo { process_info } =
+        read(request(socket, "pane.process_info", &params).await?)?;
+    let shell = process_info.shell.filter(|shell| {
+        let foreground: Vec<u32> = process_info.foreground.iter().map(|one| one.pid).collect();
+        process_info.foreground_group == Some(*shell) && foreground == [*shell]
+    });
+    Ok(shell)
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Processes {
+    PaneProcessInfo { process_info: ProcessInfo },
+}
+
+#[derive(Deserialize)]
+struct ProcessInfo {
+    #[serde(rename = "shell_pid")]
+    shell: Option<u32>,
+    #[serde(rename = "foreground_process_group_id")]
+    foreground_group: Option<u32>,
+    #[serde(rename = "foreground_processes")]
+    foreground: Vec<Process>,
+}
+
+#[derive(Deserialize)]
+struct Process {
+    pid: u32,
+}
+
+/// An agent to start in a pane.
+pub(crate) struct NewAgent<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) vendor: Vendor,
+    pub(crate) pane: &'a str,
+    pub(crate) arguments: &'a [String],
+    pub(crate) limit: Duration,
+}
+
+/// What herdr says if the pane's shell is not free. Nothing was launched then.
+pub(crate) const PANE_BUSY: &str = "agent_pane_busy";
+
+/// Has herdr type the command that starts an agent. That it accepts does not say that the agent
+/// runs.
+pub(crate) async fn start_agent(socket: &Path, agent: &NewAgent<'_>) -> Result<(), Unanswered> {
+    let params = json!({
+        "name": agent.name,
+        "kind": agent.vendor.as_str(),
+        "pane_id": agent.pane,
+        "args": agent.arguments,
+        "timeout_ms": u64::try_from(agent.limit.as_millis()).unwrap_or(u64::MAX),
+    });
+    let StartedAgent::AgentStarted {} = read(request(socket, "agent.start", &params).await?)?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum StartedAgent {
+    AgentStarted {},
+}
+
+fn read<T: DeserializeOwned>(answer: Value) -> Result<T, Unanswered> {
+    serde_json::from_value(answer).map_err(|_| Unanswered::Unreadable)
 }

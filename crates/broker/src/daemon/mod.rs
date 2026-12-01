@@ -4,8 +4,10 @@ mod directory;
 mod listener;
 pub(crate) mod log;
 mod peer;
+mod prompt;
 mod router;
 mod sightings;
+mod spawning;
 mod waiting;
 
 use crate::{
@@ -76,6 +78,7 @@ impl Daemon {
         } = config;
         let locked = LockedDirectory::lock(&directory)?;
         let store = Store::open(&directory, limits.database)?;
+        store.give_up_interrupted()?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()

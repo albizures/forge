@@ -26,7 +26,7 @@ CREATE TABLE sessions (
     absent_since INTEGER,
     stopped_at INTEGER,
     ended_at INTEGER,
-    how_began TEXT NOT NULL CHECK (how_began IN ('register', 'continue', 'replace')),
+    how_began TEXT NOT NULL CHECK (how_began IN ('register', 'continue', 'replace', 'spawn')),
     how_ended TEXT CHECK (how_ended IN ('displaced', 'moved', 'retired')),
     CHECK ((ended_at IS NULL) = (how_ended IS NULL)),
     CHECK (sighted_at IS NULL OR herdr_socket IS NOT NULL),

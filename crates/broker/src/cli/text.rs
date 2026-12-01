@@ -12,7 +12,8 @@ pub(super) struct Source {
 }
 
 impl Source {
-    pub(super) fn read(&self, caller: &mut Caller<'_>) -> Result<Body, Stopped> {
+    /// Reads the text, a refusal of which begins so.
+    pub(super) fn read(&self, what: &str, caller: &mut Caller<'_>) -> Result<Body, Stopped> {
         let (source, body) = match &self.file {
             Some(path) => {
                 let found = match &caller.directory {
@@ -21,10 +22,10 @@ impl Source {
                 };
                 (
                     printable(&path.to_string_lossy()),
-                    File::open(found).and_then(Body::read),
+                    File::open(found).and_then(|file| Body::read(file, what)),
                 )
             }
-            None => ("standard input".into(), Body::read(&mut caller.stdin)),
+            None => ("standard input".into(), Body::read(&mut caller.stdin, what)),
         };
         let body =
             body.map_err(|error| Failure::refused(format!("{source} cannot be read ({error}).")))?;

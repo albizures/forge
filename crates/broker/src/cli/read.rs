@@ -153,12 +153,19 @@ fn shown(message: &Message) -> String {
         message.sender,
         clock::local(message.sent_at)
     );
-    for line in message.body.lines() {
+    text.push_str(&indented(&message.body));
+    text.push('\n');
+    text
+}
+
+/// Text with every line indented, and no character that could move back over that.
+pub(super) fn indented(body: &str) -> String {
+    let mut text = String::new();
+    for line in body.lines() {
         let parts: Vec<String> = line.split('\t').map(printable).collect();
         text.push_str("  ");
         text.push_str(&parts.join("\t"));
         text.push('\n');
     }
-    text.push('\n');
     text
 }

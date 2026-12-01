@@ -1,5 +1,5 @@
 //! From requests to the store and back.
-use super::{Shared, waiting::Waiting};
+use super::{Shared, spawning, waiting::Waiting};
 use crate::{
     build::Build,
     clock,
@@ -9,6 +9,7 @@ use crate::{
         self, COMMIT_HEADER, Operation, PROTOCOL_HEADER,
         register::{Change, Running},
         sighting::Sighting,
+        spawn::Spawn,
         status::{DaemonStatus, Status},
         wait::Wait,
     },
@@ -22,6 +23,7 @@ use axum::{
     routing::post,
 };
 use std::sync::Arc;
+use tokio::task::JoinError;
 
 pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
     let routes = Router::new();
@@ -72,6 +74,20 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
         shared.check(&Whom::AwaitedBy(&request.session));
         shared.store.inbox(request)
     });
+    let routes = add(routes, |shared, request: &wire::spawn::Instructions| {
+        shared.store.instructions(request)
+    });
+    let routes = routes.route(
+        Spawn::PATH,
+        post(
+            |State(shared): State<Arc<Shared>>, Json(request): Json<Spawn>| async move {
+                let check = request.check_if_lost();
+                // By itself, so that it goes on if its caller goes.
+                let spawning = tokio::spawn(spawning::spawn(shared, Arc::new(request)));
+                answer::<Spawn>(spawning.await, check)
+            },
+        ),
+    );
     let shared = Arc::clone(&waiting.shared);
     let routes = routes.route(
         Wait::PATH,
@@ -113,21 +129,28 @@ where
             move |State(shared): State<Arc<Shared>>, Json(request): Json<O>| async move {
                 let check = request.check_if_lost();
                 let served = tokio::task::spawn_blocking(move || serve(&shared, &request)).await;
-                match served {
-                    Ok(Ok(answer)) => Ok(Json(answer)),
-                    Ok(Err(failure)) => {
-                        // Not its message, which may repeat what the caller said.
-                        tracing::info!(operation = O::PATH, result = failure.word.text());
-                        Err(Refusal(failure))
-                    }
-                    Err(error) => {
-                        tracing::error!(operation = O::PATH, %error, "a command did not finish");
-                        Err(Refusal(unfinished(check)))
-                    }
-                }
+                answer::<O>(served, check)
             },
         ),
     )
+}
+
+fn answer<O: Operation>(
+    served: Result<Result<O::Answer, Failure>, JoinError>,
+    check: Option<String>,
+) -> Result<Json<O::Answer>, Refusal> {
+    match served {
+        Ok(Ok(answer)) => Ok(Json(answer)),
+        Ok(Err(failure)) => {
+            // Not its message, which may repeat what the caller said.
+            tracing::info!(operation = O::PATH, result = failure.word.text());
+            Err(Refusal(failure))
+        }
+        Err(error) => {
+            tracing::error!(operation = O::PATH, %error, "a command did not finish");
+            Err(Refusal(unfinished(check)))
+        }
+    }
 }
 
 fn unfinished(check: Option<String>) -> Failure {

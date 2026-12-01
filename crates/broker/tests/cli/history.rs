@@ -115,12 +115,13 @@ fn retired_agents_are_shown_only_when_asked_for() {
             "STATE",
             "ROUTE",
             "WAITING",
+            "PARENT",
             "RETIRED",
             "DIRECTORY"
         ]
     );
-    assert_eq!(rows[1][3..7], ["unknown", "-", "no", "-"]);
-    assert!(is_time(rows[2][7]), "{listed}");
+    assert_eq!(rows[1][3..8], ["unknown", "-", "no", "-", "-"]);
+    assert!(is_time(rows[2][8]), "{listed}");
 
     let listed = world.person().run(&["agents", "planner", "--retired"]).ok();
     assert_eq!(history(&listed, heading), current);

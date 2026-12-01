@@ -22,6 +22,20 @@ mod retired;
 mod route;
 mod running_daemon;
 mod send;
+#[cfg(target_os = "linux")]
+mod spawn;
+#[cfg(target_os = "linux")]
+mod spawn_hidden;
+#[cfg(target_os = "linux")]
+mod spawn_operator;
+#[cfg(target_os = "linux")]
+mod spawn_prompt;
+#[cfg(target_os = "linux")]
+mod spawn_refused;
+#[cfg(target_os = "linux")]
+mod spawn_result;
+#[cfg(target_os = "linux")]
+mod spawn_trust;
 mod storage;
 mod support;
 mod takeover;

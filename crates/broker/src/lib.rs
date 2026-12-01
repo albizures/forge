@@ -3,6 +3,7 @@
 //! [`run`] is the CLI and [`Daemon`] the daemon; the binary only connects them to the process.
 #![cfg(unix)]
 
+mod account;
 mod body;
 mod build;
 mod call;
@@ -16,10 +17,12 @@ mod identity;
 mod ids;
 mod limits;
 mod name;
+mod native;
 mod paths;
 mod reference;
 mod service;
 mod store;
+mod trust;
 mod waits;
 mod wire;
 

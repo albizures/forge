@@ -12,10 +12,13 @@ mod registration;
 mod replying;
 mod sending;
 mod sightings;
+mod spawning;
+mod spawns;
 mod waiting;
 
 pub(crate) use open::SCHEMA;
 pub(crate) use sightings::{Found, Look, Sought, Whom};
+pub(crate) use spawning::{Begun, Launch};
 
 use crate::{
     failure::{Failure, Word},
