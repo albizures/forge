@@ -93,7 +93,8 @@ all other types default to `manual`. Missing Assignments never imply Manual.
 Other types' metadata does not authorize unsupported execution; Grilling's
 existing explicit Assignment workflow remains separate from Task mode gates.
 
-Ordinary operator start of a Dispatched Task returns `dispatched-start-forbidden`.
+Ordinary operator start of a Dispatched Task returns `dispatched-start-forbidden`,
+which names `forge record execution-mode`.
 Select Manual explicitly before starting Project work without agents:
 
 ```sh
@@ -108,10 +109,13 @@ are accepted. Inspection includes the mode; Update Logs retain both modes,
 attribution and explanation. A stale expected mode rejects without writes.
 Starting never changes mode, and Done Records cannot change it.
 
-Changes require a between-attempt boundary: close or explicitly invalidate any
-open Manual attempt, confirm Assignment retirement, and reconcile retained or
-uncertain resources. Active, idle, blocked and uncertain ownership all reject
-with `execution-mode-unsafe-ownership`; silence is not retirement. Switching to
+Changes require safe ownership: confirm Assignment retirement, and reconcile retained
+or uncertain resources. Once ownership is safe, switching a Dispatched Task to Manual
+closes an open attempt left by a lost or retired Assignment, in the same transaction
+and with the given actor and explanation. Switching to Dispatched refuses an open
+attempt with `attempt-active`: close or explicitly invalidate it first. Active, idle,
+blocked and uncertain ownership all reject with `execution-mode-unsafe-ownership`;
+silence is not retirement. Switching to
 Dispatched validates **every immutable pinned Check profile**, including external
 prerequisites, without selecting an adapter or substituting profiles. Missing or
 unusable bindings return `invalid-check-profile` identifying the Check. Restore
@@ -119,8 +123,9 @@ prerequisites or remain Manual; profile-less Manual Checks need no launch setup.
 
 Successful changes invalidate current Assessments and advance existing work
 freshness without deleting history, Findings, holds, Assignment resources or
-retry counters. A pristine Task has no work to invalidate. No-op selections do
-not rewrite history. Neither mode selection nor a passing outcome clears a hold.
+retry counters. A pristine Task has no attempt or work to invalidate. No-op
+selections do not rewrite history. Neither mode selection nor a passing outcome
+clears a hold.
 
 Manual Tasks reject explicit dispatch with `manual-dispatch-forbidden` and are
 excluded from automatic scheduling. A Dispatched Projectless Task is ineligible

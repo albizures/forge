@@ -41,7 +41,9 @@ independently certified by Forge.
 
    Replace all example IDs with returned values. Safe mode selection cannot
    override active/uncertain ownership or retained resources: confirm retirement
-   and reconciliation first. Silence and idle state are not retirement.
+   and reconciliation first. Silence and idle state are not retirement. Once
+   ownership is safe, the switch to Manual closes an open attempt left by a lost or
+   retired Assignment. Inspect `check work`, then begin again at its generation.
 
 ## Run the review cycle
 
