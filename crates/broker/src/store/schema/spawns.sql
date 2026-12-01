@@ -1,6 +1,8 @@
 -- One row per Spawn.
 CREATE TABLE spawns (
     id TEXT PRIMARY KEY NOT NULL,
+    -- A digest of everything that was asked.
+    asked TEXT NOT NULL,
     child TEXT NOT NULL UNIQUE REFERENCES agents (id),
     -- The period in which the chosen Session acts as the Child.
     session INTEGER NOT NULL UNIQUE REFERENCES sessions (id),
@@ -47,17 +49,25 @@ BEGIN
     SELECT raise(ABORT, 'a Spawn that is started stays so');
 END;
 
--- What an attempt that comes again is told of a Spawn that failed. Nothing else is left of it, so
--- that only what is here can be compared.
+-- What an attempt that comes again is told of a Spawn that failed. Nothing else is left of it: not
+-- its Instructions, nor its native arguments.
 CREATE TABLE failed_spawns (
     id TEXT PRIMARY KEY NOT NULL,
+    asked TEXT NOT NULL,
     name TEXT NOT NULL,
+    -- Whether it was to replace the Agent that holds the Name.
+    replaces INTEGER NOT NULL CHECK (replaces IN (0, 1)),
     parent TEXT REFERENCES agents (id),
     vendor TEXT NOT NULL CHECK (vendor IN ('claude', 'pi')),
     directory TEXT NOT NULL,
     herdr_socket TEXT NOT NULL,
     workspace TEXT NOT NULL,
     failed_at INTEGER NOT NULL,
-    message TEXT NOT NULL,
-    next TEXT
+    because TEXT NOT NULL,
+    -- The tab, if one was opened, and what became of it.
+    tab TEXT,
+    pane TEXT,
+    tab_is TEXT CHECK (tab_is IN ('closed', 'open', 'unknown')),
+    CHECK ((tab IS NULL) = (pane IS NULL)),
+    CHECK ((tab IS NULL) = (tab_is IS NULL))
 ) STRICT;

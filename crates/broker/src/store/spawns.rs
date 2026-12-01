@@ -4,7 +4,9 @@ use super::{
     registration,
 };
 use crate::{
+    failure::{Failure, Word},
     identity::Vendor,
+    paths::printable,
     reference::{ConversationRef, MessageRef},
     wire::{
         agents::{ParentRow, SpawnRow},
@@ -131,6 +133,106 @@ pub(super) fn message(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<M
             conversation: ConversationRef(conversation),
             number,
         }))
+}
+
+/// A Spawn that started nothing, as whoever asked for it is told.
+pub(crate) struct Failed {
+    pub(crate) name: String,
+    /// Whether it was to replace the Agent that holds the Name.
+    pub(crate) replaces: bool,
+    pub(crate) because: String,
+    /// The tab, if one was opened, and what became of it.
+    pub(crate) tab: Option<(Place, TabIs)>,
+    pub(crate) herdr: String,
+}
+
+/// What became of a tab that nothing was started in.
+#[derive(Clone, Copy)]
+pub(crate) enum TabIs {
+    Closed,
+    Open,
+    /// herdr was asked to close it, and its answer does not say whether it did.
+    Unknown,
+}
+
+impl TabIs {
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::Closed => "closed",
+            Self::Open => "open",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        [Self::Closed, Self::Open, Self::Unknown]
+            .into_iter()
+            .find(|is| is.as_str() == text)
+    }
+}
+
+impl Failed {
+    pub(crate) fn failure(&self) -> Failure {
+        let name = &self.name;
+        let holder = if self.replaces {
+            format!("the Agent called {name} stays")
+        } else {
+            "its Name is free".to_owned()
+        };
+        let tab = match &self.tab {
+            None => String::new(),
+            Some((_, TabIs::Closed)) => " Its tab was closed.".to_owned(),
+            Some((place, TabIs::Open)) => {
+                format!(" Tab {} was not closed.", printable(&place.tab))
+            }
+            Some((place, TabIs::Unknown)) => format!(
+                " It is not known whether tab {} was closed.",
+                printable(&place.tab)
+            ),
+        };
+        let failure = Failure::new(
+            Word::Failed,
+            format!(
+                "{name} was not started: {}. Nothing of it is kept, and {holder}.{tab}",
+                self.because
+            ),
+        );
+        match &self.tab {
+            Some((place, TabIs::Open | TabIs::Unknown)) => failure.next(format!(
+                "look at pane {} of {} before spawning again.",
+                printable(&place.pane),
+                printable(&self.herdr)
+            )),
+            Some((_, TabIs::Closed)) | None => failure,
+        }
+    }
+}
+
+/// Finds a Spawn that failed.
+pub(super) fn failed(
+    transaction: &Transaction<'_>,
+    spawn: &str,
+) -> rusqlite::Result<Option<Failed>> {
+    transaction
+        .query_row(
+            "SELECT name, replaces, because, herdr_socket, tab, pane, tab_is
+             FROM failed_spawns WHERE id = ?1",
+            [spawn],
+            |row| {
+                let tab = match place(row, 4)? {
+                    Some(place) => Some((place, parsed(row, 6, TabIs::parse)?)),
+                    None => None,
+                };
+                Ok(Failed {
+                    name: row.get(0)?,
+                    replaces: row.get(1)?,
+                    because: row.get(2)?,
+                    herdr: row.get(3)?,
+                    tab,
+                })
+            },
+        )
+        .optional()
 }
 
 fn arguments(row: &Row<'_>, column: usize) -> rusqlite::Result<Vec<String>> {

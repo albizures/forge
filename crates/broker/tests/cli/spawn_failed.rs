@@ -220,24 +220,41 @@ fn a_shell_that_is_no_longer_at_its_prompt_is_left_open() {
     }
 }
 
+const UNKNOWN: &str = " It is not known whether tab w1:t7 was closed.";
+
+#[test]
+fn a_tab_that_herdr_may_have_closed() {
+    let world = World::new();
+    let shell = Shell::at_prompt();
+    let herdr = world.herdr_with(&shell);
+    herdr.lose("tab.close", refusal());
+    let planner = world.parent("planner");
+    let failed = planner.run_input(&SPAWN, "Fix it.").failed(1);
+    assert!(failed.contains(&format!("{UNKNOWN}\nnext: ")), "{failed}");
+    assert_nothing_kept(&world, &planner);
+}
+
 #[test]
 fn a_tab_that_herdr_does_not_close() {
-    for answer in [
-        json!({"error": {"code": "tab_close_failed", "message": "no"}}),
-        json!({"result": {"type": "other"}}),
+    let refused = |code| Some(json!({"error": {"code": code, "message": "no"}}));
+    for (answer, fate) in [
+        (refused("tab_close_failed"), " Tab w1:t7 was not closed."),
+        (refused("internal_error"), UNKNOWN),
+        (refused("unfamiliar"), UNKNOWN),
+        (Some(json!({"result": {"type": "other"}})), UNKNOWN),
     ] {
         let world = World::new();
         let shell = Shell::at_prompt();
         let herdr = world.herdr_with(&shell);
         herdr.answer_to_if(move |request| match request["method"].as_str().unwrap() {
             "agent.start" => Some(refusal()),
-            "tab.close" => Some(answer.clone()),
+            "tab.close" => answer.clone(),
             _ => None,
         });
         let planner = world.parent("planner");
         let failed = planner.run_input(&SPAWN, "Fix it.").failed(1);
         assert!(
-            failed.contains(" Tab w1:t7 was not closed.\nnext: "),
+            failed.contains(&format!("is free.{fate}\nnext: look at pane w1:p7 ")),
             "{failed}"
         );
         assert_nothing_kept(&world, &planner);

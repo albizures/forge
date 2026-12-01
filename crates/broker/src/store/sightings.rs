@@ -13,7 +13,7 @@ use std::time::Duration;
 pub(crate) enum Whom<'a> {
     /// The one that this Session acts as, and, with it, the past Session of this row.
     Acting(&'a Session, Option<i64>),
-    /// All, or the one with this Name.
+    /// All, or the one with this Name, or the Child of the Spawn with this UUID.
     Listed(Option<&'a str>),
     /// The Recipients of the Message with this UUID.
     SentTo(&'a str),
@@ -92,7 +92,8 @@ impl Store {
                 ),
                 Whom::Listed(name) => select(
                     "closed_at IS NULL AND (?1 IS NULL OR agent_id =
-                         (SELECT id FROM agents WHERE name = ?1 AND retired_at IS NULL AND NOT reserved))",
+                         (SELECT id FROM agents WHERE name = ?1 AND retired_at IS NULL AND NOT reserved)
+                         OR id = (SELECT session FROM spawns WHERE spawns.id = ?1))",
                     params![name],
                 ),
                 Whom::Spawned(spawn) => select(

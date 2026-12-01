@@ -1,9 +1,14 @@
 //! What a Spawn says became of it.
 use crate::support::{
-    Proxy, Shell, World, body, brief, herdr::claude, post, record, refused_as_other_content, short,
+    Caller, Proxy, Ran, Shell, World, body, brief, herdr::claude, post, record,
+    refused_as_other_content, short,
 };
 use broker::Limits;
-use std::os::unix::net::UnixListener;
+use std::{
+    os::unix::net::UnixListener,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 #[test]
 fn a_child_that_is_not_seen_is_uncertain() {
@@ -109,26 +114,133 @@ fn a_retry_finds_the_first_attempt_and_starts_nothing() {
 }
 
 #[test]
+fn a_repeated_spawn_with_the_name_that_was_made_up_is_another() {
+    for fails in [false, true] {
+        let world = World::new();
+        let shell = Shell::at_prompt();
+        let herdr = world.herdr_with(&shell);
+        if fails {
+            herdr.refuse("agent.start", "agent_name_taken");
+        }
+        let planner = world.parent("planner");
+        let socket = world.root().join("recorder.sock");
+        let listener = UnixListener::bind(&socket).unwrap();
+        let spawning = planner
+            .env("BROKER_SOCKET", &socket)
+            .start_input(&["spawn", "claude"], "Fix it.");
+        let (request, _) = record(&listener, &world.socket());
+        spawning.end();
+        let label = herdr.params("tab.create")[0]["label"].clone();
+        let changed = request.replace("\"name\":null", &format!("\"name\":{label}"));
+        assert_ne!(changed, request);
+        let header = |text: &str| format!("content-length: {}", body(text).len());
+        let changed = changed.replace(&header(&request), &header(&changed));
+        let refused = post(&world.socket(), &changed);
+        assert!(refused.contains("other content"), "{refused}");
+    }
+}
+
+/// Spawns `fixer` with every answer lost, long before the daemon gives up. Returns the check that
+/// it prints, as arguments.
+fn lost(world: &World, planner: &Caller, daemon: &Path, limits: Limits) -> Vec<String> {
+    let socket = world.root().join("proxy.sock");
+    let _proxy = Proxy::start(&socket, daemon, usize::MAX);
+    let spawn = ["spawn", "claude", "--name", "fixer"];
+    let unknown = planner
+        .clone()
+        .env("BROKER_SOCKET", &socket)
+        .run_build_input(limits, broker::Build::current(), &spawn, "Fix it.")
+        .failed(7);
+    let check = unknown
+        .strip_prefix(
+            "unknown: the answer to this spawn was lost; it may have been done.\nnext: broker ",
+        )
+        .and_then(|check| {
+            check.strip_suffix(
+                "; it says what became of this Spawn, if there was one. Do this before spawning again.\n",
+            )
+        })
+        .unwrap_or_else(|| panic!("{unknown}"));
+    check.split(' ').map(str::to_owned).collect()
+}
+
+fn run(caller: &Caller, args: &[String]) -> Ran {
+    caller.run(&args.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+/// Limits with which the CLI does not wait for a Spawn.
+fn impatient() -> Limits {
+    Limits {
+        spawn: Duration::ZERO,
+        ..short()
+    }
+}
+
+#[test]
+fn the_check_of_a_lost_answer_finds_a_hidden_child_and_what_becomes_of_it() {
+    let world = World::new();
+    let shell = Shell::starting();
+    let herdr = world.herdr_with(&shell);
+    let planner = world.parent("planner");
+    let check = lost(&world, &planner, &world.socket(), impatient());
+    let shown = run(&planner, &check).ok();
+    assert!(
+        shown.contains(": not known yet, as it is still being spawned\n"),
+        "{shown}"
+    );
+    assert!(shown.contains("\nspawned by planner "), "{shown}");
+    assert!(herdr.params("agent.start").is_empty());
+    shell.show_prompt();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !run(&planner, &check).ok().contains(": started at ") {
+        assert!(Instant::now() < deadline);
+    }
+}
+
+#[test]
+fn the_check_of_a_lost_answer_finds_a_failed_spawn_and_its_tab() {
+    let mut world = World::new();
+    let shell = Shell::with_job();
+    let herdr = world.herdr_with(&shell);
+    herdr.refuse("agent.start", "agent_name_taken");
+    let planner = world.parent("planner");
+    let check = lost(&world, &planner, &world.socket(), short());
+    let failed = format!(
+        "failed: fixer was not started: herdr refused to start it (agent_name_taken). \
+         Nothing of it is kept, and its Name is free. Tab w1:t7 was not closed.\n\
+         next: look at pane w1:p7 of {} before spawning again.\n",
+        world.herdr_socket().display()
+    );
+    assert_eq!(run(&planner, &check).failed(1), failed);
+    world.stop();
+    world.start(Limits::default());
+    assert_eq!(run(&world.person(), &check).failed(1), failed);
+}
+
+#[test]
+fn the_check_of_a_lost_answer_tells_that_there_was_no_spawn() {
+    let world = World::new();
+    let herdr = world.herdr();
+    let planner = world.parent("planner");
+    let nobody = world.root().join("nobody.sock");
+    let check = lost(&world, &planner, &nobody, impatient());
+    assert_eq!(
+        run(&planner, &check).failed(1),
+        format!("refused: no Spawn {} was stored.\n", check[1])
+    );
+    assert!(herdr.params("tab.create").is_empty());
+}
+
+#[test]
 fn a_spawn_whose_answer_is_lost_is_unknown_and_says_how_to_check() {
     let world = World::new();
     let shell = Shell::at_prompt();
     let _herdr = world.herdr_with(&shell);
     let planner = world.parent("planner");
-    let socket = world.root().join("proxy.sock");
-    let _proxy = Proxy::start(&socket, &world.socket(), usize::MAX);
-    let spawn = ["spawn", "claude", "--name", "fixer"];
-    let build = broker::Build::current();
-    let unknown = planner
-        .env("BROKER_SOCKET", &socket)
-        .run_build_input(short(), build, &spawn, "Fix it.")
-        .failed(7);
-    assert_eq!(
-        unknown,
-        "unknown: the answer to this spawn was lost; it may have been done.\n\
-         next: broker agents fixer; it shows this Spawn if there was one. Do this before spawning again.\n"
-    );
-    let shown = world.person().run(&["agents", "fixer"]).ok();
+    let check = lost(&world, &planner, &world.socket(), short());
+    let shown = run(&world.person(), &check).ok();
     assert!(shown.contains("\nspawned by planner "), "{shown}");
+    assert_eq!(shown, world.person().run(&["agents", "fixer"]).ok());
 }
 
 #[test]
@@ -216,23 +328,28 @@ fn a_repeated_spawn_must_be_the_same() {
             ("\"workspace\":\"w1\"", "\"workspace\":\"w2\""),
             ("/herdr.sock", "/hurdr.sock"),
         ];
-        // Of one that failed, nothing is kept that says what it was for.
-        let removed = [
+        let compared = [
             ("Fix it.", "Break!!"),
             ("haiku", "other"),
             ("/.claude\"", "/.clawed\""),
+            ("\"said\":false", "\"said\": true"),
             ("\"replace\":false", "\"replace\": true"),
+            ("\"name\":\"fixer\"", "\"name\":null   "),
+            ("/recorder.sock\"", "/recordes.sock\""),
         ];
-        let removed = if fails { &removed[..0] } else { &removed[..] };
-        if !fails {
-            // With a header that fits.
-            let header = |text: &str| format!("content-length: {}", body(text).len());
-            let changed = request.replace("\"reply\":true", "\"reply\":false");
+        // With a header that fits.
+        let header = |text: &str| format!("content-length: {}", body(text).len());
+        for (from, to) in [
+            ("\"reply\":true", "\"reply\":false"),
+            ("\"arguments\":[\"--model\",\"haiku\"]", "\"arguments\":[]"),
+        ] {
+            let changed = request.replace(from, to);
+            assert_ne!(changed, request);
             let changed = changed.replace(&header(&request), &header(&changed));
             let refused = post(&world.socket(), &changed);
             assert!(refused.contains("other content"), "{refused}");
         }
-        for (from, to) in kept.iter().chain(removed) {
+        for (from, to) in kept.iter().chain(&compared) {
             refused_as_other_content(&world, &request, from, to);
         }
         let asked = ["tab.create", "agent.start"].map(|method| herdr.params(method).len());

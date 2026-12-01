@@ -143,6 +143,14 @@ impl FakeHerdr {
         self.answer_if(move |request| (method(request) == asked).then(|| Some(String::new())));
     }
 
+    /// Answers a start with this, and ends the connection instead of answering this method.
+    pub fn lose(&self, asked: &'static str, start: Value) {
+        self.answer_if(move |request| match method(request).as_str() {
+            "agent.start" => Some(Some(start.to_string())),
+            method => (method == asked).then(|| Some(String::new())),
+        });
+    }
+
     /// Refuses this method with this code from now on.
     pub fn refuse(&self, asked: &'static str, code: &str) {
         self.answer_to(asked, json!({"error": {"code": code, "message": "no"}}));

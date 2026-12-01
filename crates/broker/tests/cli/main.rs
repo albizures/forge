@@ -40,6 +40,8 @@ mod spawn_replace;
 #[cfg(target_os = "linux")]
 mod spawn_result;
 #[cfg(target_os = "linux")]
+mod spawn_storage;
+#[cfg(target_os = "linux")]
 mod spawn_trust;
 #[cfg(target_os = "linux")]
 mod spawn_uncertain;

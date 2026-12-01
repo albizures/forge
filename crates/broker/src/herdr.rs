@@ -360,8 +360,11 @@ pub(crate) const START_REFUSED: [&str; 6] = [
     "invalid_agent_timeout",
 ];
 
-/// What herdr says if it could not finish a request, which is no refusal of it.
-pub(crate) const UNFINISHED: [&str; 3] = ["server_unavailable", "internal_error", "timeout"];
+/// What herdr 0.9.5 says of a tab only if it opened none.
+pub(crate) const TAB_REFUSED: [&str; 1] = ["workspace_not_found"];
+
+/// What herdr 0.9.5 says only of a tab that stays.
+pub(crate) const CLOSE_REFUSED: [&str; 1] = ["tab_close_failed"];
 
 /// Has herdr type the command that starts an agent. That it accepts does not say that the agent
 /// runs.

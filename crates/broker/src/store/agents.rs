@@ -8,6 +8,7 @@ use crate::{
     clock,
     failure::{Failure, Word},
     identity::{Session, Vendor},
+    ids::is_uuid,
     waits::Waits,
     wire::{
         agents::{AgentRow, HowBegan, HowClosed, SessionRow},
@@ -232,8 +233,9 @@ pub(super) fn named(transaction: &Transaction<'_>, name: &str) -> Result<String,
 }
 
 impl Store {
-    /// Lists Agents, those seen last first, or those with this Name and their Session history. One
-    /// counts as seen in herdr only if it was since this time.
+    /// Lists Agents, those seen last first, or those with this Name and their Session history. A
+    /// Spawn's UUID stands for its Child, which may be hidden. One counts as seen in herdr only if
+    /// it was since this time.
     pub(crate) fn agents(
         &self,
         name: Option<&str>,
@@ -242,6 +244,11 @@ impl Store {
         waits: &Waits,
     ) -> Result<Vec<AgentRow>, Failure> {
         self.read(|transaction| {
+            if let Some(id) = name
+                && let Some(failed) = spawns::failed(transaction, id)?
+            {
+                return Err(failed.failure().into());
+            }
             let mut statement = transaction.prepare(&format!(
                 "SELECT agents.id, agents.name, sessions.vendor, sessions.directory, last_seen_at, agents.retired_at,
                      closed_at IS NULL, sessions.herdr_socket, sessions.pane, {SIGHTING},
@@ -251,7 +258,10 @@ impl Store {
                      (SELECT id FROM sessions AS latest WHERE latest.agent_id = agents.id
                       ORDER BY closed_at IS NULL DESC, id DESC LIMIT 1)
                  LEFT JOIN spawns ON child = agents.id
-                 WHERE (spawns.id IS NULL OR shown_at IS NOT NULL) AND (?2 OR agents.retired_at IS NULL) AND (?1 IS NULL OR agents.name = ?1)
+                 WHERE spawns.id = ?1
+                     OR (spawns.id IS NULL OR shown_at IS NOT NULL)
+                         AND (?2 OR agents.retired_at IS NULL)
+                         AND (?1 IS NULL OR agents.name = ?1)
                  ORDER BY agents.retired_at IS NOT NULL, last_seen_at DESC, agents.name"
             ))?;
             let mut rows = statement
@@ -262,7 +272,11 @@ impl Store {
             }
             if let Some(name) = name {
                 if rows.is_empty() {
-                    return Err(Abort::Failure(nobody(name)));
+                    return Err(Abort::Failure(if is_uuid(name) {
+                        Failure::refused(format!("no Spawn {name} was stored."))
+                    } else {
+                        nobody(name)
+                    }));
                 }
                 for (agent, row) in &mut rows {
                     row.sessions = history(transaction, agent)?;

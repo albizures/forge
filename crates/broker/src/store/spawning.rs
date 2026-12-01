@@ -6,12 +6,12 @@ use super::{
     messages::New,
     no_randomness,
     registration::{self, Claim},
-    spawns,
+    spawns::{self, TabIs},
 };
 use crate::{
     call::Kind,
     clock,
-    failure::{Failure, Word},
+    failure::Failure,
     identity::{Session, SessionId},
     ids,
     name::Name,
@@ -22,6 +22,7 @@ use crate::{
     },
 };
 use rusqlite::{OptionalExtension, Transaction};
+use sha2::{Digest, Sha256};
 
 /// A Spawn that was asked for.
 pub(crate) enum Begun {
@@ -44,15 +45,17 @@ pub(crate) struct NewChild {
 
 /// Identifiers made outside the transaction.
 struct NewIds {
+    asked: String,
     child: String,
     session: String,
     message: String,
 }
 
 impl NewIds {
-    fn make() -> Result<Self, Failure> {
+    fn make(request: &Spawn) -> Result<Self, Failure> {
         let id = || ids::uuid().map_err(no_randomness);
         Ok(Self {
+            asked: asked(request)?,
             child: id()?,
             session: id()?,
             message: id()?,
@@ -63,19 +66,20 @@ impl NewIds {
 impl Store {
     /// Whether an earlier attempt stored this Spawn. One that comes with other content is refused.
     pub(crate) fn has_spawn(&self, request: &Spawn) -> Result<bool, Failure> {
+        let asked = asked(request)?;
         self.parents_command(request, clock::now()?, |transaction, parent| {
-            stored(transaction, request, parent.as_ref())
+            stored(transaction, request, parent.as_ref(), &asked)
         })
     }
 
     /// Stores a Child with its Instructions, hidden.
     pub(crate) fn begin_spawn(&self, request: &Spawn) -> Result<Begun, Failure> {
         let wanted = request.name.as_deref().map(Name::parse).transpose()?;
-        let ids = NewIds::make()?;
+        let ids = NewIds::make(request)?;
         let made_up = registration::make_up(request.vendor)?;
         let now = clock::now()?;
         let begun = self.parents_command(request, now, |transaction, parent| {
-            if stored(transaction, request, parent.as_ref())? {
+            if stored(transaction, request, parent.as_ref(), &ids.asked)? {
                 return Ok(Begun::Before);
             }
             let (name, replaces) = match wanted {
@@ -139,65 +143,34 @@ impl Store {
         })
     }
 
-    /// Hides a Child no more, since herdr accepted to start it.
-    pub(crate) fn accepted(&self, spawn: &str) -> Result<(), Failure> {
-        self.write(|transaction| Ok(spawns::show(transaction, spawn, clock::now()?)?))
-    }
-
-    /// Ends a Spawn as uncertain, unless the Child was seen meanwhile.
-    pub(crate) fn give_up(&self, spawn: &str, why: Why) -> Result<(), Failure> {
-        self.end_as_uncertain(Some(spawn), why).map(drop)
+    /// Records how far a Spawn came. If that cannot be stored now, it is as soon as it can be: before
+    /// whatever anyone does or looks at next.
+    pub(crate) fn settle(&self, spawn: &str, step: Step) -> Result<(), Failure> {
+        let stored = self.write(|transaction| step.store(transaction, spawn));
+        if stored.is_ok() {
+            tracing::info!(spawn, step = step.as_str(), "stored");
+        } else {
+            tracing::error!(spawn, step = step.as_str(), "not stored yet");
+            self.owe(spawn, step);
+        }
+        stored
     }
 
     /// Ends as uncertain what a daemon left behind that stopped midway.
     pub(crate) fn give_up_interrupted(&self) -> Result<(), Failure> {
-        let interrupted = self.end_as_uncertain(None, Why::Interrupted)?;
-        if interrupted > 0 {
-            tracing::warn!(spawns = interrupted, "interrupted, so uncertain");
-        }
-        Ok(())
-    }
-
-    fn end_as_uncertain(&self, spawn: Option<&str>, why: Why) -> Result<usize, Failure> {
         let now = clock::now()?;
-        self.write(|transaction| {
+        let interrupted = self.write(|transaction| {
             let pending = transaction
-                .prepare("SELECT id FROM spawns WHERE result IS NULL AND (?1 IS NULL OR id = ?1)")?
-                .query_map([spawn], |row| row.get(0))?
+                .prepare("SELECT id FROM spawns WHERE result IS NULL")?
+                .query_map([], |row| row.get(0))?
                 .collect::<rusqlite::Result<Vec<String>>>()?;
             for spawn in &pending {
-                spawns::show(transaction, spawn, now)?;
-                transaction.execute(
-                    "UPDATE spawns SET result = 'uncertain', result_at = ?2, why = ?3
-                     WHERE id = ?1",
-                    (spawn, now, why.as_str()),
-                )?;
+                give_up(transaction, spawn, Why::Interrupted, now)?;
             }
             Ok(pending.len())
-        })
-    }
-
-    /// Ends a Spawn that started nothing, and removes everything but what an attempt that comes
-    /// again is told. Nothing is removed if the Child is hidden no more.
-    pub(crate) fn fail(&self, spawn: &str, failure: &Failure) -> Result<(), Failure> {
-        let failed = self.write(|transaction| {
-            let failed = transaction.execute(
-                "INSERT INTO failed_spawns (id, name, parent, vendor, directory, herdr_socket,
-                     workspace, failed_at, message, next)
-                 SELECT spawns.id, name, parent, vendor, directory, herdr_socket, workspace,
-                     ?2, ?3, ?4
-                 FROM spawns JOIN agents ON agents.id = child
-                 WHERE spawns.id = ?1 AND shown_at IS NULL",
-                (spawn, clock::now()?, &failure.message, &failure.next),
-            )?;
-            if failed == 0 {
-                return Ok(false);
-            }
-            remove(transaction, spawn)?;
-            Ok(true)
         })?;
-        if failed {
-            tracing::info!(spawn, "failed, and removed");
+        if interrupted > 0 {
+            tracing::warn!(spawns = interrupted, "interrupted, so uncertain");
         }
         Ok(())
     }
@@ -205,21 +178,8 @@ impl Store {
     /// What became of a Spawn, once that is known.
     pub(crate) fn outcome(&self, spawn: &str) -> Result<Option<Result<Spawned, Failure>>, Failure> {
         self.read(|transaction| {
-            let failed = transaction
-                .query_row(
-                    "SELECT message, next FROM failed_spawns WHERE id = ?1",
-                    [spawn],
-                    |row| {
-                        Ok(Failure {
-                            word: Word::Failed,
-                            message: row.get(0)?,
-                            next: row.get(1)?,
-                        })
-                    },
-                )
-                .optional()?;
-            if let Some(failed) = failed {
-                return Ok(Some(Err(failed)));
+            if let Some(failed) = spawns::failed(transaction, spawn)? {
+                return Ok(Some(Err(failed.failure())));
             }
             Ok(transaction
                 .query_row(
@@ -283,47 +243,23 @@ fn unused(name: &Name) -> Failure {
     ))
 }
 
-/// Whether a Spawn with this UUID is stored. It must be the same one.
+/// Whether a Spawn with this UUID is stored, be it one that failed. It must be the same one.
 fn stored(
     transaction: &Transaction<'_>,
     request: &Spawn,
     parent: Option<&Acting>,
+    asked: &str,
 ) -> Result<bool, Abort> {
     let same: Option<bool> = transaction
         .query_row(
-            "SELECT parent IS ?2 AND spawns.vendor = ?3 AND spawns.directory = ?4
-                 AND arguments = ?5 AND account = ?6 AND spawns.herdr_socket = ?7
-                 AND workspace = ?8 AND coalesce(instructions, body) = ?9
-                 AND (?10 IS NULL OR name = ?10) AND (replaces IS NOT NULL) = ?11
-                 AND kind IS ?12
-             FROM spawns JOIN agents ON agents.id = child
-             LEFT JOIN messages ON messages.id = message
-             WHERE spawns.id = ?1",
-            (
-                &request.id,
-                parent.map(|parent| &parent.agent),
-                request.vendor.as_str(),
-                &request.directory,
-                arguments(request),
-                &request.account.directory,
-                &request.herdr,
-                &request.workspace,
-                request.instructions.as_str(),
-                &request.name,
-                request.replace,
-                match request.parent {
-                    Parent::Agent { reply: true, .. } => Some("request"),
-                    Parent::Agent { reply: false, .. } => Some("message"),
-                    Parent::Operator => None,
-                },
-            ),
+            "SELECT parent IS ?2 AND asked = ?3 FROM
+                 (SELECT id, parent, asked FROM spawns
+                  UNION ALL SELECT id, parent, asked FROM failed_spawns)
+             WHERE id = ?1",
+            (&request.id, parent.map(|parent| &parent.agent), asked),
             |row| row.get(0),
         )
         .optional()?;
-    let same = match same {
-        Some(same) => Some(same),
-        None => failed(transaction, request, parent)?,
-    };
     match same {
         Some(false) => {
             Err(Failure::refused("this Spawn is already stored with other content.").into())
@@ -333,29 +269,92 @@ fn stored(
     }
 }
 
-/// Whether a Spawn that failed under this UUID is the same one, as far as it is kept.
-fn failed(
+/// A digest of everything that was asked. An attempt that comes again says it in the same words.
+fn asked(request: &Spawn) -> Result<String, Failure> {
+    let request = serde_json::to_vec(request).map_err(|error| {
+        Failure::refused(format!("this Spawn cannot be told from others ({error})."))
+    })?;
+    Ok(format!("{:x}", Sha256::digest(request)))
+}
+
+/// How far a Spawn came, once herdr was asked.
+pub(crate) enum Step {
+    /// herdr accepted to start the Child, which is hidden no more.
+    Accepted,
+    /// It is given up on, unless the Child was seen meanwhile.
+    Uncertain(Why),
+    /// Nothing was started. Everything of it is removed but what an attempt that comes again is
+    /// told, unless the Child is hidden no more.
+    Failed {
+        because: String,
+        tab: Option<(Place, TabIs)>,
+    },
+}
+
+impl Step {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::Accepted => "accepted",
+            Self::Uncertain(_) => "uncertain",
+            Self::Failed { .. } => "failed",
+        }
+    }
+
+    /// Records it. Doing so again changes nothing.
+    pub(super) fn store(&self, transaction: &Transaction<'_>, spawn: &str) -> Result<(), Abort> {
+        let now = clock::now()?;
+        match self {
+            Self::Accepted => spawns::show(transaction, spawn, now)?,
+            Self::Uncertain(why) => give_up(transaction, spawn, *why, now)?,
+            Self::Failed { because, tab } => fail(transaction, spawn, because, tab.as_ref(), now)?,
+        }
+        Ok(())
+    }
+}
+
+fn give_up(transaction: &Transaction<'_>, spawn: &str, why: Why, now: i64) -> rusqlite::Result<()> {
+    let pending: bool = transaction.query_row(
+        "SELECT EXISTS (SELECT 1 FROM spawns WHERE id = ?1 AND result IS NULL)",
+        [spawn],
+        |row| row.get(0),
+    )?;
+    if pending {
+        spawns::show(transaction, spawn, now)?;
+        transaction.execute(
+            "UPDATE spawns SET result = 'uncertain', result_at = ?2, why = ?3 WHERE id = ?1",
+            (spawn, now, why.as_str()),
+        )?;
+    }
+    Ok(())
+}
+
+fn fail(
     transaction: &Transaction<'_>,
-    request: &Spawn,
-    parent: Option<&Acting>,
-) -> rusqlite::Result<Option<bool>> {
-    transaction
-        .query_row(
-            "SELECT parent IS ?2 AND vendor = ?3 AND directory = ?4 AND herdr_socket = ?5
-                 AND workspace = ?6 AND (?7 IS NULL OR name = ?7)
-             FROM failed_spawns WHERE id = ?1",
-            (
-                &request.id,
-                parent.map(|parent| &parent.agent),
-                request.vendor.as_str(),
-                &request.directory,
-                &request.herdr,
-                &request.workspace,
-                &request.name,
-            ),
-            |row| row.get(0),
-        )
-        .optional()
+    spawn: &str,
+    because: &str,
+    tab: Option<&(Place, TabIs)>,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let failed = transaction.execute(
+        "INSERT INTO failed_spawns (id, asked, name, replaces, parent, vendor, directory,
+             herdr_socket, workspace, failed_at, because, tab, pane, tab_is)
+         SELECT spawns.id, asked, name, replaces IS NOT NULL, parent, vendor, directory,
+             herdr_socket, workspace, ?2, ?3, ?4, ?5, ?6
+         FROM spawns JOIN agents ON agents.id = child
+         WHERE spawns.id = ?1 AND shown_at IS NULL",
+        (
+            spawn,
+            now,
+            because,
+            tab.map(|(place, _)| &place.tab),
+            tab.map(|(place, _)| &place.pane),
+            tab.map(|(_, is)| is.as_str()),
+        ),
+    )?;
+    if failed > 0 {
+        remove(transaction, spawn)?;
+    }
+    Ok(())
 }
 
 /// Removes a Spawn and everything stored for it. Its Child is hidden, so that the Conversation
@@ -448,8 +447,8 @@ fn insert(
         "INSERT INTO spawns
              (id, child, session, parent, parent_session, vendor, directory, arguments, account,
               herdr_socket, workspace, message, instructions, began_at,
-              replaces)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+              replaces, asked)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         (
             &request.id,
             &ids.child,
@@ -466,6 +465,7 @@ fn insert(
             parent.is_none().then(|| request.instructions.as_str()),
             now,
             replaces,
+            &ids.asked,
         ),
     )?;
     Ok(NewChild {

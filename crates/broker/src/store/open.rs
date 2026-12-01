@@ -78,6 +78,7 @@ impl Store {
         Ok(Self {
             connection: Mutex::new(connection),
             changed: watch::Sender::new(()),
+            owed: Mutex::default(),
         })
     }
 }

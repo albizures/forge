@@ -15,7 +15,7 @@ use std::{
 
 #[derive(clap::Args)]
 pub(super) struct Args {
-    /// Only the Agent with this Name
+    /// Only the Agent with this Name, or of the Spawn with this UUID
     name: Option<String>,
 
     /// List every Agent, with those that are Retired
@@ -36,13 +36,13 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     }
     let limit = if retired { usize::MAX } else { ROWS };
     print_agents(&rows, limit, retired, out)?;
-    if let Some(name) = name {
+    if name.is_some() {
         for row in &rows {
             print_route(row, out)?;
             if let Some(spawn) = &row.spawn {
                 print_spawn(spawn, caller.env, out)?;
             }
-            print_history(row, &name, limit, out)?;
+            print_history(row, limit, out)?;
         }
     }
     Ok(())
@@ -138,7 +138,7 @@ fn print_spawn(spawn: &SpawnRow, env: &Env, out: &mut dyn Write) -> io::Result<(
         Some((SpawnResult::Uncertain(why), at)) => {
             format!("uncertain at {}, {}", clock::local(at), why.told())
         }
-        None => "not known yet".to_owned(),
+        None => "not known yet, as it is still being spawned".to_owned(),
     };
     writeln!(
         out,
@@ -170,12 +170,8 @@ fn print_spawn(spawn: &SpawnRow, env: &Env, out: &mut dyn Write) -> io::Result<(
     Ok(())
 }
 
-fn print_history(
-    agent: &AgentRow,
-    name: &str,
-    limit: usize,
-    out: &mut dyn Write,
-) -> io::Result<()> {
+fn print_history(agent: &AgentRow, limit: usize, out: &mut dyn Write) -> io::Result<()> {
+    let name = &agent.name;
     let retired = match agent.retired {
         Some(_) => ", which is Retired",
         None => "",

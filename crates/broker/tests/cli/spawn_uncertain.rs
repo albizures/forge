@@ -94,10 +94,16 @@ fn an_answer_that_cannot_be_read() {
 
 #[test]
 fn a_tab_that_herdr_may_have_opened_before_it_failed() {
-    for code in ["server_unavailable", "internal_error", "timeout"] {
+    for code in [
+        "server_unavailable",
+        "internal_error",
+        "timeout",
+        "tab_create_failed",
+        "unfamiliar",
+    ] {
         let spawn = Uncertain::new(Limits::default());
         spawn.herdr.refuse("tab.create", code);
-        spawn.at_once(LOST);
+        spawn.at_once("herdr's refusal does not say that nothing was started");
     }
 }
 

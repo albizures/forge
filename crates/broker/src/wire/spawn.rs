@@ -147,11 +147,10 @@ impl Operation for Spawn {
     type Answer = Spawned;
 
     fn check_if_lost(&self) -> Option<String> {
-        let check = match &self.name {
-            Some(name) => format!("broker agents {name}; it shows this Spawn if there was one."),
-            None => "broker agents; it lists your Children under PARENT.".to_owned(),
-        };
-        Some(format!("{check} Do this before spawning again."))
+        Some(format!(
+            "broker agents {}; it says what became of this Spawn, if there was one. Do this before spawning again.",
+            self.id
+        ))
     }
 }
 

@@ -100,7 +100,10 @@ fn it_shows_once_herdr_accepts_the_start() {
     let asked = hidden.herdr.methods().len();
     hidden.herdr.until_asked_after("agent.list", asked);
     let shown = hidden.world.person().run(&["agents", "fixer"]).ok();
-    assert!(shown.contains(": not known yet\n"), "{shown}");
+    assert!(
+        shown.contains(": not known yet, as it is still being spawned\n"),
+        "{shown}"
+    );
     hidden.planner.send("fixer", "Also this");
     // Seen at last.
     let session = hidden.herdr.chosen_session();
