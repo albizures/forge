@@ -180,8 +180,7 @@ The review Nudge text is separate fixed Forge text. It names the Check and the M
 Worktree and tells the Agent to finish the review and submit its verdict with
 `forge assignment outcome --file <json>` (`pass`/`complete`, `fail`/`handback` with blocking
 Findings, or `fail`/`human-input` naming the concrete blocker), and not to commit or run
-`forge assignment request-review`. It does not offer `interrupted`, carries the operator
-explanation exactly as the Implementation text does, does not repeat the Task body and ends
+`forge assignment request-review`. It does not offer `interrupted`, does not repeat the Task body and ends
 with the state line `Nudges without a verdict: N of 3.` A review Check ignores HEAD: every
 review Nudge counts as no progress, so N is simply the number of consecutive Nudges
 (including this one). The `consecutive_no_commit` counter holds that count for review
@@ -193,12 +192,10 @@ nothing and places a Dispatch Hold that names the limit reached (consecutive-no-
 no-verdict for a review Check, or total), references the Task's latest comment that Forge did not write (a blocked Agent is
 expected to explain itself with `forge assignment comment` before going idle) and adds the
 same text as an `agent-dispatch` comment. The Assignment stays open, keeps its capacity and
-the Agent is not retired. `forge dispatcher resume <task> --explanation '<text>'` clears
-the hold, restarts the Assignment's Nudge counters at zero and sends exactly one Nudge that
-also carries `Operator explanation: <text>`: at the Agent's next finished turn, including
-the one that tripped the limit. The explanation is stored with the counters until that
-Nudge is recorded, then dropped. Without `--explanation` the next Nudge is the plain
-template. `forge task unstick --retire-working --agent-gone` retires the held Agent and
+the Agent is not retired. `forge dispatcher resume <task>` clears
+the hold and restarts the Assignment's Nudge counters at zero. A nonblank explanation is
+refused with `resume-explanation-unsupported` and changes nothing, because Forge no longer
+delivers text to Agents. `forge task unstick --retire-working --agent-gone` retires the held Agent and
 counts an interruption as for any retirement. Prompt sequences keep counting across a
 resume; they are not reset with the counters.
 

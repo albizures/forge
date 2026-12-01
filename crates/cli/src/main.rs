@@ -434,7 +434,7 @@ enum AgentDispatchCommand {
     ResetRemediation(ResetRemediationArgs),
     /// Authorize clean or content-bound dirty/staged/untracked salvage after verified retirement; retains holds.
     RecoverRetainedWork(RecoverRetainedWorkArgs),
-    /// Clear a Dispatch Hold, reset interrupted-Check retries and Nudge counters, and optionally nudge the warm Agent with an operator explanation.
+    /// Clear a Dispatch Hold, and reset interrupted-Check retries and Nudge counters.
     Resume(ResumeArgs),
     /// Inspect persisted Assignment evidence without contacting the provider.
     AssignmentInfo(AssignmentRetireArgs),
@@ -532,7 +532,7 @@ struct DispatchTaskArgs {
 #[derive(Args, Debug)]
 struct ResumeArgs {
     task_id: u64,
-    /// Operator explanation delivered to the open Check-bound Agent as its next Nudge.
+    /// Unsupported: nonblank text is refused and nothing changes, because Forge no longer delivers text to Agents.
     #[arg(long, value_name = "TEXT")]
     explanation: Option<String>,
     #[arg(long, value_name = "URL")]
@@ -2229,7 +2229,7 @@ mod tests {
     }
 
     #[test]
-    fn dispatcher_resume_accepts_an_operator_explanation() {
+    fn dispatcher_resume_still_parses_an_explanation() {
         let cli = Cli::try_parse_from([
             "forge",
             "dispatcher",

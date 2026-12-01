@@ -716,10 +716,10 @@ pub async fn request_recover_retained_work(
         .map_err(|error| error.to_string())
 }
 
-/// Clear only the operator-controlled Dispatch Hold. An explanation is delivered to the warm
-/// Check-bound Agent as its next Nudge.
+/// Clear only the operator-controlled Dispatch Hold.
 /// # Errors
-/// Returns endpoint or daemon hold-clearing failures.
+/// Returns endpoint or daemon hold-clearing failures, including the daemon's refusal of a
+/// nonblank explanation.
 pub async fn request_resume_dispatch_task(
     url: &str,
     task_id: u64,
