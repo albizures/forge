@@ -8,7 +8,7 @@ use crate::{
     name::Name,
     paths::printable,
     wire::{
-        agents::{HowBegan, HowEnded},
+        agents::{HowBegan, HowClosed},
         register::{Change, Previous, Register, Registered, Running, Wanted},
     },
 };
@@ -85,7 +85,7 @@ impl Store {
                 Target::Continue(name) => {
                     let agent = takeable(transaction, &name, free)?;
                     move_away(transaction, &request.session, now)?;
-                    let previous = end_current(transaction, &agent, HowEnded::Displaced, now)?;
+                    let previous = close_current(transaction, &agent, HowClosed::Displaced, now)?;
                     begin(
                         transaction,
                         &agent,
@@ -170,13 +170,13 @@ pub(super) fn create(
     Ok(())
 }
 
-/// Retires an Agent, and ends the period in which its current Session acts as it, if it has one.
+/// Retires an Agent, and closes the period in which its current Session acts as it, if it has one.
 pub(super) fn retire(
     transaction: &Transaction<'_>,
     agent: &str,
     now: i64,
 ) -> rusqlite::Result<Option<Previous>> {
-    let previous = end_current(transaction, agent, HowEnded::Retired, now)?;
+    let previous = close_current(transaction, agent, HowClosed::Retired, now)?;
     transaction.execute(
         "UPDATE agents SET retired_at = ?2 WHERE id = ?1",
         (agent, now),
@@ -184,7 +184,7 @@ pub(super) fn retire(
     Ok(previous)
 }
 
-/// Starts a period in which a Session acts as an Agent.
+/// Starts a period in which a Session acts as an Agent, and returns its row.
 pub(super) fn begin(
     transaction: &Transaction<'_>,
     agent: &str,
@@ -192,12 +192,13 @@ pub(super) fn begin(
     directory: &str,
     how: HowBegan,
     now: i64,
-) -> rusqlite::Result<()> {
-    transaction.execute(
+) -> rusqlite::Result<i64> {
+    transaction.query_row(
         "INSERT INTO sessions
              (agent_id, vendor, session_id, directory, started_at, last_seen_at,
               how_began, herdr_socket)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)
+         RETURNING id",
         (
             agent,
             session.vendor.as_str(),
@@ -207,37 +208,37 @@ pub(super) fn begin(
             how.as_str(),
             &session.herdr,
         ),
-    )?;
-    Ok(())
+        |row| row.get(0),
+    )
 }
 
-/// Ends the period in which a Session acts as its Agent, if it has one, so that it can act as
+/// Closes the period in which a Session acts as its Agent, if it has one, so that it can act as
 /// another.
 fn move_away(transaction: &Transaction<'_>, session: &Session, now: i64) -> rusqlite::Result<()> {
     transaction.execute(
-        "UPDATE sessions SET ended_at = ?3, how_ended = ?4
-         WHERE vendor = ?1 AND session_id = ?2 AND ended_at IS NULL",
+        "UPDATE sessions SET closed_at = ?3, how_closed = ?4
+         WHERE vendor = ?1 AND session_id = ?2 AND closed_at IS NULL",
         (
             session.vendor.as_str(),
             session.id.as_str(),
             now,
-            HowEnded::Moved.as_str(),
+            HowClosed::Moved.as_str(),
         ),
     )?;
     Ok(())
 }
 
-/// Ends the period in which an Agent's current Session acts as it, if it has one.
-fn end_current(
+/// Closes the period in which an Agent's current Session acts as it, if it has one.
+fn close_current(
     transaction: &Transaction<'_>,
     agent: &str,
-    how: HowEnded,
+    how: HowClosed,
     now: i64,
 ) -> rusqlite::Result<Option<Previous>> {
     transaction
         .query_row(
-            "UPDATE sessions SET ended_at = ?2, how_ended = ?3
-             WHERE agent_id = ?1 AND ended_at IS NULL
+            "UPDATE sessions SET closed_at = ?2, how_closed = ?3
+             WHERE agent_id = ?1 AND closed_at IS NULL
              RETURNING session_id, last_seen_at, id, absent_since IS NOT NULL",
             (agent, now, how.as_str()),
             |row| {
@@ -339,13 +340,13 @@ mod tests {
     fn the_database_refuses_a_second_current_session_or_agent() {
         let directory = tempfile::tempdir().unwrap();
         let store = Store::open(directory.path(), Duration::from_secs(5)).unwrap();
-        let session = |agent: &str, vendor: &str, session: &str, ended: &str| {
+        let session = |agent: &str, vendor: &str, session: &str, closed: &str| {
             store.write(|transaction| {
                 transaction
                     .execute_batch(&format!(
                         "INSERT INTO sessions (agent_id, vendor, session_id, directory, started_at,
-                             last_seen_at, how_began, ended_at, how_ended)
-                         VALUES ('{agent}', '{vendor}', '{session}', '/', 1, 1, 'register', {ended})"
+                             last_seen_at, how_began, closed_at, how_closed)
+                         VALUES ('{agent}', '{vendor}', '{session}', '/', 1, 1, 'register', {closed})"
                     ))
                     .map_err(Abort::Sqlite)
             })

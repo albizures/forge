@@ -119,8 +119,8 @@ fn a_refused_start_that_does_not_say_that_nothing_was_started() {
 #[test]
 fn an_agent_that_is_blocked() {
     let spawn = Uncertain::new(Limits::default());
-    spawn.herdr.launch_nothing();
-    spawn.herdr.launched_is("blocked");
+    spawn.herdr.start_nothing();
+    spawn.herdr.started_is("blocked");
     spawn.at_once("herdr says that it is blocked, so it is probably at a dialog");
     let session = spawn.herdr.chosen_session();
     assert_eq!(
@@ -133,7 +133,7 @@ fn an_agent_that_is_blocked() {
 fn an_agent_that_disappeared() {
     // As it does with its tab.
     let spawn = Uncertain::new(Limits::default());
-    spawn.herdr.launch_nothing();
+    spawn.herdr.start_nothing();
     spawn.herdr.refuse("agent.get", "agent_not_found");
     spawn.at_once("its tab or agent disappeared");
 }
@@ -145,8 +145,8 @@ fn an_idle_agent_without_the_chosen_session() {
         ..Limits::default()
     };
     let spawn = Uncertain::new(limits);
-    spawn.herdr.launch_nothing();
-    spawn.herdr.launched_is("idle");
+    spawn.herdr.start_nothing();
+    spawn.herdr.started_is("idle");
     let began = Instant::now();
     spawn.eventually("it is idle without the chosen Session, so it is probably at a dialog");
     // Until then it may yet show.
@@ -159,7 +159,7 @@ fn an_agent_of_which_herdr_does_not_tell() {
         spawn: Duration::from_secs(2),
         ..Limits::default()
     });
-    spawn.herdr.launch_nothing();
+    spawn.herdr.start_nothing();
     spawn.herdr.refuse("agent.get", "server_unavailable");
     spawn.eventually("its Session was not seen");
     assert!(spawn.herdr.params("agent.get").len() > 1);
@@ -168,9 +168,9 @@ fn an_agent_of_which_herdr_does_not_tell() {
 #[test]
 fn a_blocked_agent_with_the_chosen_session_is_started() {
     let spawn = Uncertain::new(Limits::default());
-    spawn.herdr.launch_nothing();
+    spawn.herdr.start_nothing();
     // It shows between the two things that herdr is asked.
-    spawn.herdr.launch_once_asked("agent.get", "blocked");
+    spawn.herdr.start_once_asked("agent.get", "blocked");
     let started = spawn.planner.run_input(&SPAWN, "Fix it.").ok();
     assert!(started.starts_with("started fixer "), "{started}");
 }

@@ -27,7 +27,7 @@ struct State {
     /// The shell in every pane, as a process.
     shell: Option<u32>,
     /// Whether an agent it is asked to start runs, and is listed.
-    launching: bool,
+    starting: bool,
     /// Connections left open without an answer.
     unanswered: Vec<UnixStream>,
 }
@@ -49,7 +49,7 @@ impl FakeHerdr {
             requests: Vec::new(),
             answer: None,
             shell: None,
-            launching: true,
+            starting: true,
             unanswered: Vec::new(),
         }));
         let stop = Arc::new(AtomicBool::new(false));
@@ -149,7 +149,7 @@ impl FakeHerdr {
     }
 
     /// Says from now on that the agent it was asked to start is in this state, without a session.
-    pub fn launched_is(&self, status: &'static str) {
+    pub fn started_is(&self, status: &'static str) {
         self.answer_if(move |request| {
             let mut agent = unidentified("w1:p7", status);
             agent["name"] = request["params"]["target"].clone();
@@ -217,12 +217,12 @@ impl FakeHerdr {
     }
 
     /// From now on accepts to start agents, none of which runs.
-    pub fn launch_nothing(&self) {
-        lock(&self.state).launching = false;
+    pub fn start_nothing(&self) {
+        lock(&self.state).starting = false;
     }
 
     /// Runs and lists the agent it was asked to start once it is asked for this.
-    pub fn launch_once_asked(&self, asked: &'static str, status: &'static str) {
+    pub fn start_once_asked(&self, asked: &'static str, status: &'static str) {
         let state = Arc::downgrade(&self.state);
         self.before_answering(move |request| {
             if let (true, Some(state)) = (method(request) == asked, state.upgrade()) {
@@ -346,7 +346,7 @@ fn chosen_session(start: &Value) -> String {
 
 fn start_agent(state: &mut State, params: &Value) -> Value {
     let pane = params["pane_id"].as_str().unwrap();
-    if state.launching {
+    if state.starting {
         let session = chosen_session(params);
         state.agents.push(match params["kind"].as_str().unwrap() {
             "claude" => claude(&session, pane, "unknown"),

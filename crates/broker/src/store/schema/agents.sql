@@ -30,10 +30,11 @@ CREATE TABLE sessions (
     -- sighting or a command of the Session clears both.
     absent_since INTEGER,
     stopped_at INTEGER,
-    ended_at INTEGER,
+    -- When the period closed, which does not say that the Session Ended.
+    closed_at INTEGER,
     how_began TEXT NOT NULL CHECK (how_began IN ('register', 'continue', 'replace', 'spawn')),
-    how_ended TEXT CHECK (how_ended IN ('displaced', 'moved', 'retired')),
-    CHECK ((ended_at IS NULL) = (how_ended IS NULL)),
+    how_closed TEXT CHECK (how_closed IN ('displaced', 'moved', 'retired')),
+    CHECK ((closed_at IS NULL) = (how_closed IS NULL)),
     CHECK (sighted_at IS NULL OR herdr_socket IS NOT NULL),
     CHECK ((sighted_at IS NULL) = (herdr_state IS NULL)),
     CHECK (pane IS NULL OR sighted_at IS NOT NULL),
@@ -43,8 +44,8 @@ CREATE TABLE sessions (
 
 -- A vendor and session ID belong to at most one Agent at a time.
 CREATE UNIQUE INDEX sessions_act_as_one_agent ON sessions (vendor, session_id)
-    WHERE ended_at IS NULL;
+    WHERE closed_at IS NULL;
 
 -- An Agent has at most one current Session.
 CREATE UNIQUE INDEX agents_have_one_current_session ON sessions (agent_id)
-    WHERE ended_at IS NULL;
+    WHERE closed_at IS NULL;

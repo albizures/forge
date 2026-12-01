@@ -8,7 +8,6 @@ use super::{
 use crate::{
     clock,
     failure::Failure,
-    ids,
     reference::{ConversationRef, MessageRef},
     waits::Waits,
     wire::{
@@ -20,7 +19,6 @@ use rusqlite::Transaction;
 
 impl Store {
     pub(crate) fn send(&self, request: &Send, waits: &Waits) -> Result<Sent, Failure> {
-        let conversation_id = ids::uuid().map_err(super::no_randomness)?;
         let now = clock::now();
         let sent = self.command(&request.session, now, |transaction| {
             let sender = agents::registered(transaction, &request.session, now)?;
@@ -28,7 +26,7 @@ impl Store {
                 return result_of(stored, request, &sender, transaction);
             }
             let to = match &request.target {
-                Target::Name(name) => opening(transaction, &sender.agent, name, &conversation_id)?,
+                Target::Name(name) => opening(transaction, &sender.agent, name)?,
                 Target::Conversation(conversation) => {
                     continuing(transaction, &sender.agent, *conversation)?
                 }
@@ -72,18 +70,13 @@ struct Destination {
     opened_beside: Option<Vec<ConversationRef>>,
 }
 
-fn opening(
-    transaction: &Transaction<'_>,
-    sender: &str,
-    name: &str,
-    id: &str,
-) -> Result<Destination, Abort> {
+fn opening(transaction: &Transaction<'_>, sender: &str, name: &str) -> Result<Destination, Abort> {
     let recipient = agents::named(transaction, name)?;
     if recipient == sender {
         return Err(Failure::refused("you cannot send to yourself.").into());
     }
     let others = conversations::shared(transaction, sender, &recipient)?;
-    let conversation = conversations::open(transaction, id, [sender, &recipient])?;
+    let conversation = conversations::open(transaction, [sender, &recipient])?;
     Ok(Destination {
         message: MessageRef {
             conversation,

@@ -94,7 +94,7 @@ fn it_is_not_listed_and_takes_no_mail() {
 #[test]
 fn it_shows_once_herdr_accepts_the_start() {
     let hidden = Hidden::new();
-    hidden.herdr.launch_nothing();
+    hidden.herdr.start_nothing();
     hidden.shell.show_prompt();
     // Looked for only once herdr has accepted, and never seen.
     let asked = hidden.herdr.methods().len();

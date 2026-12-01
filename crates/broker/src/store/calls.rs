@@ -11,6 +11,10 @@ use crate::{
 };
 use rusqlite::Transaction;
 
+/// Whether the Request in `messages` has no Reply from the Recipient in `recipients`.
+pub(super) const UNANSWERED: &str = "NOT EXISTS (SELECT 1 FROM messages AS reply
+     WHERE reply.answers = messages.id AND reply.sender = recipients.agent_id)";
+
 /// The Requests an Agent has yet to answer, in one Conversation or in all.
 pub(super) fn owed(
     transaction: &Transaction<'_>,
@@ -60,11 +64,10 @@ fn open(
                  AND kind = 'request'
              JOIN recipients ON recipients.message = messages.id
              JOIN agents ON agents.id = {other}
-             LEFT JOIN sessions ON sessions.agent_id = agents.id AND ended_at IS NULL
+             LEFT JOIN sessions ON sessions.agent_id = agents.id AND closed_at IS NULL
              WHERE participants.agent_id = ?1 AND {role} = ?1 AND NOT {hidden}
                  AND (?2 IS NULL OR messages.conversation = ?2)
-                 AND NOT EXISTS (SELECT 1 FROM messages AS reply
-                     WHERE reply.answers = messages.id AND reply.sender = recipients.agent_id)
+                 AND {UNANSWERED}
              ORDER BY messages.conversation, number"
         ))?
         .query_map((agent, conversation.map(|found| found.0)), |row| {

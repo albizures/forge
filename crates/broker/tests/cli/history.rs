@@ -64,7 +64,7 @@ fn an_agent_shows_each_period_of_its_sessions() {
             .unwrap()
             .split_whitespace()
             .collect::<Vec<_>>(),
-        ["SESSION", "VENDOR", "BEGAN", "ENDED", "SEEN", "DIRECTORY"]
+        ["SESSION", "VENDOR", "BEGAN", "CLOSED", "SEEN", "DIRECTORY"]
     );
     assert_eq!(
         history(&listed, "Sessions of planner, the latest first"),

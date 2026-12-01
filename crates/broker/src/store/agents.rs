@@ -10,7 +10,7 @@ use crate::{
     identity::{Session, Vendor},
     waits::Waits,
     wire::{
-        agents::{AgentRow, HowBegan, HowEnded, SessionRow},
+        agents::{AgentRow, HowBegan, HowClosed, SessionRow},
         sighting::{Route, Sighting},
     },
 };
@@ -57,7 +57,7 @@ pub(super) fn current(
                  pane = iif(herdr_socket IS ?4, pane, NULL),
                  herdr_state = iif(herdr_socket IS ?4, herdr_state, NULL),
                  absent_since = NULL, stopped_at = NULL
-             WHERE vendor = ?1 AND session_id = ?2 AND ended_at IS NULL
+             WHERE vendor = ?1 AND session_id = ?2 AND closed_at IS NULL
              RETURNING agent_id, id, (SELECT name FROM agents WHERE agents.id = agent_id)",
             (
                 session.vendor.as_str(),
@@ -88,9 +88,9 @@ fn displaced(
 ) -> rusqlite::Result<Option<Failure>> {
     let lost = transaction
         .query_row(
-            "SELECT how_ended = 'displaced' AND retired_at IS NULL, name,
+            "SELECT how_closed = 'displaced' AND retired_at IS NULL, name,
                  (SELECT current.session_id FROM sessions AS current
-                  WHERE current.agent_id = agents.id AND current.ended_at IS NULL)
+                  WHERE current.agent_id = agents.id AND current.closed_at IS NULL)
              FROM sessions JOIN agents ON agents.id = agent_id
              WHERE vendor = ?1 AND session_id = ?2
              ORDER BY sessions.id DESC LIMIT 1",
@@ -134,7 +134,7 @@ pub(super) fn still_acting(
     let acts_as: Option<(String, String)> = transaction
         .query_row(
             "SELECT agents.id, name FROM sessions JOIN agents ON agents.id = agent_id
-             WHERE vendor = ?1 AND session_id = ?2 AND ended_at IS NULL",
+             WHERE vendor = ?1 AND session_id = ?2 AND closed_at IS NULL",
             (session.vendor.as_str(), session.id.as_str()),
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -147,7 +147,7 @@ pub(super) fn still_acting(
     let left: Option<(String, Option<i64>, Option<String>)> = transaction
         .query_row(
             "SELECT name, retired_at,
-                 (SELECT session_id FROM sessions WHERE agent_id = agents.id AND ended_at IS NULL)
+                 (SELECT session_id FROM sessions WHERE agent_id = agents.id AND closed_at IS NULL)
              FROM agents WHERE id = ?1",
             [agent],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
@@ -197,7 +197,7 @@ pub(super) struct Recipient {
 pub(super) fn recipient(transaction: &Transaction<'_>, agent: String) -> Result<Recipient, Abort> {
     let (name, retired, has_session): (String, Option<i64>, bool) = transaction.query_row(
         "SELECT name, retired_at,
-             EXISTS (SELECT 1 FROM sessions WHERE agent_id = agents.id AND ended_at IS NULL)
+             EXISTS (SELECT 1 FROM sessions WHERE agent_id = agents.id AND closed_at IS NULL)
          FROM agents WHERE id = ?1",
         [&agent],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
@@ -244,12 +244,12 @@ impl Store {
         self.read(|transaction| {
             let mut statement = transaction.prepare(&format!(
                 "SELECT agents.id, agents.name, sessions.vendor, sessions.directory, last_seen_at, agents.retired_at,
-                     ended_at IS NULL, sessions.herdr_socket, sessions.pane, {SIGHTING},
+                     closed_at IS NULL, sessions.herdr_socket, sessions.pane, {SIGHTING},
                      spawns.id IS NOT NULL, (SELECT name FROM agents AS parents WHERE parents.id = parent)
                  FROM agents
                  JOIN sessions ON sessions.id =
                      (SELECT id FROM sessions AS latest WHERE latest.agent_id = agents.id
-                      ORDER BY ended_at IS NULL DESC, id DESC LIMIT 1)
+                      ORDER BY closed_at IS NULL DESC, id DESC LIMIT 1)
                  LEFT JOIN spawns ON child = agents.id
                  WHERE (spawns.id IS NULL OR shown_at IS NOT NULL) AND (?2 OR agents.retired_at IS NULL) AND (?1 IS NULL OR agents.name = ?1)
                  ORDER BY agents.retired_at IS NOT NULL, last_seen_at DESC, agents.name"
@@ -318,20 +318,20 @@ fn history(transaction: &Transaction<'_>, agent: &str) -> rusqlite::Result<Vec<S
     transaction
         .prepare(
             "SELECT session_id, vendor, directory, last_seen_at, started_at, how_began,
-                 ended_at, how_ended
+                 closed_at, how_closed
              FROM sessions WHERE agent_id = ?1 ORDER BY id DESC",
         )?
         .query_map([agent], |row| {
-            let ended: Option<i64> = row.get(6)?;
+            let closed: Option<i64> = row.get(6)?;
             Ok(SessionRow {
                 session: row.get(0)?,
                 vendor: parsed(row, 1, Vendor::parse)?,
                 directory: row.get(2)?,
                 last_seen: row.get(3)?,
                 began: (row.get(4)?, parsed(row, 5, HowBegan::parse)?),
-                ended: ended
-                    .map(|ended| {
-                        Ok::<_, rusqlite::Error>((ended, parsed(row, 7, HowEnded::parse)?))
+                closed: closed
+                    .map(|closed| {
+                        Ok::<_, rusqlite::Error>((closed, parsed(row, 7, HowClosed::parse)?))
                     })
                     .transpose()?,
             })

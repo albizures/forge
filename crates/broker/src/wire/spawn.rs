@@ -51,7 +51,7 @@ pub(crate) struct Account {
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Spawned {
     pub(crate) name: String,
-    /// The tab and the pane it was launched in, unless it is unknown whether they were opened.
+    /// The tab and the pane it was to start in, unless it is unknown whether they were opened.
     pub(crate) place: Option<Place>,
     /// The Instructions, if they are a Message.
     pub(crate) message: Option<MessageRef>,
@@ -95,9 +95,9 @@ impl SpawnResult {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Why {
-    /// herdr's answer to a launch did not arrive, or is none that the broker knows.
+    /// herdr's answer did not arrive, or is none that the broker knows.
     Lost,
-    /// herdr refused in a way that does not say that nothing was launched.
+    /// herdr refused in a way that does not say that nothing was started.
     Unclear,
     Blocked,
     /// herdr no longer has the agent, be it alone or with its tab.

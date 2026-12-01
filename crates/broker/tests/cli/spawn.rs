@@ -269,7 +269,7 @@ fn agents_shows_where_an_agent_came_from() {
 }
 
 #[test]
-fn the_launch_is_the_first_sighting() {
+fn being_started_is_the_first_sighting() {
     let world = World::new();
     let shell = Shell::at_prompt();
     let herdr = world.herdr_with(&shell);
@@ -277,7 +277,7 @@ fn the_launch_is_the_first_sighting() {
     planner
         .run_input(&["spawn", "claude", "--name", "fixer"], "Fix it.")
         .ok();
-    // Seen at its launch only, so this absence is evidence.
+    // Seen as it started only, so this absence is evidence.
     herdr.list([]);
     let waited = planner.run(&["inbox"]).ok();
     assert!(waited.contains("c1.1"), "{waited}");

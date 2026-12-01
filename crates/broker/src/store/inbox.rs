@@ -1,5 +1,5 @@
 //! What an Agent has yet to see to.
-use super::{Store, agents, calls};
+use super::{Store, agents, calls, conversations::UNREAD};
 use crate::{
     clock,
     failure::Failure,
@@ -29,14 +29,12 @@ impl Store {
 fn unread(transaction: &Transaction<'_>, agent: &str) -> rusqlite::Result<Vec<UnreadConversation>> {
     transaction
         // With min(), SQLite takes the other columns from the row that has the minimum.
-        .prepare(
-            "SELECT messages.conversation, name, count(*), body, min(number) FROM participants
-             JOIN messages ON messages.conversation = participants.conversation
-                 AND number > read_position AND sender <> participants.agent_id
+        .prepare(&format!(
+            "SELECT messages.conversation, name, count(*), body, min(number) FROM {UNREAD}
              JOIN agents ON agents.id = sender
              WHERE participants.agent_id = ?1
-             GROUP BY messages.conversation ORDER BY messages.conversation",
-        )?
+             GROUP BY messages.conversation ORDER BY messages.conversation"
+        ))?
         .query_map([agent], |row| {
             let body: String = row.get(3)?;
             Ok(UnreadConversation {

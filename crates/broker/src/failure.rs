@@ -45,6 +45,28 @@ impl Word {
         }
     }
 
+    /// Whether it is only of the attempt that got it, and says nothing of an earlier one whose
+    /// answer was lost. A caller's identity is looked at before what an earlier attempt did.
+    pub(crate) fn is_of_one_attempt(self) -> bool {
+        match self {
+            Self::NoIdentity
+            | Self::NotRegistered
+            | Self::Displaced
+            | Self::AgentRetired
+            | Self::BrokerUnavailable
+            | Self::VersionMismatch
+            | Self::StorageError
+            | Self::Unsupported => true,
+            Self::Refused
+            | Self::RecipientRetired
+            | Self::Failed
+            | Self::Usage
+            | Self::Unknown
+            | Self::Uncertain
+            | Self::MigrationFailed => false,
+        }
+    }
+
     pub(crate) fn text(self) -> &'static str {
         match self {
             Self::Refused => "refused",

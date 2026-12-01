@@ -177,7 +177,7 @@ fn until_the_child_shows_the_agent_stays() {
 #[test]
 fn it_is_retired_once_herdr_accepts_the_start() {
     let taken = Taken::new(Limits::default(), Shell::starting());
-    taken.herdr.launch_nothing();
+    taken.herdr.start_nothing();
     let spawning = taken.spawn();
     taken.herdr.until_asked("pane.process_info");
     let asked = taken.herdr.methods().len();

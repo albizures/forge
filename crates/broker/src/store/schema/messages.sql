@@ -1,7 +1,6 @@
 -- Numbers are never reused, not even if the newest Conversation were deleted.
 CREATE TABLE conversations (
-    number INTEGER PRIMARY KEY AUTOINCREMENT,
-    id TEXT NOT NULL UNIQUE
+    number INTEGER PRIMARY KEY AUTOINCREMENT
 ) STRICT;
 
 CREATE TABLE participants (

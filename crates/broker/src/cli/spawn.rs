@@ -7,7 +7,7 @@ use crate::{
     ids, native,
     paths::{client_socket, printable, shown},
     trust::{self, Untrusted},
-    wire::spawn::{self, Parent, Spawn, SpawnResult, Spawned, Why},
+    wire::spawn::{self, Parent, Place, Spawn, SpawnResult, Spawned, Why},
 };
 use std::{
     ffi::OsStr,
@@ -143,16 +143,7 @@ fn print(
     let place = spawned.place.as_ref();
     match spawned.result {
         SpawnResult::Started => {
-            let place = place.map_or_else(
-                || "an unknown tab".to_owned(),
-                |place| {
-                    format!(
-                        "tab {}, pane {}",
-                        printable(&place.tab),
-                        printable(&place.pane)
-                    )
-                },
-            );
+            let place = place.map_or_else(|| "an unknown tab".to_owned(), shown_place);
             let out = &mut *caller.stdout;
             writeln!(out, "started {child}, {place}")?;
             writeln!(
@@ -203,6 +194,14 @@ fn print(
             .into())
         }
     }
+}
+
+pub(super) fn shown_place(place: &Place) -> String {
+    format!(
+        "tab {}, pane {}",
+        printable(&place.tab),
+        printable(&place.pane)
+    )
 }
 
 /// The Child's directory, as the vendor will see it.

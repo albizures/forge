@@ -1,4 +1,4 @@
-use super::{Caller, ROWS, Stopped};
+use super::{Caller, ROWS, Stopped, spawn::shown_place};
 use crate::{
     clock,
     paths::{self, Env, printable},
@@ -153,13 +153,7 @@ fn print_spawn(spawn: &SpawnRow, env: &Env, out: &mut dyn Write) -> io::Result<(
     )?;
     let place = spawn.place.as_ref().map_or_else(
         || "unknown whether a tab was opened".to_owned(),
-        |place| {
-            format!(
-                "tab {}, pane {}",
-                printable(&place.tab),
-                printable(&place.pane)
-            )
-        },
+        shown_place,
     );
     writeln!(
         out,
@@ -193,15 +187,19 @@ fn print_history(
             row.session.clone(),
             row.vendor.as_str().to_owned(),
             format!("{} {}", clock::local(began), how_began.as_str()),
-            row.ended.map_or_else(
+            row.closed.map_or_else(
                 || "-".to_owned(),
-                |(ended, how)| format!("{} {}", clock::local(ended), how.as_str()),
+                |(closed, how)| format!("{} {}", clock::local(closed), how.as_str()),
             ),
             clock::local(row.last_seen),
         ];
         (cells, row.directory.as_str())
     });
-    print_table(&["SESSION", "VENDOR", "BEGAN", "ENDED", "SEEN"], cells, out)?;
+    print_table(
+        &["SESSION", "VENDOR", "BEGAN", "CLOSED", "SEEN"],
+        cells,
+        out,
+    )?;
     if !rest.is_empty() {
         writeln!(
             out,

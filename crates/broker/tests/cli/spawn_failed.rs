@@ -1,4 +1,4 @@
-//! A Spawn that certainly launched nothing.
+//! A Spawn that certainly started nothing.
 use crate::support::{Caller, FakeHerdr, Proxy, Shell, World, brief};
 use broker::Limits;
 use rustix::termios::LocalModes;
@@ -288,7 +288,7 @@ fn a_pane_that_stays_busy() {
 }
 
 #[test]
-fn a_retry_is_told_the_same_and_launches_nothing() {
+fn a_retry_is_told_the_same_and_starts_nothing() {
     for restarts in [false, true] {
         let mut world = World::new();
         let shell = Shell::at_prompt();

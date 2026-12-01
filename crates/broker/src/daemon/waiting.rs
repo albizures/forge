@@ -1,9 +1,9 @@
 //! Pending waits. They live here only, for as long as their callers stay connected.
 use super::Shared;
 use crate::{
-    failure::{Failure, Word},
+    failure::Failure,
     reference::{MessageRef, Reference},
-    store::{Store, Whom},
+    store::Whom,
     wire::wait::{Event, Wait, Waited},
 };
 use axum::{
@@ -40,16 +40,16 @@ impl Waiting {
         let (events, body) = mpsc::channel(1);
         let mut stopping = self.stopping.clone();
         tokio::spawn(async move {
-            let ended = tokio::select! {
-                ended = self.pending(&request, &events) => ended,
+            let returned = tokio::select! {
+                returned = self.pending(&request, &events) => returned,
                 () = events.closed() => return,
                 // The answer breaks off, and the caller asks the next daemon.
                 _ = stopping.changed() => return,
             };
-            if let Err(failure) = &ended {
+            if let Err(failure) = &returned {
                 tracing::info!(operation = Wait::PATH, result = failure.word.text());
             }
-            if let Ok(line) = line(&Event::Ended(ended)) {
+            if let Ok(line) = line(&Event::Returned(returned)) {
                 tokio::select! {
                     // Fails only if the caller has gone.
                     _ = events.send(line) => {}
@@ -73,7 +73,8 @@ impl Waiting {
             agent.clone()
         } else {
             let (session, targets) = (session.clone(), targets.clone());
-            self.ask(move |store| store.begin_waiting(&session, &targets))
+            self.shared
+                .on_store(move |store| store.begin_waiting(&session, &targets))
                 .await?
         };
         let tell = || {
@@ -107,7 +108,8 @@ impl Waiting {
             let over = now >= deadline;
             let (session, targets, waiter) = (session.clone(), targets.clone(), agent.clone());
             let found = self
-                .ask(move |store| store.look(&session, &waiter, &targets, over))
+                .shared
+                .on_store(move |store| store.look(&session, &waiter, &targets, over))
                 .await?;
             if let Some(waited) = found
                 && (checked || over || !waited.is_ended())
@@ -141,22 +143,6 @@ impl Waiting {
         tokio::task::spawn_blocking(move || {
             shared.check(&Whom::Asked(&requests));
         })
-    }
-
-    async fn ask<T: Send + 'static>(
-        &self,
-        what: impl FnOnce(&Store) -> Result<T, Failure> + Send + 'static,
-    ) -> Result<T, Failure> {
-        let shared = Arc::clone(&self.shared);
-        tokio::task::spawn_blocking(move || what(&shared.store))
-            .await
-            .unwrap_or_else(|error| {
-                tracing::error!(operation = Wait::PATH, %error, "a command did not finish");
-                Err(Failure::new(
-                    Word::BrokerUnavailable,
-                    "the daemon failed while doing this.",
-                ))
-            })
     }
 }
 

@@ -345,10 +345,10 @@ pub(crate) struct NewAgent<'a> {
     pub(crate) limit: Duration,
 }
 
-/// What herdr says if the pane's shell is not free. Nothing was launched then.
+/// What herdr says if the pane's shell is not free. Nothing was started then.
 pub(crate) const PANE_BUSY: &str = "agent_pane_busy";
 
-/// What else herdr 0.9.5 says only before it types anything, so that nothing was launched.
+/// What else herdr 0.9.5 says only before it types anything, so that nothing was started.
 pub(crate) const START_REFUSED: [&str; 6] = [
     "agent_pane_not_found",
     "agent_name_taken",

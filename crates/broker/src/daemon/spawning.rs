@@ -1,34 +1,38 @@
-//! Launching a Child. It is never launched twice, and once it may run nothing of it is removed, nor
+//! Starting a Child. It is never started twice, and once it may run nothing of it is removed, nor
 //! its tab closed.
 use super::{Shared, prompt};
 use crate::{
     failure::{Failure, Word},
     herdr::{self, NewAgent, NewTab, Shell, Unanswered},
     paths::printable,
-    store::{Begun, Launch, Store, Whom},
+    store::{Begun, NewChild, Whom},
     wire::spawn::{Place, Spawn, Spawned, Why},
 };
 use serde_json::{Map, Value};
 use std::{io, path::Path, sync::Arc, time::Duration};
 use tokio::time::{Instant, timeout_at};
 
-/// The only protocol of herdr that launches were tried with.
+/// The only protocol of herdr that Spawns were tried with.
 const PROTOCOL: u64 = 22;
 
-/// Answers with what became of a Spawn, having launched it unless an earlier attempt did.
+/// Answers with what became of a Spawn, having started it unless an earlier attempt did.
 pub(super) async fn spawn(shared: Arc<Shared>, request: Arc<Spawn>) -> Result<Spawned, Failure> {
     let asked = Arc::clone(&request);
-    if !on_store(&shared, move |store| store.has_spawn(&asked)).await? {
+    if !shared
+        .on_store(move |store| store.has_spawn(&asked))
+        .await?
+    {
         check_herdr(&request.herdr, shared.limits.lookup).await?;
         let asked = Arc::clone(&request);
-        if let Begun::Now(launch) =
-            on_store(&shared, move |store| store.begin_spawn(&asked)).await?
+        if let Begun::Now(child) = shared
+            .on_store(move |store| store.begin_spawn(&asked))
+            .await?
         {
-            let name = launch.name.clone();
+            let name = child.name.clone();
             let spawning = Spawning {
                 shared: Arc::clone(&shared),
                 request: Arc::clone(&request),
-                launch,
+                child,
             };
             if let Err(failure) = spawning.run().await {
                 // Not left pending. Should this fail too, the next start of a daemon does it.
@@ -50,7 +54,7 @@ async fn result(shared: &Arc<Shared>, spawn: &str) -> Result<Spawned, Failure> {
     loop {
         changes.mark_unchanged();
         let id = spawn.to_owned();
-        if let Some(outcome) = on_store(shared, move |store| store.outcome(&id)).await? {
+        if let Some(outcome) = shared.on_store(move |store| store.outcome(&id)).await? {
             if let Ok(spawned) = &outcome {
                 tracing::info!(
                     spawn,
@@ -66,23 +70,7 @@ async fn result(shared: &Arc<Shared>, spawn: &str) -> Result<Spawned, Failure> {
     }
 }
 
-async fn on_store<T: Send + 'static>(
-    shared: &Arc<Shared>,
-    what: impl FnOnce(&Store) -> Result<T, Failure> + Send + 'static,
-) -> Result<T, Failure> {
-    let shared = Arc::clone(shared);
-    tokio::task::spawn_blocking(move || what(&shared.store))
-        .await
-        .unwrap_or_else(|error| {
-            tracing::error!(%error, "a step of a Spawn did not finish");
-            Err(Failure::new(
-                Word::BrokerUnavailable,
-                "the daemon failed while doing this.",
-            ))
-        })
-}
-
-/// Refuses a herdr that no launch was tried with.
+/// Refuses a herdr that no Spawn was tried with.
 async fn check_herdr(socket: &str, limit: Duration) -> Result<(), Failure> {
     let asked = herdr::protocol(Path::new(socket));
     match within(Instant::now() + limit, asked).await {
@@ -119,15 +107,15 @@ fn log(error: &Unanswered) {
 struct Spawning {
     shared: Arc<Shared>,
     request: Arc<Spawn>,
-    launch: Launch,
+    child: NewChild,
 }
 
-/// How far a launch came.
-enum Launched {
+/// How far a Spawn came.
+enum Reached {
     /// herdr accepted to start the Child, which does not say that it runs.
     Accepted,
     Uncertain(Why),
-    /// Nothing was launched.
+    /// Nothing was started.
     Failed {
         because: String,
         tab: Tab,
@@ -143,30 +131,34 @@ enum Tab {
 }
 
 impl Spawning {
-    /// Launches the Child and waits until its result is stored.
+    /// Starts the Child and waits until its result is stored.
     async fn run(&self) -> Result<(), Failure> {
         let deadline = Instant::now() + self.shared.limits.spawn;
-        match self.launch(deadline).await? {
-            Launched::Accepted => {
+        match self.start(deadline).await? {
+            Reached::Accepted => {
                 let id = self.request.id.clone();
-                on_store(&self.shared, move |store| store.accepted(&id)).await?;
+                self.shared
+                    .on_store(move |store| store.accepted(&id))
+                    .await?;
                 match self.look_until(deadline).await? {
                     Some(why) => self.give_up(why).await,
                     None => Ok(()),
                 }
             }
-            Launched::Uncertain(why) => self.give_up(why).await,
-            Launched::Failed { because, tab } => self.fail(&because, tab).await,
+            Reached::Uncertain(why) => self.give_up(why).await,
+            Reached::Failed { because, tab } => self.fail(&because, tab).await,
         }
     }
 
     async fn give_up(&self, why: Why) -> Result<(), Failure> {
         let id = self.request.id.clone();
-        on_store(&self.shared, move |store| store.give_up(&id, why)).await
+        self.shared
+            .on_store(move |store| store.give_up(&id, why))
+            .await
     }
 
     async fn fail(&self, because: &str, tab: Tab) -> Result<(), Failure> {
-        let name = &self.launch.name;
+        let name = &self.child.name;
         let holder = if self.request.replace {
             format!("the Agent called {name} stays")
         } else {
@@ -192,15 +184,17 @@ impl Spawning {
         );
         failure.next = next;
         let id = self.request.id.clone();
-        on_store(&self.shared, move |store| store.fail(&id, &failure)).await
+        self.shared
+            .on_store(move |store| store.fail(&id, &failure))
+            .await
     }
 
-    async fn launch(&self, deadline: Instant) -> Result<Launched, Failure> {
+    async fn start(&self, deadline: Instant) -> Result<Reached, Failure> {
         let socket = Path::new(&self.request.herdr);
         let tab = NewTab {
             workspace: &self.request.workspace,
             directory: &self.request.directory,
-            label: &self.launch.name,
+            label: &self.child.name,
             environment: environment(&self.request),
         };
         let place = match within(deadline, herdr::open_tab(socket, tab)).await {
@@ -213,10 +207,10 @@ impl Spawning {
                         format!("herdr refused to open a tab ({})", printable(&code))
                     }
                     Unanswered::Refused(_) | Unanswered::Lost(_) | Unanswered::Unreadable => {
-                        return Ok(Launched::Uncertain(Why::Lost));
+                        return Ok(Reached::Uncertain(Why::Lost));
                     }
                 };
-                return Ok(Launched::Failed {
+                return Ok(Reached::Failed {
                     because,
                     tab: Tab::None,
                 });
@@ -240,20 +234,20 @@ impl Spawning {
         };
         while let Some(shell) = self.prompt(&place.pane, deadline).await {
             let error = match within(deadline, herdr::start_agent(socket, &agent)).await {
-                Ok(()) => return Ok(Launched::Accepted),
+                Ok(()) => return Ok(Reached::Accepted),
                 Err(error) => error,
             };
             log(&error);
             let because = match error {
-                // Since the prompt was seen, something was run there. It launched nothing.
+                // Since the prompt was seen, something was run there. It started nothing.
                 Unanswered::Refused(code) if code == herdr::PANE_BUSY => continue,
                 Unanswered::Refused(code) if herdr::START_REFUSED.contains(&&*code) => {
                     format!("herdr refused to start it ({})", printable(&code))
                 }
                 Unanswered::NotSent(_) => "herdr could not be asked to start it".to_owned(),
-                Unanswered::Refused(_) => return Ok(Launched::Uncertain(Why::Unclear)),
+                Unanswered::Refused(_) => return Ok(Reached::Uncertain(Why::Unclear)),
                 Unanswered::Lost(_) | Unanswered::Unreadable => {
-                    return Ok(Launched::Uncertain(Why::Lost));
+                    return Ok(Reached::Uncertain(Why::Lost));
                 }
             };
             let tab = if self.close_if_bare(&place, &shell).await? {
@@ -261,21 +255,23 @@ impl Spawning {
             } else {
                 Tab::Left(place)
             };
-            return Ok(Launched::Failed { because, tab });
+            return Ok(Reached::Failed { because, tab });
         }
         tracing::info!(spawn = self.request.id, "no prompt");
-        Ok(Launched::Failed {
+        Ok(Reached::Failed {
             because: "its shell never was at a prompt".to_owned(),
             tab: Tab::Left(place),
         })
     }
 
-    /// Closes a tab that nothing was launched in, if it is known to be still no more than the
+    /// Closes a tab that nothing was started in, if it is known to be still no more than the
     /// shell that was at its prompt. Says whether it is known to be closed.
     async fn close_if_bare(&self, place: &Place, shell: &Shell) -> Result<bool, Failure> {
         let id = self.request.id.clone();
         // A Child that has acted all the same runs somewhere.
-        if on_store(&self.shared, move |store| store.outcome(&id))
+        if self
+            .shared
+            .on_store(move |store| store.outcome(&id))
             .await?
             .is_some()
         {
@@ -303,12 +299,14 @@ impl Spawning {
 
     /// What herdr is to call it. A Name may be longer than herdr allows.
     fn agent_name(&self) -> String {
-        format!("broker-{}", &self.launch.session[..8])
+        format!("broker-{}", &self.child.session[..8])
     }
 
     async fn record(&self, place: &Place) -> Result<(), Failure> {
         let (id, place) = (self.request.id.clone(), place.clone());
-        on_store(&self.shared, move |store| store.opened(&id, &place)).await
+        self.shared
+            .on_store(move |store| store.opened(&id, &place))
+            .await
     }
 
     /// Returns the shell once it is at its prompt, or else nothing at the deadline.
@@ -355,7 +353,7 @@ impl Spawning {
             let limit = deadline.min(Instant::now() + self.shared.limits.lookup);
             match within(limit, herdr::agent(socket, &name)).await {
                 // The next look finds it.
-                Ok(agent) if agent.is(self.request.vendor, &self.launch.session) => idle = false,
+                Ok(agent) if agent.is(self.request.vendor, &self.child.session) => idle = false,
                 Ok(agent) if agent.state == "blocked" => return Ok(Some(Why::Blocked)),
                 Ok(agent) => idle = agent.state == "idle",
                 // It was there when herdr accepted to start it.
@@ -374,12 +372,12 @@ impl Spawning {
 
     /// Everything the vendor's program is started with.
     fn arguments(&self) -> Vec<String> {
-        let Launch {
+        let NewChild {
             name,
             session,
             parent,
             message,
-        } = &self.launch;
+        } = &self.child;
         let parent = parent.as_deref().unwrap_or("the Operator");
         let read = match message {
             Some(message) => format!("broker read {}", message.conversation),

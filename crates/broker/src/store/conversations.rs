@@ -25,10 +25,9 @@ pub(super) fn shared(
 
 pub(super) fn open(
     transaction: &Transaction<'_>,
-    id: &str,
     participants: [&str; 2],
 ) -> Result<ConversationRef, Abort> {
-    transaction.execute("INSERT INTO conversations (id) VALUES (?1)", [id])?;
+    transaction.execute("INSERT INTO conversations DEFAULT VALUES", [])?;
     let conversation = ConversationRef(transaction.last_insert_rowid());
     for participant in participants {
         transaction.execute(
@@ -103,6 +102,11 @@ pub(super) fn position(
     Ok(position)
 }
 
+/// Joins Participants to the Messages they have unread.
+pub(super) const UNREAD: &str = "participants
+     JOIN messages ON messages.conversation = participants.conversation
+         AND number > read_position AND sender <> participants.agent_id";
+
 /// Counts what a Participant has unread.
 pub(super) fn unread(
     transaction: &Transaction<'_>,
@@ -110,10 +114,10 @@ pub(super) fn unread(
     agent: &str,
 ) -> rusqlite::Result<i64> {
     transaction.query_row(
-        "SELECT count(*) FROM messages
-         JOIN participants ON participants.conversation = messages.conversation
-             AND participants.agent_id = ?2
-         WHERE messages.conversation = ?1 AND number > read_position AND sender <> ?2",
+        &format!(
+            "SELECT count(*) FROM {UNREAD}
+             WHERE participants.conversation = ?1 AND participants.agent_id = ?2"
+        ),
         (conversation.0, agent),
         |row| row.get(0),
     )

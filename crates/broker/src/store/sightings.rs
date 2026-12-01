@@ -1,5 +1,5 @@
 //! What herdr showed of current Sessions. Only the latest is kept.
-use super::{Store, agents::parsed, spawns};
+use super::{Store, agents::parsed, calls::UNANSWERED, spawns};
 use crate::{
     failure::Failure,
     identity::{Session, Vendor},
@@ -72,46 +72,45 @@ impl Store {
                     let mut all = Vec::new();
                     for request in *requests {
                         all.extend(select(
-                            "ended_at IS NULL AND agent_id IN
-                                 (SELECT recipients.agent_id FROM messages
-                                  JOIN recipients ON message = messages.id
-                                  WHERE messages.conversation = ?1 AND number = ?2
-                                      AND NOT EXISTS (SELECT 1 FROM messages AS reply
-                                          WHERE reply.answers = messages.id
-                                              AND reply.sender = recipients.agent_id))",
+                            &format!(
+                                "closed_at IS NULL AND agent_id IN
+                                     (SELECT recipients.agent_id FROM messages
+                                      JOIN recipients ON message = messages.id
+                                      WHERE messages.conversation = ?1 AND number = ?2
+                                          AND {UNANSWERED})"
+                            ),
                             params![request.conversation.0, request.number],
                         )?);
                     }
                     Ok(all)
                 }
                 Whom::Acting(Session { vendor, id, .. }, past) => select(
-                    "(vendor = ?1 AND session_id = ?2 AND ended_at IS NULL OR id = ?3)",
+                    "(vendor = ?1 AND session_id = ?2 AND closed_at IS NULL OR id = ?3)",
                     params![vendor.as_str(), id.as_str(), past],
                 ),
                 Whom::Listed(name) => select(
-                    "ended_at IS NULL AND (?1 IS NULL OR agent_id =
+                    "closed_at IS NULL AND (?1 IS NULL OR agent_id =
                          (SELECT id FROM agents WHERE name = ?1 AND retired_at IS NULL AND NOT reserved))",
                     params![name],
                 ),
                 Whom::Spawned(spawn) => select(
-                    "ended_at IS NULL AND id = (SELECT session FROM spawns WHERE spawns.id = ?1)",
+                    "closed_at IS NULL AND id = (SELECT session FROM spawns WHERE spawns.id = ?1)",
                     params![spawn],
                 ),
                 Whom::SentTo(message) => select(
-                    "ended_at IS NULL AND agent_id IN
+                    "closed_at IS NULL AND agent_id IN
                          (SELECT agent_id FROM recipients WHERE message = ?1)",
                     params![message],
                 ),
                 Whom::AwaitedBy(Session { vendor, id, .. }) => select(
-                    "ended_at IS NULL AND agent_id IN
-                         (SELECT recipients.agent_id FROM sessions AS waiting
-                          JOIN messages ON sender = waiting.agent_id AND kind = 'request'
-                          JOIN recipients ON recipients.message = messages.id
-                          WHERE waiting.vendor = ?1 AND waiting.session_id = ?2
-                              AND waiting.ended_at IS NULL
-                              AND NOT EXISTS (SELECT 1 FROM messages AS reply
-                                  WHERE reply.answers = messages.id
-                                      AND reply.sender = recipients.agent_id))",
+                    &format!(
+                        "closed_at IS NULL AND agent_id IN
+                             (SELECT recipients.agent_id FROM sessions AS waiting
+                              JOIN messages ON sender = waiting.agent_id AND kind = 'request'
+                              JOIN recipients ON recipients.message = messages.id
+                              WHERE waiting.vendor = ?1 AND waiting.session_id = ?2
+                                  AND waiting.closed_at IS NULL AND {UNANSWERED})"
+                    ),
                     params![vendor.as_str(), id.as_str()],
                 ),
             }?)
@@ -134,7 +133,7 @@ impl Store {
                         "UPDATE sessions SET last_seen_at = max(last_seen_at, ?3),
                              sighted_at = ?3, pane = ?4, herdr_state = ?5,
                              absent_since = NULL, stopped_at = NULL
-                         WHERE id = ?1 AND ended_at IS NULL AND herdr_socket = ?2",
+                         WHERE id = ?1 AND closed_at IS NULL AND herdr_socket = ?2",
                         params![row, socket, look.answered, pane, state],
                     )?;
                         if current > 0 {
@@ -144,7 +143,7 @@ impl Store {
                     Found::Absent => drop(transaction.execute(
                         "UPDATE sessions SET absent_since = coalesce(absent_since, ?4),
                              stopped_at = iif(?3 - absent_since >= ?5, ?4, NULL)
-                         WHERE id = ?1 AND ended_at IS NULL AND herdr_socket = ?2
+                         WHERE id = ?1 AND closed_at IS NULL AND herdr_socket = ?2
                              AND stopped_at IS NULL AND sighted_at IS NOT NULL AND last_seen_at < ?3",
                         params![row, socket, look.asked, look.answered, absence],
                     )?),
@@ -164,7 +163,7 @@ impl Store {
                     &format!(
                         "SELECT {SIGHTING} FROM recipients
                          JOIN sessions ON sessions.agent_id = recipients.agent_id
-                             AND ended_at IS NULL
+                             AND closed_at IS NULL
                          WHERE message = ?1"
                     ),
                     [message],

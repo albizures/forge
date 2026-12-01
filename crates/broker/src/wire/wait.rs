@@ -31,7 +31,7 @@ pub(crate) enum Event {
     /// It is waiting, as the Agent with this UUID. Said at once and repeated.
     Waiting { agent: String },
     /// The last one.
-    Ended(Result<Waited, Failure>),
+    Returned(Result<Waited, Failure>),
 }
 
 impl Waited {
@@ -46,7 +46,7 @@ impl Waited {
     }
 }
 
-/// Why a wait ended. Every reason is found in one state of the database.
+/// Why a wait returned. Every reason is found in one state of the database.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Waited {

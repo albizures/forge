@@ -73,7 +73,7 @@ pub(crate) struct SessionRow {
     pub(crate) directory: String,
     pub(crate) last_seen: i64,
     pub(crate) began: (i64, HowBegan),
-    pub(crate) ended: Option<(i64, HowEnded)>,
+    pub(crate) closed: Option<(i64, HowClosed)>,
 }
 
 /// How a Session began to act as an Agent.
@@ -106,7 +106,7 @@ impl HowBegan {
 /// How a Session stopped acting as an Agent.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum HowEnded {
+pub(crate) enum HowClosed {
     /// Another Session took the Agent over.
     Displaced,
     /// The Session went on to act as another Agent.
@@ -115,7 +115,7 @@ pub(crate) enum HowEnded {
     Retired,
 }
 
-impl HowEnded {
+impl HowClosed {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Displaced => "displaced",

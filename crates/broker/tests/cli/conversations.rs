@@ -168,7 +168,7 @@ fn anything_but_two_participants_and_one_recipient_is_refused() {
         (
             "one Participant",
             format!(
-                "INSERT INTO conversations (id) VALUES ('new');
+                "INSERT INTO conversations DEFAULT VALUES;
                  INSERT INTO participants (conversation, agent_id)
                  SELECT max(number), {} FROM conversations;
                  {insert_message}",

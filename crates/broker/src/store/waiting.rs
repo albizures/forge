@@ -1,6 +1,7 @@
 //! What a wait returns on. Looking moves and stores nothing.
 use super::{
-    Abort, Store, agents, calls, conversations,
+    Abort, Store, agents, calls,
+    conversations::{self, UNREAD},
     messages::{self, KIND},
     sightings::{self, SIGHTING},
 };
@@ -189,9 +190,7 @@ fn unread(
 ) -> rusqlite::Result<Vec<Arrival>> {
     transaction
         .prepare(&format!(
-            "SELECT messages.conversation, number, name, {KIND} FROM participants
-             JOIN messages ON messages.conversation = participants.conversation
-                 AND number > read_position AND sender <> participants.agent_id
+            "SELECT messages.conversation, number, name, {KIND} FROM {UNREAD}
              JOIN agents ON agents.id = sender
              WHERE participants.agent_id = ?1 AND (?2 IS NULL OR messages.conversation = ?2)
              ORDER BY messages.conversation, number"
@@ -242,14 +241,14 @@ fn unanswered(
             "SELECT agents.name, agents.retired_at, current.last_seen_at,
              (SELECT others.name FROM sessions AS latest
               JOIN sessions AS acting ON acting.vendor = latest.vendor
-                  AND acting.session_id = latest.session_id AND acting.ended_at IS NULL
+                  AND acting.session_id = latest.session_id AND acting.closed_at IS NULL
               JOIN agents AS others ON others.id = acting.agent_id
               WHERE latest.id = (SELECT max(id) FROM sessions WHERE agent_id = agents.id)),
              {SIGHTING}
          FROM recipients
          JOIN agents ON agents.id = recipients.agent_id
          LEFT JOIN sessions AS current
-             ON current.agent_id = agents.id AND current.ended_at IS NULL
+             ON current.agent_id = agents.id AND current.closed_at IS NULL
          WHERE recipients.message = ?1"
         ),
         [id],

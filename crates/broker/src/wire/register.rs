@@ -47,7 +47,7 @@ pub(crate) struct Previous {
     pub(crate) session: String,
     pub(crate) last_seen: i64,
     pub(crate) running: Running,
-    /// The row of the period that ended. Only the daemon knows it.
+    /// The row of the period that closed. Only the daemon knows it.
     #[serde(skip)]
     pub(crate) row: i64,
 }

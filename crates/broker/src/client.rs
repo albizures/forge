@@ -99,11 +99,7 @@ impl Client {
         let mut lost = false;
         let failure = loop {
             let reason = match self.attempt::<O>(body.clone()).await {
-                // Once an answer was lost, that nothing changed is only true of the last attempt. A
-                // caller's identity is looked at before what an earlier attempt did.
-                Ok(Err(failure)) if lost && matches!(failure.word.exit_code(), 5 | 6) => {
-                    break failure;
-                }
+                Ok(Err(failure)) if lost && failure.word.is_of_one_attempt() => break failure,
                 Ok(result) => return result,
                 Err(Attempt::Mismatch(failure)) => break failure,
                 Err(Attempt::Foreign) => {

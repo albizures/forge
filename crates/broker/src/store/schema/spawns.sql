@@ -16,7 +16,7 @@ CREATE TABLE spawns (
     account TEXT NOT NULL,
     herdr_socket TEXT NOT NULL,
     workspace TEXT NOT NULL,
-    -- Where it was launched, once herdr has opened the tab.
+    -- Where it was to start, once herdr has opened the tab.
     tab TEXT,
     pane TEXT,
     -- The Instructions: a Message, or what the Operator gave.

@@ -56,11 +56,30 @@ struct Running {
     directory: LockedDirectory,
 }
 
+/// What is said of a command that the daemon did not finish.
+const UNFINISHED: &str = "the daemon failed while doing this.";
+
 /// What commands act on.
 struct Shared {
     store: Store,
     waits: Arc<Waits>,
     limits: Limits,
+}
+
+impl Shared {
+    /// Runs something that blocks on the store.
+    async fn on_store<T: Send + 'static>(
+        self: &Arc<Self>,
+        what: impl FnOnce(&Store) -> Result<T, Failure> + Send + 'static,
+    ) -> Result<T, Failure> {
+        let shared = Arc::clone(self);
+        tokio::task::spawn_blocking(move || what(&shared.store))
+            .await
+            .unwrap_or_else(|error| {
+                tracing::error!(%error, "a step of a command did not finish");
+                Err(Failure::new(Word::BrokerUnavailable, UNFINISHED))
+            })
+    }
 }
 
 impl Daemon {

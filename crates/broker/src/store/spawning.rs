@@ -1,4 +1,4 @@
-//! Spawns on their way: the Child is stored before it is launched, and hidden until it may run.
+//! Spawns on their way: the Child is stored before it is started, and hidden until it may run.
 use super::{
     Abort, Store,
     agents::{self, Acting, Recipient},
@@ -25,14 +25,14 @@ use rusqlite::{OptionalExtension, Transaction};
 
 /// A Spawn that was asked for.
 pub(crate) enum Begun {
-    /// It is stored now, and to be launched.
-    Now(Launch),
-    /// An earlier attempt stored it, and launches it.
+    /// It is stored now, and to be started.
+    Now(NewChild),
+    /// An earlier attempt stored it, and starts it.
     Before,
 }
 
-/// What launching a Child takes, beside what was asked for.
-pub(crate) struct Launch {
+/// What starting a Child takes, beside what was asked for.
+pub(crate) struct NewChild {
     pub(crate) name: String,
     /// The Session chosen for it.
     pub(crate) session: String,
@@ -46,7 +46,6 @@ pub(crate) struct Launch {
 struct NewIds {
     child: String,
     session: String,
-    conversation: String,
     message: String,
 }
 
@@ -56,7 +55,6 @@ impl NewIds {
         Ok(Self {
             child: id()?,
             session: id()?,
-            conversation: id()?,
             message: id()?,
         })
     }
@@ -100,11 +98,11 @@ impl Store {
             let replaces = replaces.as_deref();
             insert(transaction, request, &ids, parent, &name, replaces, now).map(Begun::Now)
         })?;
-        if let Begun::Now(launch) = &begun {
+        if let Begun::Now(child) = &begun {
             tracing::info!(
                 spawn = request.id,
                 agent = ids.child,
-                name = launch.name,
+                name = child.name,
                 vendor = request.vendor.as_str(),
                 bytes = request.instructions.as_str().len(),
                 "spawning"
@@ -129,7 +127,7 @@ impl Store {
         }
     }
 
-    /// Records the tab, before anything is launched in it.
+    /// Records the tab, before the Child is started in it.
     pub(crate) fn opened(&self, spawn: &str, place: &Place) -> Result<(), Failure> {
         self.write(|transaction| {
             transaction.execute(
@@ -178,7 +176,7 @@ impl Store {
         })
     }
 
-    /// Ends a Spawn that launched nothing, and removes everything but what an attempt that comes
+    /// Ends a Spawn that started nothing, and removes everything but what an attempt that comes
     /// again is told. Nothing is removed if the Child is hidden no more.
     pub(crate) fn fail(&self, spawn: &str, failure: &Failure) -> Result<(), Failure> {
         let failed = self.write(|transaction| {
@@ -403,7 +401,7 @@ fn insert(
     name: &Name,
     replaces: Option<&str>,
     now: i64,
-) -> Result<Launch, Abort> {
+) -> Result<NewChild, Abort> {
     let claim = match replaces {
         Some(_) => Claim::Reserves,
         None => Claim::Holds,
@@ -414,7 +412,7 @@ fn insert(
         id: SessionId::try_from(ids.session.clone()).map_err(Failure::refused)?,
         herdr: Some(request.herdr.clone()),
     };
-    registration::begin(
+    let session = registration::begin(
         transaction,
         &ids.child,
         &session,
@@ -422,11 +420,9 @@ fn insert(
         HowBegan::Spawn,
         now,
     )?;
-    let session = transaction.last_insert_rowid();
     let mut message = None;
     if let (Some(parent), Parent::Agent { reply, .. }) = (&parent, &request.parent) {
-        let conversation =
-            conversations::open(transaction, &ids.conversation, [&parent.agent, &ids.child])?;
+        let conversation = conversations::open(transaction, [&parent.agent, &ids.child])?;
         let reference = MessageRef {
             conversation,
             number: 1,
@@ -472,7 +468,7 @@ fn insert(
             replaces,
         ),
     )?;
-    Ok(Launch {
+    Ok(NewChild {
         name: name.to_string(),
         session: ids.session.clone(),
         parent: parent.map(|parent| parent.name),

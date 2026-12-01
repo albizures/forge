@@ -1,5 +1,5 @@
 //! From requests to the store and back.
-use super::{Shared, spawning, waiting::Waiting};
+use super::{Shared, UNFINISHED, spawning, waiting::Waiting};
 use crate::{
     build::Build,
     clock,
@@ -154,10 +154,9 @@ fn answer<O: Operation>(
 }
 
 fn unfinished(check: Option<String>) -> Failure {
-    let message = "the daemon failed while doing this.";
     match check {
-        Some(check) => Failure::new(Word::Unknown, message).next(check),
-        None => Failure::new(Word::BrokerUnavailable, message),
+        Some(check) => Failure::new(Word::Unknown, UNFINISHED).next(check),
+        None => Failure::new(Word::BrokerUnavailable, UNFINISHED),
     }
 }
 

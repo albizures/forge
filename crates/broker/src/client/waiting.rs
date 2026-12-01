@@ -18,7 +18,7 @@ impl Client {
             let mut heard = started;
             loop {
                 match self.wait_once(&mut wait, deadline, &mut heard).await {
-                    Ok(ended) => return ended,
+                    Ok(returned) => return returned,
                     Err(Attempt::Mismatch(failure)) => return Err(failure),
                     Err(Attempt::Foreign) => {
                         return Err(unavailable("what answered is not a broker daemon."));
@@ -84,7 +84,7 @@ impl Client {
                 let line: Vec<u8> = unfinished.drain(..=end).collect();
                 match serde_json::from_slice(&line).map_err(|_| Attempt::Foreign)? {
                     Event::Waiting { agent } => wait.agent = Some(agent),
-                    Event::Ended(result) => return Ok(result),
+                    Event::Returned(result) => return Ok(result),
                 }
                 *heard = Instant::now();
                 told = true;

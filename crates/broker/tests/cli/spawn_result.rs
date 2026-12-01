@@ -10,7 +10,7 @@ fn a_child_that_is_not_seen_is_uncertain() {
     let world = World::with_limits(brief());
     let shell = Shell::at_prompt();
     let herdr = world.herdr_with(&shell);
-    herdr.launch_nothing();
+    herdr.start_nothing();
     let planner = world.parent("planner");
     let spawn = ["spawn", "claude", "--name", "fixer"];
     assert_eq!(
@@ -38,7 +38,7 @@ fn another_session_in_the_pane_is_not_the_child() {
     let world = World::with_limits(brief());
     let shell = Shell::at_prompt();
     let herdr = world.herdr_with(&shell);
-    herdr.launch_nothing();
+    herdr.start_nothing();
     herdr.list([claude("another", "w1:p7", "idle")]);
     let planner = world.parent("planner");
     let spawn = ["spawn", "claude", "--name", "fixer"];
@@ -50,7 +50,7 @@ fn a_later_sighting_starts_it() {
     let world = World::with_limits(brief());
     let shell = Shell::at_prompt();
     let herdr = world.herdr_with(&shell);
-    herdr.launch_nothing();
+    herdr.start_nothing();
     let planner = world.parent("planner");
     let spawn = ["spawn", "claude", "--name", "fixer"];
     planner.run_input(&spawn, "Fix it.").failed(7);
@@ -65,7 +65,7 @@ fn a_later_command_of_its_session_starts_it() {
     let world = World::with_limits(brief());
     let shell = Shell::at_prompt();
     let herdr = world.herdr_with(&shell);
-    herdr.launch_nothing();
+    herdr.start_nothing();
     let planner = world.parent("planner");
     let spawn = ["spawn", "claude", "--name", "fixer"];
     planner.run_input(&spawn, "Fix it.").failed(7);
@@ -80,7 +80,7 @@ fn a_command_of_the_chosen_session_is_enough() {
     let world = World::new();
     let shell = Shell::at_prompt();
     let herdr = world.herdr_with(&shell);
-    herdr.launch_nothing();
+    herdr.start_nothing();
     let planner = world.parent("planner");
     let spawning = planner.start_input(&["spawn", "claude", "--name", "fixer"], "Fix it.");
     herdr.until_asked("agent.start");
@@ -91,7 +91,7 @@ fn a_command_of_the_chosen_session_is_enough() {
 }
 
 #[test]
-fn a_retry_finds_the_first_attempt_and_launches_nothing() {
+fn a_retry_finds_the_first_attempt_and_starts_nothing() {
     let world = World::new();
     let shell = Shell::at_prompt();
     let herdr = world.herdr_with(&shell);
@@ -154,7 +154,7 @@ fn one_whose_daemon_stopped_after_the_start_is_uncertain_and_not_resumed() {
     let mut world = World::new();
     let shell = Shell::at_prompt();
     let herdr = world.herdr_with(&shell);
-    herdr.launch_nothing();
+    herdr.start_nothing();
     let planner = world.parent("planner");
     let spawning = planner.start_input(&["spawn", "claude", "--name", "fixer"], "Fix it.");
     herdr.until_asked("agent.get");
