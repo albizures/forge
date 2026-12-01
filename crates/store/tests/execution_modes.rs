@@ -1,15 +1,16 @@
 use forge_app::{
     AgentAssignmentClosureReason, AgentAssignmentState, AgentDispatchRepository,
-    DispatchPreflightSelection, DispatchWorkspace, ExecutionMode, ManagedWorktreeRepository,
-    NewAgentAssignment, NewAgentAssignmentResource, NewTypedRecord, Project, ProjectRepository,
-    RecordRepository, RecordStatus, RecordType, RecordUpdateKind, WorkspaceDispatchRepository,
-    WorkspaceRepository,
-    agent_profiles::ResourceCatalog,
-    check_templates::{CheckCriterion, TemplateReplacement},
+    DispatchPreflightSelection, ExecutionMode, ManagedWorktreeRepository, NewAgentAssignment,
+    NewAgentAssignmentResource, NewTypedRecord, Project, ProjectRepository, RecordRepository,
+    RecordStatus, RecordType, RecordUpdateKind, WorkspaceDispatchRepository, WorkspaceRepository,
     checks::Verdict,
     outcomes::{AttemptInput, Evidence, OutcomeDisposition, OutcomeInput},
 };
 use forge_store::SqliteProjectRepository;
+
+#[path = "support/dispatch_setup.rs"]
+mod dispatch_setup;
+use dispatch_setup::{bind_provider, pin_checks, register_profile};
 
 struct Fixture {
     root: std::path::PathBuf,
@@ -76,31 +77,15 @@ impl Fixture {
             "---\nname: profile\ndescription: profile\n---\nVerify work.\n",
         )
         .unwrap();
-        std::fs::create_dir_all(workspace.join(".agents/profiles")).unwrap();
-        std::fs::write(workspace.join(".agents/profiles/verify.md"), "---\nversion: 1\nruntime: herdr/pi\nmodel: openai/gpt-5\nthinkingLevel: low\ntools: [read]\n---\nVerify deliverables.\n").unwrap();
-        let policy = ResourceCatalog::discover(&self.root.join("operator"), &workspace)
-            .unwrap()
-            .resolve(&workspace, ".agents/profiles/verify.md")
-            .unwrap();
-        let profile = self
-            .store
-            .register_agent_profile("test", RecordType::Task, &policy)
-            .unwrap();
-        self.store
-            .replace_check_template(
-                "test/api",
-                &TemplateReplacement {
-                    expected_version: 0,
-                    actor: "operator".into(),
-                    message: "Pin Implementation".into(),
-                    criteria: vec![CheckCriterion {
-                        name: "Implementation".into(),
-                        description: "Verify work".into(),
-                        profile_revision: Some(profile.revision),
-                    }],
-                },
-            )
-            .unwrap();
+        let profile = register_profile(
+            &self.store,
+            RecordType::Task,
+            &self.root.join("operator"),
+            &workspace,
+            "verify.md",
+            "---\nversion: 1\nruntime: herdr/pi\nmodel: openai/gpt-5\nthinkingLevel: low\ntools: [read]\n---\nVerify deliverables.\n",
+        );
+        pin_checks(&self.store, &["Implementation"], profile);
     }
 }
 impl Drop for Fixture {
@@ -665,18 +650,7 @@ fn attempted(f: &Fixture) -> forge_app::Record {
         .unwrap();
     s.select_workspace_profile("test", RecordType::Grilling, Some(1))
         .unwrap();
-    let generation = s
-        .workspace_dispatch_configuration("test")
-        .unwrap()
-        .provider_generation;
-    s.retain_verified_workspace_binding(
-        "test",
-        Some(&DispatchWorkspace {
-            id: "provider".into(),
-        }),
-        generation,
-    )
-    .unwrap();
+    let generation = bind_provider(s, "provider");
     let task = f.dispatched();
     s.set_task_base_commit(task.id, &"a".repeat(40)).unwrap();
     s.reserve_worktree_claim(task.id).unwrap();

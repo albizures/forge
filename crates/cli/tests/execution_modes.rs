@@ -1,24 +1,31 @@
 use forge_app::{
     Application, NewTypedRecord, Project, ProjectRepository, RecordRepository, RecordType,
-    WorkspaceDispatchRepository, WorkspaceRepository,
-    agent_profiles::ResourceCatalog,
-    check_templates::{CheckCriterion, TemplateReplacement},
+    WorkspaceRepository,
 };
-use forge_server::{Daemon, DaemonConfig, GitInspector, router, serve};
+use forge_server::{Daemon, GitInspector, router};
 use forge_store::SqliteProjectRepository;
 use jsonrpsee::core::client::ClientT;
 use serde_json::{Value, json};
 use std::process::{Command, Output};
 
+#[path = "support/daemon.rs"]
+mod daemon;
+#[path = "support/delivered_cli.rs"]
+mod delivered_cli;
+#[path = "../../store/tests/support/dispatch_setup.rs"]
+mod dispatch_setup;
 #[path = "support/manual_cli.rs"]
 mod manual_cli;
+
+use daemon::RunningDaemon;
+use delivered_cli::is_child_with_delivered_cli;
+use dispatch_setup::{pin_checks, register_profile};
 
 /// The real daemon over a throwaway store, driven by the delivered CLI. Its tests observe the
 /// mode a new Task gets, so they never set a stored mode.
 struct Served {
     root: tempfile::TempDir,
-    endpoint: String,
-    daemon: tokio::task::JoinHandle<Result<(), std::io::Error>>,
+    daemon: RunningDaemon,
 }
 impl Served {
     async fn new(seed: impl FnOnce(&SqliteProjectRepository, &std::path::Path)) -> Self {
@@ -53,31 +60,14 @@ impl Served {
             .unwrap();
         seed(&store, &workspace);
         drop(store);
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let bind_addr = listener.local_addr().unwrap();
-        drop(listener);
-        let daemon = tokio::spawn(serve(DaemonConfig {
-            bind_addr,
-            store_path: database,
-            managed: None,
-        }));
-        for _ in 0..100 {
-            if tokio::net::TcpStream::connect(bind_addr).await.is_ok() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        Self {
-            root,
-            endpoint: format!("http://{bind_addr}/rpc"),
-            daemon,
-        }
+        let daemon = RunningDaemon::start(&database, &workspace).await;
+        Self { root, daemon }
     }
     fn run(&self, args: &[&str]) -> Output {
         tokio::task::block_in_place(|| {
             Command::new(env!("CARGO_BIN_EXE_forge"))
                 .args(args)
-                .args(["--server-url", &self.endpoint])
+                .args(["--server-url", &self.daemon.rpc_url()])
                 .current_dir(self.root.path())
                 .output()
                 .unwrap()
@@ -118,12 +108,6 @@ impl Served {
         ])
     }
 }
-impl Drop for Served {
-    fn drop(&mut self) {
-        self.daemon.abort();
-    }
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn new_project_tasks_are_manual_and_can_be_started_and_completed() {
     let served = Served::new(|_, _| {}).await;
@@ -182,65 +166,23 @@ fn pin_profiles(store: &SqliteProjectRepository, workspace: &std::path::Path) {
         "---\nname: entry\ndescription: entry\n---\nbody",
     )
     .unwrap();
-    std::fs::create_dir_all(workspace.join(".agents/profiles")).unwrap();
-    std::fs::write(
-            workspace.join(".agents/profiles/task.md"),
-            "---\nversion: 1\nruntime: herdr/pi\nmodel: openai/gpt-5\nthinkingLevel: low\ntools: [read]\nskills: [{name: entry}]\n---\nDeliver.\n",
-        )
-        .unwrap();
-    let policy = ResourceCatalog::discover(&workspace.join("operator"), workspace)
-        .unwrap()
-        .resolve(workspace, ".agents/profiles/task.md")
-        .unwrap();
-    let profile = store
-        .register_agent_profile("test", RecordType::Task, &policy)
-        .unwrap();
-    store
-        .replace_check_template(
-            "test/api",
-            &TemplateReplacement {
-                expected_version: 0,
-                actor: "operator".into(),
-                message: "Pin profiles".into(),
-                criteria: ["Implementation", "Publication"]
-                    .map(|name| CheckCriterion {
-                        name: name.into(),
-                        description: name.into(),
-                        profile_revision: Some(profile.revision),
-                    })
-                    .into(),
-            },
-        )
-        .unwrap();
+    let profile = register_profile(
+        store,
+        RecordType::Task,
+        &workspace.join("operator"),
+        workspace,
+        "task.md",
+        "---\nversion: 1\nruntime: herdr/pi\nmodel: openai/gpt-5\nthinkingLevel: low\ntools: [read]\nskills: [{name: entry}]\n---\nDeliver.\n",
+    );
+    pin_checks(store, &["Implementation", "Publication"], profile);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn switching_a_new_task_to_dispatched_validates_its_check_profiles() {
     // The daemon's profile preflight requires an installed CLI beside its own executable.
-    if std::env::var_os("FORGE_MODE_SWITCH_CHILD").is_none() {
-        let install = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-        let child = install.path().join("forge-server");
-        // Same filesystem: a link is never open for writing, so it cannot be "Text file busy".
-        std::fs::hard_link(std::env::current_exe().unwrap(), &child).unwrap();
-        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_forge"), install.path().join("forge"))
-            .unwrap();
-        let output = tokio::task::block_in_place(|| {
-            Command::new(child)
-                .args([
-                    "--exact",
-                    "switching_a_new_task_to_dispatched_validates_its_check_profiles",
-                    "--nocapture",
-                ])
-                .env("FORGE_MODE_SWITCH_CHILD", "1")
-                .output()
-                .unwrap()
-        });
-        assert!(
-            output.status.success(),
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
-        );
+    if !is_child_with_delivered_cli(
+        "switching_a_new_task_to_dispatched_validates_its_check_profiles",
+    ) {
         return;
     }
     let served = Served::new(pin_profiles).await;
