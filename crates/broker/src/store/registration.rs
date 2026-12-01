@@ -9,7 +9,7 @@ use crate::{
     paths::printable,
     wire::{
         agents::{HowBegan, HowEnded},
-        register::{Change, Previous, Register, Registered, Wanted},
+        register::{Change, Previous, Register, Registered, Running, Wanted},
     },
 };
 use rusqlite::{OptionalExtension, Transaction};
@@ -44,7 +44,7 @@ impl Store {
         let target = Target::parse(&request.wanted)?;
         let id = ids::uuid().map_err(no_randomness)?;
         let now = clock::now();
-        let registered = self.write(|transaction| {
+        let registered = self.command(&request.session, now, |transaction| {
             let acting = match target {
                 Target::New(_) => agents::acting(transaction, &request.session, now)?,
                 Target::Continue(_) | Target::Replace(_) => {
@@ -159,8 +159,8 @@ fn begin(
     transaction.execute(
         "INSERT INTO sessions
              (agent_id, vendor, session_id, directory, started_at, last_seen_at,
-              how_began)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
+              how_began, herdr_socket)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)",
         (
             agent,
             request.session.vendor.as_str(),
@@ -168,6 +168,7 @@ fn begin(
             &request.directory,
             now,
             how.as_str(),
+            &request.session.herdr,
         ),
     )?;
     Ok(())
@@ -200,12 +201,18 @@ fn end_current(
         .query_row(
             "UPDATE sessions SET ended_at = ?2, how_ended = ?3
              WHERE agent_id = ?1 AND ended_at IS NULL
-             RETURNING session_id, last_seen_at",
+             RETURNING session_id, last_seen_at, id, absent_since IS NOT NULL",
             (agent, now, how.as_str()),
             |row| {
                 Ok(Previous {
                     session: row.get(0)?,
                     last_seen: row.get(1)?,
+                    row: row.get(2)?,
+                    running: if row.get(3)? {
+                        Running::NotFound
+                    } else {
+                        Running::Unknown
+                    },
                 })
             },
         )

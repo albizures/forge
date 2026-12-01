@@ -13,8 +13,9 @@ const PREVIEW: usize = 60;
 
 impl Store {
     pub(crate) fn inbox(&self, request: &Inbox) -> Result<Listed, Failure> {
-        self.write(|transaction| {
-            let acting = agents::registered(transaction, &request.session, clock::now())?;
+        let now = clock::now();
+        self.command(&request.session, now, |transaction| {
+            let acting = agents::registered(transaction, &request.session, now)?;
             Ok(Listed {
                 unread: unread(transaction, &acting.agent)?,
                 owed: calls::owed(transaction, &acting.agent, None)?,

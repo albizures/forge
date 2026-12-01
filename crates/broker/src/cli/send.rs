@@ -1,10 +1,14 @@
 use super::{Caller, ROWS, Stopped, text::Source, wait};
 use crate::{
+    clock,
     failure::Failure,
     identity::Session,
     ids,
     reference::{ConversationRef, Reference},
-    wire::send::{Attention, Send, Target},
+    wire::{
+        send::{Attention, Send, Target},
+        sighting::Sighting,
+    },
 };
 use std::io::{self, Write};
 
@@ -62,7 +66,12 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         }
         None => writeln!(caller.stdout)?,
     }
-    print_recipient(&sent.recipient, sent.attention, caller.stdout)?;
+    print_recipient(
+        &sent.recipient,
+        sent.attention,
+        &sent.sighting,
+        caller.stdout,
+    )?;
     let mut next = Vec::new();
     if sent.unread > 0 {
         next.push(format!(
@@ -70,7 +79,9 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
             sent.unread
         ));
     }
-    if args.request && sent.attention != Attention::NoSession {
+    let cannot_answer =
+        sent.attention == Attention::NoSession || matches!(sent.sighting, Sighting::Ended { .. });
+    if args.request && !cannot_answer {
         next.push(wait::long(vendor, &sent.message.to_string()));
     }
     if !next.is_empty() {
@@ -83,8 +94,16 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
 pub(super) fn print_recipient(
     name: &str,
     attention: Attention,
+    sighting: &Sighting,
     out: &mut dyn Write,
 ) -> io::Result<()> {
+    if let Sighting::Ended { last_seen } = sighting {
+        return writeln!(
+            out,
+            "{name} has Ended (last seen {}); this is stored for when that Session returns, or another continues {name}.",
+            clock::local(*last_seen)
+        );
+    }
     match attention {
         Attention::NoSession => writeln!(
             out,
@@ -96,7 +115,15 @@ pub(super) fn print_recipient(
             "{name} is not waiting right now; it will see this when it next checks."
         ),
         Attention::Unknown => writeln!(out, "unknown whether {name} was waiting for this."),
+    }?;
+    if let Sighting::NotFound { since } = sighting {
+        writeln!(
+            out,
+            "note: {name} was not found in herdr at {}; unknown whether it has Ended.",
+            clock::local(*since)
+        )?;
     }
+    Ok(())
 }
 
 /// Names the latest, as many as a list has rows.

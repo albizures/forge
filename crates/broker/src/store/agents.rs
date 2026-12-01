@@ -1,11 +1,17 @@
 //! Looking Agents up.
-use super::{Abort, Store};
+use super::{
+    Abort, Store,
+    sightings::{self, SIGHTING},
+};
 use crate::{
     clock,
     failure::{Failure, Word},
     identity::{Session, Vendor},
     waits::Waits,
-    wire::agents::{AgentRow, HowBegan, HowEnded, SessionRow},
+    wire::{
+        agents::{AgentRow, HowBegan, HowEnded, SessionRow},
+        sighting::{Route, Sighting},
+    },
 };
 use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
 
@@ -18,7 +24,7 @@ pub(super) struct Acting {
     pub(super) name: String,
 }
 
-/// Finds the Agent a Session acts as, and records that it was seen. A Session that was displaced
+/// Finds the Agent a Session acts as, and records that it was seen, and in which herdr. A Session that was displaced
 /// fails. A command that names its Session starts here.
 pub(super) fn acting(
     transaction: &Transaction<'_>,
@@ -42,10 +48,22 @@ pub(super) fn current(
 ) -> rusqlite::Result<Option<Acting>> {
     let found = transaction
         .query_row(
-            "UPDATE sessions SET last_seen_at = max(last_seen_at, ?3)
+            // A sighting is kept only while it was in the herdr that the Session says it is in.
+            // Absences are not kept, so that the Session has not Ended.
+            "UPDATE sessions SET last_seen_at = max(last_seen_at, ?3),
+                 herdr_socket = coalesce(?4, herdr_socket),
+                 sighted_at = iif(herdr_socket IS ?4, sighted_at, NULL),
+                 pane = iif(herdr_socket IS ?4, pane, NULL),
+                 herdr_state = iif(herdr_socket IS ?4, herdr_state, NULL),
+                 absent_since = NULL, stopped_at = NULL
              WHERE vendor = ?1 AND session_id = ?2 AND ended_at IS NULL
              RETURNING agent_id, id, (SELECT name FROM agents WHERE agents.id = agent_id)",
-            (session.vendor.as_str(), session.id.as_str(), now),
+            (
+                session.vendor.as_str(),
+                session.id.as_str(),
+                now,
+                &session.herdr,
+            ),
             |row| {
                 Ok(Acting {
                     agent: row.get(0)?,
@@ -207,24 +225,27 @@ pub(super) fn named(transaction: &Transaction<'_>, name: &str) -> Result<String,
 }
 
 impl Store {
-    /// Lists Agents, those seen last first, or those with this Name and their Session history.
+    /// Lists Agents, those seen last first, or those with this Name and their Session history. One
+    /// counts as seen in herdr only if it was since this time.
     pub(crate) fn agents(
         &self,
         name: Option<&str>,
         retired: bool,
+        since: i64,
         waits: &Waits,
     ) -> Result<Vec<AgentRow>, Failure> {
         self.read(|transaction| {
-            let mut statement = transaction.prepare(
-                "SELECT agents.id, name, vendor, directory, last_seen_at, retired_at FROM agents
+            let mut statement = transaction.prepare(&format!(
+                "SELECT agents.id, name, vendor, directory, last_seen_at, retired_at,
+                     ended_at IS NULL, herdr_socket, pane, {SIGHTING} FROM agents
                  JOIN sessions ON sessions.id =
                      (SELECT id FROM sessions AS latest WHERE latest.agent_id = agents.id
                       ORDER BY ended_at IS NULL DESC, id DESC LIMIT 1)
                  WHERE (?2 OR retired_at IS NULL) AND (?1 IS NULL OR name = ?1)
-                 ORDER BY retired_at IS NOT NULL, last_seen_at DESC, name",
-            )?;
+                 ORDER BY retired_at IS NOT NULL, last_seen_at DESC, name"
+            ))?;
             let mut rows = statement
-                .query_map((name, retired), agent_row)?
+                .query_map((name, retired), |row| agent_row(row, since))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             for (agent, row) in &mut rows {
                 row.waiting = waits.any(agent);
@@ -242,15 +263,33 @@ impl Store {
     }
 }
 
-/// Reads an Agent's ID and Name, and its current or latest Session's vendor, directory and last
-/// sighting.
-fn agent_row(row: &Row<'_>) -> rusqlite::Result<(String, AgentRow)> {
+/// Reads an Agent's ID and Name, and what is known of its current or latest Session.
+fn agent_row(row: &Row<'_>, since: i64) -> rusqlite::Result<(String, AgentRow)> {
+    let has_session = row.get(6)?;
+    let (sighting, route) = if has_session {
+        let socket: Option<String> = row.get(7)?;
+        let at: Option<i64> = row.get(9)?;
+        let pane = row.get(8)?;
+        let route = socket
+            .zip(at)
+            .map(|(socket, at)| Route { socket, pane, at });
+        let sighting = match sightings::sighting(row, 9)? {
+            Sighting::Seen { at, .. } if at < since => Sighting::Unknown,
+            sighting => sighting,
+        };
+        (sighting, route)
+    } else {
+        (Sighting::Unknown, None)
+    };
     let agent = AgentRow {
         name: row.get(1)?,
         vendor: parsed(row, 2, Vendor::parse)?,
         directory: row.get(3)?,
         last_seen: row.get(4)?,
         retired: row.get(5)?,
+        has_session,
+        sighting,
+        route,
         waiting: false,
         sessions: Vec::new(),
     };

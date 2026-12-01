@@ -3,7 +3,7 @@ use crate::{
     clock,
     failure::Failure,
     identity::Session,
-    wire::register::{Change, Previous, Register, Wanted},
+    wire::register::{Change, Previous, Register, Running, Wanted},
 };
 use std::io::{self, Write};
 
@@ -67,12 +67,23 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
 
 /// Names the Session that lost the Name, and what is known about it.
 fn lost(out: &mut dyn Write, previous: Option<Previous>, now: &str) -> io::Result<()> {
-    let Some(Previous { session, last_seen }) = previous else {
+    let Some(Previous {
+        session,
+        last_seen,
+        running,
+        ..
+    }) = previous
+    else {
         return Ok(());
+    };
+    let running = match running {
+        Running::Unknown => "unknown whether it is still running",
+        Running::Shown => "herdr shows it, so it may still run",
+        Running::NotFound => "not found in herdr",
     };
     writeln!(
         out,
-        "Session {session} is {now} (last seen {}; unknown whether it is still running)",
+        "Session {session} is {now} (last seen {}; {running})",
         clock::local(last_seen)
     )
 }

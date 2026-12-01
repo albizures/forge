@@ -4,7 +4,7 @@ use crate::{
     paths::Env,
 };
 use serde::{Deserialize, Serialize};
-use std::{ffi::OsStr, fmt};
+use std::{ffi::OsStr, fmt, path::Path};
 
 /// Whose agent a Session belongs to.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -85,6 +85,9 @@ impl fmt::Display for SessionId {
 pub(crate) struct Session {
     pub(crate) vendor: Vendor,
     pub(crate) id: SessionId,
+    /// The socket of the herdr it runs in, as its environment says. The pane that says is never
+    /// used, since an agent that another started inherits it.
+    pub(crate) herdr: Option<String>,
 }
 
 /// Who reads. A caller is the Operator only by saying so.
@@ -134,7 +137,12 @@ impl Session {
             .to_str()
             .and_then(|id| SessionId::try_from(id.to_owned()).ok())
             .ok_or_else(|| no_identity(format!("{variable} does not hold a session ID.")))?;
-        Ok(Self { vendor, id })
+        let herdr = env
+            .get(OsStr::new("HERDR_SOCKET_PATH"))
+            .and_then(|socket| socket.to_str())
+            .filter(|socket| Path::new(socket).is_absolute())
+            .map(str::to_owned);
+        Ok(Self { vendor, id, herdr })
     }
 }
 

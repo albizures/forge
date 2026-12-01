@@ -5,6 +5,7 @@ mod listener;
 pub(crate) mod log;
 mod peer;
 mod router;
+mod sightings;
 mod waiting;
 
 use crate::{
@@ -57,6 +58,7 @@ struct Running {
 struct Shared {
     store: Store,
     waits: Arc<Waits>,
+    limits: Limits,
 }
 
 impl Daemon {
@@ -100,6 +102,7 @@ impl Daemon {
             shared: Arc::new(Shared {
                 store,
                 waits: Arc::default(),
+                limits,
             }),
             sign: limits.sign,
             stopping,

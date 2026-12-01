@@ -11,7 +11,10 @@ use crate::{
     ids,
     reference::{ConversationRef, MessageRef},
     waits::Waits,
-    wire::send::{Send, Sent, Target},
+    wire::{
+        send::{Send, Sent, Target},
+        sighting::Sighting,
+    },
 };
 use rusqlite::Transaction;
 
@@ -19,7 +22,7 @@ impl Store {
     pub(crate) fn send(&self, request: &Send, waits: &Waits) -> Result<Sent, Failure> {
         let conversation_id = ids::uuid().map_err(super::no_randomness)?;
         let now = clock::now();
-        let sent = self.write(|transaction| {
+        let sent = self.command(&request.session, now, |transaction| {
             let sender = agents::registered(transaction, &request.session, now)?;
             if let Some(stored) = messages::stored(transaction, &request.id)? {
                 return result_of(stored, request, &sender, transaction);
@@ -46,6 +49,7 @@ impl Store {
                 message: to.message,
                 recipient: to.recipient.name,
                 attention,
+                sighting: Sighting::Unknown,
                 unread: to.unread,
                 opened_beside: to.opened_beside,
             })
@@ -134,6 +138,7 @@ fn result_of(
     Ok(Sent {
         message: stored.message,
         attention: stored.attention(),
+        sighting: Sighting::Unknown,
         recipient: stored.recipient_name,
         unread: stored.unread,
         opened_beside,

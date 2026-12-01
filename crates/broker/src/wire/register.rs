@@ -46,6 +46,21 @@ pub(crate) enum Change {
 pub(crate) struct Previous {
     pub(crate) session: String,
     pub(crate) last_seen: i64,
+    pub(crate) running: Running,
+    /// The row of the period that ended. Only the daemon knows it.
+    #[serde(skip)]
+    pub(crate) row: i64,
+}
+
+/// Whether a Session that lost its Name appears to run.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Running {
+    Unknown,
+    /// herdr shows it.
+    Shown,
+    /// herdr showed it before, and shows it no more.
+    NotFound,
 }
 
 impl Operation for Register {

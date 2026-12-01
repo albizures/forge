@@ -2,9 +2,13 @@
 use super::{Shared, waiting::Waiting};
 use crate::{
     build::Build,
+    clock,
     failure::{Failure, Word},
+    store::{Found, Whom},
     wire::{
         self, COMMIT_HEADER, Operation, PROTOCOL_HEADER,
+        register::{Change, Running},
+        sighting::Sighting,
         status::{DaemonStatus, Status},
         wait::Wait,
     },
@@ -22,18 +26,41 @@ use std::sync::Arc;
 pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
     let routes = Router::new();
     let routes = add(routes, |shared, request: &wire::register::Register| {
-        shared.store.register(request)
+        let mut registered = shared.store.register(request)?;
+        let previous = match &mut registered.change {
+            Change::Continued(previous) | Change::Replaced(previous) => previous.as_mut(),
+            Change::Already | Change::New => None,
+        };
+        let past = previous.as_ref().map(|previous| previous.row);
+        let looks = shared.check(&Whom::Acting(&request.session, past));
+        if let Some(previous) = previous
+            && let Some(look) = looks.iter().find(|look| look.sought.row == previous.row)
+        {
+            match look.found {
+                Found::Present { .. } => previous.running = Running::Shown,
+                Found::Absent if look.sought.sighted => previous.running = Running::NotFound,
+                Found::Absent => {}
+            }
+        }
+        Ok(registered)
     });
     let routes = add(routes, |shared, request: &wire::agents::Agents| {
+        let (name, since) = (request.name.as_deref(), clock::now());
+        shared.check(&Whom::Listed(name));
         shared
             .store
-            .agents(request.name.as_deref(), request.retired, &shared.waits)
+            .agents(name, request.retired, since, &shared.waits)
     });
     let routes = add(routes, |shared, request: &wire::send::Send| {
-        shared.store.send(request, &shared.waits)
+        let mut sent = shared.store.send(request, &shared.waits)?;
+        shared.check(&Whom::SentTo(&request.id));
+        sent.sighting = known(shared, &request.id);
+        Ok(sent)
     });
     let routes = add(routes, |shared, request: &wire::reply::Reply| {
-        shared.store.reply(request, &shared.waits)
+        let mut replied = shared.store.reply(request, &shared.waits)?;
+        replied.sighting = known(shared, &request.id);
+        Ok(replied)
     });
     let routes = add(routes, |shared, request: &wire::read::Read| {
         shared.store.messages(request)
@@ -42,6 +69,7 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
         shared.store.mark_read(request)
     });
     let routes = add(routes, |shared, request: &wire::inbox::Inbox| {
+        shared.check(&Whom::AwaitedBy(&request.session));
         shared.store.inbox(request)
     });
     let shared = Arc::clone(&waiting.shared);
@@ -62,6 +90,12 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
             Arc::new(build),
             check_protocol,
         ))
+}
+
+/// What is known of the Recipient of a Message that is stored, whatever becomes of this.
+fn known(shared: &Shared, message: &str) -> Sighting {
+    let known = shared.store.recipient_sighting(message);
+    known.unwrap_or(Sighting::Unknown)
 }
 
 /// Serves an operation with a function that may block on the store.

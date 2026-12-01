@@ -1,4 +1,4 @@
-use super::Operation;
+use super::{Operation, sighting::Sighting};
 use crate::{
     identity::Session,
     reference::{ConversationRef, MessageRef},
@@ -38,6 +38,8 @@ pub(crate) struct OpenCall {
     /// The Agent on the other side.
     pub(crate) other: String,
     pub(crate) other_retired: bool,
+    /// What is known of whether that Agent's Session runs.
+    pub(crate) sighting: Sighting,
     pub(crate) sent_at: i64,
     /// How the Request begins.
     pub(crate) preview: String,

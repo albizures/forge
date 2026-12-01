@@ -2,7 +2,10 @@ use super::{Caller, ROWS, Stopped};
 use crate::{
     clock,
     paths::printable,
-    wire::agents::{AgentRow, Agents},
+    wire::{
+        agents::{AgentRow, Agents},
+        sighting::{Route, Sighting},
+    },
 };
 use std::io::{self, Write};
 
@@ -31,6 +34,7 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     print_agents(&rows, limit, retired, out)?;
     if let Some(name) = name {
         for row in &rows {
+            print_route(row, out)?;
             print_history(row, &name, limit, out)?;
         }
     }
@@ -44,7 +48,7 @@ fn print_agents(
     out: &mut dyn Write,
 ) -> io::Result<()> {
     let (shown, rest) = rows.split_at(limit.min(rows.len()));
-    let mut head = vec!["NAME", "VENDOR", "SEEN", "WAITING"];
+    let mut head = vec!["NAME", "VENDOR", "SEEN", "STATE", "ROUTE", "WAITING"];
     if retired {
         head.push("RETIRED");
     }
@@ -53,6 +57,8 @@ fn print_agents(
             row.name.clone(),
             row.vendor.as_str().to_owned(),
             clock::local(row.last_seen),
+            state(row),
+            pane(row).unwrap_or_else(|| "-".to_owned()),
             if row.waiting { "yes" } else { "no" }.to_owned(),
         ];
         if retired {
@@ -69,6 +75,46 @@ fn print_agents(
         )?;
     }
     Ok(())
+}
+
+/// What is known of whether its Session runs.
+fn state(agent: &AgentRow) -> String {
+    if !agent.has_session {
+        return "no session".to_owned();
+    }
+    match agent.sighting {
+        Sighting::Unknown => "unknown".to_owned(),
+        Sighting::Seen { .. } => "in herdr".to_owned(),
+        Sighting::NotFound { since } => {
+            format!("unknown, not found in herdr at {}", clock::local(since))
+        }
+        Sighting::Ended { .. } => "Ended".to_owned(),
+    }
+}
+
+/// The pane its Session is in, if it was seen there now.
+fn pane(agent: &AgentRow) -> Option<String> {
+    match (&agent.sighting, &agent.route) {
+        (Sighting::Seen { .. }, Some(route)) => route.pane.as_deref().map(printable),
+        _ => None,
+    }
+}
+
+/// Says where its Session was seen last, which need not be now.
+fn print_route(agent: &AgentRow, out: &mut dyn Write) -> io::Result<()> {
+    let Some(Route { socket, pane, at }) = &agent.route else {
+        return Ok(());
+    };
+    writeln!(
+        out,
+        "\nlast seen in herdr at {}, in {} of {}",
+        clock::local(*at),
+        pane.as_deref().map_or_else(
+            || "several panes".to_owned(),
+            |pane| format!("pane {}", printable(pane))
+        ),
+        printable(socket)
+    )
 }
 
 fn print_history(

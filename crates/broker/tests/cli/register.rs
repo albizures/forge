@@ -14,7 +14,18 @@ fn a_registered_agent_is_listed() {
         .lines()
         .map(|line| line.split_whitespace().collect())
         .collect();
-    assert_eq!(rows[0], ["NAME", "VENDOR", "SEEN", "WAITING", "DIRECTORY"]);
+    assert_eq!(
+        rows[0],
+        [
+            "NAME",
+            "VENDOR",
+            "SEEN",
+            "STATE",
+            "ROUTE",
+            "WAITING",
+            "DIRECTORY"
+        ]
+    );
     assert_eq!(rows.len(), 2, "{listed}");
     assert_eq!(rows[1][..2], ["planner", "claude"]);
     assert_eq!(
@@ -22,7 +33,7 @@ fn a_registered_agent_is_listed() {
         Some(&world.root().join("work").to_str().unwrap())
     );
     // The time it was last seen, after a date if that was not today.
-    let seen = rows[1][rows[1].len() - 3];
+    let seen = rows[1][rows[1].len() - 5];
     assert!(seen.len() == 5 && seen.as_bytes()[2] == b':', "{seen}");
 }
 

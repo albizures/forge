@@ -11,11 +11,16 @@ mod reading;
 mod registration;
 mod replying;
 mod sending;
+mod sightings;
 mod waiting;
 
 pub(crate) use open::SCHEMA;
+pub(crate) use sightings::{Found, Look, Sought, Whom};
 
-use crate::failure::{Failure, Word};
+use crate::{
+    failure::{Failure, Word},
+    identity::Session,
+};
 use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
 use std::sync::{Mutex, PoisonError};
 use tokio::sync::watch;
@@ -57,6 +62,25 @@ impl Store {
             .map_err(|abort| failure(abort, "store this", " Nothing was accepted."))?;
         self.changed.send_replace(());
         Ok(written)
+    }
+
+    /// Runs a command of a Session. That it was given shows that the Session runs, even if it is
+    /// refused and leaves nothing else.
+    fn command<T>(
+        &self,
+        session: &Session,
+        now: i64,
+        command: impl FnOnce(&Transaction<'_>) -> Result<T, Abort>,
+    ) -> Result<T, Failure> {
+        let mut refused = false;
+        let done = self.write(|transaction| {
+            command(transaction).inspect_err(|abort| refused = matches!(abort, Abort::Failure(_)))
+        });
+        if refused {
+            // The refusal is the answer whether or not this can be stored, which is logged.
+            let _ = self.write(|transaction| Ok(agents::current(transaction, session, now)?));
+        }
+        done
     }
 
     /// Tells whenever a command has changed something, from now on.

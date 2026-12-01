@@ -46,7 +46,12 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         "replied {} to {request} ({outcome}); this is final",
         replied.message
     )?;
-    print_recipient(&replied.recipient, replied.attention, caller.stdout)?;
+    print_recipient(
+        &replied.recipient,
+        replied.attention,
+        &replied.sighting,
+        caller.stdout,
+    )?;
     writeln!(caller.stdout, "next: broker inbox")?;
     Ok(())
 }

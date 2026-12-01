@@ -11,7 +11,10 @@ use crate::{
     paths::printable,
     reference::MessageRef,
     waits::Waits,
-    wire::reply::{Replied, Reply},
+    wire::{
+        reply::{Replied, Reply},
+        sighting::Sighting,
+    },
 };
 use rusqlite::{OptionalExtension, Transaction};
 
@@ -22,13 +25,14 @@ impl Store {
             to: request.request,
             outcome: request.outcome,
         };
-        let replied = self.write(|transaction| {
+        let replied = self.command(&request.session, now, |transaction| {
             let replier = agents::registered(transaction, &request.session, now)?;
             if let Some(stored) = messages::stored(transaction, &request.id)? {
                 stored.check(&replier, kind, &request.body, true)?;
                 return Ok(Replied {
                     message: stored.message,
                     attention: stored.attention(),
+                    sighting: Sighting::Unknown,
                     recipient: stored.recipient_name,
                 });
             }
@@ -65,6 +69,7 @@ impl Store {
                 message,
                 recipient: recipient.name,
                 attention,
+                sighting: Sighting::Unknown,
             })
         })?;
         tracing::info!(

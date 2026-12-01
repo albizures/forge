@@ -9,7 +9,7 @@ fn agents_shows_whether_an_agent_waits() {
     world.until_waiting("planner", false);
     let head = world.person().run(&["agents"]).ok();
     assert!(
-        head.starts_with("NAME      VENDOR  SEEN   WAITING  DIRECTORY\n"),
+        head.starts_with("NAME      VENDOR  SEEN   STATE    ROUTE  WAITING  DIRECTORY\n"),
         "{head}"
     );
     let first = planner.start(&["wait"]);

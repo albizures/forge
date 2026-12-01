@@ -2,7 +2,8 @@
 use super::Shared;
 use crate::{
     failure::{Failure, Word},
-    store::Store,
+    reference::{MessageRef, Reference},
+    store::{Store, Whom},
     wire::wait::{Event, Wait, Waited},
 };
 use axum::{
@@ -19,6 +20,7 @@ use std::{
 };
 use tokio::{
     sync::{mpsc, watch},
+    task::JoinHandle,
     time::Instant,
 };
 
@@ -88,6 +90,17 @@ impl Waiting {
         let _pending = Arc::clone(&self.shared.waits).begin(agent.clone(), targets.clone());
         // From before the first look, so that nothing falls between looking and waiting.
         let mut changes = self.shared.store.changes();
+        let requests: Vec<MessageRef> = targets
+            .iter()
+            .filter_map(|target| match target {
+                Reference::Message(request) => Some(*request),
+                Reference::Conversation(_) => None,
+            })
+            .collect();
+        // Whether herdr was asked, or need not be; while it is, waiting goes on.
+        let mut checked = requests.is_empty();
+        let mut checking = None;
+        let mut check_at = Instant::now();
         loop {
             changes.mark_unchanged();
             let now = Instant::now();
@@ -96,15 +109,38 @@ impl Waiting {
             let found = self
                 .ask(move |store| store.look(&session, &waiter, &targets, over))
                 .await?;
-            if let Some(waited) = found {
+            if let Some(waited) = found
+                && (checked || over || !waited.is_ended())
+            {
                 return Ok(waited);
             }
             tell();
+            let mut wake = deadline.min(now + self.sign);
+            if !requests.is_empty() && checking.is_none() {
+                if now >= check_at {
+                    checking = Some(self.check(requests.clone()));
+                } else {
+                    wake = wake.min(check_at);
+                }
+            }
             tokio::select! {
                 _ = changes.changed() => {}
-                () = tokio::time::sleep_until(deadline.min(now + self.sign)) => {}
+                () = tokio::time::sleep_until(wake) => {}
+                () = finished(&mut checking) => {
+                    checking = None;
+                    checked = true;
+                    check_at = Instant::now() + self.shared.limits.check;
+                }
             }
         }
+    }
+
+    /// Looks for the Sessions of those who were asked.
+    fn check(&self, requests: Vec<MessageRef>) -> JoinHandle<()> {
+        let shared = Arc::clone(&self.shared);
+        tokio::task::spawn_blocking(move || {
+            shared.check(&Whom::Asked(&requests));
+        })
     }
 
     async fn ask<T: Send + 'static>(
@@ -121,6 +157,18 @@ impl Waiting {
                     "the daemon failed while doing this.",
                 ))
             })
+    }
+}
+
+/// Returns once a check has ended, if there is one.
+async fn finished(checking: &mut Option<JoinHandle<()>>) {
+    match checking {
+        Some(checking) => {
+            if let Err(error) = checking.await {
+                tracing::error!(operation = Wait::PATH, %error, "herdr was not asked");
+            }
+        }
+        None => std::future::pending().await,
     }
 }
 

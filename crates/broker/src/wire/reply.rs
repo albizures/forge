@@ -1,4 +1,4 @@
-use super::{Operation, send::Attention};
+use super::{Operation, send::Attention, sighting::Sighting};
 use crate::{body::Body, call::Outcome, identity::Session, reference::MessageRef};
 use serde::{Deserialize, Serialize};
 
@@ -19,6 +19,8 @@ pub(crate) struct Replied {
     pub(crate) message: MessageRef,
     pub(crate) recipient: String,
     pub(crate) attention: Attention,
+    /// What is known of whether the Recipient's Session runs.
+    pub(crate) sighting: Sighting,
 }
 
 impl Operation for Reply {

@@ -1,4 +1,4 @@
-use super::Operation;
+use super::{Operation, sighting::Sighting};
 use crate::{
     body::Body,
     call::Kind,
@@ -32,6 +32,8 @@ pub(crate) struct Sent {
     pub(crate) message: MessageRef,
     pub(crate) recipient: String,
     pub(crate) attention: Attention,
+    /// What is known of whether the Recipient's Session runs.
+    pub(crate) sighting: Sighting,
     /// What the sender has unread in this Conversation.
     pub(crate) unread: i64,
     /// For a new Conversation, those the two already shared.

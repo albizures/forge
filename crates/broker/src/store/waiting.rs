@@ -2,6 +2,7 @@
 use super::{
     Abort, Store, agents, calls, conversations,
     messages::{self, KIND},
+    sightings::{self, SIGHTING},
 };
 use crate::{
     call::{Kind, Outcome},
@@ -9,7 +10,10 @@ use crate::{
     failure::Failure,
     identity::Session,
     reference::{ConversationRef, MessageRef, Reference},
-    wire::wait::{Arrival, Awaited, Problem, Waited, WhatProblem},
+    wire::{
+        sighting::Sighting,
+        wait::{Arrival, Awaited, Problem, Waited, WhatProblem},
+    },
 };
 use rusqlite::{OptionalExtension, Transaction};
 
@@ -21,8 +25,9 @@ impl Store {
         session: &Session,
         targets: &[Reference],
     ) -> Result<String, Failure> {
-        self.write(|transaction| {
-            let acting = agents::registered(transaction, session, clock::now())?;
+        let now = clock::now();
+        self.command(session, now, |transaction| {
+            let acting = agents::registered(transaction, session, now)?;
             for target in targets {
                 check_target(transaction, *target, &acting.agent)?;
             }
@@ -233,17 +238,20 @@ fn unanswered(
     id: &str,
 ) -> rusqlite::Result<Result<Awaited, Problem>> {
     transaction.query_row(
-        "SELECT agents.name, agents.retired_at, current.last_seen_at,
+        &format!(
+            "SELECT agents.name, agents.retired_at, current.last_seen_at,
              (SELECT others.name FROM sessions AS latest
               JOIN sessions AS acting ON acting.vendor = latest.vendor
                   AND acting.session_id = latest.session_id AND acting.ended_at IS NULL
               JOIN agents AS others ON others.id = acting.agent_id
-              WHERE latest.id = (SELECT max(id) FROM sessions WHERE agent_id = agents.id))
+              WHERE latest.id = (SELECT max(id) FROM sessions WHERE agent_id = agents.id)),
+             {SIGHTING}
          FROM recipients
          JOIN agents ON agents.id = recipients.agent_id
          LEFT JOIN sessions AS current
              ON current.agent_id = agents.id AND current.ended_at IS NULL
-         WHERE recipients.message = ?1",
+         WHERE recipients.message = ?1"
+        ),
         [id],
         |row| {
             let recipient = row.get(0)?;
@@ -252,13 +260,17 @@ fn unanswered(
                 (None, None) => WhatProblem::NoSession {
                     acts_as: row.get(3)?,
                 },
-                (None, Some(last_seen)) => {
-                    return Ok(Ok(Awaited {
-                        request,
-                        recipient,
-                        last_seen,
-                    }));
-                }
+                (None, Some(last_seen)) => match sightings::sighting(row, 4)? {
+                    Sighting::Ended { last_seen } => WhatProblem::Ended { last_seen },
+                    sighting => {
+                        return Ok(Ok(Awaited {
+                            request,
+                            recipient,
+                            last_seen,
+                            sighting,
+                        }));
+                    }
+                },
             };
             Ok(Err(Problem {
                 request,

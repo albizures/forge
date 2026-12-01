@@ -3,8 +3,12 @@ use crate::{
     call::Kind,
     clock,
     identity::{Session, Vendor},
+    paths::printable,
     reference::Reference,
-    wire::wait::{Arrival, Problem, Wait, Waited, WhatProblem},
+    wire::{
+        sighting::Sighting,
+        wait::{Arrival, Problem, Wait, Waited, WhatProblem},
+    },
 };
 use std::{
     io::{self, Write},
@@ -96,13 +100,25 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
                 args.timeout.text
             )?;
             for call in &awaited {
-                writeln!(
+                write!(
                     out,
                     "{}: {} was last seen at {}.",
                     call.request,
                     call.recipient,
                     clock::local(call.last_seen)
                 )?;
+                match &call.sighting {
+                    Sighting::Seen { at, state } => writeln!(
+                        out,
+                        " herdr said {} at {}.",
+                        printable(state),
+                        clock::local(*at)
+                    )?,
+                    Sighting::NotFound { since } => {
+                        writeln!(out, " Not found in herdr at {}.", clock::local(*since))?;
+                    }
+                    Sighting::Unknown | Sighting::Ended { .. } => writeln!(out)?,
+                }
             }
             for problem in problems.iter().take(ROWS) {
                 print_problem(problem, out)?;
@@ -197,6 +213,13 @@ fn print_problem(problem: &Problem, out: &mut dyn Write) -> io::Result<()> {
             out,
             "recipient has no session: {recipient}'s Session now acts as {other}."
         )?,
+        WhatProblem::Ended { last_seen } => {
+            return writeln!(
+                out,
+                "ended-without-reply: {recipient} Ended before answering {request} (last seen {}). A late Reply is still possible.",
+                clock::local(*last_seen)
+            );
+        }
         WhatProblem::NoSession { acts_as: None } => write!(
             out,
             "recipient has no session: no Session acts as {recipient}."

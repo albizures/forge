@@ -1,4 +1,7 @@
-use super::Operation;
+use super::{
+    Operation,
+    sighting::{Route, Sighting},
+};
 use crate::identity::Vendor;
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +19,12 @@ pub(crate) struct AgentRow {
     pub(crate) directory: String,
     pub(crate) last_seen: i64,
     pub(crate) retired: Option<i64>,
+    /// Whether a Session acts as it.
+    pub(crate) has_session: bool,
+    /// What was seen of that Session now, or is known if it was not.
+    pub(crate) sighting: Sighting,
+    /// Where that Session was seen last, be it now or earlier.
+    pub(crate) route: Option<Route>,
     /// Whether it has a pending wait.
     pub(crate) waiting: bool,
     /// Its Session history, the latest first, if one Name was asked for.
