@@ -4,7 +4,7 @@ Forge's daemon used to observe Herdr and run a periodic loop that nudged idle Ag
 
 The daemon starts neither the observer nor the loop, permanently. `forge dispatcher reconcile` and its RPC method are removed, new Project Tasks are Manual, `task unstick` recovers without launching, and `resume` refuses text it can no longer deliver. Only `forge dispatcher dispatch` and `forge dispatcher task-check-acceptance` can start an Agent, each for one explicitly named Record. Both are unsupported and remain only until the Reduce work deletes dispatch.
 
-This amends [ADR-0005](0005-autonomous-task-dispatch-recovery.md) and ends the automatic Nudges and Check continuation described by [ADR-0012](0012-implementation-agents-do-not-judge-their-own-work.md). Their evidence-preservation, ownership and verdict rules still apply.
+This amends [ADR-0005](0005-autonomous-task-dispatch-recovery.md) and ends the automatic Nudges and Check continuation described by [ADR-0012](0012-implementation-agents-do-not-judge-their-own-work.md). The forced-completion warning of [ADR-0010](0010-operator-forced-record-completion.md) now says that newly eligible dependents wait for an explicit command. Their evidence-preservation, ownership and verdict rules still apply.
 
 ## Considered Options
 
