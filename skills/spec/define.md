@@ -33,4 +33,4 @@ forge spec open --project personal/alpha --body -
 
 Use repeatable `--generated-by` for actual source Records when applicable; a conversation alone has no Record ID. Provenance is not parentage or an execution dependency. If an Initiative attachment is warranted by the existing context, use the documented relationship command after creation; do not invent creation flags.
 
-Report the new Spec ID and a concise summary. Leave source Records and the Spec's lifecycle unchanged. Stop here. If the user also requested Tasks, say that planning into Forge returns with Reduce.
+Report the new Spec ID and a concise summary. Leave source Records and the Spec's lifecycle unchanged. Stop here. If the user also requested Tasks, say that planning into Forge returns with Reduce, the planned later change that removes dispatch, Assignments, Agent Profiles, Stacks and blocking Checks.

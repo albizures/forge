@@ -1,6 +1,6 @@
 # To Tasks
 
-**Refuse this mode now.** Tell the user that planning into Forge returns with Reduce, then stop, with every Record, relationship and Spec status left as it is. The text below is kept for Reduce and grants no authority to act.
+**Refuse this mode now.** Tell the user that planning into Forge returns with Reduce (the planned later change that removes dispatch, Assignments, Agent Profiles, Stacks and blocking Checks), then stop, with every Record, relationship and Spec status left as it is. The text below is kept for Reduce and grants no authority to act.
 
 ---
 

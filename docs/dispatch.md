@@ -5,8 +5,10 @@
 > no Nudge, watches no Agent and completes no Task
 > ([ADR 0013](../crates/docs/adr/0013-forge-never-starts-work-by-itself.md)).
 > Only `forge dispatcher dispatch` and `forge dispatcher task-check-acceptance` can
-> start an Agent, each for one named Record, until Reduce deletes them. Text below
-> about scans, reconciliation or Nudges describes internal code that nothing calls.
+> start an Agent, each for one named Record. They remain until Reduce, the planned
+> later change that removes dispatch, Assignments, Agent Profiles, Stacks and blocking
+> Checks. Text below about scans, reconciliation or Nudges describes internal code that
+> nothing calls.
 
 ## Explicit dispatch without a watcher
 
@@ -183,71 +185,74 @@ that earlier Forge Revisions recorded; the code it describes has no production c
 
 When a live Agent bound to any Check of a Task ended a turn without finishing its Agent
 Assignment, reconciliation sent exactly one **Nudge** to the same live Herdr session. Every
-open Check-bound Assignment is a candidate. The role comes from Check position: the Task's
-first Check is Implementation, finished by a Review Request, and any later Check (Review
-Implementation, Review Coding Standards, Publication, or a later template Check) is a review
-Check, finished only when Forge accepts its verdict. There is no allowlist by Check name.
-Nudge evaluation reads Herdr `completion_seq` from `agent.get` (earlier Forge versions
-ignored it) and sends one Nudge when all of these hold:
+open Check-bound Assignment was a candidate. The role came from Check position: the Task's
+first Check was Implementation, finished by a Review Request, and any later Check (Review
+Implementation, Review Coding Standards, Publication, or a later template Check) was a review
+Check, finished only when Forge accepted its verdict. There was no allowlist by Check name.
+Nudge evaluation read Herdr `completion_seq` from `agent.get` (still earlier Forge versions
+ignored it) and sent one Nudge when all of these held:
 
-- the Agent is observed `idle` or `done` and `completion_seq` is greater than the last
-  nudged value for this Assignment (one Nudge per finished turn; the same turn observed
-  again sends nothing). `working`, `blocked`, `unknown`, an absent sequence or an
-  absent Agent never nudge;
-- the Assignment is past bootstrap (its context was read);
-- the bound attempt has accepted no outcome (a Review Request, an accepted verdict or any
-  other accepted outcome means the Assignment is being retired). A submitted but rejected
-  outcome is not accepted, so the Agent is still nudged;
-- the Task has no Dispatch Hold.
+- the Agent was observed `idle` or `done` and `completion_seq` was greater than the last
+  nudged value for that Assignment (one Nudge per finished turn; the same turn observed
+  again sent nothing). `working`, `blocked`, `unknown`, an absent sequence or an
+  absent Agent never nudged;
+- the Assignment was past bootstrap (its context was read);
+- the bound attempt had accepted no outcome (a Review Request, an accepted verdict or any
+  other accepted outcome meant the Assignment was being retired). A submitted but rejected
+  outcome was not accepted, so the Agent was still nudged;
+- the Task had no Dispatch Hold.
 
-The Implementation Nudge text is fixed Forge text that names the Managed Worktree, states that the
-Assignment has no time, capacity or attempt limit and continues across as many turns as
-needed, tells the Agent to continue and commit as it goes (a commit is not a stopping
+The Implementation Nudge text was fixed Forge text that named the Managed Worktree, stated that the
+Assignment had no time, capacity or attempt limit and continued across as many turns as
+needed, told the Agent to continue and commit as it went (a commit was not a stopping
 point), to run `forge assignment request-review` only when the Task and every open Finding
-are met, and defines a blocker as only a missing prerequisite or a human decision (the
-size of the work is never one), to be explained with `forge assignment comment` before
-ending the turn. Every Implementation Nudge carries this text. It does not
-repeat the Task body and ends with the state line `No new commit since the last nudge: N
-of 3.`, where N counts consecutive Nudges (including this one) after which the observed
-HEAD had not moved. The baseline HEAD is the attempt's input commit for the first
-Nudge and the HEAD observed at the previous Nudge afterwards; a new commit resets N to 0.
+were met, and defined a blocker as only a missing prerequisite or a human decision (the
+size of the work was never one), to be explained with `forge assignment comment` before
+ending the turn. Every Implementation Nudge carried this text. It did not
+repeat the Task body and ended with the state line `No new commit since the last nudge: N
+of 3.`, where N counted consecutive Nudges (including that one) after which the observed
+HEAD had not moved. The baseline HEAD was the attempt's input commit for the first
+Nudge and the HEAD observed at the previous Nudge afterwards; a new commit reset N to 0.
 Per-Assignment counters (last nudged `completion_seq`, total Nudges, consecutive no-commit
-Nudges, last HEAD) start at zero for each new Assignment.
+Nudges, last HEAD) started at zero for each new Assignment.
 
-The review Nudge text is separate fixed Forge text. It names the Check and the Managed
-Worktree and tells the Agent to finish the review and submit its verdict with
+The review Nudge text was separate fixed Forge text. It named the Check and the Managed
+Worktree and told the Agent to finish the review and submit its verdict with
 `forge assignment outcome --file <json>` (`pass`/`complete`, `fail`/`handback` with blocking
 Findings, or `fail`/`human-input` naming the concrete blocker), and not to commit or run
-`forge assignment request-review`. It does not offer `interrupted`, does not repeat the Task body and ends
-with the state line `Nudges without a verdict: N of 3.` A review Check ignores HEAD: every
-review Nudge counts as no progress, so N is simply the number of consecutive Nudges
-(including this one). The `consecutive_no_commit` counter holds that count for review
-Assignments; the schema is unchanged.
+`forge assignment request-review`. It did not offer `interrupted`, did not repeat the Task body and ended
+with the state line `Nudges without a verdict: N of 3.` A review Check ignored HEAD: every
+review Nudge counted as no progress, so N was simply the number of consecutive Nudges
+(including that one). The `consecutive_no_commit` counter held that count for review
+Assignments.
 
-Nudges are bounded per Assignment. When the Agent next finishes a turn and a further Nudge
-would be a fourth consecutive no-progress Nudge, or a twenty-first Nudge overall, Forge sends
-nothing and places a Dispatch Hold that names the limit reached (consecutive-no-commit,
-no-verdict for a review Check, or total), references the Task's latest comment that Forge did not write (a blocked Agent is
-expected to explain itself with `forge assignment comment` before going idle) and adds the
-same text as an `agent-dispatch` comment. The Assignment stays open, keeps its capacity and
-the Agent is not retired. `forge dispatcher resume <task>` clears
+Nudges were bounded per Assignment. When the Agent next finished a turn and a further Nudge
+would have been a fourth consecutive no-progress Nudge, or a twenty-first Nudge overall, Forge sent
+nothing and placed a Dispatch Hold that named the limit reached (consecutive-no-commit,
+no-verdict for a review Check, or total), referenced the Task's latest comment that Forge did not write (a blocked Agent was
+expected to explain itself with `forge assignment comment` before going idle) and added the
+same text as an `agent-dispatch` comment. The Assignment stayed open, kept its capacity and
+the Agent was not retired.
+
+Delivery was durable and never retried. Before any provider call Forge recorded a prompt
+intent keyed by Assignment and prompt sequence, then re-read the Agent and verified its
+pinned Workspace, tab, pane and terminal identity (the terminal was pinned at launch; an
+Assignment launched before that kept the remaining checks) and that it was still `idle` or
+`done` at the same `completion_seq`, and only then called `agent.prompt`. If the Agent
+had moved on in that window nothing was sent, the intent was forgotten and the next finished
+turn was nudged. Any other failure (timeout, lost response, malformed or foreign response,
+identity mismatch) recorded **Prompt Delivery Uncertainty**: the intent was settled as
+uncertain, the prompt still counted as spent, a Dispatch Hold with a comment on the Task
+was placed, and that prompt was never resent. The Assignment and its Agent stayed
+open.
+
+These commands still handle a hold left that way. Inspect the pane first.
+`forge dispatcher resume <task>` clears
 the hold and restarts the Assignment's Nudge counters at zero. A nonblank explanation is
 refused with `resume-explanation-unsupported` and changes nothing, because Forge no longer
 delivers text to Agents. `forge task unstick --retire-working --agent-gone` retires the held Agent and
 counts an interruption as for any retirement. Prompt sequences keep counting across a
 resume; they are not reset with the counters.
-
-Delivery is durable and never retried. Before any provider call Forge records a prompt
-intent keyed by Assignment and prompt sequence, then re-reads the Agent and verifies its
-pinned Workspace, tab, pane and terminal identity (the terminal is pinned at launch; an
-Assignment launched before that keeps the remaining checks) and that it is still `idle` or
-`done` at the same `completion_seq`, and only then calls `agent.prompt`. If the Agent
-moved on in that window nothing was sent, the intent is forgotten and the next finished
-turn is nudged. Any other failure (timeout, lost response, malformed or foreign response,
-identity mismatch) records **Prompt Delivery Uncertainty**: the intent is settled as
-uncertain, the prompt still counts as spent, a Dispatch Hold with a comment on the Task
-is placed, and that prompt is never resent. The Assignment and its Agent stay
-open. Inspect the pane before resuming the Task.
 
 ### Absent Agents of Check-bound Assignments
 
@@ -255,13 +260,13 @@ open. Inspect the pane before resuming the Task.
 The rest explains closures and holds that earlier Forge Revisions recorded.
 
 The scan that evaluated Nudges also checked liveness. When Herdr reported the Agent `Absent` (the agent name
-is gone, for example after a reboot), Forge places a Dispatch Hold on the Task naming the
-Assignment (an existing hold keeps its reason), retires the Assignment's Herdr resources,
-and closes it as lost. It never relaunches automatically, because the worktree may hold
+was gone, for example after a reboot), Forge placed a Dispatch Hold on the Task naming the
+Assignment (an existing hold kept its reason), retired the Assignment's Herdr resources,
+and closed it as lost. It never relaunched automatically, because the worktree might hold
 unreported work; follow [retained-work recovery](assignment-recovery.md#lost-agent-holds).
-If retirement failed the Assignment stayed open and the hold stands.
-`unknown`, `working`, `blocked`, `idle` and `done` observations are unchanged, and an
-Assignment still launching is never judged this way.
+If retirement failed the Assignment stayed open and the hold stood.
+`unknown`, `working`, `blocked`, `idle` and `done` observations changed nothing, and an
+Assignment still launching was never judged this way.
 
 ### Retained-work recovery RPC
 
