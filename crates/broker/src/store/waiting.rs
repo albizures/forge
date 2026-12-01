@@ -26,7 +26,7 @@ impl Store {
         session: &Session,
         targets: &[Reference],
     ) -> Result<String, Failure> {
-        let now = clock::now();
+        let now = clock::now()?;
         self.command(session, now, |transaction| {
             let acting = agents::registered(transaction, session, now)?;
             for target in targets {

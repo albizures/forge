@@ -6,7 +6,10 @@ use crate::{
     herdr::{self, NewAgent, NewTab, Shell, Unanswered},
     paths::printable,
     store::{Begun, NewChild, Whom},
-    wire::spawn::{Place, Spawn, Spawned, Why},
+    wire::{
+        sighting::State,
+        spawn::{Place, Spawn, Spawned, Why},
+    },
 };
 use serde_json::{Map, Value};
 use std::{io, path::Path, sync::Arc, time::Duration};
@@ -354,8 +357,8 @@ impl Spawning {
             match within(limit, herdr::agent(socket, &name)).await {
                 // The next look finds it.
                 Ok(agent) if agent.is(self.request.vendor, &self.child.session) => idle = false,
-                Ok(agent) if agent.state == "blocked" => return Ok(Some(Why::Blocked)),
-                Ok(agent) => idle = agent.state == "idle",
+                Ok(agent) if agent.state == State::Blocked => return Ok(Some(Why::Blocked)),
+                Ok(agent) => idle = agent.state == State::Idle,
                 // It was there when herdr accepted to start it.
                 Err(Unanswered::Refused(code)) if code == herdr::NO_AGENT => {
                     return Ok(Some(Why::Gone));

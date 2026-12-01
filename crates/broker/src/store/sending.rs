@@ -19,7 +19,7 @@ use rusqlite::Transaction;
 
 impl Store {
     pub(crate) fn send(&self, request: &Send, waits: &Waits) -> Result<Sent, Failure> {
-        let now = clock::now();
+        let now = clock::now()?;
         let sent = self.command(&request.session, now, |transaction| {
             let sender = agents::registered(transaction, &request.session, now)?;
             if let Some(stored) = messages::stored(transaction, &request.id)? {

@@ -1,5 +1,8 @@
 //! What is stored of Spawns.
-use super::{agents::parsed, registration};
+use super::{
+    agents::{parsed, unknown_value},
+    registration,
+};
 use crate::{
     identity::Vendor,
     reference::{ConversationRef, MessageRef},
@@ -77,9 +80,7 @@ pub(super) fn of(transaction: &Transaction<'_>, child: &str) -> rusqlite::Result
                 Ok(SpawnRow {
                     began: row.get(0)?,
                     result: result_at
-                        .map(|at| {
-                            Ok::<_, rusqlite::Error>((parsed(row, 2, SpawnResult::parse)?, at))
-                        })
+                        .map(|at| Ok::<_, rusqlite::Error>((self::result(row, 2, 15)?, at)))
                         .transpose()?,
                     vendor: parsed(row, 3, Vendor::parse)?,
                     directory: row.get(4)?,
@@ -97,7 +98,6 @@ pub(super) fn of(transaction: &Transaction<'_>, child: &str) -> rusqlite::Result
                         })
                         .transpose()?,
                     message: message(row, 13)?,
-                    why: why(row, 2, 15)?,
                 })
             },
         )
@@ -111,13 +111,13 @@ pub(super) fn place(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<Pla
     Ok(tab.zip(pane).map(|(tab, pane)| Place { tab, pane }))
 }
 
-/// Reads why a Spawn is uncertain, if its result in this column says so, from the other.
-pub(super) fn why(row: &Row<'_>, result: usize, column: usize) -> rusqlite::Result<Option<Why>> {
-    let result: Option<String> = row.get(result)?;
-    if result.as_deref() == Some(SpawnResult::Uncertain.as_str()) {
-        parsed(row, column, Why::parse).map(Some)
-    } else {
-        Ok(None)
+/// Reads a result from this column, and why it is uncertain, if it is, from the other.
+pub(super) fn result(row: &Row<'_>, column: usize, why: usize) -> rusqlite::Result<SpawnResult> {
+    let result: String = row.get(column)?;
+    match result.as_str() {
+        "started" => Ok(SpawnResult::Started),
+        "uncertain" => Ok(SpawnResult::Uncertain(parsed(row, why, Why::parse)?)),
+        _ => Err(unknown_value(column, &result)),
     }
 }
 

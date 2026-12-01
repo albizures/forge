@@ -4,7 +4,7 @@ use crate::{
     failure::Failure,
     identity::{Session, Vendor},
     reference::MessageRef,
-    wire::sighting::Sighting,
+    wire::sighting::{Sighting, State},
 };
 use rusqlite::{OptionalExtension, Row, ToSql, params};
 use std::time::Duration;
@@ -46,12 +46,14 @@ pub(crate) struct Look {
 }
 
 pub(crate) enum Found {
-    Present {
-        /// The pane, if it is only one.
-        pane: Option<String>,
-        state: String,
-    },
+    /// herdr shows it, in this pane if it is only one.
+    Present(Option<InPane>),
     Absent,
+}
+
+pub(crate) struct InPane {
+    pub(crate) pane: String,
+    pub(crate) state: State,
 }
 
 impl Store {
@@ -127,7 +129,9 @@ impl Store {
             for look in looks {
                 let Sought { row, socket, .. } = &look.sought;
                 match &look.found {
-                    Found::Present { pane, state } => {
+                    Found::Present(found) => {
+                        let pane = found.as_ref().map(|found| &found.pane);
+                        let state = found.as_ref().map(|found| found.state.as_str());
                         let current = transaction.execute(
                         // It clears an absence whenever that was, as the clock may have been set.
                         "UPDATE sessions SET last_seen_at = max(last_seen_at, ?3),
@@ -200,7 +204,10 @@ pub(super) fn sighting(row: &Row<'_>, column: usize) -> rusqlite::Result<Sightin
         (Some(_), Some(since)) => Sighting::NotFound { since },
         (Some(at), None) => Sighting::Seen {
             at,
-            state: row.get(column + 1)?,
+            state: match row.get::<_, Option<String>>(column + 1)? {
+                Some(_) => Some(parsed(row, column + 1, State::parse)?),
+                None => None,
+            },
         },
         (None, _) => Sighting::Unknown,
     })

@@ -3,8 +3,9 @@
 use super::Shared;
 use crate::{
     clock,
+    failure::Failure,
     herdr::{self, Shown, Unanswered},
-    store::{Found, Look, Sought, Whom},
+    store::{Found, InPane, Look, Sought, Whom},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -61,28 +62,39 @@ fn ask(sought: &[Sought], limit: Duration) -> BTreeMap<String, Listed> {
         let (socket, answer) = (socket.to_owned(), answer.clone());
         // On the runtime, which drops it when the daemon stops.
         Handle::current().spawn(async move {
-            let asked = clock::now();
-            let listed = tokio::time::timeout(limit, herdr::agents(Path::new(&socket)))
-                .await
-                .unwrap_or_else(|_| Err(Unanswered::Lost(io::ErrorKind::TimedOut.into())));
-            match listed {
-                // Fails only if nobody waits any more.
-                Ok(agents) => drop(answer.send((
-                    socket,
-                    Listed {
-                        asked,
-                        agents,
-                        until: clock::now(),
-                    },
-                ))),
-                // Not its socket, which comes from an environment.
-                Err(error) => tracing::info!(%error, "herdr"),
+            match list(&socket, limit).await {
+                Ok(Some(listed)) => {
+                    // Fails only if nobody waits any more.
+                    let _ = answer.send((socket, listed));
+                }
+                Ok(None) => {}
+                Err(error) => tracing::error!(%error, "herdr's answer has no time"),
             }
         });
     }
     drop(answer);
     // Ends once every task has ended, as each does within the limit.
     answers.into_iter().collect()
+}
+
+/// Lists every agent in one herdr, if it answers.
+async fn list(socket: &str, limit: Duration) -> Result<Option<Listed>, Failure> {
+    let asked = clock::now()?;
+    let listed = tokio::time::timeout(limit, herdr::agents(Path::new(socket)))
+        .await
+        .unwrap_or_else(|_| Err(Unanswered::Lost(io::ErrorKind::TimedOut.into())));
+    match listed {
+        Ok(agents) => Ok(Some(Listed {
+            asked,
+            agents,
+            until: clock::now()?,
+        })),
+        Err(error) => {
+            // Not its socket, which comes from an environment.
+            tracing::info!(%error, "herdr");
+            Ok(None)
+        }
+    }
 }
 
 fn find(sought: &Sought, agents: &[Shown]) -> Found {
@@ -93,12 +105,8 @@ fn find(sought: &Sought, agents: &[Shown]) -> Found {
         return Found::Absent;
     };
     let alone = matching.next().is_none();
-    Found::Present {
-        pane: alone.then(|| first.pane.clone()),
-        state: if alone {
-            first.state.clone()
-        } else {
-            "unknown".to_owned()
-        },
-    }
+    Found::Present(alone.then(|| InPane {
+        pane: first.pane.clone(),
+        state: first.state,
+    }))
 }

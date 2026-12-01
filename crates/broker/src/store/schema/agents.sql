@@ -25,7 +25,8 @@ CREATE TABLE sessions (
     herdr_socket TEXT,
     sighted_at INTEGER,
     pane TEXT,
-    herdr_state TEXT,
+    herdr_state TEXT CHECK (herdr_state IN
+        ('idle', 'working', 'blocked', 'done', 'unknown', 'unrecognized')),
     -- Since when that herdr has not shown it, and when that was found to mean that it Ended. A
     -- sighting or a command of the Session clears both.
     absent_since INTEGER,
@@ -36,7 +37,8 @@ CREATE TABLE sessions (
     how_closed TEXT CHECK (how_closed IN ('displaced', 'moved', 'retired')),
     CHECK ((closed_at IS NULL) = (how_closed IS NULL)),
     CHECK (sighted_at IS NULL OR herdr_socket IS NOT NULL),
-    CHECK ((sighted_at IS NULL) = (herdr_state IS NULL)),
+    -- Neither is known if it was in several panes.
+    CHECK ((pane IS NULL) = (herdr_state IS NULL)),
     CHECK (pane IS NULL OR sighted_at IS NOT NULL),
     CHECK (absent_since IS NULL OR sighted_at IS NOT NULL),
     CHECK (stopped_at IS NULL OR absent_since IS NOT NULL)

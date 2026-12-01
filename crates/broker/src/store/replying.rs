@@ -20,7 +20,7 @@ use rusqlite::{OptionalExtension, Transaction};
 
 impl Store {
     pub(crate) fn reply(&self, request: &Reply, waits: &Waits) -> Result<Replied, Failure> {
-        let now = clock::now();
+        let now = clock::now()?;
         let kind = Kind::Reply {
             to: request.request,
             outcome: request.outcome,

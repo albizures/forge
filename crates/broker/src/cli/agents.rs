@@ -5,6 +5,7 @@ use crate::{
     wire::{
         agents::{AgentRow, Agents, ParentRow, SpawnRow},
         sighting::{Route, Sighting},
+        spawn::SpawnResult,
     },
 };
 use std::{
@@ -132,13 +133,13 @@ fn print_spawn(spawn: &SpawnRow, env: &Env, out: &mut dyn Write) -> io::Result<(
         Some(ParentRow { name, session }) => format!("{name} (Session {session})"),
         None => "the Operator".to_owned(),
     };
-    let mut result = match spawn.result {
-        Some((result, at)) => format!("{} at {}", result.as_str(), clock::local(at)),
+    let result = match spawn.result {
+        Some((SpawnResult::Started, at)) => format!("started at {}", clock::local(at)),
+        Some((SpawnResult::Uncertain(why), at)) => {
+            format!("uncertain at {}, {}", clock::local(at), why.told())
+        }
         None => "not known yet".to_owned(),
     };
-    if let Some(why) = spawn.why {
-        result = format!("{result}, {}", why.told());
-    }
     writeln!(
         out,
         "\nspawned by {parent} at {}: {result}",

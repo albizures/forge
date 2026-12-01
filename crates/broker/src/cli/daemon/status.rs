@@ -27,7 +27,10 @@ pub(super) fn print(daemon: &DaemonStatus, caller: &mut Caller<'_>) -> io::Resul
         caller.stdout,
         "daemon  {}  up {}  {}",
         printable(&daemon.build.to_string()),
-        lasted(clock::now().saturating_sub(daemon.started)),
+        clock::now().map_or_else(
+            |_| "an unknown time".to_owned(),
+            |now| lasted(now.saturating_sub(daemon.started))
+        ),
         printable(&daemon.directory)
     )
 }

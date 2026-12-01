@@ -29,7 +29,7 @@ pub(super) fn run(caller: &mut Caller<'_>) -> Result<(), Stopped> {
     }
     let limit = caller.limits.service;
     let deadline = Instant::now() + limit;
-    let begun = clock::now();
+    let begun = clock::now()?;
     Systemctl::find(caller.env, limit)?
         .restart()
         .map_err(|failed| failure(format!("{failed}.")))?;

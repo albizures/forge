@@ -17,7 +17,7 @@ mod spawns;
 mod waiting;
 
 pub(crate) use open::SCHEMA;
-pub(crate) use sightings::{Found, Look, Sought, Whom};
+pub(crate) use sightings::{Found, InPane, Look, Sought, Whom};
 pub(crate) use spawning::{Begun, NewChild};
 
 use crate::{

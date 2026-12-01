@@ -1,5 +1,8 @@
 //! herdr's socket: one request per connection, each a line of JSON, as is its answer.
-use crate::{identity::Vendor, wire::spawn::Place};
+use crate::{
+    identity::Vendor,
+    wire::{sighting::State, spawn::Place},
+};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{fmt, io, path::Path, time::Duration};
@@ -40,8 +43,7 @@ pub(crate) struct Shown {
     /// Its session, if herdr knows it and its vendor is one that broker does.
     session: Option<(Vendor, String)>,
     pub(crate) pane: String,
-    /// `idle`, `working`, `blocked`, `done` or `unknown`. None is evidence of Ended.
-    pub(crate) state: String,
+    pub(crate) state: State,
 }
 
 impl Shown {
@@ -130,7 +132,7 @@ impl Agent {
                 None => None,
             },
             pane: self.pane,
-            state: self.state,
+            state: State::said(&self.state),
         })
     }
 }

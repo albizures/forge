@@ -115,7 +115,7 @@ impl Daemon {
         );
         let status = DaemonStatus {
             build,
-            started: clock::now(),
+            started: clock::now()?,
             directory: directory.to_string_lossy().into_owned(),
         };
         let (stop, stopped) = oneshot::channel();

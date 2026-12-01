@@ -105,6 +105,37 @@ fn a_recipient_that_herdr_shows_is_waited_for_with_its_state_as_a_hint() {
 }
 
 #[test]
+fn a_state_that_herdr_did_not_give_is_not_given_for_it() {
+    let world = World::with_limits(quick());
+    let (herdr, planner, _) = asked(&world);
+    let shown = |pane, state| claude(SESSION, pane, state);
+    for (listed, hint) in [
+        (
+            vec![shown("w1:p1", "idle"), shown("w2:p2", "working")],
+            "herdr showed it in several panes at TIME.",
+        ),
+        (
+            vec![shown("w1:p1", "resting")],
+            "herdr said something that broker does not know at TIME.",
+        ),
+    ] {
+        herdr.list(listed);
+        let ran = planner.run(&["wait", "c1.1", "--timeout", "1s"]);
+        assert_eq!((ran.code, ran.stderr.as_str()), (3, ""), "{ran:?}");
+        let (seen, said) = hint.split_once("TIME").unwrap();
+        assert!(ran.stdout.contains(seen), "{ran:?}");
+        assert_eq!(
+            untimed(&untimed(&ran.stdout, "was last seen at "), seen)
+                .lines()
+                .nth(1),
+            Some(&*format!(
+                "c1.1: reviewer was last seen at TIME. {seen}TIME{said}"
+            ))
+        );
+    }
+}
+
+#[test]
 fn a_reply_that_comes_as_it_is_found_wins() {
     let world = World::with_limits(quick());
     let (herdr, planner, reviewer) = asked(&world);

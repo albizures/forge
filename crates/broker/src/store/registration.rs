@@ -43,7 +43,7 @@ impl Store {
     pub(crate) fn register(&self, request: &Register) -> Result<Registered, Failure> {
         let target = Target::parse(&request.wanted)?;
         let id = ids::uuid().map_err(no_randomness)?;
-        let now = clock::now();
+        let now = clock::now()?;
         let session = &request.session;
         let registered = self.command(session, now, |transaction| {
             let acting = match target {

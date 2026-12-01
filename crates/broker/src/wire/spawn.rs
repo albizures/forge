@@ -56,8 +56,6 @@ pub(crate) struct Spawned {
     /// The Instructions, if they are a Message.
     pub(crate) message: Option<MessageRef>,
     pub(crate) result: SpawnResult,
-    /// Why it is uncertain, if it is.
-    pub(crate) why: Option<Why>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -73,21 +71,15 @@ pub(crate) enum SpawnResult {
     /// The chosen Session was seen.
     Started,
     /// It may run, and was not seen.
-    Uncertain,
+    Uncertain(Why),
 }
 
 impl SpawnResult {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Started => "started",
-            Self::Uncertain => "uncertain",
+            Self::Uncertain(_) => "uncertain",
         }
-    }
-
-    pub(crate) fn parse(text: &str) -> Option<Self> {
-        [Self::Started, Self::Uncertain]
-            .into_iter()
-            .find(|result| result.as_str() == text)
     }
 }
 

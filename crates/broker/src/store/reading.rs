@@ -14,7 +14,7 @@ use rusqlite::{OptionalExtension, Params, Row, Transaction};
 
 impl Store {
     pub(crate) fn messages(&self, request: &Read) -> Result<Page, Failure> {
-        let now = clock::now();
+        let now = clock::now()?;
         match &request.reader {
             Reader::Session(session) => self.command(session, now, |transaction| {
                 let reader = agents::registered(transaction, session, now)?;
@@ -29,7 +29,7 @@ impl Store {
             conversation,
             number,
         } = request.through;
-        let now = clock::now();
+        let now = clock::now()?;
         self.command(&request.session, now, |transaction| {
             let reader = agents::registered(transaction, &request.session, now)?;
             let last = conversations::last(transaction, conversation)?;

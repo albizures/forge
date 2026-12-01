@@ -39,7 +39,7 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
             && let Some(look) = looks.iter().find(|look| look.sought.row == previous.row)
         {
             match look.found {
-                Found::Present { .. } => previous.running = Running::Shown,
+                Found::Present(_) => previous.running = Running::Shown,
                 Found::Absent if look.sought.sighted => previous.running = Running::NotFound,
                 Found::Absent => {}
             }
@@ -47,7 +47,7 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
         Ok(registered)
     });
     let routes = add(routes, |shared, request: &wire::agents::Agents| {
-        let (name, since) = (request.name.as_deref(), clock::now());
+        let (name, since) = (request.name.as_deref(), clock::now()?);
         shared.check(&Whom::Listed(name));
         shared
             .store

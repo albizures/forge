@@ -1,7 +1,7 @@
 use super::{
     Operation,
     sighting::{Route, Sighting},
-    spawn::{Place, SpawnResult, Why},
+    spawn::{Place, SpawnResult},
 };
 use crate::{identity::Vendor, reference::MessageRef};
 use serde::{Deserialize, Serialize};
@@ -53,8 +53,6 @@ pub(crate) struct SpawnRow {
     pub(crate) began: i64,
     /// What became of it, and since when that is known.
     pub(crate) result: Option<(SpawnResult, i64)>,
-    /// Why it is uncertain, if it is.
-    pub(crate) why: Option<Why>,
 }
 
 /// The Agent that commanded a Spawn.

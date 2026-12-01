@@ -3,10 +3,9 @@ use crate::{
     call::Kind,
     clock,
     identity::{Session, Vendor},
-    paths::printable,
     reference::Reference,
     wire::{
-        sighting::Sighting,
+        sighting::{Sighting, State},
         wait::{Arrival, Problem, Wait, Waited, WhatProblem},
     },
 };
@@ -108,12 +107,16 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
                     clock::local(call.last_seen)
                 )?;
                 match &call.sighting {
-                    Sighting::Seen { at, state } => writeln!(
-                        out,
-                        " herdr said {} at {}.",
-                        printable(state),
-                        clock::local(*at)
-                    )?,
+                    Sighting::Seen { at, state } => {
+                        let said = match state {
+                            Some(State::Unrecognized) => {
+                                "said something that broker does not know".to_owned()
+                            }
+                            Some(state) => format!("said {}", state.as_str()),
+                            None => "showed it in several panes".to_owned(),
+                        };
+                        writeln!(out, " herdr {said} at {}.", clock::local(*at))?;
+                    }
                     Sighting::NotFound { since } => {
                         writeln!(out, " Not found in herdr at {}.", clock::local(*since))?;
                     }

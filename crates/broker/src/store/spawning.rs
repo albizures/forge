@@ -18,7 +18,7 @@ use crate::{
     reference::MessageRef,
     wire::{
         agents::HowBegan,
-        spawn::{Given, Instructions, Parent, Place, Spawn, SpawnResult, Spawned, Why},
+        spawn::{Given, Instructions, Parent, Place, Spawn, Spawned, Why},
     },
 };
 use rusqlite::{OptionalExtension, Transaction};
@@ -63,7 +63,7 @@ impl NewIds {
 impl Store {
     /// Whether an earlier attempt stored this Spawn. One that comes with other content is refused.
     pub(crate) fn has_spawn(&self, request: &Spawn) -> Result<bool, Failure> {
-        self.parents_command(request, clock::now(), |transaction, parent| {
+        self.parents_command(request, clock::now()?, |transaction, parent| {
             stored(transaction, request, parent.as_ref())
         })
     }
@@ -72,7 +72,7 @@ impl Store {
     pub(crate) fn begin_spawn(&self, request: &Spawn) -> Result<Begun, Failure> {
         let wanted = request.name.as_deref().map(Name::parse).transpose()?;
         let ids = NewIds::make()?;
-        let now = clock::now();
+        let now = clock::now()?;
         let begun = self.parents_command(request, now, |transaction, parent| {
             if stored(transaction, request, parent.as_ref())? {
                 return Ok(Begun::Before);
@@ -140,7 +140,7 @@ impl Store {
 
     /// Hides a Child no more, since herdr accepted to start it.
     pub(crate) fn accepted(&self, spawn: &str) -> Result<(), Failure> {
-        self.write(|transaction| Ok(spawns::show(transaction, spawn, clock::now())?))
+        self.write(|transaction| Ok(spawns::show(transaction, spawn, clock::now()?)?))
     }
 
     /// Ends a Spawn as uncertain, unless the Child was seen meanwhile.
@@ -158,7 +158,7 @@ impl Store {
     }
 
     fn end_as_uncertain(&self, spawn: Option<&str>, why: Why) -> Result<usize, Failure> {
-        let now = clock::now();
+        let now = clock::now()?;
         self.write(|transaction| {
             let pending = transaction
                 .prepare("SELECT id FROM spawns WHERE result IS NULL AND (?1 IS NULL OR id = ?1)")?
@@ -187,7 +187,7 @@ impl Store {
                      ?2, ?3, ?4
                  FROM spawns JOIN agents ON agents.id = child
                  WHERE spawns.id = ?1 AND shown_at IS NULL",
-                (spawn, clock::now(), &failure.message, &failure.next),
+                (spawn, clock::now()?, &failure.message, &failure.next),
             )?;
             if failed == 0 {
                 return Ok(false);
@@ -230,10 +230,9 @@ impl Store {
                     |row| {
                         Ok(Ok(Spawned {
                             name: row.get(0)?,
-                            result: agents::parsed(row, 1, SpawnResult::parse)?,
+                            result: spawns::result(row, 1, 6)?,
                             place: spawns::place(row, 2)?,
                             message: spawns::message(row, 4)?,
-                            why: spawns::why(row, 1, 6)?,
                         }))
                     },
                 )
@@ -243,7 +242,7 @@ impl Store {
 
     /// What the Operator told an Agent to do at its Spawn.
     pub(crate) fn instructions(&self, request: &Instructions) -> Result<Given, Failure> {
-        let now = clock::now();
+        let now = clock::now()?;
         self.command(&request.session, now, |transaction| {
             let child = agents::registered(transaction, &request.session, now)?;
             let found = transaction

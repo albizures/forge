@@ -7,7 +7,7 @@ use crate::{
     ids, native,
     paths::{client_socket, printable, shown},
     trust::{self, Untrusted},
-    wire::spawn::{self, Parent, Place, Spawn, SpawnResult, Spawned, Why},
+    wire::spawn::{self, Parent, Place, Spawn, SpawnResult, Spawned},
 };
 use std::{
     ffi::OsStr,
@@ -167,7 +167,7 @@ fn print(
             }
             Ok(())
         }
-        SpawnResult::Uncertain => {
+        SpawnResult::Uncertain(why) => {
             let instructions = spawned
                 .message
                 .as_ref()
@@ -182,10 +182,7 @@ fn print(
             };
             Err(Failure::new(
                 Word::Uncertain,
-                format!(
-                    "{child} may be running, but {}.{instructions}",
-                    spawned.why.unwrap_or(Why::Unseen).told()
-                ),
+                format!("{child} may be running, but {}.{instructions}", why.told()),
             )
             .next(format!(
                 "{look} of {}. broker agents {name} shows whether it was seen later.",
