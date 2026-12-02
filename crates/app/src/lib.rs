@@ -16,10 +16,10 @@ mod record_planning;
 pub use record_planning::{Readiness, RecordReadiness};
 mod worktrees;
 pub use worktrees::{
-    CHECKOUT_MISSING, GIT_METADATA_INVALID, ManagedWorktreeAdapter, ManagedWorktreeInfo,
-    ManagedWorktreeRepository, PLACEMENT_INVALID, TASK_IN_PROGRESS, WorktreeClaim,
-    WorktreeClaimState, WorktreeDoctorReport, WorktreeSafetyAssessment, default_task_branch,
-    is_worktree_eligible, managed_worktree_path, validate_managed_worktree_placement,
+    ManagedWorktreeAdapter, ManagedWorktreeInfo, ManagedWorktreeRepository, WorktreeClaim,
+    WorktreeClaimState, WorktreeDoctorReport, WorktreeSafetyAssessment, WorktreeSafetyFact,
+    default_task_branch, is_worktree_eligible, managed_worktree_path,
+    validate_managed_worktree_placement,
 };
 
 /// A Project registered with Forge.

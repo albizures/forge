@@ -1,8 +1,7 @@
 //! Git and platform-shell operations for Managed Worktrees. Everything here is local:
 //! no `git fetch`, no `gh`, no network.
 use forge_app::{
-    CHECKOUT_MISSING, GIT_METADATA_INVALID, ManagedWorktreeAdapter, RegistrationError,
-    WorktreeSafetyAssessment,
+    ManagedWorktreeAdapter, RegistrationError, WorktreeSafetyAssessment, WorktreeSafetyFact,
 };
 use std::{
     fs,
@@ -227,9 +226,7 @@ impl ManagedWorktreeAdapter for GitWorktreeAdapter {
         if force
             && self
                 .assess(path)
-                .facts
-                .iter()
-                .any(|fact| fact == GIT_METADATA_INVALID)
+                .has(WorktreeSafetyFact::GitMetadataInvalid)
         {
             delete_raw(path)?;
             if registered == Registration::Registered {
@@ -245,21 +242,13 @@ impl ManagedWorktreeAdapter for GitWorktreeAdapter {
     }
 
     fn assess(&self, path: &Path) -> WorktreeSafetyAssessment {
-        let only = |fact: &str| WorktreeSafetyAssessment {
-            facts: vec![fact.into()],
-            blockers: vec![fact.into()],
-            removable: false,
-        };
+        let only = |fact| WorktreeSafetyAssessment { facts: vec![fact] };
         // Nothing to lose: a missing checkout does not block removal.
         if !exists(path).unwrap_or(true) {
-            return WorktreeSafetyAssessment {
-                facts: vec![CHECKOUT_MISSING.into()],
-                blockers: vec![],
-                removable: true,
-            };
+            return only(WorktreeSafetyFact::CheckoutMissing);
         }
         if !path.is_dir() {
-            return only(GIT_METADATA_INVALID);
+            return only(WorktreeSafetyFact::GitMetadataInvalid);
         }
         if !path.join(".git").is_file()
             || git(path, &["rev-parse", "--is-inside-work-tree"]).as_deref() != Ok("true")
@@ -268,10 +257,9 @@ impl ManagedWorktreeAdapter for GitWorktreeAdapter {
                 .and_then(|root| fs::canonicalize(root).ok())
                 != fs::canonicalize(path).ok()
         {
-            return only(GIT_METADATA_INVALID);
+            return only(WorktreeSafetyFact::GitMetadataInvalid);
         }
         let mut facts = Vec::new();
-        let mut blockers = Vec::new();
         // Repository config must not hide untracked work. Index trust flags can
         // suppress tracked-byte checks; classify them conservatively as dirty.
         let status = git(
@@ -292,16 +280,10 @@ impl ManagedWorktreeAdapter for GitWorktreeAdapter {
                             || entry.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
                     }) =>
             {
-                facts.push("clean");
+                facts.push(WorktreeSafetyFact::Clean);
             }
-            Ok(_) => {
-                facts.push("dirty");
-                blockers.push("dirty");
-            }
-            Err(_) => {
-                facts.push(GIT_METADATA_INVALID);
-                blockers.push(GIT_METADATA_INVALID);
-            }
+            Ok(_) => facts.push(WorktreeSafetyFact::Dirty),
+            Err(_) => facts.push(WorktreeSafetyFact::GitMetadataInvalid),
         }
         // Offline: only what this clone already knows of its remotes.
         match git(
@@ -315,21 +297,11 @@ impl ManagedWorktreeAdapter for GitWorktreeAdapter {
                 "refs/remotes",
             ],
         ) {
-            Ok(found) if !found.is_empty() => facts.push("head-in-remote-branch"),
-            Ok(_) => {
-                facts.push("head-not-in-remote-branch");
-                blockers.push("head-not-in-remote-branch");
-            }
-            Err(_) => {
-                facts.push("head-containment-unknown");
-                blockers.push("head-containment-unknown");
-            }
+            Ok(found) if !found.is_empty() => facts.push(WorktreeSafetyFact::HeadInRemoteBranch),
+            Ok(_) => facts.push(WorktreeSafetyFact::HeadNotInRemoteBranch),
+            Err(_) => facts.push(WorktreeSafetyFact::HeadContainmentUnknown),
         }
-        WorktreeSafetyAssessment {
-            removable: blockers.is_empty(),
-            facts: facts.into_iter().map(str::to_owned).collect(),
-            blockers: blockers.into_iter().map(str::to_owned).collect(),
-        }
+        WorktreeSafetyAssessment { facts }
     }
 
     fn run_setup_hook(

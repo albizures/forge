@@ -109,40 +109,102 @@ pub trait ManagedWorktreeRepository: RecordRepository {
     fn delete_worktree_claim(&self, record_id: u64) -> Result<(), RegistrationError>;
 }
 
+/// One local fact about a Managed Worktree that bears on its removal.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorktreeSafetyFact {
+    /// Nothing is at the path; nothing can be lost.
+    CheckoutMissing,
+    /// The path is not a valid Git checkout rooted there, so its state is unknown.
+    GitMetadataInvalid,
+    /// The Claim's path is not the fixed path, or a symlink redirects it.
+    PlacementInvalid,
+    Clean,
+    Dirty,
+    HeadInRemoteBranch,
+    HeadNotInRemoteBranch,
+    /// Git could not say whether HEAD is in a remote-tracking branch.
+    HeadContainmentUnknown,
+    /// The Task is In Progress; its checkout is work in use.
+    TaskInProgress,
+}
+
+impl WorktreeSafetyFact {
+    /// The fact's stable wire name.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::CheckoutMissing => "checkout-missing",
+            Self::GitMetadataInvalid => "git-metadata-invalid",
+            Self::PlacementInvalid => "placement-invalid",
+            Self::Clean => "clean",
+            Self::Dirty => "dirty",
+            Self::HeadInRemoteBranch => "head-in-remote-branch",
+            Self::HeadNotInRemoteBranch => "head-not-in-remote-branch",
+            Self::HeadContainmentUnknown => "head-containment-unknown",
+            Self::TaskInProgress => "task-in-progress",
+        }
+    }
+
+    /// Whether the fact refuses ordinary removal: possible lost work, or an unknown.
+    #[must_use]
+    pub fn blocks_removal(self) -> bool {
+        !matches!(
+            self,
+            Self::CheckoutMissing | Self::Clean | Self::HeadInRemoteBranch
+        )
+    }
+}
+
 /// Local, offline evidence supporting a Managed Worktree removal decision.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct WorktreeSafetyAssessment {
-    pub facts: Vec<String>,
-    pub blockers: Vec<String>,
-    pub removable: bool,
+    pub facts: Vec<WorktreeSafetyFact>,
 }
 
 impl WorktreeSafetyAssessment {
+    /// Whether the assessment found `fact`.
+    #[must_use]
+    pub fn has(&self, fact: WorktreeSafetyFact) -> bool {
+        self.facts.contains(&fact)
+    }
+
+    /// The facts that refuse ordinary removal, in order.
+    #[must_use]
+    pub fn blockers(&self) -> Vec<WorktreeSafetyFact> {
+        self.facts
+            .iter()
+            .copied()
+            .filter(|fact| fact.blocks_removal())
+            .collect()
+    }
+
+    /// Whether ordinary removal may proceed.
+    #[must_use]
+    pub fn removable(&self) -> bool {
+        self.blockers().is_empty()
+    }
+
     /// Whether the checkout is missing or not a valid Git checkout.
     #[must_use]
     pub fn checkout_invalid(&self) -> bool {
         self.facts.iter().any(|fact| {
             matches!(
-                fact.as_str(),
-                CHECKOUT_MISSING | GIT_METADATA_INVALID | PLACEMENT_INVALID
+                fact,
+                WorktreeSafetyFact::CheckoutMissing
+                    | WorktreeSafetyFact::GitMetadataInvalid
+                    | WorktreeSafetyFact::PlacementInvalid
             )
         })
     }
 
-    fn block(&mut self, fact: &str) {
-        self.facts.push(fact.into());
-        self.blockers.push(fact.into());
-        self.removable = false;
+    fn blockers_text(&self) -> String {
+        self.blockers()
+            .iter()
+            .map(|fact| fact.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 }
-
-/// Safety facts the adapter reports.
-pub const CHECKOUT_MISSING: &str = "checkout-missing";
-pub const GIT_METADATA_INVALID: &str = "git-metadata-invalid";
-/// The Claim's path is not the fixed path, or a symlink redirects it.
-pub const PLACEMENT_INVALID: &str = "placement-invalid";
-/// The Task is In Progress; its checkout is work in use.
-pub const TASK_IN_PROGRESS: &str = "task-in-progress";
 
 /// Server-owned Git and platform-shell operations for Managed Worktrees. None of them
 /// fetches, pushes or talks to any remote.
@@ -451,16 +513,11 @@ impl Application {
             self.worktree_adapter()?.assess(&claim.path)
         } else {
             WorktreeSafetyAssessment {
-                facts: vec![],
-                blockers: vec![],
-                removable: false,
+                facts: vec![WorktreeSafetyFact::PlacementInvalid],
             }
         };
-        if !placed {
-            safety.block(PLACEMENT_INVALID);
-        }
         if record_status == RecordStatus::InProgress {
-            safety.block(TASK_IN_PROGRESS);
+            safety.facts.push(WorktreeSafetyFact::TaskInProgress);
         }
         Ok(ManagedWorktreeInfo {
             claim,
@@ -485,26 +542,22 @@ impl Application {
     ) -> Result<(), RegistrationError> {
         let managed = self.managed_worktrees()?;
         let info = self.managed_worktree_info(record_id)?;
-        let misplaced = info
-            .safety
-            .facts
-            .iter()
-            .any(|fact| fact == PLACEMENT_INVALID);
+        let misplaced = info.safety.has(WorktreeSafetyFact::PlacementInvalid);
         if misplaced && !force {
             return Err(RegistrationError::new(
                 "unsafe-removal",
                 format!(
                     "the Claim's checkout is outside the fixed Workspace layout ({}); nothing was removed, and --force clears the Claim without deleting anything",
-                    info.safety.blockers.join(", ")
+                    info.safety.blockers_text()
                 ),
             ));
         }
-        if !force && !info.safety.removable {
+        if !force && !info.safety.removable() {
             return Err(RegistrationError::new(
                 "unsafe-removal",
                 format!(
                     "the Managed Worktree cannot be ordinarily removed ({}); --force removes it anyway",
-                    info.safety.blockers.join(", ")
+                    info.safety.blockers_text()
                 ),
             ));
         }

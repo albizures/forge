@@ -12,7 +12,7 @@ pub use record_selection::*;
 use forge_app::{
     ApplicationStatus, ManagedWorktreeInfo, Project, Record, RecordComment, RecordRelationshipKind,
     RecordStatus, RecordUpdate, RecordUpdateKind, RegistrationError, WorktreeClaimState,
-    WorktreeDoctorReport,
+    WorktreeDoctorReport, WorktreeSafetyFact,
 };
 use jsonrpsee::{core::RpcResult, proc_macros::rpc};
 use serde::{Deserialize, Serialize};
@@ -434,11 +434,14 @@ impl From<ManagedWorktreeInfo> for ManagedWorktreeResponse {
             }
             .into(),
             record_status: record_status_name(value.record_status),
-            facts: value.safety.facts,
-            blockers: value.safety.blockers,
-            removable: value.safety.removable,
+            facts: names(&value.safety.facts),
+            blockers: names(&value.safety.blockers()),
+            removable: value.safety.removable(),
         }
     }
+}
+fn names(facts: &[WorktreeSafetyFact]) -> Vec<String> {
+    facts.iter().map(|fact| fact.as_str().to_owned()).collect()
 }
 /// What `doctor` reports; it changes nothing.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
