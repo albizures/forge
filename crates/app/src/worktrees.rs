@@ -474,8 +474,10 @@ impl Application {
     }
 
     /// Removes a Managed Worktree and clears its Claim, in any Claim state. Without `force`
-    /// it refuses a dirty checkout, a HEAD in no remote-tracking branch, or an In Progress
-    /// Task. Branches are never deleted, nor is a locked worktree.
+    /// it refuses a dirty checkout, a HEAD in no remote-tracking branch, an In Progress
+    /// Task, or a checkout whose state is unknown. A missing checkout needs no `force`.
+    /// With `force`, a Claim outside the fixed path is cleared and nothing is deleted.
+    /// Branches are never deleted, nor is a locked worktree.
     ///
     /// # Errors
     ///
@@ -487,16 +489,18 @@ impl Application {
     ) -> Result<(), RegistrationError> {
         let managed = self.managed_worktrees()?;
         let info = self.managed_worktree_info(record_id)?;
-        if info
+        let misplaced = info
             .safety
             .facts
             .iter()
-            .any(|fact| fact == PLACEMENT_INVALID)
-        {
-            validate_managed_worktree_placement(&info.claim.path)?;
+            .any(|fact| fact == PLACEMENT_INVALID);
+        if misplaced && !force {
             return Err(RegistrationError::new(
-                "managed-worktree-path-invalid",
-                "the Claim's checkout is outside the fixed Workspace layout; nothing was removed",
+                "unsafe-removal",
+                format!(
+                    "the Claim's checkout is outside the fixed Workspace layout ({}); nothing was removed, and --force clears the Claim without deleting anything",
+                    info.safety.blockers.join(", ")
+                ),
             ));
         }
         if !force && !info.safety.removable {
@@ -508,9 +512,11 @@ impl Application {
                 ),
             ));
         }
-        let project = managed.project(&info.claim.project_slug)?;
-        self.worktree_adapter()?
-            .remove(&project.project_root, &info.claim.path, force)?;
+        if !misplaced {
+            let project = managed.project(&info.claim.project_slug)?;
+            self.worktree_adapter()?
+                .remove(&project.project_root, &info.claim.path, force)?;
+        }
         managed.delete_worktree_claim(record_id)
     }
 }

@@ -322,6 +322,21 @@ async fn remove_refuses_unsafe_checkouts_unless_forced_and_never_deletes_branche
     assert!(!checkout.exists());
     assert!(world.branch_exists(&format!("feat/forge-{locked}")));
 
+    // A vanished checkout has nothing to lose: removed without --force, and created again.
+    let vanished = world.task("Vanished").await;
+    world.create(&vanished, &["--base", "HEAD"]).await;
+    std::fs::remove_dir_all(world.checkout(&vanished)).unwrap();
+    world.json(&["worktree", "remove", &vanished]).await;
+    assert_eq!(
+        world.json(&["worktree", "list"]).await["worktrees"],
+        serde_json::json!([])
+    );
+    world.create(&vanished, &[]).await;
+    assert!(world.checkout(&vanished).join(".git").is_file());
+    world
+        .json(&["worktree", "remove", &vanished, "--force"])
+        .await;
+
     // A failed creation's claim is cleared by remove too.
     let failed = world.task("Failed").await;
     world
@@ -678,18 +693,22 @@ async fn placement_is_fixed_and_a_redirecting_symlink_is_refused_before_any_effe
         std::fs::remove_file(link).unwrap();
     }
 
-    // A checkout moved away behind a symlink is not removed, even forced.
+    // A checkout moved away behind a symlink is never deleted; only --force clears the claim.
     let task = world.task("Moved").await;
     world.create(&task, &["--base", "HEAD"]).await;
     let checkout = world.checkout(&task);
     let moved = outside.join("moved");
     std::fs::rename(&checkout, &moved).unwrap();
     std::os::unix::fs::symlink(&moved, &checkout).unwrap();
-    let error = world
-        .refused(&["worktree", "remove", &task, "--force"])
-        .await;
-    assert!(error.contains("symlink"), "{error}");
+    let error = world.refused(&["worktree", "remove", &task]).await;
+    assert!(error.contains("placement-invalid"), "{error}");
+    world.json(&["worktree", "remove", &task, "--force"]).await;
+    assert_eq!(
+        world.json(&["worktree", "list"]).await["worktrees"],
+        serde_json::json!([])
+    );
     assert!(moved.join(".git").exists());
+    assert!(checkout.is_symlink());
     world.stop().await;
 }
 

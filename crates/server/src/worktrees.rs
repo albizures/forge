@@ -250,8 +250,16 @@ impl ManagedWorktreeAdapter for GitWorktreeAdapter {
             blockers: vec![fact.into()],
             removable: false,
         };
+        // Nothing to lose: a missing checkout does not block removal.
+        if !exists(path).unwrap_or(true) {
+            return WorktreeSafetyAssessment {
+                facts: vec![CHECKOUT_MISSING.into()],
+                blockers: vec![],
+                removable: true,
+            };
+        }
         if !path.is_dir() {
-            return only(CHECKOUT_MISSING);
+            return only(GIT_METADATA_INVALID);
         }
         if !path.join(".git").is_file()
             || git(path, &["rev-parse", "--is-inside-work-tree"]).as_deref() != Ok("true")

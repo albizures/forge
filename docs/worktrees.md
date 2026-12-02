@@ -38,13 +38,15 @@ Task is refused. Repeating creation for an active claim returns it.
 Creation errors carry Git's own text. A failing Setup Hook keeps the checkout and
 its claim (`cleanup-required`), and its error ends with the hook's output. Running
 `create` again retries: with a valid checkout it reruns the hook there and deletes
-nothing; without one it starts again. Forge posts no Comment about it.
+nothing; without one it starts again, first deleting a leftover directory at the
+fixed path and Git's stale registration of it. A locked worktree is refused
+instead. Forge posts no Comment about it.
 
 Forge validates canonical existing ancestors before creating missing directories
 or invoking Git. Symlinks redirecting `.forge`, `worktrees`, the Project folder,
-or the checkout itself are rejected, including dangling links. Recovery and
-forced removal also reject redirected or out-of-layout paths; restore the fixed
-placement before retrying. Unrelated manual Git operations are not policed, and
+or the checkout itself are rejected, including dangling links. Recovery also
+rejects redirected or out-of-layout paths; restore the fixed placement before
+retrying. Removal never deletes anything there (see below). Unrelated manual Git operations are not policed, and
 no Project or Workspace root may lie under a folder named `.forge`.
 
 ## Inspect and remove
@@ -62,11 +64,15 @@ no claim owns. It changes nothing.
 
 Removal is local and offline. It refuses a dirty checkout (`dirty`), a HEAD not
 contained in any remote-tracking branch this clone knows (`head-not-in-remote-branch`;
-nothing is fetched), and a Task that is In Progress (`task-in-progress`). A
-missing or invalid checkout is refused too. `remove --force` overrides all of
-these, in any claim state, and clears the claim. Branches are never deleted. A
-directory whose Git metadata is invalid is deleted raw only with `--force`, and a
-locked worktree is never deleted. Task completion keeps the claim and checkout.
+nothing is fetched), and a Task that is In Progress (`task-in-progress`). When
+those facts are unknown, it refuses too: invalid Git metadata
+(`git-metadata-invalid`), a containment check that failed
+(`head-containment-unknown`), or a checkout outside the fixed layout
+(`placement-invalid`). A missing checkout has nothing to lose and is not refused.
+`remove --force` overrides all of these, in any claim state, and clears the
+claim. Branches are never deleted. A directory whose Git metadata is invalid is
+deleted raw only with `--force`, a checkout outside the fixed layout is never
+deleted, and a locked worktree is never deleted. Task completion keeps the claim and checkout.
 
 ## Setup hooks and recovery
 
