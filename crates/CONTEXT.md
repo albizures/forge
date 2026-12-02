@@ -61,8 +61,8 @@ One launch of a Managed Daemon, identified by a Forgeup-generated random instanc
 _Avoid_: revision, daemon version
 
 **Forge Workspace**:
-A Forge-owned boundary with a fixed filesystem root that groups Projects and Records and owns their dispatch profile selections and Herdr Workspace binding.
-_Avoid_: Managed Worktree, Herdr Workspace, task workspace
+A Forge-owned boundary with a fixed filesystem root that groups Projects and Records.
+_Avoid_: Managed Worktree, task workspace
 
 **Project**:
 A Forge-owned unit belonging to exactly one Forge Workspace, bound to one Repository through its Project Root, and to which Specs belong. Its immutable Slug is unique within that Forge Workspace.
@@ -77,7 +77,7 @@ A checked-out folder of a Repository. Only its main checkout may be a Project Ro
 _Avoid_: Forge Workspace, Project
 
 **Managed Worktree**:
-A Worktree created and durably tracked by Forge for an eligible Task under its Project, within that Project's Forge Workspace. It is retained while the Task has an open Agent Assignment and is not automatically removed when the Task is Done.
+A Worktree that Forge creates and tracks, on an explicit command, for one Task with exactly one Project, at a fixed path under the Worktree Root. Forge never creates or removes one by itself, and a Managed Worktree never refuses a Task's start or completion.
 _Avoid_: task checkout, Forge Workspace
 
 **Worktree Claim**:
@@ -85,51 +85,23 @@ Forge's exclusive durable association of one eligible Record with one Managed Wo
 _Avoid_: worktree assignment, checkout lock
 
 **Task Branch**:
-The deterministic Forge-owned Git branch for a Task’s Managed Worktree, named `feat/forge-<record-id>` and created from the Task's Base Commit.
+The branch checked out in a Task's Managed Worktree. It defaults to `feat/forge-<record-id>`. Forge does not own it, store its base or delete it.
 _Avoid_: feature branch, worktree branch
-
-**Base Commit**:
-The immutable starting revision from which a Task's Task Branch is created. For a stacked Task it is resolved from its Base Branch during preparation; other Tasks retain the Project Root revision captured when opened.
-_Avoid_: dispatch base, checkout evidence
-
-**Stack**:
-A linear chain of Tasks in one Project connected by Builds-On Relationships. Each successor inherits its immediate predecessor's verified final commit. Changed results require verified publication; unchanged results carry forward the applicable publication base. The root's selected starting branch need not be the repository default branch.
-_Avoid_: separately declared Stack, consecutive Record IDs
-
-**Stack Predecessor**:
-The immediate prerequisite Task selected by a Builds-On Relationship, whose verified completed repository result supplies the successor's starting code. An unchanged predecessor passes through its verified commit without requiring its own pull request.
-_Avoid_: previous Record, previous ID
-
-**Base Branch**:
-The branch supplying a stacked Task's prepared starting changes and publication base: the Stack's selected starting branch or the applicable verified published Task Branch carried through any unchanged predecessors. It is distinct from the exact Base Commit.
-_Avoid_: Base Commit, default branch
-
-**PR Base Branch**:
-The branch targeted by a Task's pull request. In a Stack it is the Task's Base Branch, distinct from the exact Base Commit used to begin execution.
-_Avoid_: target commit, main
-
-**Publication Check**:
-The final required Check on a stacked Task, establishing either verified publication of changed repository results as an open, non-draft pull request with the expected head and base, or a verified unchanged result at the Task's prepared input commit. Passing it does not imply pull-request approval or merge.
-_Avoid_: merge gate, PR creation Task
 
 **Worktree Root**:
 The reserved folder within a Forge Workspace beneath which Forge groups Managed Worktrees by Project Slug and Record Identifier.
 _Avoid_: Forge Workspace root, Project Root
 
 **Project Setup Hook**:
-An optional Project-configured shell command run in a newly created Managed Worktree. A failed hook leaves the worktree for explicit operator repair, and Forge does not retry it.
+An optional Project-configured shell command that the daemon runs in a Managed Worktree only during an explicit create, with no timeout. A failed hook leaves the worktree in place, and running create again reruns the hook.
 _Avoid_: install command, bootstrap script
 
-**Dispatch Hold**:
-A durable operator-cleared block on explicit dispatch of a Task, retaining its diagnostic and Git evidence. Clearing it launches nothing.
-_Avoid_: pause, suspension
-
 **Worktree Safety Assessment**:
-Forge's local, offline evaluation of whether a Managed Worktree can be ordinarily removed and the facts supporting that result.
+Forge's local, offline evaluation of whether a Managed Worktree can be ordinarily removed: its checkout is clean, its HEAD is contained in a remote-tracking branch, and its Task is not In Progress, with the facts behind each.
 _Avoid_: cleanup check, removal status
 
 **Project Root**:
-The main repository checkout folder registered for a Project within its Forge Workspace. Project Roots may nest or equal the Forge Workspace root, but cannot duplicate another Project Root or lie in the reserved Managed Worktree subtree.
+The main repository checkout folder registered for a Project within its Forge Workspace. Project Roots may nest or equal the Forge Workspace root, but cannot duplicate another Project Root or lie under any folder named `.forge`.
 _Avoid_: Registered Folder, task checkout
 
 **Remote URL**:
@@ -152,45 +124,21 @@ _Avoid_: category, label
 An opaque positive numeric identity that uniquely references a Record across Forge interfaces.
 _Avoid_: record slug, record name
 
-**Execution Mode**:
-A Record-level policy distinguishing Dispatched execution through Forge-owned Agent Assignments from Manual execution without dispatch. It is independent of Record Type, Record Status and Agent Profile. Every new Record is Manual. Neither mode starts work: Dispatched mode only permits an explicit, unsupported dispatch of that Record.
-_Avoid_: task mode, dispatch status, ownership inferred from lifecycle
-
 **Spec**:
-A Record type that defines planned work for exactly one Project and may parent Tasks. While Open, its Task plan may be incomplete and its children cannot begin execution. Starting it validates its initial Task plan and enables child execution subject to each Task's readiness; In Progress does not imply that an Agent is running or that the plan is inherently immutable.
+A Record type that defines planned work for exactly one Project and may parent Tasks. While Open it is a draft: its Tasks cannot start. Tasks may be added to it while it is Open or In Progress; once Done it takes no new Tasks, but its unfinished Tasks can still start.
 _Avoid_: specification, issue
 
 **Task**:
-A leaf Record type that represents a unit of work with exactly one Project when opened under a Project-scoped Wayfinder, selected from that Wayfinder's Project Scope; a Projectless Wayfinder's Task remains Projectless. It may also be opened under one Spec, from which it receives its Project Scope, or opened without a parent. Its membership and scope are immutable after opening. A Builds-On Relationship places a Task in a derived Stack, which adds verified repository-result inheritance and publication or unchanged-result verification to its completion requirements. Stack membership does not depend on whether the Task edits code.
+A leaf Record type that represents a unit of work with exactly one Project when opened under a Project-scoped Wayfinder, selected from that Wayfinder's Project Scope; a Projectless Wayfinder's Task remains Projectless. It may also be opened under one Spec, from which it receives its Project Scope, or opened without a parent. Its membership and scope are immutable after opening.
 _Avoid_: subtask, to-do
 
-**Check Template**:
-An operator-managed, Project-configured ordered set of completion criteria and optional pinned Agent Profile revisions, containing a mandatory Implementation entry followed by optional review entries. Its entries are copied into immutable Checks when a Task is created; template changes affect future Tasks only.
-_Avoid_: live checklist, check runner configuration
-
 **Check**:
-An immutable named Task completion criterion with a stable identity, description, order and optional pinned Agent Profile revision, copied from a Check Template or provided as the mandatory baseline for a Projectless Task. Every Check is required for completion; its profile supplies agent configuration for every dispatched attempt, while Manual execution permits profile-less Checks, and Checks cannot be individually added, edited, or retired on a Task.
-_Avoid_: executable check, check runner
-
-**Implementation Check**:
-The mandatory baseline Check on every Task, including Projectless Tasks, recording the implementing Agent's submission that the work and deliverables described by the Task are complete; the Task's later review Checks judge that submission. It applies to all Tasks, not only work that produces code.
-_Avoid_: coding check, implementation progress, implementation verdict
-
-**Review Request**:
-An Implementation Agent's submission of its committed work for judgment by the Task's review Checks. It is the Implementation Agent's only way to finish its Agent Assignment and carries no verdict of its own.
-_Avoid_: ready signal, implementation outcome, self-assessment
-
-**Nudge**:
-A Forge-sent prompt instructing a live Agent that ended its turn without finishing its Agent Assignment (a Review Request on the Implementation Check, an accepted verdict on a review Check) to continue its work. Forge no longer sends Nudges; their counters, prompt history and the Dispatch Holds placed on exhausting them remain from earlier work.
-_Avoid_: retry, reminder
-
-**Assessment**:
-An immutable pass or fail verdict for one Check, optionally carrying revision evidence. The latest Assessment is authoritative; explicitly invalidating it leaves the Check unassessed rather than restoring an older verdict.
-_Avoid_: check result, mutable verdict
+An optional, immutable note on any Record recording one named judgement: a name, a pass or fail verdict, text, an optional author and a time. For each name, compared trimmed and ignoring case, the newest Check is current. A Check never refuses or changes any operation.
+_Avoid_: completion criterion, check runner
 
 **Finding**:
-A structured issue belonging to one Task, optionally linked to a Check and its originating Assessment, with append-only activity. Its severity is distinct from whether it blocks Task completion.
-_Avoid_: review comment, response entity
+An optional note on any Record describing one problem, Open or Resolved, with an optional author and append-only activity. Resolving and reopening each require an explanation. A Finding never refuses or changes any operation.
+_Avoid_: review comment, blocker
 
 **Initiative**:
 A Workspace-owned coordination Record with zero or more Projects in its Project Scope. Specs and Wayfinders may belong to one Initiative without becoming its children.
@@ -201,8 +149,8 @@ A non-hierarchical Record Relationship attaching a Spec or Wayfinder to one Init
 _Avoid_: parentage, dependency
 
 **Workflow Readiness**:
-The eligibility of work to proceed under its lifecycle, parent execution gate, direct prerequisites, and required Task inheritance configuration. For a Spec child Task, an Open parent disables execution even when its direct prerequisites are Done. Workflow Readiness remains independent of dispatch configuration and provider availability.
-_Avoid_: dispatchability, provider readiness
+Whether an Open Record may start: every direct Prerequisite Record is Done and its parent Spec, if any, is not Open. `start` and `ready` apply the same rule.
+_Avoid_: dispatchability
 
 **Wayfinder**:
 A planning-map Record type with zero or more Projects in its Project Scope within one Forge Workspace. It may parent Tasks and Grillings.
@@ -211,61 +159,6 @@ _Avoid_: plan, container
 **Grilling**:
 A human-in-the-loop decision Record type that is a leaf child of one Wayfinder. Its immutable Project Scope selects one or more Projects from a Project-scoped parent, or remains empty under a Projectless Wayfinder. It is included in the executable frontier only when a caller explicitly includes human-in-the-loop work.
 _Avoid_: question, approval
-
-**Agent Assignment**:
-A Forge-owned, durable association between one Record and an externally managed Agent for one work attempt, binding an Agent Profile revision and execution identity. A Task Assignment advances exactly one Check and binds an immutable attempt identity, starting freshness generation and input evidence; its profile revision is the revision pinned by that Check. Its Agent authenticates, acknowledges and starts its assigned Task or Grilling before working; the Assignment remains as history after the Agent is removed or replaced.
-_Avoid_: record agent metadata, agent link
-
-**Dispatcher**:
-Forge’s application service that accepts an explicit dispatch request for one eligible Task or Grilling and provisions its Agent Assignment, with a Managed Worktree required for a Task. It never selects or starts work by itself and does not watch the Agent it launches. Dispatch is unsupported.
-_Avoid_: agent dispatcher, Herdr dispatcher
-
-**Assignment Session**:
-An association recording that a conversation session successfully bootstrapped an Agent Assignment. It conveys no execution authority or liveness guarantee; one Assignment may have multiple sessions and one session may participate in multiple Assignments.
-_Avoid_: Assignment owner, live session
-
-**Assignment Capability**:
-An opaque, revocable credential Forge issues for one open Agent Assignment. It authorizes that Assignment's bounded reads and own-Record actions through the Forge daemon; it does not protect against a hostile process running as the same OS user.
-_Avoid_: agent token, agent credential
-
-**Assignment Capability Delivery**:
-The session-scoped endpoint, Assignment Identifier, and owner-only secret-file path through which Forge makes an Assignment Capability available to its bound Agent. The capability secret itself is not placed in the Agent's prompt or environment.
-_Avoid_: capability injection, agent token environment
-
-**Assignment Bootstrap**:
-The capability-authenticated step in which an Agent acknowledges and starts its Agent Assignment and receives its working context and Forge-owned instructions. An Implementation Agent's bootstrap carries only its Agent Workspace, its Task, its open Findings and its command contract.
-_Avoid_: initial prompt, assignment setup
-
-**Assignment Context**:
-The bounded Forge information an Agent Assignment may read, combining its bound execution identity with live assigned-Record, Forge Workspace and Project Scope information and directly related Records. Related visibility includes one-hop parent/child, prerequisite/dependent and generated-by relationships in either direction, but neither transitive traversal nor shared-membership access.
-_Avoid_: project visibility, record graph access, execution snapshot
-
-**Agent Profile**:
-An immutable, revisioned Forge-owned configuration for a Record Type containing agent launch policy and role-specific behavioral instructions, subordinate to Forge-owned execution and lifecycle rules. It may select zero or more reusable Skills but does not belong to a Skill. Task Checks pin their revisions through Check Templates, while Forge Workspaces select Grilling revisions; each Agent Assignment retains its bound revision, freezing configuration and behavior rather than the complete runtime or resource filesystem.
-_Avoid_: agent configuration, mutable profile, record profile
-
-**Agent Workspace**:
-The filesystem folder in which an Agent works for an Agent Assignment. Task Assignments use their bound Managed Worktree; Grilling Assignments use their Forge Workspace root.
-_Avoid_: Herdr Workspace, agent project
-
-**Forge Dispatch Workspace**:
-An existing operator-selected Herdr Workspace bound exclusively to one Forge Workspace within a daemon/store. It contains dedicated Agent Assignment tabs but is neither a Forge-owned filesystem root nor a container Forge owns or deletes.
-_Avoid_: Forge Workspace, Project workspace, task workspace
-
-**Assignment Recovery Blocker**:
-A durable condition that reserves Project dispatch capacity while an Agent Assignment's potentially live Agent or uncertain resources cannot be reconciled safely. It can exist for a closed Assignment.
-_Avoid_: failed Task, completed Agent
-
-**Assignment Acknowledgement**:
-A capability-authenticated signal that an Agent has received its Agent Assignment and can communicate with Forge. It does not itself start the assigned Record or authorize another launch.
-_Avoid_: task start, heartbeat
-
-**Assignment Heartbeat**:
-A capability-authenticated signal from an Agent Assignment's session that provides positive evidence of recent liveness. Its absence does not establish that the Agent has exited or is ready for work.
-_Avoid_: proof of death, readiness signal
-
-**Prompt Delivery Uncertainty**:
-A condition in which Forge cannot establish whether a prompt it sent to an Agent Assignment's Agent, initial or later, was admitted. It requires explicit resolution before another prompt attempt.
 
 **Comment**:
 A non-blank free-text entry on a Record, optionally attributed to a free-text author. Its content cannot be edited, any Forge client may delete it, and it may be added even after its Record is Done.
@@ -276,7 +169,7 @@ An opaque stable numeric identity that uniquely references a Comment across Forg
 _Avoid_: comment number
 
 **Record Update**:
-A Forge-authored entry recorded atomically with one successful change to a Record, including Record opening, Body edits, lifecycle transitions, Relationship changes, and Comment additions or deletions. It has a timestamp, a type, and only the type-specific references needed to identify the changed entity.
+A Forge-authored entry recorded atomically with one successful change to a Record, including Record opening, Body edits, lifecycle transitions including reopening, Relationship changes, Comment additions or deletions, and Check and Finding writes. It has a timestamp, a type, and only the type-specific references needed to identify the changed entity.
 _Avoid_: event, activity
 
 **Record Update Identifier**:
@@ -288,12 +181,8 @@ The ordered collection of Record Updates for one Record.
 _Avoid_: history, audit log
 
 **Record Status**:
-A Record’s lifecycle state: Open, In Progress, or Done. Ordinary progression is Open to In Progress to Done. An explicit operator override may close an Open or In Progress Record directly as Done despite unmet workflow or completion requirements, but not unsafe execution ownership. Done alone does not certify passing Checks.
+A Record's lifecycle state: Open, In Progress, or Done. Start moves Open to In Progress; completion moves Open or In Progress to Done; reopen returns In Progress or Done to Open with an explanation. Forge stores no owner, and Done does not certify passing Checks.
 _Avoid_: state
-
-**Manual In Progress Task**:
-An In Progress Task whose Execution Mode is Manual, rather than a Task inferred to be manual from the absence of an Agent Assignment. It remains outside dispatch unless its Execution Mode is explicitly changed subject to safe ownership and resource handoff.
-_Avoid_: unassigned active task
 
 **Record Metadata**:
 The structured attributes associated with a Record, conceptually analogous to a Markdown document’s frontmatter and distinct from its Body.
@@ -304,39 +193,31 @@ The required, non-blank free-text, usually Markdown, content describing the work
 _Avoid_: description
 
 **Record Relationship**:
-A typed association between two Records. Parent/child, Waits-For and Builds-On are Relationship kinds; their permitted changes and participant types are constrained by Record Type.
+A typed association between two Records: parent/child, Waits-For, generated-by or Initiative membership. Its permitted changes and participant types are constrained by Record Type.
 _Avoid_: link
 
-**Dependency Relationship**:
-A directed prerequisite relationship from a Blocked Record to a Prerequisite Record, expressed as either a Waits-For Relationship or a Builds-On Relationship. Both require prerequisite completion; only Builds-On also requires verified repository inheritance.
-_Avoid_: ordinary dependency, ordering-only flag
-
 **Waits-For Relationship**:
-A directed prerequisite relationship requiring completion of the Prerequisite Record without inheritance of its repository result. It expresses completion ordering independently of code consumption.
-_Avoid_: ordering-only dependency, implicit no-stack exception
-
-**Builds-On Relationship**:
-A directed prerequisite relationship between Tasks in one Project requiring completion of the predecessor and inheritance of its verified repository result. It identifies the immediate code predecessor even when the dependent Task makes no repository changes.
-_Avoid_: separate Stack link, code-writing Task dependency
+The only prerequisite relationship: a directed link from a Blocked Record to a Prerequisite Record. It refuses the Blocked Record's start until the Prerequisite Record is Done and never refuses completion. It can be added or removed only while the Blocked Record is Open.
+_Avoid_: dependency, builds-on
 
 **Generated-By Relationship**:
 A directed, many-to-many provenance Record Relationship across Project Scopes within one Forge Workspace, from a generated Record to the Record whose work or output caused its creation; any Record Types may participate. It does not imply parenthood, dependency, or lifecycle control.
 _Avoid_: generator link, derived from
 
 **Blocked Record**:
-The dependent endpoint of a Dependency Relationship. It remains ineligible to become In Progress while any direct Prerequisite Record is not Done.
+The waiting endpoint of a Waits-For Relationship. It cannot start while any direct Prerequisite Record is not Done.
 _Avoid_: dependent task, blocked task
 
 **Prerequisite Record**:
-The required endpoint of a Dependency Relationship. Its completion satisfies that dependency for the Blocked Record.
+The required endpoint of a Waits-For Relationship. Its completion satisfies that link for the Blocked Record.
 _Avoid_: dependency, blocker
 
 **Completion Resolution**:
-An immutable, non-blank free-text explanation recorded when a Record becomes Done. It is optional for ordinary completion and required for operator-forced completion.
+A free-text explanation recorded when a Record becomes Done. It is required and nonblank when completing from Open, and optional from In Progress. Reopening copies it into the Update Log and clears it.
 _Avoid_: outcome code
 
 **Parent Record**:
-A Record whose work includes the work represented by one or more Child Records through the parent/child Relationship kind. Ordinary completion requires every Child Record to be Done. An explicit operator override may close the Parent Record while children remain unfinished, without closing those children. A Spec shares its Project Scope with every Child Record; a Project-scoped Wayfinder's children select eligible non-empty subsets, while a Projectless Wayfinder's children inherit empty scope.
+A Record whose work includes the work represented by one or more Child Records through the parent/child Relationship kind. Completion requires every Child Record to be Done, with no override. A Spec shares its Project Scope with every Child Record; a Project-scoped Wayfinder's children select eligible non-empty subsets, while a Projectless Wayfinder's children inherit empty scope.
 _Avoid_: container, owner
 
 **Child Record**:
