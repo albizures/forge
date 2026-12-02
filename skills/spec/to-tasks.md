@@ -1,16 +1,12 @@
 # To Tasks
 
-**Refuse this mode now.** Tell the user that planning into Forge returns with Reduce (the planned later change that removes dispatch, Assignments, Agent Profiles, Stacks and blocking Checks), then stop, with every Record, relationship and Spec status left as it is. The text below is kept for Reduce and grants no authority to act.
-
----
-
-Break a published spec into its full Task plan once: tracer-bullet vertical slices ordered as one linear cumulative Builds-On chain. The request authorizes Task creation and validated Spec start; no further approval or release command is needed. Dispatch and implementation are separate workflows.
+Break a published Spec into a **Linear Task Plan**: tracer-bullet Tasks in one chain, each Waits-For the one before. The request authorizes creating the Tasks and starting an Open Spec; no further approval is needed. Working the Tasks is a separate workflow.
 
 Examples use illustrative IDs and selectors; substitute inspected values and preserve Workspace selection.
 
-## 1. Require an unplanned Open Spec
+## 1. Read the Spec and its Tasks
 
-Resolve the existing Spec from the request or unambiguous conversation context. Use the Forge skill to select CLI, endpoint and Workspace, then inspect the Spec, Comments, Update Log and existing Tasks:
+Resolve the Spec from the request or unambiguous conversation context. Use the Forge skill to select CLI, endpoint and Workspace, then read the Spec, its Comments, Update Log and child Tasks with their relationships:
 
 ```sh
 forge record show 42 --json
@@ -19,13 +15,17 @@ forge record updates 42
 forge record list --project personal/alpha --type task --json
 ```
 
-Confirm publication, Open status and the Spec's single Project. Inspect direct child parentage, including Done Tasks. If the target or scope is ambiguous, ask before writing.
+Confirm the Spec's single Project and its direct children, Done Tasks included. If the target or scope is ambiguous, ask before writing. Return material contradictions or missing decisions to grilling rather than redefining the outcome.
 
-**If any child Task exists, refuse creation.** Report existing children. Additions, replanning and partial-plan recovery are outside this one-shot mode. Return material Spec contradictions or missing decisions to grilling rather than redefining the outcome.
+Choose the branch by what you find:
 
-## 2. Resolve the Stack destination
+- **Done Spec**: refuse. It takes no new Tasks; tell the user that `forge record reopen` returns it to Open if the plan must grow.
+- **No Tasks** (Open or In Progress): plan the whole Spec.
+- **Has Tasks**: add to the plan only when the user asked for that; otherwise report the existing Tasks and ask. When adding, read every existing Task. They must form one chain: one first Task, and each other Task Waits-For exactly the one before it. If they do not, stop and ask. Find the chain's **last Task**, even a Done one, and what the Spec still needs that no Task covers.
 
-Resolve the GitHub repository, push remote and starting branch from explicit context and repository observations. A feature or release branch is valid; the default branch is not an implicit choice. Resolve ambiguity with the human before creating Tasks.
+## 2. Settle the starting branch
+
+The plan's **starting branch** is where the first Task's code starts, such as a feature or release branch. Settle it from explicit context and repository observations; the default branch is not an implicit choice. Resolve ambiguity with the user before creating Tasks. When adding to a plan, keep the branch its first Task names.
 
 ## 3. Explore and draft the plan
 
@@ -42,55 +42,51 @@ Break the work into **tracer-bullet** Tasks:
 
 </vertical-slice-rules>
 
-**Wide refactors are the exception to vertical slicing.** A **wide refactor** is one mechanical change (rename a column, retype a shared symbol) whose **blast radius** fans across the whole codebase, so no vertical slice can land green. Sequence it as **expand–contract** within the chain: expand (add the new form beside the old so nothing breaks), then one Task per migration batch sized by blast radius (per package, per directory), then contract (delete the old form once no caller remains). Each Task inherits the previous one's commits, so the cumulative Stack is the integration branch; if a batch cannot stay green alone, say so in its body and promise green only at a final integrate-and-verify Task.
+**Wide refactors are the exception to vertical slicing.** A **wide refactor** is one mechanical change (rename a column, retype a shared symbol) whose **blast radius** fans across the whole codebase, so no vertical slice can land green. Sequence it as **expand–contract** within the chain: expand (add the new form beside the old so nothing breaks), then one Task per migration batch sized by blast radius (per package, per directory), then contract (delete the old form once no caller remains). Each Task starts from its predecessor's commits; if a batch cannot stay green alone, say so in its Body and promise green only at the final integration and verification Task.
 
 Plan shape:
 
-- Order **all** Tasks into one Builds-On chain, including research, review, verification and other Tasks that consume repository code without editing it. Unchanged output still runs every required Check, including Publication.
-- Describe deliverables in ordinary Task bodies; there are no Task-kind flags.
-- Assign proposed glossary/ADR changes to their owning slices.
-- For code changes, include an integration/local Verification Task after implementation and review unless the user explicitly opts out. Add required release/handoff work after verification.
+- **Every Task joins the one chain**, including research, review and verification Tasks that read code without changing it. Each Task Waits-For the one before it.
+- For code changes, end with an integration and verification Task unless the user explicitly opts out. Required release or handoff work comes after it.
+- Add other Waits-For links only for prerequisites outside the Spec. Parallel work is the user's call: they remove links by hand after planning.
+- Describe deliverables in ordinary Task Bodies; there are no Task-kind flags.
+- Assign proposed glossary and ADR changes to their owning slices.
+- **When adding**: draft only what is missing. Existing Tasks stay exactly as they are, never edited or deleted. The first new Task Waits-For the chain's last Task.
 
-Each body provides a descriptive outcome, context and settled decisions, scope boundaries, routing hints, numbered Spec criteria, observable acceptance checks, verification/evidence and its immediate predecessor. Require the predecessor's exact verified final commit as input, not the then-current Project Root. Repository inheritance transfers commits only: external files, untracked artifacts, services, credentials and other state need explicit handoff contracts. Avoid file paths and code snippets that go stale, unless a prototype snippet encodes a decision more precisely than prose (state machine, schema, type shape).
+Each Body gives a descriptive outcome, context and settled decisions, scope boundaries, numbered Spec criteria, observable acceptance checks, and how to verify. It names its predecessor's ID and branch; the first Task's Body names the plan's starting branch instead. Every Task uses the default branch `feat/forge-<id>`; another branch is the user's choice. Avoid file paths and code snippets that go stale, unless a prototype snippet encodes a decision more precisely than prose (state machine, schema, type shape).
 
-`builds-on` declares immediate code inheritance and predecessor completion. Use `waits-for` only for a completion-only prerequisite whose repository result the dependent does not consume, and document why in the body:
-
-```sh
-forge record relate 57 --kind waits-for --to 49
-```
-
-Prose or missing Stack configuration is not a reason for `waits-for`. Forks or multiple code prerequisites need an explicit integration decision before writing, not a guessed predecessor. Finish drafting only when every Spec criterion and domain change is covered and the plan has one root and one immediate predecessor per successor.
+Finish drafting when every Spec criterion and domain change is covered and the plan is one chain with one first Task.
 
 ## 4. Publish in order
 
-Immediately before each write, recheck the Spec's child membership; refuse if another planner has created children. Create each Task under the Spec with its Markdown body on stdin:
+Create each Task under the Spec with its Markdown Body on stdin:
 
 ```sh
 forge task under-spec --spec 42 --body - --json
 ```
 
-Use actual returned IDs, even when non-consecutive; never assume `N-1`. Declare every later Task as waiting for the immediately preceding one, including review and verification Tasks. Create and configure each Task before creating the next. For example, if the root returned 44 and the next Task returned 49:
+Use the returned IDs, even when non-consecutive; never assume `N-1`. Link each Task to the one before it before creating the next. For example, if the previous Task is 44 and the new one returned 49:
 
 ```sh
 forge record relate 49 --kind waits-for --to 44
 ```
 
-Creation, relationships and root configuration are separate operations. On any failed write, unexpected child, validation error or concurrency conflict, stop. Report exact created IDs, Checks, relationships, Stack state and incomplete operations. Leave the incomplete plan Open; do not dispatch, blindly retry creation, delete children or repair through this mode.
+A Body names its predecessor's branch, so write it after you know that ID. On any failed write or unexpected child, stop. Report the exact created IDs, links and the operations left undone. Leave the Spec as it is; do not retry creation blindly or repair through this mode.
 
 ## 5. Read back, start and report
 
-Read every Task, its Checks and relationships. Verify exact direct child membership, criterion coverage and the immediate Waits-For chain without forks. Inspect every Task:
+Read every Task and its relationships. Verify the Spec's exact children, criterion coverage, and the single Waits-For chain without forks:
 
 ```sh
 forge record show 44 --json
 forge record show 49 --json
 ```
 
-Require the resolved root destination and immediate Stack Predecessor for every successor, including unchanged Tasks; verify Waits-For prerequisites separately. Once the complete plan matches, invoke validated start:
+If the Spec is Open, start it once the plan matches; its Tasks become startable as their prerequisites finish:
 
 ```sh
 forge record start 42
 forge record show 42 --json
 ```
 
-Start transactionally validates the persisted plan, including every Task's Checks, before Open → In Progress. On failure, report the diagnostic and read back the actual state; validation failure leaves the Spec Open. Do not describe a concurrent actor's changes as your success. On successful start, report ordered IDs and outcomes, prerequisites, the derived Stack, the template version used and the Spec status. Stop: the planner does not dispatch agents, prepare worktrees, publish PRs or manage production rollout.
+An In Progress Spec stays as it is. Report the ordered Task IDs, their links, the starting branch and the Spec status. Stop: working the Tasks, preparing worktrees and opening PRs belong to other workflows.
