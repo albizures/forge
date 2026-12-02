@@ -27,22 +27,12 @@ in different Workspaces do not mix records or relationships.
 Workspace selection is trusted-operator routing, not authentication or process
 isolation.
 
-## Inspect Task activity
+## Inspect Task Checks
 
 `forge record show ID` and `forge record list` display Task lifecycle separately
-from current Checks and persisted Stack lineage.
-
-Structured Record responses add an optional `activity` object on Task show/list
-holding only `stack`. `checks` contains current Check summaries on both Task show
+from current Checks. `checks` contains current Check summaries on both Task show
 and list; null verdict means pending. Remaining Checks are those without a current
-Pass. Other Record/mutation responses may omit `activity`; missing activity means
-not inspected.
-
-`stack`, when present, reports predecessor ID, expected prepared input commit,
-verified predecessor commit and any evidence problem. These are persisted facts,
-not a new Git/hosting verification. Inspection is read-only: no provider calls,
-reconciliation or launches. Lifecycle and Checks are separate reads, so the
-complete response is not an atomic execution snapshot.
+Pass. Inspection is read-only.
 
 This is an additive wire change. Clients reading new responses must tolerate the
 new member; older responses without it still decode. Old clients that reject
@@ -98,14 +88,15 @@ A child has at most one parent and cycles are forbidden.
 `waits-for` points from blocked Record to prerequisite. Same-type Tasks or Specs
 may wait for each other, including cross-Project and Projectless cases; a Task may
 also wait for a Grilling containing its Project (or both may be Projectless).
-Both canonical prerequisite kinds require completion and participate in one cycle
-check. Adding either kind requires the dependent Task to be Open.
+Waits-For is the only prerequisite link. Cycles, self-links and duplicates are
+refused. A link may be added or removed only while the waiting Record is Open; a
+started or Done parent Spec does not freeze its Open Tasks' links. Each change
+logs a Relationship Update on both Records.
 `generated-by` is provenance, independent of lifecycle ordering; it may cross
 Project scopes within one Workspace. Opening commands accept
 repeatable `--generated-by`; corrections require the generated Record to be Open.
 
-To require completion without inheriting a prerequisite's repository result,
-create a Waits-For Relationship:
+To make a Record wait for another, create a Waits-For Relationship:
 
 ```sh
 forge record relate 44 --kind waits-for --to 45 --workspace personal
@@ -113,26 +104,10 @@ forge record show 44 --workspace personal --json
 forge record unrelate 44 --kind waits-for --to 45 --workspace personal
 ```
 
-Use `builds-on` when a Task also inherits its prerequisite's verified repository
-result. Both endpoints must be Tasks in one Project; the relationship alone selects
-the immediate Stack Predecessor. Each Task has at most one predecessor and one
-successor. Configure repository, remote and starting branch on the root only; see
-[Task stacks](stacks.md). Review-only Tasks may inherit and verify unchanged output.
-
-Inspection reports `waits-for` or `builds-on` in `kind`, in human and JSON output,
-including Assignment-visible Record reads. The old `ordering_only` wire field is
-removed. Removal must name the actual kind. A pair cannot carry both kinds;
-replace intent explicitly by removing and recreating the relationship while
-lifecycle restrictions permit. Shared parentage, Task prose and file edits never
-infer intent. Neither declaration nor prerequisite completion authorizes dispatch.
-
-Legacy `depends-on`, `ordering-only-depends-on` and `task stack after` declarations
-are rejected, not aliases. Choose completion-only `waits-for` or code-inheriting
-`builds-on`. Historical audit entries retain their original terminology. Existing
-state requires the explicit validated [upgrade workflow](state-upgrades.md), not
-reissuing declarations against live old state. This is an intentional CLI/RPC
-compatibility break: update clients to declare and inspect canonical `kind`, rather
-than relying on legacy aliases or the removed flag. It does not change daemon
+`builds-on`, `depends-on` and `ordering-only-depends-on` are refused, on the CLI
+and the RPC, with an error naming `waits-for`. Older Update Log entries keep the
+`depends-on` wording they were written with; new entries say `waits-for`. Forge no
+longer posts `forge-dependency` Comments; old ones stay. It does not change daemon
 Management Protocol 1 or offline upgrade interface 2.
 
 An Open Spec is a draft plan: its Tasks cannot start until the Spec starts.
@@ -580,18 +555,15 @@ forge ready --workspace personal --json
 forge ready --workspace personal --planning --include-hitl --blocked --json
 ```
 
-By default, readiness lists Open Tasks with all direct prerequisites Done.
+By default, readiness lists exactly the Open Tasks that `record start` would
+accept: every direct prerequisite is Done and the parent Spec, if any, is not
+Open. Chains are not followed.
 `--planning` also includes Specs, Wayfinders and Initiatives; `--include-hitl`
-includes Grillings. `--blocked` includes blocked candidates and their direct
-unfinished prerequisite IDs in `blocked_by`. Ordering is newest first, like
+includes Grillings; Generic Records are never listed. `--blocked` also lists
+Records that may not start yet. JSON gives each Record's unfinished direct
+prerequisite IDs in `blocked_by` and its Open parent Spec's ID, or null, in
+`open_parent_spec`. Ordering is newest first, like
 Record listing. Every result remains in the selected Workspace.
-
-The current `ready` command is a dependency-only frontier, not a complete
-execution preflight: it can include a Task under an Open Spec or one with invalid
-Stack inheritance. Inspect the parent and Stack evidence separately; authoritative
-start/attempt/dispatch operations enforce those gates. It also does not evaluate
-Dispatch Holds, Assignment ownership or Check progress; normal Task show/list
-exposes those facts separately.
 
 Workflow eligibility is distinct from provider dispatchability. Registration, records,
 planning and inspection work without dispatch profiles or a provider binding.

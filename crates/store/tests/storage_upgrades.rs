@@ -1,6 +1,6 @@
 //! The 20 to 21 step, driven through the store's offline upgrade entry point on a
 //! synthetic schema 20 store built from the frozen contract.
-use forge_app::{RecordRepository, RecordStatus, RecordUpdateKind};
+use forge_app::{RecordRelationshipKind, RecordRepository, RecordStatus, RecordUpdateKind};
 use forge_store::{SqliteProjectRepository, upgrade};
 use rusqlite::Connection;
 use std::{
@@ -14,7 +14,7 @@ const SCHEMA_20: &str = include_str!("../src/upgrade/schema20.sql");
 const SYNTHETIC: &str = include_str!("fixtures/schema20_synthetic.sql");
 
 /// Tables the 20 to 21 step drops so far.
-const DROPPED: [&str; 14] = [
+const DROPPED: [&str; 19] = [
     "agent_dispatch_configuration",
     "assignment_authorization_audits",
     "assignment_context_bootstrap",
@@ -22,17 +22,22 @@ const DROPPED: [&str; 14] = [
     "assignment_nudges",
     "assignment_prompt_intents",
     "assignment_sessions",
+    "builds_on_dependencies",
     "dispatch_provider_generation",
+    "ordering_only_dependencies",
     "project_agent_dispatch_configuration",
     "retained_work_recoveries",
+    "task_base_commits",
     "task_progress",
     "task_progress_resets",
     "task_retry_counts",
+    "task_stacks",
+    "task_unchanged_results",
     "workspace_profile_preflight_blockers",
 ];
 
 /// Tables the step reshapes; the comparison script checks what they keep.
-const RESHAPED: [&str; 2] = ["record_updates", "records"];
+const RESHAPED: [&str; 3] = ["record_relationships", "record_updates", "records"];
 
 fn columns(path: &Path, table: &str) -> Vec<String> {
     Connection::open(path)
@@ -162,6 +167,33 @@ fn a_synthetic_schema_20_store_upgrades_to_21_and_keeps_everything_else() {
                 actor: "operator".into(),
                 message: "Dispatch it".into(),
             }));
+    // Builds-On (6 on 2), legacy (4 on 2) and ordering-only (5 on 3) links are all
+    // Waits-For now, and old Updates keep saying depends-on.
+    for (waiting, prerequisite) in [(4, 2), (5, 3), (6, 2)] {
+        let record = store.show_record(waiting).unwrap();
+        assert_eq!(
+            record
+                .relationships
+                .iter()
+                .map(|r| (r.kind, r.from_id, r.to_id))
+                .collect::<Vec<_>>(),
+            [(RecordRelationshipKind::WaitsFor, waiting, prerequisite)]
+        );
+    }
+    assert!(
+        store
+            .list_record_updates(4)
+            .unwrap()
+            .iter()
+            .any(|u| u.id.0 == 3
+                && u.kind
+                    == RecordUpdateKind::RelationshipAdded {
+                        related_record_id: 2,
+                        relationship_kind: Some(RecordRelationshipKind::DependsOn),
+                    })
+    );
+    assert_eq!(store.readiness(4).unwrap().blocked_by, [2]);
+    assert!(store.readiness(5).unwrap().may_start());
     drop(store);
 
     let compared = compare(&f.source, &copy);

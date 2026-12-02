@@ -9,17 +9,14 @@ pub mod completion;
 pub mod findings;
 pub mod outcomes;
 pub mod prerequisites;
-pub mod spec_plans;
-pub mod stacks;
 pub mod storage_upgrade;
-pub mod task_inspection;
 mod workspaces;
 pub use workspaces::{Workspace, WorkspaceRepository};
 mod projects;
 pub use projects::{ProjectReference, canonical_project_root};
 pub mod record_browsing;
 mod record_planning;
-pub use record_planning::RecordReadiness;
+pub use record_planning::{Readiness, RecordReadiness};
 
 /// A Project registered with Forge.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -48,35 +45,20 @@ pub enum RecordStatus {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RecordRelationshipKind {
     ParentChild,
-    /// Historical audit/storage representation, rejected by public declarations.
+    /// The prerequisite kind older Update Log entries name; never declared or stored now.
     DependsOn,
-    /// Completion-only prerequisite; stored using the supported explicit-intent representation.
+    /// The only prerequisite link: the `from` Record cannot start until the `to` Record is Done.
     WaitsFor,
-    /// Completion and verified repository inheritance from the immediate predecessor.
-    BuildsOn,
     GeneratedBy,
     /// Non-hierarchical membership of a Spec or Wayfinder in an Initiative.
     Initiative,
 }
 
-/// Prerequisite policy shared by readiness and inheritance validation.
-/// Historical dependencies remain distinct for explicit offline conversion.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PrerequisiteKind {
-    WaitsFor,
-    BuildsOn,
-    LegacyDependsOn,
-}
-
 impl RecordRelationshipKind {
+    /// Whether this kind is a prerequisite link, as Waits-For is.
     #[must_use]
-    pub fn prerequisite_kind(self) -> Option<PrerequisiteKind> {
-        match self {
-            Self::WaitsFor => Some(PrerequisiteKind::WaitsFor),
-            Self::BuildsOn => Some(PrerequisiteKind::BuildsOn),
-            Self::DependsOn => Some(PrerequisiteKind::LegacyDependsOn),
-            Self::ParentChild | Self::GeneratedBy | Self::Initiative => None,
-        }
+    pub fn is_prerequisite(self) -> bool {
+        self == Self::WaitsFor
     }
 }
 
@@ -84,8 +66,6 @@ impl RecordRelationshipKind {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RecordRelationship {
     pub kind: RecordRelationshipKind,
-    /// Explicit non-inheritance intent, valid only for a dependency.
-    pub ordering_only: bool,
     /// The directional source. For prerequisites, this is the blocked Record; for
     /// `GeneratedBy`, this is the generated Record.
     pub from_id: u64,
@@ -96,19 +76,6 @@ pub struct RecordRelationship {
     pub parent_id: u64,
     /// Hierarchy compatibility field, populated only for `ParentChild`.
     pub child_id: u64,
-}
-
-impl RecordRelationship {
-    /// Interpret the supported stored designation at the application boundary.
-    #[must_use]
-    pub fn prerequisite_kind(&self) -> Option<PrerequisiteKind> {
-        match self.kind.prerequisite_kind() {
-            Some(PrerequisiteKind::LegacyDependsOn) if self.ordering_only => {
-                Some(PrerequisiteKind::WaitsFor)
-            }
-            kind => kind,
-        }
-    }
 }
 
 /// The immutable kind selected when a Record opens.
@@ -465,12 +432,15 @@ pub struct ManagedWorktreeInfo {
 
 /// Persistence operations for generic Records.
 pub trait RecordRepository: ProjectRepository {
-    /// Validate complete Task configuration before preparation or execution.
-    /// Persistence repeats this at the writer boundary authorizing effects.
+    /// Whether an Open Record may start: its unfinished direct prerequisites and its Open
+    /// parent Spec. `start` refuses on the same answer.
     /// # Errors
-    /// Rejects incomplete plans, incompatible Checks and disabled Spec execution.
-    fn validate_task_execution_plan(&self, _record: u64) -> Result<(), RegistrationError> {
-        Ok(())
+    /// Returns scope, storage, or unsupported-operation failures.
+    fn readiness(&self, _record: u64) -> Result<Readiness, RegistrationError> {
+        Err(RegistrationError::new(
+            "unsupported",
+            "Record readiness unavailable",
+        ))
     }
 
     /// Read opening and latest Record Update timestamps without loading the Update Log.
@@ -483,64 +453,6 @@ pub trait RecordRepository: ProjectRepository {
         ))
     }
 
-    /// Read explicit stack membership.
-    /// # Errors
-    /// Returns scope or storage failures.
-    fn task_stack(&self, _record: u64) -> Result<Option<stacks::TaskStack>, RegistrationError> {
-        Ok(None)
-    }
-    /// Atomically configure membership, implied dependency and history.
-    /// # Errors
-    /// Rejects incompatible Checks, invalid scope, cycles, forks and prepared suffixes.
-    fn configure_task_stack(
-        &self,
-        _record: u64,
-        _source: &stacks::StackSource,
-    ) -> Result<stacks::TaskStack, RegistrationError> {
-        Err(RegistrationError::new(
-            "unsupported",
-            "Task stacks unavailable",
-        ))
-    }
-    /// Pin the Base Commit against an unchanged stack snapshot.
-    /// # Errors
-    /// Rejects stale configuration, unready predecessors and incompatible evidence.
-    fn pin_task_stack(
-        &self,
-        _expected: &stacks::TaskStack,
-        _commit: &str,
-    ) -> Result<stacks::TaskStack, RegistrationError> {
-        Err(RegistrationError::new(
-            "unsupported",
-            "Task stacks unavailable",
-        ))
-    }
-    /// Persist independently observed publication against current evidence and ownership.
-    /// # Errors
-    /// Rejects stale observations, incomplete reviews and unauthorized publication attempts.
-    fn record_stack_publication(
-        &self,
-        _expected: &stacks::TaskStack,
-        _publication: &stacks::Publication,
-    ) -> Result<stacks::TaskStack, RegistrationError> {
-        Err(RegistrationError::new(
-            "unsupported",
-            "Task stacks unavailable",
-        ))
-    }
-    /// Persist independently observed unchanged output against current ownership and evidence.
-    /// # Errors
-    /// Rejects stale evidence, incomplete reviews and unauthorized publication attempts.
-    fn record_stack_unchanged(
-        &self,
-        _expected: &stacks::TaskStack,
-        _result: &stacks::UnchangedResult,
-    ) -> Result<stacks::TaskStack, RegistrationError> {
-        Err(RegistrationError::new(
-            "unsupported",
-            "Task stacks unavailable",
-        ))
-    }
     /// Read current Project criteria and bounded attributed replacement history.
     ///
     /// # Errors
@@ -746,18 +658,6 @@ pub trait RecordRepository: ProjectRepository {
             "Check invalidation is unavailable",
         ))
     }
-    /// Read-only bounded Task activity projection; never contacts a provider.
-    /// # Errors
-    /// Returns scope, storage or unsupported-inspection errors.
-    fn task_activity(
-        &self,
-        _record_id: u64,
-    ) -> Result<task_inspection::TaskActivity, RegistrationError> {
-        Err(RegistrationError::new(
-            "task-inspection-unavailable",
-            "Task activity inspection is unavailable",
-        ))
-    }
     /// Returns a request-local repository confined to an existing Workspace.
     /// # Errors
     /// Returns an error when Workspace selection is unsupported or invalid.
@@ -784,19 +684,6 @@ pub trait RecordRepository: ProjectRepository {
     ///
     /// Returns a user-facing validation or storage failure.
     fn open_typed_record(&self, record: &NewTypedRecord) -> Result<Record, RegistrationError>;
-    /// Returns the Task Base Commit an older version stored when the Task opened, if any.
-    /// Opening a Task stores none now.
-    ///
-    /// # Errors
-    ///
-    /// Returns a user-facing error when lookup is unsupported or storage fails.
-    fn task_base_commit(&self, record_id: u64) -> Result<Option<String>, RegistrationError> {
-        let _ = record_id;
-        Err(RegistrationError::new(
-            "base-commit-unavailable",
-            "Task Base Commit persistence is unavailable",
-        ))
-    }
     /// Opens a Task beneath a Spec, assigning the Spec's scope and membership atomically.
     ///
     /// # Errors
@@ -990,7 +877,6 @@ pub struct AgentProfile {
 
 /// The application boundary for operations shared by all transports.
 pub struct Application {
-    stack_hosting: Option<std::sync::Arc<dyn stacks::StackHosting>>,
     workspaces: Option<Box<dyn WorkspaceRepository>>,
     records: Box<dyn RecordRepository>,
     managed_worktrees: Option<Box<dyn ManagedWorktreeRepository>>,
@@ -1007,7 +893,6 @@ impl Application {
     ) -> Self {
         Self {
             records,
-            stack_hosting: None,
             workspaces: None,
             managed_worktrees: None,
             worktree_adapter: None,
@@ -1025,7 +910,6 @@ impl Application {
     ) -> Self {
         Self {
             records,
-            stack_hosting: None,
             workspaces: None,
             managed_worktrees: Some(managed_worktrees),
             worktree_adapter: Some(worktree_adapter),
@@ -1041,7 +925,6 @@ impl Application {
     /// Returns a user-facing error for missing or unsupported Workspace selection.
     pub fn records_in_workspace(&self, workspace: &str) -> Result<Self, RegistrationError> {
         Ok(Self {
-            stack_hosting: self.stack_hosting.clone(),
             records: self.records.records_in_workspace(workspace)?,
             workspaces: None,
             managed_worktrees: None,
@@ -1081,15 +964,6 @@ impl Application {
     ) -> Result<WorktreeClaim, RegistrationError> {
         let managed = self.managed_worktrees()?;
         let adapter = self.worktree_adapter()?;
-        if let Some(stack) = self.prepare_task_stack(record_id)?
-            && (branch != stacks::task_branch(record_id)
-                || stack.base_commit.as_deref() != Some(base))
-        {
-            return Err(RegistrationError::new(
-                "stack-blocked",
-                "stack worktree must use its deterministic branch and pinned Base Commit",
-            ));
-        }
         let record = managed.show_record(record_id)?;
         if !is_worktree_eligible(&record) {
             return Err(RegistrationError::new(
@@ -1202,13 +1076,11 @@ impl Application {
         let project = managed.project(&record.project_slugs[0])?;
         let path = managed.worktree_path(record_id)?;
         validate_managed_worktree_placement(&path)?;
-        // Tasks opened before base commits were dropped still have one to check.
-        let base = managed.task_base_commit(record_id)?;
         self.worktree_adapter()?.validate_recovery(
             &project.project_root,
             &path,
             &format!("feat/forge-{record_id}"),
-            base.as_deref(),
+            None,
         )?;
         managed.recover_worktree_claim(record_id, &path)
     }
@@ -1804,7 +1676,7 @@ fn reject_legacy_prerequisite_declaration(
     if kind == RecordRelationshipKind::DependsOn {
         return Err(RegistrationError::new(
             "unsupported-relationship-kind",
-            "Legacy prerequisite declaration rejected; use waits-for for completion only or builds-on for completion and verified repository inheritance",
+            "depends-on is no longer a prerequisite kind; use waits-for",
         ));
     }
     Ok(())
@@ -1869,10 +1741,6 @@ mod tests {
             records.push(record.clone());
             Ok(record)
         }
-        fn task_base_commit(&self, _: u64) -> Result<Option<String>, RegistrationError> {
-            Ok(Some("test-base".into()))
-        }
-
         fn open_task_under_spec_at_template(
             &self,
             body: &str,
@@ -1890,7 +1758,6 @@ mod tests {
             let mut records = self.records.lock().unwrap();
             let task_id = (records.len() + 1) as u64;
             let relationship = RecordRelationship {
-                ordering_only: false,
                 kind: RecordRelationshipKind::ParentChild,
                 from_id: task_id,
                 to_id: spec_id,
@@ -1949,7 +1816,6 @@ mod tests {
             let mut records = self.records.lock().unwrap();
             let task_id = (records.len() + 1) as u64;
             let relationship = RecordRelationship {
-                ordering_only: false,
                 kind: RecordRelationshipKind::ParentChild,
                 from_id: task_id,
                 to_id: wayfinder_id,
@@ -2014,7 +1880,6 @@ mod tests {
             let mut records = self.records.lock().unwrap();
             let grilling_id = (records.len() + 1) as u64;
             let relationship = RecordRelationship {
-                ordering_only: false,
                 kind: RecordRelationshipKind::ParentChild,
                 from_id: grilling_id,
                 to_id: wayfinder_id,
@@ -2098,7 +1963,7 @@ mod tests {
                 .relationships
                 .iter()
                 .filter(|relationship| {
-                    relationship.prerequisite_kind().is_some() && relationship.from_id == id
+                    relationship.kind.is_prerequisite() && relationship.from_id == id
                 })
                 .filter_map(|relationship| {
                     records
@@ -2196,7 +2061,7 @@ mod tests {
                 .ok_or_else(|| {
                     RegistrationError::new("record-not-found", "Record does not exist")
                 })?;
-            if kind.prerequisite_kind().is_some() {
+            if kind.is_prerequisite() {
                 if records[child].status != RecordStatus::Open {
                     return Err(RegistrationError::new(
                         "blocked-record-not-open",
@@ -2215,7 +2080,6 @@ mod tests {
                     ));
                 }
                 let relationship = RecordRelationship {
-                    ordering_only: false,
                     kind,
                     from_id: child_id,
                     to_id: parent_id,
@@ -2271,7 +2135,6 @@ mod tests {
                 );
             }
             let relationship = RecordRelationship {
-                ordering_only: false,
                 kind: RecordRelationshipKind::ParentChild,
                 from_id: child_id,
                 to_id: parent_id,
@@ -2639,7 +2502,7 @@ mod tests {
         ] {
             let error = result.unwrap_err();
             assert_eq!(error.code, "unsupported-relationship-kind");
-            assert!(error.message.contains("waits-for") && error.message.contains("builds-on"));
+            assert!(error.message.contains("waits-for"), "{}", error.message);
         }
         assert_eq!(app.show_record(blocked.id).unwrap(), blocked);
         assert_eq!(app.show_record(prerequisite.id).unwrap(), prerequisite);

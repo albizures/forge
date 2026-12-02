@@ -4,153 +4,13 @@
 #[path = "support/daemon.rs"]
 mod daemon;
 
+#[path = "support/world.rs"]
+mod world;
+
 use daemon::RunningDaemon;
-use forge_app::{Project, ProjectRepository, WorkspaceRepository};
-use forge_store::SqliteProjectRepository;
-use jsonrpsee::core::client::ClientT;
 use serde_json::{Value, json};
-use std::{
-    path::{Path, PathBuf},
-    process::{Command, Output},
-};
-
-fn git(directory: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .current_dir(directory)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-}
-
-/// A Workspace `test` with one Project `test/api`, served by a real daemon.
-struct World {
-    root: tempfile::TempDir,
-    daemon: RunningDaemon,
-}
-
-impl World {
-    async fn new() -> Self {
-        let root = tempfile::tempdir().unwrap();
-        let workspace = root.path().join("workspace");
-        let project = workspace.join("api");
-        std::fs::create_dir_all(&project).unwrap();
-        git(&project, &["init", "-q"]);
-        git(&project, &["config", "user.email", "test@example.test"]);
-        git(&project, &["config", "user.name", "Test"]);
-        git(&project, &["commit", "--allow-empty", "-qm", "base"]);
-        let store = SqliteProjectRepository::open(&root.path().join("store.sqlite")).unwrap();
-        store.create_workspace("test", "test", &workspace).unwrap();
-        store
-            .register(&Project {
-                reference: "test/api".into(),
-                workspace_id: "test".into(),
-                slug: "api".into(),
-                project_root: project.canonicalize().unwrap(),
-                origin_url: "https://example.test/api".into(),
-            })
-            .unwrap();
-        drop(store);
-        let daemon = RunningDaemon::start(&root.path().join("store.sqlite"), root.path()).await;
-        Self { root, daemon }
-    }
-
-    fn project_root(&self) -> PathBuf {
-        self.root.path().join("workspace").join("api")
-    }
-
-    async fn forge(&self, args: &[&str]) -> Output {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_forge"));
-        command.args(args).args([
-            "--workspace",
-            "test",
-            "--server-url",
-            &self.daemon.rpc_url(),
-            "--json",
-        ]);
-        tokio::task::spawn_blocking(move || command.output().unwrap())
-            .await
-            .unwrap()
-    }
-
-    async fn json(&self, args: &[&str]) -> Value {
-        let output = self.forge(args).await;
-        assert!(
-            output.status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        serde_json::from_slice(&output.stdout).unwrap()
-    }
-
-    /// Runs a command that must fail and returns what it printed on stderr.
-    async fn refused(&self, args: &[&str]) -> String {
-        let output = self.forge(args).await;
-        assert!(!output.status.success(), "{args:?} succeeded: {output:?}");
-        String::from_utf8_lossy(&output.stderr).into_owned()
-    }
-
-    async fn open(&self, args: &[&str]) -> String {
-        self.json(args).await["id"].as_u64().unwrap().to_string()
-    }
-
-    async fn task(&self, body: &str) -> String {
-        self.open(&["task", "open", "--body", body, "--project", "test/api"])
-            .await
-    }
-
-    async fn spec(&self, body: &str) -> String {
-        self.open(&["spec", "open", "--body", body, "--project", "test/api"])
-            .await
-    }
-
-    async fn under_spec(&self, spec: &str, body: &str) -> String {
-        self.open(&["task", "under-spec", "--spec", spec, "--body", body])
-            .await
-    }
-
-    async fn generic(&self, body: &str) -> String {
-        self.open(&["record", "open", "--body", body, "--no-projects"])
-            .await
-    }
-
-    async fn show(&self, record: &str) -> Value {
-        self.json(&["record", "show", record]).await
-    }
-
-    async fn status(&self, record: &str) -> String {
-        self.show(record).await["status"].as_str().unwrap().into()
-    }
-
-    async fn updates(&self, record: &str) -> Vec<Value> {
-        self.json(&["record", "updates", record]).await["updates"]
-            .as_array()
-            .unwrap()
-            .clone()
-    }
-
-    async fn start(&self, record: &str) {
-        self.json(&["record", "start", record]).await;
-    }
-
-    async fn done(&self, record: &str) {
-        self.json(&["record", "done", record]).await;
-    }
-
-    async fn rpc(&self, method: &str, params: Value) -> jsonrpsee::core::client::Error {
-        let client = jsonrpsee::http_client::HttpClientBuilder::default()
-            .build(self.daemon.rpc_url())
-            .unwrap();
-        client
-            .request::<Value, _>(method, jsonrpsee::rpc_params![params])
-            .await
-            .unwrap_err()
-    }
-
-    async fn stop(self) {
-        self.daemon.stop().await;
-    }
-}
+use std::process::Command;
+use world::World;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn start_is_refused_only_for_a_started_record_an_unfinished_prerequisite_or_an_open_parent_spec()
@@ -164,17 +24,7 @@ async fn start_is_refused_only_for_a_started_record_an_unfinished_prerequisite_o
 
     let prerequisite = world.task("Prerequisite").await;
     let waiting = world.task("Waits").await;
-    world
-        .json(&[
-            "record",
-            "relate",
-            &waiting,
-            "--kind",
-            "waits-for",
-            "--to",
-            &prerequisite,
-        ])
-        .await;
+    world.relate(&waiting, &prerequisite).await;
     let refused = world.refused(&["record", "start", &waiting]).await;
     assert!(refused.contains("dependencies-not-done"), "{refused}");
     world.start(&prerequisite).await;
@@ -218,17 +68,13 @@ async fn done_needs_a_resolution_from_open_and_is_refused_only_by_unfinished_chi
     // blocking Finding are never read.
     let prerequisite = world.task("Unfinished prerequisite").await;
     let worked = world.task("Worked").await;
+    world.relate(&worked, &prerequisite).await;
+    world
+        .json(&["record", "done", &prerequisite, "--message", "For now"])
+        .await;
     world.start(&worked).await;
     world
-        .json(&[
-            "record",
-            "relate",
-            &worked,
-            "--kind",
-            "waits-for",
-            "--to",
-            &prerequisite,
-        ])
+        .json(&["record", "reopen", &prerequisite, "--message", "Not yet"])
         .await;
     world
         .json(&[
@@ -329,17 +175,7 @@ async fn reopen_returns_work_to_open_and_keeps_the_old_resolution_in_its_update(
     // A Done Record keeps its old resolution only in the Update; started dependents stay.
     let done = world.task("Completed by mistake").await;
     let dependent = world.task("Dependent").await;
-    world
-        .json(&[
-            "record",
-            "relate",
-            &dependent,
-            "--kind",
-            "waits-for",
-            "--to",
-            &done,
-        ])
-        .await;
+    world.relate(&dependent, &done).await;
     world
         .json(&["record", "done", &done, "--message", "Merged"])
         .await;

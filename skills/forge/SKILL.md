@@ -41,39 +41,21 @@ Use the Record Body for Markdown work content, including research, prototype, an
 ## Operate records
 
 1. Inspect the Record, its Comments, and Update Log before changing it.
-2. Declare prerequisites with `record relate --kind waits-for` for completion only or `--kind builds-on` for completion plus verified repository inheritance; `--to` names the prerequisite. Builds-On connects Tasks in one Project and derives a linear Stack, including unchanged review/verification consumers. Configure its root with `task stack root <id> --repository <owner/repo> --remote <remote> --base <branch>` and inspect with `task stack show <id> --json`; no separate predecessor declaration is needed. Prose and shared parentage do not select intent. `generated-by` records provenance, not a prerequisite or parent.
+2. Declare prerequisites with `record relate --kind waits-for`; `--to` names the prerequisite. Waits-For is the only prerequisite link, and it changes only while the waiting Record is Open: to add a blocker found mid-work, `record reopen` first. `generated-by` records provenance, not a prerequisite or parent.
 3. Advance Open → In Progress with `record start`.
 4. Record substantive outcomes with `record comment --message`. Comments are immutable; revise a non-Done Record's canonical content with `record edit --body`.
 5. Complete In Progress work with `record done`. Completion Resolution is optional free text, not a required slug. Complete a parent only after its children are Done.
 
 Specs remain Open while planning; validated `record start` authorizes child execution only after the complete persisted plan passes validation. Structural Task/prerequisite/root-configuration edits are initially restricted after start. Upgraded In Progress Specs are revalidated, not grandfathered. Open → In Progress → Done remain the three lifecycle statuses.
 
-Normal Task show/list expose Checks. Inspection does not launch or resume work. For a wrong checkout or legacy inheritance rejection, inspect the expected/verified Stack evidence, then use supported operator recovery; it launches nothing. Changing lifecycle alone does not repair lineage.
+Normal Task show/list expose Checks. Inspection does not launch or resume work.
 
-`record list --status open` is a Workspace-local inventory, not a readiness guarantee. `ready` checks direct prerequisites, parent-Spec execution and persisted inheritance configuration. Add `--planning`, `--include-hitl`, or `--blocked` as needed; inspect `blocked_by` separately from `execution_blockers`. Readiness is not a live hosting observation: authoritative execution operations revalidate required predecessor evidence. Cross-Workspace scope, membership, dependency and provenance changes are rejected. This CLI does not expose `next` or store-management commands. If a required capability is absent, report that gap rather than inventing a command or editing persistence directly.
+`record list --status open` is a Workspace-local inventory, not a readiness guarantee. `ready` lists exactly the Open Records `start` would accept: every direct prerequisite is Done and the parent Spec is not Open. Add `--planning`, `--include-hitl`, or `--blocked` as needed; with `--json`, `blocked_by` lists unfinished prerequisites and `open_parent_spec` names an Open parent Spec. Cross-Workspace scope, membership, dependency and provenance changes are rejected. This CLI does not expose `next` or store-management commands. If a required capability is absent, report that gap rather than inventing a command or editing persistence directly.
 
 ## Operators
 
 Setup hooks and destructive worktree actions are operator responsibilities. Inspect command help and persisted evidence before acting.
 
-Forge owns managed local worktrees and explicit Task stacks.
-Use `forge task stack --help` for stack configuration, destination reads and
-publication verification. Stack branches use
-`feat/forge-<record-id>`; links identify predecessors explicitly, never by ID
-arithmetic. The final `Publication` Check requires either verified changed output
-in an open non-draft PR, or independently verified clean output at exactly the
-prepared input commit. For unchanged output, use:
-
-```sh
-forge task stack publish-unchanged 44 --json
-```
-
-Then record the ordinary passing Publication outcome; verification alone
-neither passes the Check nor completes the Task. Changed commits require normal
-publication even with identical trees: agents use `git`/`gh` to push and
-create/reuse PRs, while Forge independently validates their stack evidence.
-Merge is not required. Unchanged predecessors carry their verified commit and
-the applicable publication base without empty PRs. Stack handoff transfers Git
-commits only; report external files and state separately. Non-stacked Tasks retain
-existing behavior. Integration and recovery remain operator responsibilities;
-never edit Forge persistence by hand.
+Forge owns managed local worktrees. It runs no `git fetch` and no `gh`; pushing
+branches and opening PRs is left to agents and operators. Integration and recovery
+remain operator responsibilities; never edit Forge persistence by hand.

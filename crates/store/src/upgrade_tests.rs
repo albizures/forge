@@ -92,3 +92,11 @@ fn reopen_fields_on_an_old_update_roll_back_the_step() {
         "the step wrote reopen fields into 1 old record_updates rows",
     );
 }
+
+#[test]
+fn a_lost_prerequisite_link_rolls_back_the_step() {
+    assert_rolled_back(
+        "DELETE FROM record_relationships WHERE from_id = 6 AND to_id = 2",
+        "the step did not carry every record_relationships row, with prerequisite links as waits-for",
+    );
+}

@@ -15,7 +15,6 @@ fn fresh_schema_uses_record_ownership_and_preserves_neutral_and_git_names() {
         "check_invalidations",
         "check_activities",
         "finding_activities",
-        "task_base_commits",
     ] {
         let exists: bool = connection
             .query_row(
@@ -93,10 +92,6 @@ fn fresh_schema_uses_record_ownership_and_preserves_neutral_and_git_names() {
         unique_columns
             .iter()
             .any(|columns| columns == &["record_id", "name"])
-    );
-    assert_eq!(
-        columns(&connection, "task_base_commits"),
-        ["record_id", "base_commit"]
     );
     drop(connection);
     std::fs::remove_file(path).unwrap();

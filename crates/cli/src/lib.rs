@@ -122,19 +122,6 @@ pub async fn request_register_project_selected(
         .map_err(|error| format!("could not register Project through Forge daemon: {error}"))
 }
 
-/// Operate an explicitly selected Task stack.
-/// # Errors
-/// Returns routing, policy, hosting or storage failures.
-pub async fn request_task_stack(
-    endpoint: impl Into<RecordEndpoint>,
-    request: forge_rpc::TaskStackRequest,
-) -> Result<Option<forge_rpc::TaskStack>, String> {
-    record_client(endpoint)?
-        .task_stack(request)
-        .await
-        .map_err(record_error("task stack"))
-}
-
 #[must_use]
 pub fn render_project_registered(project: &RegisterProjectResponse) -> String {
     format!(
@@ -938,21 +925,6 @@ pub fn render_record(record: &RecordResponse) -> String {
             relationship.kind, relationship.from_id, relationship.to_id,
         );
     }
-    if let Some(stack) = record.activity.as_ref().and_then(|a| a.stack.as_ref()) {
-        let _ = write!(
-            text,
-            "\nStack Predecessor: {:?}; expected input: {}; verified predecessor: {} (persisted)",
-            stack.predecessor,
-            stack.expected_commit.as_deref().unwrap_or("not prepared"),
-            stack
-                .verified_predecessor_commit
-                .as_deref()
-                .unwrap_or("unavailable")
-        );
-        if let Some(problem) = &stack.problem {
-            let _ = write!(text, "\nStack evidence: {problem}");
-        }
-    }
     if let Some(checks) = &record.checks {
         let remaining = checks
             .iter()
@@ -1226,7 +1198,6 @@ mod tests {
         let records = ListRecordsResponse {
             records: vec![RecordResponse {
                 forced_completion: None,
-                activity: None,
                 checks: None,
                 workspace_id: "test".into(),
                 id: 4,
@@ -1275,7 +1246,6 @@ mod tests {
         assert_eq!(
             render_record_opened(&RecordResponse {
                 forced_completion: None,
-                activity: None,
                 checks: None,
                 workspace_id: "test".into(),
                 id: 4,

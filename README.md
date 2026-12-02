@@ -107,7 +107,6 @@ uses installed CLI help; no Forge source checkout or online manual is required.
 | [Workspaces](docs/workspaces.md) | Registration, selection, filesystem boundaries, and configuration ownership |
 | [Projects](docs/projects.md) | Workspace-local identities, nested main checkouts, and canonical roots |
 | [Records](docs/records.md) | Scope, lifecycle, hierarchy, and provenance |
-| [Task stacks](docs/stacks.md) | Linear branch inheritance and verified non-draft PR publication |
 | [Managed worktrees](docs/worktrees.md) | Manual checkout creation, safety checks, and repair |
 | [Forgeup operations](crates/docs/forgeup.md) | Revision registration, selection, daemon lifecycle, and recovery |
 | [Revision State upgrades](docs/state-upgrades.md) | Explicit database copy-and-upgrade, activation, rollback, and crash recovery |

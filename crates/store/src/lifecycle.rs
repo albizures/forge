@@ -5,7 +5,7 @@ use super::{
     SqliteProjectRepository, dependencies_not_done_error, insert_update, load_record,
     record_or_transition_error, storage_error, unfinished_prerequisite_ids,
 };
-use forge_app::{Record, RecordStatus, RecordType, RecordUpdateKind, RegistrationError};
+use forge_app::{Readiness, Record, RecordStatus, RecordType, RecordUpdateKind, RegistrationError};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 fn parent(c: &Connection, id: u64) -> Result<Option<Record>, RegistrationError> {
@@ -20,6 +20,18 @@ fn parent(c: &Connection, id: u64) -> Result<Option<Record>, RegistrationError> 
     parent
         .map(|p| load_record(c, p.cast_unsigned()))
         .transpose()
+}
+
+/// The one rule for "may start", read by `start` in its writer transaction and by `ready`:
+/// every direct prerequisite is Done and the parent Spec, if any, is not Open.
+pub(super) fn readiness(c: &Connection, id: u64) -> Result<Readiness, RegistrationError> {
+    let open_parent_spec = parent(c, id)?
+        .filter(|p| p.record_type == RecordType::Spec && p.status == RecordStatus::Open)
+        .map(|p| p.id);
+    Ok(Readiness {
+        blocked_by: unfinished_prerequisite_ids(c, id)?,
+        open_parent_spec,
+    })
 }
 
 impl SqliteProjectRepository {
@@ -48,20 +60,14 @@ impl SqliteProjectRepository {
             if record.status != RecordStatus::Open {
                 return record_or_transition_error(tx, id);
             }
-            let unfinished = unfinished_prerequisite_ids(tx, id)?;
-            if !unfinished.is_empty() {
-                return Err(dependencies_not_done_error(&unfinished));
+            let readiness = readiness(tx, id)?;
+            if !readiness.blocked_by.is_empty() {
+                return Err(dependencies_not_done_error(&readiness.blocked_by));
             }
-            if let Some(spec) = parent(tx, id)?
-                && spec.record_type == RecordType::Spec
-                && spec.status == RecordStatus::Open
-            {
+            if let Some(spec) = readiness.open_parent_spec {
                 return Err(RegistrationError::new(
                     "parent-spec-open",
-                    format!(
-                        "Spec {} is Open, so its plan is a draft; start the Spec first",
-                        spec.id
-                    ),
+                    format!("Spec {spec} is Open, so its plan is a draft; start the Spec first"),
                 ));
             }
             tx.execute(

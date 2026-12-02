@@ -8,14 +8,13 @@ fn record() -> RecordResponse {
         "status": "in_progress", "completion_resolution": null, "relationships": [],
         "checks": [{"id": 1, "record_id": 7, "name": "Review", "description": "Review output",
             "position": 0, "profile_revision": 1, "version": 1, "latest_assessment": null,
-            "current_verdict": null, "project": "api"}],
-        "activity": {"stack": null}
+            "current_verdict": null, "project": "api"}]
     }))
     .unwrap()
 }
 
 #[test]
-fn task_record_renders_pending_checks_without_assignment_activity() {
+fn task_record_renders_pending_checks_without_activity() {
     let record = record();
     let text = render_record(&record);
     for expected in ["in_progress", "Checks remaining: 1/1", "Review [pending]"] {
@@ -30,15 +29,7 @@ fn task_record_renders_pending_checks_without_assignment_activity() {
         assert!(!text.contains(removed), "stale {removed}: {text}");
     }
     let json = serde_json::to_value(&record).unwrap();
-    for removed in [
-        "state",
-        "assignment_id",
-        "historical_assignment_state",
-        "acknowledged_at_millis",
-        "retained_resources",
-    ] {
-        assert!(json["activity"].get(removed).is_none(), "stale {removed}");
-    }
+    assert!(json.get("activity").is_none(), "{json}");
     assert_eq!(
         serde_json::from_value::<RecordResponse>(json).unwrap(),
         record
@@ -48,17 +39,5 @@ fn task_record_renders_pending_checks_without_assignment_activity() {
             records: vec![record]
         }),
         text
-    );
-}
-
-#[test]
-fn records_without_activity_still_decode() {
-    let mut json = serde_json::to_value(record()).unwrap();
-    json.as_object_mut().unwrap().remove("activity");
-    assert!(
-        serde_json::from_value::<RecordResponse>(json)
-            .unwrap()
-            .activity
-            .is_none()
     );
 }

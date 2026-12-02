@@ -4,7 +4,6 @@
 //! exposes an unauthenticated service, so use that only on a trusted private network.
 
 mod browser;
-mod stacks;
 mod workspaces;
 
 use std::{
@@ -551,7 +550,6 @@ fn application_from_config(config: &DaemonConfig) -> Result<Application, String>
         Box::new(GitWorktreeAdapter),
         Box::new(GitInspector),
     )
-    .with_stack_hosting(Box::new(stacks::GitHubStackHosting))
     .with_workspace_repository(Box::new(open()?)))
 }
 
@@ -694,27 +692,6 @@ impl WorktreeApiServer for Daemon {
 
 #[async_trait]
 impl RecordApiServer for Daemon {
-    async fn task_stack(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::TaskStackRequest>,
-    ) -> RpcResult<Option<forge_app::stacks::TaskStack>> {
-        let app = self.record_application(&request.selection, &mut [])?;
-        let id = request.record.record_id;
-        match request.record.action {
-            forge_rpc::TaskStackAction::Show => app.task_stack(id),
-            forge_rpc::TaskStackAction::Configure { source } => {
-                app.configure_task_stack(id, &source).map(Some)
-            }
-            forge_rpc::TaskStackAction::Prepare => app.prepare_task_stack(id),
-            forge_rpc::TaskStackAction::PublishUnchanged => {
-                app.publish_unchanged_task_stack(id).map(Some)
-            }
-            forge_rpc::TaskStackAction::Publish { url } => {
-                app.publish_task_stack(id, &url).map(Some)
-            }
-        }
-        .map_err(rpc_error)
-    }
     async fn project_check_template_show(
         &self,
         request: forge_rpc::SelectedRecordRequest<forge_rpc::CheckTemplateShowRequest>,
@@ -908,8 +885,8 @@ impl RecordApiServer for Daemon {
                     .into_iter()
                     .map(|item| forge_rpc::ReadyRecordResponse {
                         record: item.record.into(),
-                        blocked_by: item.blocked_by,
-                        execution_blockers: item.execution_blockers,
+                        blocked_by: item.readiness.blocked_by,
+                        open_parent_spec: item.readiness.open_parent_spec,
                     })
                     .collect(),
             })
@@ -1079,12 +1056,6 @@ impl RecordApiServer for Daemon {
             .forced_completion(request.id)
             .map_err(rpc_error)?;
         if response.record_type == "task" {
-            response.activity = Some(
-                application
-                    .task_activity(request.id)
-                    .map_err(rpc_error)?
-                    .into(),
-            );
             response.checks = Some(
                 application
                     .list_record_checks(request.id)
@@ -1121,12 +1092,6 @@ impl RecordApiServer for Daemon {
                     .forced_completion(response.id)
                     .map_err(rpc_error)?;
                 if response.record_type == "task" {
-                    response.activity = Some(
-                        application
-                            .task_activity(response.id)
-                            .map_err(rpc_error)?
-                            .into(),
-                    );
                     response.checks = Some(
                         application
                             .list_record_checks(response.id)
@@ -1382,16 +1347,17 @@ fn relationship_kind(kind: &str) -> RpcResult<forge_app::RecordRelationshipKind>
     match kind {
         "child-of" => Ok(forge_app::RecordRelationshipKind::ParentChild),
         "waits-for" => Ok(forge_app::RecordRelationshipKind::WaitsFor),
-        "builds-on" => Ok(forge_app::RecordRelationshipKind::BuildsOn),
-        "depends-on" | "ordering-only-depends-on" => Err(rpc_error(RegistrationError::new(
-            "unsupported-relationship-kind",
-            "Legacy prerequisite declarations are no longer supported; use waits-for for completion only or builds-on for completion and verified repository inheritance",
-        ))),
+        "builds-on" | "depends-on" | "ordering-only-depends-on" => {
+            Err(rpc_error(RegistrationError::new(
+                "unsupported-relationship-kind",
+                format!("{kind} is no longer a Relationship kind; use waits-for"),
+            )))
+        }
         "generated-by" => Ok(forge_app::RecordRelationshipKind::GeneratedBy),
         "initiative" => Ok(forge_app::RecordRelationshipKind::Initiative),
         _ => Err(rpc_error(RegistrationError::new(
             "unsupported-relationship-kind",
-            "Relationship kind must be child-of, waits-for, builds-on, generated-by, or initiative",
+            "Relationship kind must be child-of, waits-for, generated-by, or initiative",
         ))),
     }
 }
@@ -1731,12 +1697,6 @@ async fn shutdown_signal() {
 
 #[cfg(test)]
 mod tests {
-    mod stack_tests {
-        include!("stack_tests.rs");
-    }
-    mod unchanged_checkout_tests {
-        include!("unchanged_checkout_tests.rs");
-    }
     mod check_tests {
         include!("check_tests.rs");
     }

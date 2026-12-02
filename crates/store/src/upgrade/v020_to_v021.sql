@@ -13,6 +13,11 @@ DROP TABLE dispatch_provider_generation;
 DROP TABLE task_progress_resets;
 DROP TABLE task_progress;
 DROP TABLE task_retry_counts;
+DROP TABLE task_unchanged_results;
+DROP TABLE task_stacks;
+DROP TABLE task_base_commits;
+DROP TABLE builds_on_dependencies;
+DROP TABLE ordering_only_dependencies;
 
 -- records loses Execution Mode.
 ALTER TABLE records DROP COLUMN execution_mode;
@@ -37,7 +42,7 @@ CREATE TABLE record_updates_next (
                 to_status TEXT,
                 related_record_id INTEGER REFERENCES records(id),
                 comment_id INTEGER,
-                relationship_kind TEXT CHECK (relationship_kind IN ('parent-child', 'depends-on', 'generated-by', 'initiative')),
+                relationship_kind TEXT CHECK (relationship_kind IN ('parent-child', 'depends-on', 'waits-for', 'generated-by', 'initiative')),
                 message TEXT,
                 previous_resolution TEXT
             );
@@ -47,3 +52,28 @@ DROP TABLE record_updates;
 ALTER TABLE record_updates_next RENAME TO record_updates;
 INSERT INTO forced_completions SELECT * FROM forced_completions_kept;
 DROP TABLE forced_completions_kept;
+
+-- Waits-For is the only prerequisite link. Builds-On, legacy and ordering-only links
+-- were all stored as depends-on, and all become waits-for. The table's index and
+-- triggers go with the old table and come back unchanged.
+CREATE TABLE record_relationships_next (
+                from_id INTEGER NOT NULL REFERENCES records(id),
+                to_id INTEGER NOT NULL REFERENCES records(id),
+                parent_id INTEGER REFERENCES records(id),
+                child_id INTEGER REFERENCES records(id) UNIQUE,
+                kind TEXT NOT NULL CHECK (kind IN ('parent-child', 'waits-for', 'generated-by', 'initiative')),
+                PRIMARY KEY (from_id, to_id, kind)
+            );
+INSERT INTO record_relationships_next (from_id, to_id, parent_id, child_id, kind)
+  SELECT from_id, to_id, parent_id, child_id, CASE kind WHEN 'depends-on' THEN 'waits-for' ELSE kind END FROM record_relationships;
+DROP TABLE record_relationships;
+ALTER TABLE record_relationships_next RENAME TO record_relationships;
+CREATE UNIQUE INDEX record_initiative_membership ON record_relationships(from_id) WHERE kind = 'initiative';
+CREATE TRIGGER record_relationship_workspace
+         BEFORE INSERT ON record_relationships
+         WHEN (SELECT workspace_id FROM records WHERE id = NEW.from_id) !=
+              (SELECT workspace_id FROM records WHERE id = NEW.to_id)
+         BEGIN SELECT RAISE(ABORT, 'cross-Workspace Record relationship'); END;
+CREATE TRIGGER record_relationship_endpoints_immutable
+         BEFORE UPDATE ON record_relationships
+         BEGIN SELECT RAISE(ABORT, 'Record relationship endpoints are immutable'); END;

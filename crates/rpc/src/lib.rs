@@ -1,7 +1,5 @@
 //! Shared JSON-RPC wire contract ownership boundary.
 
-mod task_inspection;
-pub use task_inspection::*;
 mod workspaces;
 pub use workspaces::*;
 mod record_selection;
@@ -19,33 +17,12 @@ pub use forge_app::outcomes::Evidence;
 pub use forge_app::outcomes::{AcceptedOutcome, Attempt, WorkState};
 pub use record_selection::*;
 
-pub use forge_app::stacks::{StackDestination, StackSource, TaskStack};
 use forge_app::{
     ApplicationStatus, ManagedWorktreeInfo, Project, Record, RecordComment, RecordRelationshipKind,
     RecordStatus, RecordUpdate, RecordUpdateKind, RegistrationError, WorktreeClaimState,
 };
 use jsonrpsee::{core::RpcResult, proc_macros::rpc};
 use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-pub enum TaskStackAction {
-    Show,
-    Configure {
-        source: forge_app::stacks::StackSource,
-    },
-    Prepare,
-    PublishUnchanged,
-    Publish {
-        url: String,
-    },
-}
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct TaskStackRequest {
-    pub record_id: u64,
-    pub action: TaskStackAction,
-}
 
 pub const SYSTEM_STATUS_METHOD: &str = "system.status";
 pub const PROJECT_REGISTER_METHOD: &str = "project.register";
@@ -123,11 +100,6 @@ pub trait WorktreeApi {
 
 #[rpc(client, server, namespace = "record")]
 pub trait RecordApi {
-    #[method(name = "taskStack")]
-    async fn task_stack(
-        &self,
-        request: SelectedRecordRequest<TaskStackRequest>,
-    ) -> RpcResult<Option<forge_app::stacks::TaskStack>>;
     #[method(name = "openInitiative")]
     async fn open_initiative(
         &self,
@@ -687,9 +659,10 @@ pub struct ReadyRecordsRequest {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ReadyRecordResponse {
     pub record: RecordResponse,
+    /// Direct prerequisites that are not Done.
     pub blocked_by: Vec<u64>,
-    #[serde(default)]
-    pub execution_blockers: Vec<String>,
+    /// The parent Spec while it is Open, else null.
+    pub open_parent_spec: Option<u64>,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ReadyRecordsResponse {
@@ -866,7 +839,6 @@ fn record_relationship_kind_name(kind: RecordRelationshipKind) -> String {
         RecordRelationshipKind::ParentChild => "parent-child",
         RecordRelationshipKind::DependsOn => "depends-on",
         RecordRelationshipKind::WaitsFor => "waits-for",
-        RecordRelationshipKind::BuildsOn => "builds-on",
         RecordRelationshipKind::GeneratedBy => "generated-by",
         RecordRelationshipKind::Initiative => "initiative",
     }
@@ -912,8 +884,8 @@ pub struct ReopenRecordRequest {
     pub message: String,
 }
 /// Links or unlinks a typed directional Record Relationship.
-/// `waits-for` requires completion only; `builds-on` additionally selects immediate
-/// verified repository inheritance. Legacy prerequisite names are rejected, not aliases.
+/// `waits-for` is the only prerequisite kind; `builds-on`, `depends-on` and
+/// `ordering-only-depends-on` are refused with an error naming `waits-for`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct RelateRecordRequest {
     pub from_id: u64,
@@ -931,9 +903,6 @@ pub struct RecordRelationshipResponse {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecordResponse {
-    /// Additive persisted activity summary on normal Task show/list; absent on other responses.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub activity: Option<TaskActivityResponse>,
     /// A past forced completion, kept as history; absent for ordinary completions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forced_completion: Option<forge_app::completion::ForcedCompletion>,
@@ -951,7 +920,6 @@ pub struct RecordResponse {
 impl From<Record> for RecordResponse {
     fn from(record: Record) -> Self {
         Self {
-            activity: None,
             forced_completion: None,
             checks: None,
             workspace_id: record.workspace_id,
@@ -967,13 +935,7 @@ impl From<Record> for RecordResponse {
                 .relationships
                 .into_iter()
                 .map(|relationship| RecordRelationshipResponse {
-                    kind: if relationship.prerequisite_kind()
-                        == Some(forge_app::PrerequisiteKind::WaitsFor)
-                    {
-                        "waits-for".into()
-                    } else {
-                        record_relationship_kind_name(relationship.kind)
-                    },
+                    kind: record_relationship_kind_name(relationship.kind),
                     from_id: relationship.from_id,
                     to_id: relationship.to_id,
                     parent_id: relationship.parent_id,

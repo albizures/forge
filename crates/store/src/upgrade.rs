@@ -181,9 +181,7 @@ fn decode_records(c: &Connection) -> Result<(), RegistrationError> {
     };
     for id in ids(c, "SELECT id FROM records ORDER BY id", [])? {
         let record = format!("Record {id}");
-        // Stacks decode with the Record while they exist (ticket 05 removes them).
         super::load_record(c, id)
-            .and_then(|_| super::stacks::load(c, id))
             .and_then(|_| super::completion::load(c, id))
             .map_err(named(record.clone()))?;
         for update in ids(

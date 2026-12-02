@@ -79,7 +79,6 @@ worktree_requests! {
     worktree_doctor => doctor(forge_rpc::DoctorManagedWorktreesRequest) -> forge_rpc::ListManagedWorktreesResponse;
 }
 requests! {
-    task_stack(forge_rpc::TaskStackRequest) -> Option<forge_rpc::TaskStack>;
     project_check_template_show(forge_rpc::CheckTemplateShowRequest) -> forge_rpc::TemplatePage;
     project_check_template_set(forge_rpc::CheckTemplateSetRequest) -> forge_rpc::CheckTemplate;
     record_finding_list(forge_rpc::RecordFindingListRequest) -> forge_rpc::FindingList;

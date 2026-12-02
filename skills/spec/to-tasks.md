@@ -79,22 +79,21 @@ forge task under-spec --spec 42 --expected-template-version 5 --body - --json
 
 The server rejects the Task, creating nothing, with `stale-version` if the template was replaced since preflight or `check-template-blocked` if it is no longer Stack-ready. Treat either as a configuration change: stop and report.
 
-Use actual returned IDs, even when non-consecutive; never assume `N-1`. Configure the first Task as Stack root and declare every later Task as building on the immediately preceding one, including unchanged code consumers. Create and configure each Task before creating the next. For example, if the root returned 44 and the next Task returned 49:
+Use actual returned IDs, even when non-consecutive; never assume `N-1`. Declare every later Task as waiting for the immediately preceding one, including review and verification Tasks. Create and configure each Task before creating the next. For example, if the root returned 44 and the next Task returned 49:
 
 ```sh
-forge task stack root 44 --repository acme/widgets --remote origin --base feature/payments
-forge record relate 49 --kind builds-on --to 44
+forge record relate 49 --kind waits-for --to 44
 ```
 
 Creation, relationships and root configuration are separate operations. On any failed write, unexpected child, validation error or concurrency conflict, stop. Report exact created IDs, Checks, relationships, Stack state and incomplete operations. Leave the incomplete plan Open; do not dispatch, blindly retry creation, delete children or repair through this mode.
 
 ## 5. Read back, start and report
 
-Read every Task, its Checks and relationships. Verify exact direct child membership, criterion coverage and the immediate Builds-On chain without forks. Inspect every Stack member:
+Read every Task, its Checks and relationships. Verify exact direct child membership, criterion coverage and the immediate Waits-For chain without forks. Inspect every Task:
 
 ```sh
-forge task stack show 44 --json
-forge task stack show 49 --json
+forge record show 44 --json
+forge record show 49 --json
 ```
 
 Require the resolved root destination and immediate Stack Predecessor for every successor, including unchanged Tasks; verify Waits-For prerequisites separately. Once the complete plan matches, invoke validated start:

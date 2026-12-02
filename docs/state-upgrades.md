@@ -9,7 +9,9 @@ Supported transfers target schema **21** from schema **20**, plus same-schema
 transfers of schema 21. A store at schema 19 or older is refused with a pointer to
 Forge's Stop revision (`56cd147`): upgrade it to schema 20 there first. The 20 → 21
 step drops the tables nothing reads any more, reshapes `records` (no Execution
-Mode) and `record_updates` (the reopen kind) keeping every row and field, and
+Mode), `record_updates` (the reopen kind) and `record_relationships` (every
+prerequisite link, Builds-On, legacy or ordering-only, becomes Waits-For) keeping
+every row and field, and
 keeps every other table row for row; it refuses only open Assignments, unretired Assignment resources and a live
 dispatch scan lease. The [store README](../crates/store/README.md#upgrading-from-schema-20)
 lists the tables and the checks. Newer, foreign, corrupt and structurally
@@ -61,32 +63,16 @@ registry lock and both database ownership locks.
 Preparation snapshots committed SQLite state, including WAL data, into private
 `state/<target>/upgrades/<id>/source.db`. The target's storage code applies the
 complete schema chain in one transaction to a unique `staging-<nonce>.db`. A schema marker advances
-only inside that transaction. Validation covers SQLite integrity, foreign keys,
-frozen table/index/trigger contracts, Record decoding and Workspace ownership,
-Stack decoding, ownership blockers, shared prerequisite cycles, endpoint/scope
-eligibility, linear topology, canonical intent, and retained execution evidence.
-The three transformed tables (`task_stacks`, `ordering_only_dependencies`,
-`builds_on_dependencies`) have conversion-specific assertions, including exact
-decoded Stack equivalence. Every other pre-existing table has an exact preservation
-inventory. No preparation or fabricated execution evidence is permitted.
-
-Incomplete Open Builds-On plans remain valid during both schema conversion and
-same-schema transfer. Missing root or successor execution configuration is not
-unresolved relationship intent. Inspection validates their topology and any
-stored source configuration without requiring execution completeness. This
-exception is limited to Open lineage without prepared commit pins or result
-evidence; started work, retained publication/unchanged results, and prepared
-chains still require complete configuration and the ordinary evidence checks.
-Upgrade never fills missing configuration, and execution authorization remains
-responsible for rejecting an incomplete plan.
+only inside that transaction. Validation covers SQLite integrity, foreign keys, the exact schema 21
+table/index/trigger contract, Record decoding, exact preservation of every kept
+table and field-by-field preservation of every reshaped one. Every prerequisite
+link, whether Builds-On, legacy or ordering-only, becomes Waits-For; Stacks,
+ordering markers and base commits are dropped. No execution evidence is fabricated.
 
 The inventory hashes each typed stored value, independently of row order and page
 layout, and includes row counts and schema definitions. It is not a substitute for
-migration-specific domain tests. Schema 13 intentionally normalizes legacy
-successor source JSON and predecessor columns; all prepared pins and publication
-JSON remain retained. Update history keeps its original dependency terminology.
-Offline validation does not certify live hosting: execution authorization still
-re-observes required external evidence after activation.
+migration-specific domain tests. Update history keeps its original dependency
+terminology.
 
 Only a validated, synced staging artifact is atomically published over a pristine
 destination. The receipt retains both Revision Identities, executable hashes,

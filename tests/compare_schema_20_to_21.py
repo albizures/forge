@@ -34,11 +34,15 @@ RESHAPED = {
     "record_updates": {"dropped": [], "added": ["message", "previous_resolution"]},
 }
 
+# Every prerequisite link becomes Waits-For: schema 20 stored Builds-On, legacy and
+# ordering-only links all as depends-on, told apart only by the dropped marker
+# tables. Every other row is kept as it was.
+RELATIONSHIPS = "record_relationships"
+PREREQUISITE_BEFORE, PREREQUISITE_AFTER = "depends-on", "waits-for"
+
 # Tables later steps reshape, convert or drop. Until then the step keeps them
 # exactly as they were.
 NOT_YET_HANDLED = {
-    # Reshaped.
-    "record_relationships",
     # Converted into Checks and Findings.
     "check_assessments",
     "record_checks",
@@ -53,11 +57,6 @@ NOT_YET_HANDLED = {
     "agent_assignment_resources",
     "assignment_unknown_resource_resolutions",
     "assignment_check_attempts",
-    "task_base_commits",
-    "task_stacks",
-    "builds_on_dependencies",
-    "ordering_only_dependencies",
-    "task_unchanged_results",
     "project_check_templates",
     "project_check_template_changes",
     "record_attempts",
@@ -74,12 +73,17 @@ DROPPED = {
     "assignment_nudges",
     "assignment_prompt_intents",
     "assignment_sessions",
+    "builds_on_dependencies",
     "dispatch_provider_generation",
+    "ordering_only_dependencies",
     "project_agent_dispatch_configuration",
     "retained_work_recoveries",
+    "task_base_commits",
     "task_progress",
     "task_progress_resets",
     "task_retry_counts",
+    "task_stacks",
+    "task_unchanged_results",
     "workspace_profile_preflight_blockers",
 }
 
@@ -131,6 +135,22 @@ def compare_reshaped(old, new, table, change):
     return problems
 
 
+def compare_relationships(old, new):
+    if columns(old, RELATIONSHIPS) != columns(new, RELATIONSHIPS):
+        return [f"{RELATIONSHIPS} columns changed"]
+    expected = Counter()
+    for row, count in rows(old, RELATIONSHIPS, "from_id, to_id, parent_id, child_id, kind").items():
+        kind = PREREQUISITE_AFTER if row[4] == PREREQUISITE_BEFORE else row[4]
+        expected[row[:4] + (kind,)] += count
+    after = rows(new, RELATIONSHIPS, "from_id, to_id, parent_id, child_id, kind")
+    if expected != after:
+        return [
+            f"{RELATIONSHIPS} rows differ: {sum((expected - after).values())} lost, "
+            f"{sum((after - expected).values())} added"
+        ]
+    return []
+
+
 def compare(old, new):
     problems = []
     if pragma(old, "user_version") != 20:
@@ -141,7 +161,7 @@ def compare(old, new):
         if pragma(connection, "application_id") != APPLICATION_ID:
             problems.append(f"{label} store is not a Forge store")
     old_tables, new_tables = tables(old), tables(new)
-    expected_old = UNCHANGED | set(RESHAPED) | NOT_YET_HANDLED | DROPPED
+    expected_old = UNCHANGED | set(RESHAPED) | {RELATIONSHIPS} | NOT_YET_HANDLED | DROPPED
     if old_tables != expected_old:
         problems.append(
             f"old store tables differ from schema 20: missing {sorted(expected_old - old_tables)}, "
@@ -156,6 +176,11 @@ def compare(old, new):
             problems.append(f"{table} is missing")
             continue
         problems.extend(compare_reshaped(old, new, table, RESHAPED[table]))
+    if RELATIONSHIPS in old_tables:
+        if RELATIONSHIPS in new_tables:
+            problems.extend(compare_relationships(old, new))
+        else:
+            problems.append(f"{RELATIONSHIPS} is missing")
     for table in sorted((UNCHANGED | NOT_YET_HANDLED) & old_tables):
         if table not in new_tables:
             problems.append(f"{table} is missing")

@@ -70,20 +70,25 @@ The step runs on a staging copy, never on the source, in one exclusive transacti
   `workspace_profile_preflight_blockers`, `retained_work_recoveries`,
   `assignment_execution_bindings`, `assignment_context_bootstrap`,
   `assignment_authorization_audits`, `assignment_sessions`, `assignment_nudges`,
-  `assignment_prompt_intents`, `task_progress`, `task_progress_resets` and
-  `task_retry_counts`.
+  `assignment_prompt_intents`, `task_progress`, `task_progress_resets`,
+  `task_retry_counts`, `task_unchanged_results`, `task_stacks`,
+  `task_base_commits`, `builds_on_dependencies` and `ordering_only_dependencies`.
 - **Reshaped, every row kept with its ID:** `records` loses `execution_mode`;
   `record_updates` takes the `reopened` kind and its new `message` and
   `previous_resolution` columns, empty on every old row. Old Updates keep their
   wording, including `execution-mode-changed`. `forced_completions` references
   `record_updates`, so its rows step aside while the table is rebuilt and come
-  back unchanged as read-only history.
+  back unchanged as read-only history. `record_relationships` turns every
+  prerequisite link into `waits-for`: Builds-On, legacy and ordering-only links
+  were all stored as `depends-on`, told apart only by the dropped marker tables.
+  Its index and triggers come back unchanged. Old Updates keep `depends-on`.
 - **Kept row for row, with their IDs:** every other table. This includes the
   tables later steps of the same upgrade will reshape, convert or drop.
 - **Checks in the transaction**, in order: `PRAGMA integrity_check`,
   `PRAGMA foreign_key_check`, exact equality of every kept table (definition and
   rows), field-by-field equality of what each reshaped table keeps (same rows, IDs
-  and values, no reopen fields on old Updates), then the result must match schema
+  and values, no reopen fields on old Updates, every relationship row kept with only
+  `depends-on` turned into `waits-for`), then the result must match schema
   21 exactly and every Record must decode with this version, its Updates, Checks,
   Findings and forced completion included (the error names the row). Any failure
   rolls back the step.
@@ -92,31 +97,6 @@ The target advertises no Waits-For decisions (`waits_for_decisions: false`) and
 refuses a decisions file. `tests/compare_schema_20_to_21.py OLD NEW` compares the
 two files independently of the migration; `cargo test --workspace` runs it on the
 synthetic store in `tests/fixtures/schema20_synthetic.sql`.
-
-## Canonical Builds-On topology
-
-`builds_on_dependencies` designates the code-consuming kind of a shared prerequisite
-row. It is the single authoritative immediate predecessor for canonical chains:
-
-| Column | Type / constraint |
-| --- | --- |
-| `from_id` | INTEGER PK; blocked Task, at most one code input |
-| `to_id` | INTEGER NOT NULL UNIQUE; prerequisite Task, at most one successor |
-| `kind` | TEXT NOT NULL DEFAULT `depends-on`, constrained to that value |
-
-The composite FK `(from_id, to_id, kind)` references `record_relationships` with
-`ON DELETE CASCADE`; a CHECK rejects self-links. Application policy plus writer
-transactions enforce same-Project Task endpoints, mutually exclusive intent,
-shared cycle/readiness checks, Open/unprepared affected suffixes, and started-Spec
-restrictions. Relationship, designation, execution-state initialization and audit
-commit atomically. Public reads expose `builds-on`, not the compatibility row kind.
-
-Canonical successors retain an evidence row in `task_stacks` with NULL predecessor
-and `{}` source JSON: it carries no mutable topology or competing root destination.
-Reads derive the predecessor and inherited destination from the relationship.
-Only roots retain repository/remote/selected branch configuration. Legacy Stack
-predecessor declarations are rejected with `record relate --kind builds-on`
-replacement guidance.
 
 ## Forced completion evidence
 
@@ -134,54 +114,6 @@ Forced completion is gone; `forced_completions` is read-only history that
 The row's presence is the forced marker. The linked Update supplies its timestamp
 and original status transition. Ordinary completions have no row, and nothing
 writes new rows.
-
-## Waits-For compatibility representation
-
-Canonical `waits-for` uses the existing `depends-on` row plus its explicit
-`ordering_only_dependencies` designation. Application reads expose `WaitsFor`;
-readiness and cycle SQL continue to traverse all persisted prerequisite rows.
-Removal checks the designation in the same transaction as deletion and history.
-The public cutover changes no storage revision or Management Protocol. Historical
-Update kinds remain unchanged; new designation Comments use Waits-For vocabulary.
-CLI, RPC and Application declarations reject legacy prerequisite names. Public
-inspection exposes canonical `kind` without the former `ordering_only` wire flag;
-that flag remains an internal representation, not an alternative intent model.
-Historical conversion uses the separate explicit offline upgrade path.
-
-`ordering_only_dependencies` persists explicit intent without changing ordinary
-`record_relationships` rows or readiness ordering:
-
-| Column | Type / constraint |
-| --- | --- |
-| `from_id` | INTEGER, composite PK; blocked Record |
-| `to_id` | INTEGER, composite PK; prerequisite Record |
-| `kind` | TEXT, constrained to `depends-on` |
-
-The composite FK `(from_id, to_id, kind)` references `record_relationships` and
-uses `ON DELETE CASCADE`, so removal cannot leave orphaned designations. Absence
-means no explicit exception, not code inheritance. Creation validates normal
-dependency scope and lifecycle, rejects Stack Predecessor contradictions, and
-records Relationship updates plus designation comments atomically. Changing
-intent uses supported dependency removal and recreation while Open; a Stack
-Predecessor dependency cannot be removed independently.
-
-## Unchanged publication results
-
-`task_unchanged_results` adds an alternative to PR-shaped `task_stacks.publication_json`:
-
-| Column | Type / constraint |
-| --- | --- |
-| `record_id` | INTEGER, PK and FK to `task_stacks(record_id)` |
-| `evidence_json` | TEXT; serialized `UnchangedResult` with repository evidence and generation |
-
-Only one current publication alternative is retained per Task. Acceptance validates
-exact prepared/output commit equality, generation, all preceding Checks and Manual
-ownership or the bound final Check Assignment in one transaction with audit history.
-The application independently observes a clean checkout before recording unchanged
-evidence and again at completion. Verification does not itself pass a Check: the
-ordinary evidence-bound Publication outcome is still required. Invalidation makes
-old evidence unusable; re-verification in a later generation replaces current
-publication evidence while retaining audit history.
 
 ## Entity Relationship Diagrams
 
@@ -359,10 +291,6 @@ erDiagram
         INTEGER record_id PK,FK
         TEXT reason
     }
-    task_base_commits {
-        INTEGER record_id PK,FK
-        TEXT base_commit
-    }
     workspace_dispatch_configuration {
         TEXT workspace_id PK,FK
         TEXT task_profile_type FK "Composite FK with task_profile_revision"
@@ -377,7 +305,6 @@ erDiagram
     projects ||--o{ worktree_claims : project_slug
     records ||--o| worktree_claims : record_id
     records ||--o| dispatch_holds : record_id
-    records ||--o| task_base_commits : record_id
     workspaces ||--o| workspace_dispatch_configuration : workspace_id
     agent_profiles o|--o{ workspace_dispatch_configuration : task_profile
     agent_profiles o|--o{ workspace_dispatch_configuration : grilling_profile
@@ -542,10 +469,10 @@ cross-Workspace scope; an update trigger rejects all updates to these rows.
 | `to_id` | INTEGER, FK → `records.id` |
 | `parent_id` | INTEGER?, FK → `records.id` |
 | `child_id` | INTEGER?, FK → `records.id`, UNIQUE |
-| `kind` | TEXT: `parent-child`, `depends-on`, `generated-by`, `initiative` |
+| `kind` | TEXT: `parent-child`, `waits-for`, `generated-by`, `initiative` |
 
 Composite PK: `(from_id, to_id, kind)`. Direction is child → parent for
-`parent-child`, dependent → prerequisite for `depends-on`, generated Record →
+`parent-child`, waiting → prerequisite for `waits-for`, generated Record →
 source for `generated-by`, and member → Initiative for `initiative`.
 `parent_id` and `child_id` support hierarchy constraints; non-hierarchy links use
 nulls. The unique `child_id` permits at most one parent per child.
@@ -569,7 +496,7 @@ repository/application rules rather than SQL checks.
 | `from_status`, `to_status` | TEXT? |
 | `related_record_id` | INTEGER?, FK → `records.id` |
 | `comment_id` | INTEGER?, deliberately no FK |
-| `relationship_kind` | TEXT?: `parent-child`, `depends-on`, `generated-by`, `initiative` |
+| `relationship_kind` | TEXT?: `parent-child`, `depends-on` (older entries only), `waits-for`, `generated-by`, `initiative` |
 | `assessment_id` | INTEGER?, deliberately no FK; used by `check-assessed` and `check-invalidated` |
 | `finding_activity_id` | INTEGER?, deliberately no FK; used by `finding-activity` |
 | `message` | TEXT?; the explanation of a `reopened` Update |
@@ -774,7 +701,6 @@ There is no composite FK to `agent_profiles`.
 | `project_managed_worktree_configuration` | `project_slug TEXT` PK/FK → `projects.slug`, `setup_hook TEXT` |
 | `worktree_claims` | `record_id INTEGER` PK/FK → `records.id`, `project_slug TEXT` FK → `projects.slug`, `path TEXT UNIQUE`, `state TEXT` in `reserving`, `active`, `cleanup-required` |
 | `dispatch_holds` | `record_id INTEGER` PK/FK → `records.id`, `reason TEXT` with nonblank trimmed value |
-| `task_base_commits` | `record_id INTEGER` PK/FK → `records.id`, `base_commit TEXT` with nonblank trimmed value |
 
 `worktree_claims_requiring_cleanup` indexes `state` only where
 `state = 'cleanup-required'`. Single-Project Task eligibility, worktree retention,

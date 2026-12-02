@@ -13,7 +13,7 @@ use super::{error, storage_error};
 pub(super) const SQL: &str = include_str!("v020_to_v021.sql");
 
 /// Tables the step drops. Keep in step with `v020_to_v021.sql`.
-pub(super) const DROPPED: [&str; 14] = [
+pub(super) const DROPPED: [&str; 19] = [
     "agent_dispatch_configuration",
     "assignment_authorization_audits",
     "assignment_context_bootstrap",
@@ -21,17 +21,22 @@ pub(super) const DROPPED: [&str; 14] = [
     "assignment_nudges",
     "assignment_prompt_intents",
     "assignment_sessions",
+    "builds_on_dependencies",
     "dispatch_provider_generation",
+    "ordering_only_dependencies",
     "project_agent_dispatch_configuration",
     "retained_work_recoveries",
+    "task_base_commits",
     "task_progress",
     "task_progress_resets",
     "task_retry_counts",
+    "task_stacks",
+    "task_unchanged_results",
     "workspace_profile_preflight_blockers",
 ];
 
 /// Kept tables whose rows the step rewrites. Each needs its own check in `verify`.
-const REWRITTEN: [&str; 2] = ["record_updates", "records"];
+const REWRITTEN: [&str; 3] = ["record_relationships", "record_updates", "records"];
 
 /// What `records` keeps: every field but `execution_mode`.
 const RECORD_FIELDS: &str =
@@ -40,10 +45,17 @@ const RECORD_FIELDS: &str =
 /// What `record_updates` keeps: every schema 20 field. The reopen fields are new.
 const UPDATE_FIELDS: &str = "SELECT id, record_id, created_at_millis, kind, from_mode, to_mode, mode_actor, mode_message, assessment_id, finding_activity_id, from_status, to_status, related_record_id, comment_id, relationship_kind FROM record_updates";
 
+/// What `record_relationships` keeps: every row, with each prerequisite link of any
+/// schema 20 form (Builds-On, legacy, ordering-only), stored as `depends-on`, as `waits-for`.
+const RELATIONSHIPS_BEFORE: &str = "SELECT from_id, to_id, parent_id, child_id, CASE kind WHEN 'depends-on' THEN 'waits-for' ELSE kind END FROM record_relationships";
+const RELATIONSHIPS_AFTER: &str =
+    "SELECT from_id, to_id, parent_id, child_id, kind FROM record_relationships";
+
 /// Digests of what the reshaped tables keep, taken before the step.
 pub(super) struct Kept {
     records: (u64, String),
     updates: (u64, String),
+    relationships: (u64, String),
 }
 
 /// What refuses the step at a schema 20 source: open Assignments, unretired
@@ -86,6 +98,7 @@ pub(super) fn apply(c: &Connection) -> Result<Kept, RegistrationError> {
     let kept = Kept {
         records: super::rows_digest(c, RECORD_FIELDS)?,
         updates: super::rows_digest(c, UPDATE_FIELDS)?,
+        relationships: super::rows_digest(c, RELATIONSHIPS_BEFORE)?,
     };
     c.execute_batch(SQL).map_err(storage_error)?;
     c.pragma_update(None, "user_version", 21)
@@ -109,13 +122,19 @@ pub(super) fn verify(
 }
 
 /// Field-by-field: every row of `records` and `record_updates` keeps its ID and every
-/// field it had, and no old Update gains reopen fields.
+/// field it had, and no old Update gains reopen fields. Every `record_relationships` row
+/// is kept, and only a prerequisite link's kind changes, to `waits-for`.
 fn reshaped_tables_keep_their_fields(c: &Connection, kept: &Kept) -> Result<(), RegistrationError> {
     if super::rows_digest(c, RECORD_FIELDS)? != kept.records {
         return Err(error("the step changed the kept fields of records"));
     }
     if super::rows_digest(c, UPDATE_FIELDS)? != kept.updates {
         return Err(error("the step changed the kept fields of record_updates"));
+    }
+    if super::rows_digest(c, RELATIONSHIPS_AFTER)? != kept.relationships {
+        return Err(error(
+            "the step did not carry every record_relationships row, with prerequisite links as waits-for",
+        ));
     }
     let filled: i64 = c
         .query_row(

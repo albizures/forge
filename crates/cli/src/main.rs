@@ -3,9 +3,6 @@ mod checks;
 mod findings;
 mod help;
 mod project_selection;
-#[cfg(test)]
-mod stack_tests;
-mod stacks;
 mod workspaces;
 
 use clap::{Args, Parser, Subcommand};
@@ -257,8 +254,6 @@ enum GrillingCommand {
 }
 #[derive(Debug, Subcommand)]
 enum TaskCommand {
-    /// Configure and inspect linear Task stacks and verified GitHub publication.
-    Stack(stacks::StackArgs),
     /// Open a standalone Task with zero or one Project.
     Open(OpenTaskArgs),
     /// Open a Task beneath a Spec, inheriting the Spec's Project Scope.
@@ -292,9 +287,9 @@ enum RecordCommand {
     Done(DoneRecordArgs),
     /// Return an In Progress or Done Record to Open, clearing its resolution into the Update Log.
     Reopen(ReopenRecordArgs),
-    /// Link Records with child-of, waits-for, builds-on, generated-by, or initiative membership.
+    /// Link Records with child-of, waits-for, generated-by, or initiative membership.
     Relate(RelationshipArgs),
-    /// Remove a child-of, waits-for, builds-on, generated-by, or initiative Relationship.
+    /// Remove a child-of, waits-for, generated-by, or initiative Relationship.
     Unrelate(RelationshipArgs),
     /// Add an immutable Comment to a Record.
     Comment(AddRecordCommentArgs),
@@ -382,18 +377,20 @@ struct DoneRecordArgs {
 }
 fn parse_relationship_kind(kind: &str) -> Result<String, String> {
     match kind {
-        "child-of" | "waits-for" | "builds-on" | "generated-by" | "initiative" => Ok(kind.into()),
-        "depends-on" | "ordering-only-depends-on" => Err(
-            "legacy prerequisite declaration rejected; use waits-for for completion only or builds-on for completion and verified repository inheritance".into(),
-        ),
-        _ => Err("relationship kind must be child-of, waits-for, builds-on, generated-by, or initiative".into()),
+        "child-of" | "waits-for" | "generated-by" | "initiative" => Ok(kind.into()),
+        "builds-on" | "depends-on" | "ordering-only-depends-on" => Err(format!(
+            "{kind} is no longer a Relationship kind; use waits-for"
+        )),
+        _ => {
+            Err("relationship kind must be child-of, waits-for, generated-by, or initiative".into())
+        }
     }
 }
 
 #[derive(Args, Debug)]
 struct RelationshipArgs {
     from_id: u64,
-    /// Use waits-for for completion only, or builds-on for completion and code inheritance.
+    /// child-of, waits-for (the only prerequisite link), generated-by, or initiative.
     #[arg(long, value_parser = parse_relationship_kind)]
     kind: String,
     #[arg(long = "to")]
@@ -584,7 +581,6 @@ async fn run(cli: Cli) -> i32 {
             GrillingCommand::Open(args) => open_grilling_under_wayfinder(args, cli.workspace).await,
         },
         Command::Task { command } => match command {
-            TaskCommand::Stack(args) => stacks::run(args, cli.workspace).await,
             TaskCommand::Open(args) => open_task(args, cli.workspace).await,
             TaskCommand::UnderSpec(args) => open_task_under_spec(args, cli.workspace).await,
             TaskCommand::UnderWayfinder(args) => {
@@ -938,11 +934,10 @@ async fn ready_records(args: ReadyRecordsArgs, workspace: Option<String>) -> i32
                         } else {
                             format!(" blocked by {:?}", item.blocked_by)
                         },
-                        if item.execution_blockers.is_empty() {
-                            String::new()
-                        } else {
-                            format!(" blocked: {}", item.execution_blockers.join("; "))
-                        }
+                        item.open_parent_spec
+                            .map_or_else(String::new, |spec| format!(
+                                " waiting for Spec {spec} to start"
+                            ))
                     );
                 }
             }
@@ -1460,7 +1455,6 @@ mod tests {
             ("workspaces.md", include_str!("../../../docs/workspaces.md")),
             ("projects.md", include_str!("../../../docs/projects.md")),
             ("records.md", include_str!("../../../docs/records.md")),
-            ("stacks.md", include_str!("../../../docs/stacks.md")),
             ("worktrees.md", include_str!("../../../docs/worktrees.md")),
         ];
         for (name, document) in documents {
@@ -1553,33 +1547,6 @@ mod tests {
         let json = serde_json::to_value(forge_build_info::current()).unwrap();
         assert!(json["commit"].is_string());
         assert!(json["management_protocol_revision"].is_u64());
-    }
-
-    #[test]
-    fn unchanged_publication_commands_are_explicit_and_reject_conflicting_pr_input() {
-        assert!(
-            Cli::try_parse_from([
-                "forge",
-                "task",
-                "stack",
-                "publish-unchanged",
-                "42",
-                "--json"
-            ])
-            .is_ok()
-        );
-        assert!(
-            Cli::try_parse_from([
-                "forge",
-                "task",
-                "stack",
-                "publish-unchanged",
-                "42",
-                "--commit",
-                "asserted"
-            ])
-            .is_err()
-        );
     }
 
     #[test]
