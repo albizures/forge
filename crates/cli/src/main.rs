@@ -1508,14 +1508,7 @@ mod tests {
                         .expect("valid shell quoting")
                         .into_iter()
                         .map(|arg| match arg.as_str() {
-                            "<spec-id>"
-                            | "<task-id>"
-                            | "<record-id>"
-                            | "<check-id>"
-                            | "<current-generation>"
-                            | "<bound.checkAttempt.check_id>"
-                            | "<bound.recordId>"
-                            | "<related-record-id>" => "42".into(),
+                            "<spec-id>" | "<task-id>" | "<record-id>" | "<check-id>" => "42".into(),
                             _ => arg,
                         })
                         .collect();
