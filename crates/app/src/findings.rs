@@ -142,14 +142,3 @@ pub struct RecordNotes {
     pub open_findings: u64,
     pub checks: Vec<crate::checks::CurrentVerdict>,
 }
-
-impl RecordNotes {
-    /// Current Checks whose verdict is fail.
-    #[must_use]
-    pub fn failing_checks(&self) -> usize {
-        self.checks
-            .iter()
-            .filter(|c| c.verdict == Some(crate::checks::Verdict::Fail))
-            .count()
-    }
-}

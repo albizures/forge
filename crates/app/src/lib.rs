@@ -1056,7 +1056,6 @@ mod tests {
     struct Repository {
         records: Mutex<Vec<Record>>,
         comments: Mutex<Vec<RecordComment>>,
-        claims: Mutex<Vec<WorktreeClaim>>,
     }
     impl ProjectRepository for Repository {
         fn project(&self, slug: &str) -> Result<Project, RegistrationError> {
@@ -1609,103 +1608,6 @@ mod tests {
             Ok(())
         }
     }
-    impl ManagedWorktreeRepository for Repository {
-        fn worktree_path(&self, record_id: u64) -> Result<PathBuf, RegistrationError> {
-            Ok(managed_worktree_path(
-                Path::new("/"),
-                &self.show_record(record_id)?.project_slugs[0],
-                record_id,
-            ))
-        }
-
-        fn set_project_setup_hook(
-            &self,
-            _: &str,
-            _: Option<&str>,
-        ) -> Result<(), RegistrationError> {
-            Ok(())
-        }
-
-        fn project_setup_hook(&self, _: &str) -> Result<Option<String>, RegistrationError> {
-            Ok(None)
-        }
-
-        fn reserve_worktree_claim(
-            &self,
-            record_id: u64,
-        ) -> Result<WorktreeClaim, RegistrationError> {
-            if let Some(claim) = self.worktree_claim(record_id)? {
-                return Ok(claim);
-            }
-            let record = self.show_record(record_id)?;
-            if !is_worktree_eligible(&record) {
-                return Err(RegistrationError::new(
-                    "worktree-ineligible-record",
-                    "ineligible",
-                ));
-            }
-            let claim = WorktreeClaim {
-                record_id,
-                project_slug: record.project_slugs[0].clone(),
-                path: managed_worktree_path(Path::new("/"), &record.project_slugs[0], record_id),
-                state: WorktreeClaimState::Reserving,
-            };
-            self.claims.lock().unwrap().push(claim.clone());
-            Ok(claim)
-        }
-
-        fn activate_worktree_claim(
-            &self,
-            record_id: u64,
-        ) -> Result<WorktreeClaim, RegistrationError> {
-            let mut claims = self.claims.lock().unwrap();
-            let claim = claims
-                .iter_mut()
-                .find(|claim| claim.record_id == record_id)
-                .ok_or_else(|| RegistrationError::new("worktree-claim-not-found", "missing"))?;
-            claim.state = WorktreeClaimState::Active;
-            Ok(claim.clone())
-        }
-
-        fn require_worktree_claim_cleanup(
-            &self,
-            record_id: u64,
-        ) -> Result<WorktreeClaim, RegistrationError> {
-            let mut claims = self.claims.lock().unwrap();
-            let claim = claims
-                .iter_mut()
-                .find(|claim| claim.record_id == record_id)
-                .ok_or_else(|| RegistrationError::new("worktree-claim-not-found", "missing"))?;
-            claim.state = WorktreeClaimState::CleanupRequired;
-            Ok(claim.clone())
-        }
-
-        fn worktree_claim(
-            &self,
-            record_id: u64,
-        ) -> Result<Option<WorktreeClaim>, RegistrationError> {
-            Ok(self
-                .claims
-                .lock()
-                .unwrap()
-                .iter()
-                .find(|claim| claim.record_id == record_id)
-                .cloned())
-        }
-
-        fn worktree_claims(&self) -> Result<Vec<WorktreeClaim>, RegistrationError> {
-            Ok(self.claims.lock().unwrap().clone())
-        }
-
-        fn delete_worktree_claim(&self, record_id: u64) -> Result<(), RegistrationError> {
-            self.claims
-                .lock()
-                .unwrap()
-                .retain(|claim| claim.record_id != record_id);
-            Ok(())
-        }
-    }
-
     struct Inspector;
     impl RepositoryInspector for Inspector {
         fn inspect(&self, _: &Path) -> Result<Project, RegistrationError> {
@@ -1717,7 +1619,6 @@ mod tests {
             Box::new(Repository {
                 records: Mutex::new(vec![]),
                 comments: Mutex::new(vec![]),
-                claims: Mutex::new(vec![]),
             }),
             Box::new(Inspector),
         )
