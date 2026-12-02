@@ -1,6 +1,6 @@
 # Operator-selected dispatch workspaces and conservative agent recovery
 
-- **Status:** Proposed
+- **Status:** Superseded by [ADR-014](0014-forge-tracks-work-and-never-gates-it-on-judgement.md). The body below is historical.
 - **Decision scope:** Herdr workspace ownership, assignment liveness, and dispatch recovery
 - **Supersedes:** The Forge-created workspace and deferred provider-replacement portions of ADR-005
 

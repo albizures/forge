@@ -1,5 +1,6 @@
 # Permit explicit operator-forced completion without rewriting assessment evidence
 
+- **Status:** Superseded by [ADR-014](0014-forge-tracks-work-and-never-gates-it-on-judgement.md). The body below is historical.
 - **Amended by:** [ADR-013](0013-forge-never-starts-work-by-itself.md). The forced-completion warning now says that newly eligible dependents wait for an explicit command; the verdict and evidence rules still apply.
 
 Obsolete Records can remain unclosable after replacement work is complete because their original Checks, parent execution gates, or legacy plans no longer apply. Retrofitting historical execution plans or inventing passing assessments would distort evidence; a separate terminal status would expand the lifecycle and its scheduling semantics.

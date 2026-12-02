@@ -1,6 +1,6 @@
 # ADR-007: Deliver Pi Assignment Capability configuration through launch environment
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-014](0014-forge-tracks-work-and-never-gates-it-on-judgement.md). The body below is historical.
 - **Date:** 2026-10-25
 - **Decision scope:** Forge dispatch and Assignment Capability Delivery
 
