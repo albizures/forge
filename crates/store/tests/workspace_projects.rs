@@ -272,7 +272,7 @@ fn project_selection_prefers_nested_roots_and_explicit_references_override_cwd()
 }
 
 #[test]
-fn registration_rejects_external_reserved_duplicate_and_noncanonical_roots_without_writes() {
+fn registration_rejects_external_forge_folder_duplicate_and_noncanonical_roots_without_writes() {
     let fixture = Fixture::new();
     let root = fixture.path().join("workspace");
     let external = fixture.path().join("external");
@@ -309,7 +309,7 @@ fn registration_rejects_external_reserved_duplicate_and_noncanonical_roots_witho
         app.register_workspace_project("one", &reserved, "reserved")
             .unwrap_err()
             .code,
-        "reserved-project-root"
+        "reserved-root"
     );
     assert_eq!(
         app.register_workspace_project("one", &root, "../escape")
@@ -343,7 +343,7 @@ fn registration_rejects_external_reserved_duplicate_and_noncanonical_roots_witho
 
 #[cfg(unix)]
 #[test]
-fn aliases_do_not_escape_ownership_or_bypass_reserved_subtrees() {
+fn aliases_do_not_escape_ownership_or_reach_forge_folders() {
     use std::os::unix::fs::symlink;
     let fixture = Fixture::new();
     let root = fixture.path().join("workspace");
@@ -351,9 +351,8 @@ fn aliases_do_not_escape_ownership_or_bypass_reserved_subtrees() {
     let reserved_target = root.join("checkouts");
     repository(&root);
     repository(&outside);
-    repository(&reserved_target);
-    std::fs::create_dir_all(root.join(".forge")).unwrap();
-    symlink(&reserved_target, root.join(".forge/worktrees")).unwrap();
+    repository(&root.join(".forge/tools"));
+    symlink(root.join(".forge/tools"), &reserved_target).unwrap();
     symlink(&outside, root.join("escape")).unwrap();
     symlink(&root, fixture.path().join("alias")).unwrap();
     let db = fixture.path().join("forge.db");
@@ -385,7 +384,7 @@ fn aliases_do_not_escape_ownership_or_bypass_reserved_subtrees() {
         app.register_workspace_project("one", &reserved_target, "reserved")
             .unwrap_err()
             .code,
-        "reserved-project-root"
+        "reserved-root"
     );
     assert_eq!(
         store

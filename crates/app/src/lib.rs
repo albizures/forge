@@ -10,7 +10,7 @@ pub mod storage_upgrade;
 mod workspaces;
 pub use workspaces::{Workspace, WorkspaceRepository};
 mod projects;
-pub use projects::{ProjectReference, canonical_project_root};
+pub use projects::{ProjectReference, canonical_project_root, refuse_forge_folder};
 pub mod record_browsing;
 mod record_planning;
 pub use record_planning::{Readiness, RecordReadiness};

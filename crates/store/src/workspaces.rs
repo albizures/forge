@@ -127,6 +127,7 @@ impl WorkspaceRepository for SqliteProjectRepository {
                 "Workspace root must be a directory",
             ));
         }
+        forge_app::refuse_forge_folder(&root, "Workspace root")?;
         let root_text = root.to_str().ok_or_else(|| {
             RegistrationError::new("invalid-workspace-root", "Workspace root must be UTF-8")
         })?;

@@ -1673,41 +1673,6 @@ mod tests {
     }
 
     #[test]
-    fn managed_worktree_commands_parse_the_public_contract() {
-        assert!(
-            Cli::try_parse_from(["forge", "config", "set", "worktreeRoot", "/tmp/worktrees"])
-                .is_err()
-        );
-        assert!(
-            Cli::try_parse_from([
-                "forge",
-                "project",
-                "setup-hook",
-                "set",
-                "--project",
-                "alpha",
-                "cargo test"
-            ])
-            .is_ok()
-        );
-        assert!(
-            Cli::try_parse_from([
-                "forge", "worktree", "create", "42", "--branch", "task-42", "--base", "main",
-                "--json"
-            ])
-            .is_ok()
-        );
-        assert!(Cli::try_parse_from(["forge", "worktree", "info", "42"]).is_ok());
-        assert!(Cli::try_parse_from(["forge", "worktree", "list", "--all"]).is_ok());
-        assert!(Cli::try_parse_from(["forge", "worktree", "remove", "42", "--force"]).is_ok());
-        assert!(Cli::try_parse_from(["forge", "worktree", "doctor", "--repair"]).is_ok());
-        assert!(
-            Cli::try_parse_from(["forge", "worktree", "create", "42", "--branch", "task-42"])
-                .is_err()
-        );
-    }
-
-    #[test]
     fn record_list_accepts_one_project_and_a_public_status_name() {
         let cli = Cli::try_parse_from([
             "forge",

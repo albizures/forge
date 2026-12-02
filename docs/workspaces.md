@@ -72,8 +72,8 @@ Managed Worktrees have exactly this layout, including for nested Projects:
 <workspace-root>/.forge/worktrees/<project-slug>/<record-id>
 ```
 
-The reserved subtree is relative to the Workspace, not each Project. Other
-`.forge` metadata directories are not reserved against Project registration.
+The layout is relative to the Workspace, not each Project. No Project root or
+Workspace root may lie under any folder named `.forge`, symlinks resolved.
 Placement overrides and a global worktree base are unavailable. Forge validates
 canonical existing ancestors before Git/filesystem effects, rejecting redirected
 or dangling symlinks; force and recovery cannot bypass that validation. Unrelated

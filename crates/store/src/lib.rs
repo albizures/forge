@@ -286,6 +286,20 @@ impl ProjectRepository for SqliteProjectRepository {
             .connection
             .lock()
             .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        // Inside a claimed checkout, the claim's Project; its path may lie under another
+        // Project's root, so it goes before the deepest-root rule.
+        let claimed: Option<String> = connection
+            .prepare("SELECT project_slug, path FROM worktree_claims")
+            .map_err(storage_error)?
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(storage_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(storage_error)?
+            .into_iter()
+            .find(|(_, path)| folder.starts_with(path))
+            .map(|(slug, _)| slug);
         let projects = connection
             .prepare("SELECT slug, registered_folder, origin_url, workspace_id, local_slug FROM projects")
             .map_err(storage_error)?
@@ -301,6 +315,14 @@ impl ProjectRepository for SqliteProjectRepository {
             .map_err(storage_error)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(storage_error)?;
+        if let Some(project) = claimed.and_then(|slug| {
+            projects
+                .iter()
+                .find(|project| project.reference == slug)
+                .cloned()
+        }) {
+            return Ok(project);
+        }
         projects
             .into_iter()
             .filter(|project| folder.starts_with(&project.project_root))

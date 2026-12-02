@@ -8,7 +8,7 @@ it never migrates, resets, or rewrites an older store's marker.
 Supported transfers target schema **21** from schema **20**, plus same-schema
 transfers of schema 21. A store at schema 19 or older is refused with a pointer to
 Forge's Stop revision (`56cd147`): upgrade it to schema 20 there first. The 20 → 21
-step drops the tables nothing reads any more, reshapes `records` (no Execution
+step drops the 32 tables nothing reads any more, Assignments and Agent Profiles included, reshapes `records` (no Execution
 Mode), `record_updates` (the reopen and note kinds) and `record_relationships` (every
 prerequisite link, Builds-On, legacy or ordering-only, becomes Waits-For) keeping
 every row and field, converts past Assessments and Findings into Check and
@@ -31,8 +31,8 @@ state transfer because Revision State is isolated.
   execution. A live or ambiguous managed runtime record remains a blocker even if
   its database lock is available. Direct SQLite writers and deliberate manager
   bypasses remain outside the advisory-lock boundary.
-- Resolve open Assignments, unretired Assignment resources, unsafe worktree claims,
-  and unexpired dispatch scan leases. A normally stopped dispatcher may leave its
+- Resolve open Assignments, unretired Assignment resources and unexpired dispatch
+  scan leases. Worktree Claims in any state come through unchanged. A normally stopped dispatcher may leave its
   scan lease until expiry; wait for it rather than resetting ownership evidence.
 - Independently verify that old agents cannot act. `--confirm-agents-stopped` is
   the operator's explicit assertion, not automatic proof from a missing heartbeat

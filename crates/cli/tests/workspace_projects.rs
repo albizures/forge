@@ -222,11 +222,14 @@ async fn workspace_project_registration_selection_and_configuration_use_the_real
     repository(&reserved);
     rejected(
         run(&["add", "project", ".", "reserved"], &reserved),
-        ".forge/worktrees",
+        "folder named .forge",
     );
     let metadata = one.join(".forge/tools");
     repository(&metadata);
-    success(run(&["add", "project", ".", "metadata"], &metadata));
+    rejected(
+        run(&["add", "project", ".", "metadata"], &metadata),
+        "folder named .forge",
+    );
     rejected(run(&["workspace", "remove", "one"], &fixture.0), "projects");
     assert!(one.join(".git").exists());
     let linked = one.join("manual-linked");
@@ -345,7 +348,7 @@ async fn workspace_project_registration_selection_and_configuration_use_the_real
     assert_eq!(managed, one.join(".forge/worktrees/api").join(&task_id));
     rejected(
         run(&["add", "project", ".", "managed-linked"], managed),
-        ".forge/worktrees subtree",
+        "folder named .forge",
     );
     assert!(store.project("one/managed-linked").is_err());
     #[cfg(unix)]

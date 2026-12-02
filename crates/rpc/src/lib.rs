@@ -38,8 +38,6 @@ pub const WORKTREE_INFO_METHOD: &str = "worktree.info";
 pub const WORKTREE_LIST_METHOD: &str = "worktree.list";
 pub const WORKTREE_REMOVE_METHOD: &str = "worktree.remove";
 pub const WORKTREE_DOCTOR_METHOD: &str = "worktree.doctor";
-pub const WORKTREE_SETUP_HOOK_SHOW_METHOD: &str = "worktree.setupHookShow";
-pub const WORKTREE_RECOVER_METHOD: &str = "worktree.recover";
 
 #[rpc(client, server, namespace = "system")]
 pub trait SystemApi {

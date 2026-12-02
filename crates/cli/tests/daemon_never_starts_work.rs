@@ -178,7 +178,7 @@ async fn a_restarted_daemon_with_eligible_records_starts_nothing() {
             assert_eq!(&daemon.observed(record).await, before);
         }
         let claims = daemon
-            .json(&["worktree", "list", "--all", "--workspace", "test"])
+            .json(&["worktree", "list", "--workspace", "test"])
             .await;
         assert_eq!(claims, json!({"worktrees": []}));
         assert!(!world.worktree_root().exists());

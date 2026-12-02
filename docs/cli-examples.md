@@ -115,16 +115,18 @@ forge ready --workspace personal --planning --include-hitl --blocked --json
 
 ```sh
 forge project setup-hook set --project alpha 'cargo fetch'
+forge project setup-hook show --project alpha --json
 forge project setup-hook clear --project alpha
-forge worktree create 44 --branch feat/forge-44 --base main --json
+forge worktree create 44 --base main --json
+forge worktree create 45 --branch feat/forge-44 --json
 forge worktree info 44 --json
-forge worktree list --all --json
+forge worktree list --json
 forge worktree doctor --json
-forge worktree doctor --repair --json
-forge worktree recover 44 --confirm-no-active-agent --json
+forge worktree recover 44 --json
 forge worktree remove 44 --json
+forge worktree remove 44 --force --json
 ```
 
-Select a Forge Workspace with `--workspace` or canonical cwd; worktree IDs, lists and doctor operations stay within it. Placement is fixed at `<workspace-root>/.forge/worktrees/<project-slug>/<record-id>`, including nested Projects. Restore redirected/symlinked placement before retrying; force does not bypass containment or open-Assignment/resource guards. Inspect the Task's Base Commit and ownership before choosing branch/base.
+Select a Forge Workspace with `--workspace` or canonical cwd; worktree IDs, lists and doctor operations stay within it. Placement is fixed at `<workspace-root>/.forge/worktrees/<project-slug>/<record-id>`, including nested Projects. `--branch` defaults to `feat/forge-<id>`; an existing branch is checked out without `--base`, and a new one needs it.
 
-Hooks execute shell commands in newly created Managed Worktrees. A failed hook retains evidence and is never retried automatically. `doctor` diagnoses; `--repair` mutates. `recover --confirm-no-active-agent` is an operator assertion requiring verification that no agent is active. Removal is safety-checked; inspect dirty, missing, invalid, or agent-owned state rather than forcing cleanup. Forge does not automatically remove a Managed Worktree when its Task completes.
+Hooks run only during an explicit `create`. A failed hook keeps the checkout; `create` again reruns it. `doctor` only reports. `recover` adopts an unclaimed checkout of the Project's repository at the fixed path. `remove` refuses a dirty checkout, a HEAD in no remote-tracking branch, or an In Progress Task unless `--force`; it never deletes a branch or a locked worktree.

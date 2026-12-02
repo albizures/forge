@@ -7,7 +7,7 @@ use jsonrpsee::http_client::HttpClientBuilder;
 
 #[derive(Debug, Args)]
 #[command(
-    after_long_help = "A Forge Workspace has a fixed canonical filesystem root. Equal or overlapping roots (including symlink aliases) are rejected. IDs and roots are immutable; names are editable. Projects must be main Git checkouts at or below the root, outside .forge/worktrees. Removal requires no Projects, Records, Assignments or retained resources; it never deletes files. Root relocation and Project reparenting are unavailable."
+    after_long_help = "A Forge Workspace has a fixed canonical filesystem root. Equal or overlapping roots (including symlink aliases) are rejected. IDs and roots are immutable; names are editable. Neither a Workspace root nor a Project root may lie under any folder named .forge. Projects must be main Git checkouts at or below the root. Removal requires no Projects or Records; it never deletes files. Root relocation and Project reparenting are unavailable."
 )]
 pub struct WorkspaceArgs {
     #[command(subcommand)]

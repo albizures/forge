@@ -1,7 +1,9 @@
 # Managed Worktrees
 
-Forge creates and durably tracks one Managed Worktree for an eligible Open Task
-scoped to exactly one Project. Its only placement is:
+Forge creates and tracks one Managed Worktree for an Open or In Progress Task
+scoped to exactly one Project, but only when a command asks. Nothing creates or
+removes a checkout by itself, and a checkout never refuses a Task's start or
+completion. Its only placement is:
 
 ```text
 <workspace-root>/.forge/worktrees/<project-slug>/<record-id>
@@ -11,6 +13,7 @@ The base belongs to the Forge Workspace, not each nested Project. A Project may
 be the Workspace root itself. Identical Project slugs in separate Workspaces
 have separate checkout paths and claims. Worktree roots are not configurable;
 external `--path`, `--root`, and copy-manifest placement overrides are unavailable.
+Forge runs no `git fetch` and no `gh`, and makes no network call.
 
 ## Select and create
 
@@ -18,66 +21,71 @@ Select a Workspace explicitly with `--workspace`, or run inside its canonical
 root. Outside Workspaces, selection is required; there is no saved default.
 Worktree IDs must belong to the selected Workspace. Lists and doctor operations
 inspect only that Workspace, including when cwd is within a nested Project.
+Inside a claimed checkout, Forge selects that claim's Project.
 
 ```sh
-forge worktree create <task-id> --workspace personal --branch task-branch --base main
+forge worktree create <task-id> --workspace personal --base main
+forge worktree create <task-id> --workspace personal --branch feat/forge-41
 forge worktree info <task-id> --workspace personal
-forge worktree list --all --workspace personal
 ```
 
-All worktree commands accept `--json`. Explicit creation chooses branch and base.
-Repeating creation returns the active claim,
-not a second checkout.
+All worktree commands accept `--json`. `--branch` defaults to
+`feat/forge-<record-id>`. An existing branch is checked out as it is, and giving
+`--base` then is refused; a new branch needs `--base`. Forge stores neither the
+branch nor the base. Unfinished prerequisites do not refuse creation; a Done
+Task is refused. Repeating creation for an active claim returns it.
+
+Creation errors carry Git's own text. A failing Setup Hook keeps the checkout and
+its claim (`cleanup-required`), and its error ends with the hook's output. Running
+`create` again retries: with a valid checkout it reruns the hook there and deletes
+nothing; without one it starts again. Forge posts no Comment about it.
 
 Forge validates canonical existing ancestors before creating missing directories
 or invoking Git. Symlinks redirecting `.forge`, `worktrees`, the Project folder,
-or the checkout itself are rejected, including dangling links. Inspection,
-recovery and forced cleanup also reject redirected or out-of-layout paths;
-restore the fixed placement before retrying. Unrelated manual Git operations
-are not policed, but linked worktrees cannot be registered as Projects.
+or the checkout itself are rejected, including dangling links. Recovery and
+forced removal also reject redirected or out-of-layout paths; restore the fixed
+placement before retrying. Unrelated manual Git operations are not policed, and
+no Project or Workspace root may lie under a folder named `.forge`.
 
-## Inspect before removal or repair
+## Inspect and remove
 
 ```sh
-forge worktree list --all
+forge worktree list
 forge worktree doctor
 forge worktree remove <task-id>
 ```
 
-`list --all` includes all claims; the default list and `doctor` show claims
-requiring cleanup. Only `doctor --repair` performs repair. Inspect `facts`,
-`blockers`, and `removable` before acting.
+`list` shows every claim with its state, its Task's status and its safety:
+`facts`, `blockers` and `removable`. `doctor` reports claims that are not
+`active`, missing or invalid checkouts, and directories at the fixed layout that
+no claim owns. It changes nothing.
 
-Ordinary removal is local and offline. It refuses dirty checkouts, missing or
-invalid Git metadata, unresolvable upstreams, and commits ahead of upstream.
-Behind status alone is informational. Use `remove --force` only after accepting
-the reported risk. Force and doctor repair do not bypass placement validation
-or the guard against open Assignments and unresolved provider resources.
-
-Claims move from `reserving` to `active`. Failed preparation or removal leaves
-`cleanup-required` and retains evidence; investigate rather than creating a
-second checkout. Task completion retains the claim and checkout. Removing a
-checkout does not delete its Task branch.
+Removal is local and offline. It refuses a dirty checkout (`dirty`), a HEAD not
+contained in any remote-tracking branch this clone knows (`head-not-in-remote-branch`;
+nothing is fetched), and a Task that is In Progress (`task-in-progress`). A
+missing or invalid checkout is refused too. `remove --force` overrides all of
+these, in any claim state, and clears the claim. Branches are never deleted. A
+directory whose Git metadata is invalid is deleted raw only with `--force`, and a
+locked worktree is never deleted. Task completion keeps the claim and checkout.
 
 ## Setup hooks and recovery
 
-Project Setup Hooks run through the platform shell in the new checkout:
+Project Setup Hooks run through the platform shell in the new checkout, only
+during an explicit `create`, with no timeout:
 
 ```sh
 forge project setup-hook set --workspace personal --project alpha 'cargo fetch'
+forge project setup-hook show --workspace personal --project alpha
 forge project setup-hook clear --workspace personal --project alpha
 ```
 
 Hooks receive `FORGE_PROJECT_SLUG` (the qualified Project reference),
-`FORGE_RECORD_ID`, `FORGE_WORKTREE_PATH`, `FORGE_BRANCH`, and `FORGE_BASE`.
-A nonzero exit retains the checkout and cleanup-required claim for investigation
-and blocks preparation until repaired; there is no automatic retry or implicit rollback.
+`FORGE_RECORD_ID`, `FORGE_WORKTREE_PATH`, `FORGE_BRANCH`, and `FORGE_BASE`
+(empty for an existing branch).
 
 ```sh
-forge worktree recover <task-id> --confirm-no-active-agent
+forge worktree recover <task-id>
 ```
 
-Recovery adopts only an unclaimed checkout at the fixed path with the expected
-Repository, deterministic Task Branch, and persisted Base Commit ancestry.
-Confirmation is an operator assertion, not agent-exit evidence. Recovery requires
-no open Assignment.
+Recovery adopts an unclaimed checkout at the Task's fixed path if it is a
+checkout of the Project's repository, on whatever branch it has.

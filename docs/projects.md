@@ -26,7 +26,7 @@ Registration rejects:
 - Roots outside the selected Workspace, including symlink escapes.
 - Canonical duplicate roots or an already-used local slug in that Workspace.
 - Manual and Forge-created linked Git Worktrees, even outside the reserved subtree.
-- Roots within `<workspace-root>/.forge/worktrees`, including aliases to that reserved subtree.
+- Roots in or under any folder named `.forge`, including through a symlink.
 
 Workspace ownership, Project identity and the registered root are immutable. There is no Project reparenting operation. Removing a Workspace containing Projects fails and never deletes its files.
 
