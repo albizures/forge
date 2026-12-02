@@ -130,8 +130,7 @@ writes new rows.
 
 ## Entity Relationship Diagrams
 
-These three views describe the core tables. The snapshot and Manual outcome
-additions are documented in the appendices below. Boxes without attributes are
+These three views describe the schema 21 tables. Boxes without attributes are
 references to a table defined in another view, not incomplete definitions.
 
 - Attribute comments beginning with `NULL` mark nullable columns. All other
