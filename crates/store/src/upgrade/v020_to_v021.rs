@@ -68,8 +68,8 @@ pub(super) const CONVERTED: [&str; 5] = [
 
 /// Converted notes keep exactly the IDs of their sources: every Assessment is a Check,
 /// every Finding and every Finding activity is kept. Never-assessed Checks are dropped.
-const CHECK_IDS_BEFORE: &str = "SELECT id FROM check_assessments";
-const CHECK_IDS_AFTER: &str = "SELECT id FROM checks";
+const CHECK_IDS_BEFORE: &str = "SELECT a.id, c.record_id FROM check_assessments a JOIN record_checks c ON c.id = a.check_id";
+const CHECK_IDS_AFTER: &str = "SELECT id, record_id FROM checks";
 const INVALIDATED_BEFORE: &str = "SELECT assessment_id FROM check_invalidations";
 const INVALIDATED_AFTER: &str = "SELECT id FROM checks WHERE invalidated = 1";
 const FINDING_IDS_BEFORE: &str = "SELECT id, record_id FROM record_findings";
@@ -184,8 +184,9 @@ pub(super) fn verify(
     notes_keep_their_ids(c, kept)
 }
 
-/// Exact counts and IDs: one Check per Assessment, invalidated exactly where an
-/// invalidation was, and every Finding and Finding activity under its own ID and owner.
+/// Exact counts and IDs: one Check per Assessment under its ID and owner, invalidated
+/// exactly where an invalidation was, and every Finding and Finding activity under its
+/// own ID and owner.
 fn notes_keep_their_ids(c: &Connection, kept: &Kept) -> Result<(), RegistrationError> {
     for (after, before, what) in [
         (CHECK_IDS_AFTER, &kept.checks, "one Check per Assessment"),

@@ -110,6 +110,14 @@ fn a_lost_assessment_rolls_back_the_step() {
 }
 
 #[test]
+fn a_moved_check_rolls_back_the_step() {
+    assert_rolled_back(
+        "UPDATE checks SET record_id = 10 WHERE id = 1",
+        "the step did not keep one Check per Assessment under its ID",
+    );
+}
+
+#[test]
 fn a_dropped_invalidation_rolls_back_the_step() {
     assert_rolled_back(
         "UPDATE checks SET invalidated = 0 WHERE id = 2",
