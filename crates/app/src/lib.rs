@@ -14,6 +14,13 @@ pub use projects::{ProjectReference, canonical_project_root};
 pub mod record_browsing;
 mod record_planning;
 pub use record_planning::{Readiness, RecordReadiness};
+mod worktrees;
+pub use worktrees::{
+    CHECKOUT_MISSING, GIT_METADATA_INVALID, ManagedWorktreeAdapter, ManagedWorktreeInfo,
+    ManagedWorktreeRepository, PLACEMENT_INVALID, TASK_IN_PROGRESS, WorktreeClaim,
+    WorktreeClaimState, WorktreeDoctorReport, WorktreeSafetyAssessment, default_task_branch,
+    is_worktree_eligible, managed_worktree_path, validate_managed_worktree_placement,
+};
 
 /// A Project registered with Forge.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -284,164 +291,6 @@ pub trait ProjectRepository: Send + Sync {
     ///
     /// Returns a user-facing error when no Project contains the folder.
     fn find_containing(&self, folder: &Path) -> Result<Project, RegistrationError>;
-}
-
-/// Durable state of a Worktree Claim.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum WorktreeClaimState {
-    Reserving,
-    Active,
-    CleanupRequired,
-}
-
-/// Forge's exclusive durable association of one Record with a Managed Worktree.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct WorktreeClaim {
-    pub record_id: u64,
-    pub project_slug: String,
-    pub path: PathBuf,
-    pub state: WorktreeClaimState,
-}
-
-/// Returns whether a Record may own a Dispatcher-created Managed Worktree.
-///
-/// A Provisioning Assignment owns dispatch capacity while its Task deliberately remains Open.
-#[must_use]
-pub fn is_worktree_eligible(record: &Record) -> bool {
-    record.record_type == RecordType::Task
-        && record.status == RecordStatus::Open
-        && record.project_slugs.len() == 1
-}
-
-/// Derives the only path Forge may use for a Record's Managed Worktree.
-#[must_use]
-pub fn managed_worktree_path(root: &Path, project_slug: &str, record_id: u64) -> PathBuf {
-    root.join(".forge/worktrees")
-        .join(project_slug)
-        .join(record_id.to_string())
-}
-
-/// Validates the fixed placement against canonical existing ancestors before Git or filesystem
-/// effects. Symlink redirection (including dangling links) is never used for managed checkouts.
-///
-/// # Errors
-/// Returns an actionable error for missing Workspace roots or redirected path components.
-pub fn validate_managed_worktree_placement(path: &Path) -> Result<(), RegistrationError> {
-    let invalid = || {
-        RegistrationError::new(
-            "managed-worktree-path-invalid",
-            "Managed Worktree placement is missing or redirected by a symlink; restore the fixed Workspace path before retrying",
-        )
-    };
-    let root = path.ancestors().nth(4).ok_or_else(invalid)?;
-    if std::fs::canonicalize(root).map_err(|_| invalid())? != root {
-        return Err(invalid());
-    }
-    for ancestor in path.ancestors().take(4) {
-        match std::fs::symlink_metadata(ancestor) {
-            Ok(_) => {
-                if std::fs::canonicalize(ancestor).map_err(|_| invalid())? != ancestor {
-                    return Err(invalid());
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err(invalid()),
-        }
-    }
-    Ok(())
-}
-
-/// Persistence boundary for managed-worktree configuration and claims.
-#[allow(clippy::missing_errors_doc)]
-pub trait ManagedWorktreeRepository: RecordRepository {
-    /// Returns the fixed Workspace-rooted placement for a single-Project Task.
-    fn worktree_path(&self, record_id: u64) -> Result<PathBuf, RegistrationError>;
-    /// Sets or clears a Project Setup Hook.
-    fn set_project_setup_hook(
-        &self,
-        project_slug: &str,
-        hook: Option<&str>,
-    ) -> Result<(), RegistrationError>;
-    /// Returns a Project's Setup Hook.
-    fn project_setup_hook(&self, project_slug: &str) -> Result<Option<String>, RegistrationError>;
-    /// Atomically claim a validated existing checkout while dispatch is held.
-    fn recover_worktree_claim(
-        &self,
-        _record_id: u64,
-        _path: &Path,
-    ) -> Result<WorktreeClaim, RegistrationError> {
-        Err(RegistrationError::new(
-            "recovery-unavailable",
-            "Worktree recovery is unavailable",
-        ))
-    }
-    /// Atomically reserves the sole Claim for an eligible Record.
-    fn reserve_worktree_claim(&self, record_id: u64) -> Result<WorktreeClaim, RegistrationError>;
-    /// Marks a reserved Claim active after its Managed Worktree exists.
-    fn activate_worktree_claim(&self, record_id: u64) -> Result<WorktreeClaim, RegistrationError>;
-    /// Marks a Claim for recovery-oriented cleanup without deleting its evidence.
-    fn require_worktree_claim_cleanup(
-        &self,
-        record_id: u64,
-    ) -> Result<WorktreeClaim, RegistrationError>;
-    /// Returns one Claim, including Claims retained after Record completion.
-    fn worktree_claim(&self, record_id: u64) -> Result<Option<WorktreeClaim>, RegistrationError>;
-    /// Lists all Claims, including Claims retained after Record completion.
-    fn worktree_claims(&self) -> Result<Vec<WorktreeClaim>, RegistrationError>;
-    /// Lists Claims which need recovery work.
-    fn worktree_claims_requiring_cleanup(&self) -> Result<Vec<WorktreeClaim>, RegistrationError>;
-    /// Deletes a Claim only after its checkout has been safely removed.
-    fn delete_worktree_claim(&self, record_id: u64) -> Result<(), RegistrationError>;
-}
-
-/// Local, offline evidence supporting a Managed Worktree removal decision.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct WorktreeSafetyAssessment {
-    pub facts: Vec<String>,
-    pub blockers: Vec<String>,
-    pub removable: bool,
-}
-
-/// Server-owned Git and platform-shell operations for Managed Worktrees.
-#[allow(clippy::missing_errors_doc)]
-pub trait ManagedWorktreeAdapter: Send + Sync {
-    fn validate_recovery(
-        &self,
-        _repository: &Path,
-        _path: &Path,
-        _branch: &str,
-        _base: Option<&str>,
-    ) -> Result<(), RegistrationError> {
-        Err(RegistrationError::new(
-            "recovery-unavailable",
-            "Worktree recovery validation is unavailable",
-        ))
-    }
-    fn create(
-        &self,
-        repository: &Path,
-        path: &Path,
-        branch: &str,
-        base: &str,
-    ) -> Result<(), RegistrationError>;
-    fn remove(&self, path: &Path, force: bool) -> Result<(), RegistrationError>;
-    fn assess(&self, path: &Path) -> WorktreeSafetyAssessment;
-    fn run_setup_hook(
-        &self,
-        path: &Path,
-        hook: &str,
-        project_slug: &str,
-        record_id: u64,
-        branch: &str,
-        base: &str,
-    ) -> Result<(), RegistrationError>;
-}
-
-/// A Claim together with its current local removal assessment.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ManagedWorktreeInfo {
-    pub claim: WorktreeClaim,
-    pub safety: WorktreeSafetyAssessment,
 }
 
 /// Persistence operations for generic Records.
@@ -770,291 +619,6 @@ impl Application {
             worktree_adapter: None,
             inspector: self.inspector.clone(),
         })
-    }
-
-    fn managed_worktrees(&self) -> Result<&dyn ManagedWorktreeRepository, RegistrationError> {
-        self.managed_worktrees.as_deref().ok_or_else(|| {
-            RegistrationError::new(
-                "managed-worktrees-unavailable",
-                "Managed Worktrees are not configured for this daemon",
-            )
-        })
-    }
-
-    fn worktree_adapter(&self) -> Result<&dyn ManagedWorktreeAdapter, RegistrationError> {
-        self.worktree_adapter.as_deref().ok_or_else(|| {
-            RegistrationError::new(
-                "managed-worktrees-unavailable",
-                "Managed Worktree Git operations are not configured for this daemon",
-            )
-        })
-    }
-
-    /// Creates and activates a Managed Worktree for an eligible open Task.
-    ///
-    /// # Errors
-    ///
-    /// Returns a stable lifecycle, hook, or Git failure while retaining failure evidence.
-    pub fn create_managed_worktree(
-        &self,
-        record_id: u64,
-        branch: &str,
-        base: &str,
-    ) -> Result<WorktreeClaim, RegistrationError> {
-        let managed = self.managed_worktrees()?;
-        let adapter = self.worktree_adapter()?;
-        let record = managed.show_record(record_id)?;
-        if !is_worktree_eligible(&record) {
-            return Err(RegistrationError::new(
-                "task-not-open",
-                "a Managed Worktree requires an Open Task scoped to exactly one Project",
-            ));
-        }
-        if let Some(claim) = managed.worktree_claim(record_id)? {
-            return match claim.state {
-                WorktreeClaimState::Active => {
-                    let info = self.managed_worktree_info(record_id)?;
-                    if info.safety.facts.iter().any(|fact| {
-                        matches!(fact.as_str(), "checkout-missing" | "git-metadata-invalid")
-                    }) {
-                        return Err(RegistrationError::new(
-                            "managed-worktree-invalid",
-                            "Retained Managed Worktree is missing or invalid; inspect and repair it before retrying",
-                        ));
-                    }
-                    Ok(claim)
-                }
-                WorktreeClaimState::Reserving | WorktreeClaimState::CleanupRequired => {
-                    Err(RegistrationError::new(
-                        "claim-requires-recovery",
-                        "Task Managed Worktree preparation requires explicit operator recovery",
-                    ))
-                }
-            };
-        }
-        validate_managed_worktree_placement(&managed.worktree_path(record_id)?)?;
-        let claim = managed.reserve_worktree_claim(record_id)?;
-        let project = match managed.project(&claim.project_slug) {
-            Ok(project) => project,
-            Err(error) => return self.retain_worktree_preparation_failure(&claim, error),
-        };
-        if let Err(error) = adapter.create(&project.project_root, &claim.path, branch, base) {
-            return self.retain_worktree_preparation_failure(&claim, error);
-        }
-        let hook = match managed.project_setup_hook(&claim.project_slug) {
-            Ok(hook) => hook,
-            Err(error) => return self.retain_worktree_preparation_failure(&claim, error),
-        };
-        if let Some(hook) = hook
-            && let Err(error) = adapter.run_setup_hook(
-                &claim.path,
-                &hook,
-                &claim.project_slug,
-                record_id,
-                branch,
-                base,
-            )
-        {
-            return self.retain_worktree_preparation_failure(&claim, error);
-        }
-        let assessment = adapter.assess(&claim.path);
-        if assessment
-            .facts
-            .iter()
-            .any(|fact| matches!(fact.as_str(), "checkout-missing" | "git-metadata-invalid"))
-        {
-            return self.retain_worktree_preparation_failure(
-                &claim,
-                RegistrationError::new(
-                    "managed-worktree-invalid",
-                    "Managed Worktree checkout is missing or invalid after preparation",
-                ),
-            );
-        }
-        managed.activate_worktree_claim(record_id)
-    }
-
-    fn retain_worktree_preparation_failure(
-        &self,
-        claim: &WorktreeClaim,
-        error: RegistrationError,
-    ) -> Result<WorktreeClaim, RegistrationError> {
-        let managed = self.managed_worktrees()?;
-        managed.require_worktree_claim_cleanup(claim.record_id)?;
-        let _ = managed.add_record_comment(
-            claim.record_id,
-            &format!("Managed Worktree preparation failed: {}", error.message),
-            Some("agent-dispatch"),
-        );
-        Err(error)
-    }
-
-    /// Recover an unclaimed checkout after explicit operator confirmation.
-    ///
-    /// # Errors
-    /// Returns validation, assignment, or persistence errors.
-    pub fn recover_managed_worktree(
-        &self,
-        record_id: u64,
-        confirmed: bool,
-    ) -> Result<WorktreeClaim, RegistrationError> {
-        if !confirmed {
-            return Err(RegistrationError::new(
-                "confirmation-required",
-                "Confirm no old agent is active before recovery",
-            ));
-        }
-        let managed = self.managed_worktrees()?;
-        let record = managed.show_record(record_id)?;
-        if !is_worktree_eligible(&record) {
-            return Err(RegistrationError::new(
-                "task-not-open",
-                "Recovery requires an Open single-Project Task",
-            ));
-        }
-        let project = managed.project(&record.project_slugs[0])?;
-        let path = managed.worktree_path(record_id)?;
-        validate_managed_worktree_placement(&path)?;
-        self.worktree_adapter()?.validate_recovery(
-            &project.project_root,
-            &path,
-            &format!("feat/forge-{record_id}"),
-            None,
-        )?;
-        managed.recover_worktree_claim(record_id, &path)
-    }
-
-    /// Configures a registered Project's Setup Hook.
-    ///
-    /// # Errors
-    ///
-    /// Returns persistence or Project-validation failures.
-    pub fn set_project_setup_hook(
-        &self,
-        project_slug: &str,
-        hook: Option<&str>,
-    ) -> Result<(), RegistrationError> {
-        self.managed_worktrees()?
-            .set_project_setup_hook(project_slug, hook)
-    }
-
-    /// Lists managed Worktrees and their current safety assessments.
-    ///
-    /// # Errors
-    ///
-    /// Returns persistence or adapter failures.
-    pub fn list_managed_worktrees(
-        &self,
-        include_all: bool,
-    ) -> Result<Vec<ManagedWorktreeInfo>, RegistrationError> {
-        self.list_workspace_worktrees(None, include_all)
-    }
-
-    /// Lists only the selected Workspace's Claims, assessing no foreign checkout.
-    ///
-    /// # Errors
-    /// Returns invalid selection, persistence, or placement failures.
-    pub fn list_workspace_managed_worktrees(
-        &self,
-        workspace: &str,
-        include_all: bool,
-    ) -> Result<Vec<ManagedWorktreeInfo>, RegistrationError> {
-        self.records.records_in_workspace(workspace)?;
-        self.list_workspace_worktrees(Some(workspace), include_all)
-    }
-
-    fn list_workspace_worktrees(
-        &self,
-        workspace: Option<&str>,
-        include_all: bool,
-    ) -> Result<Vec<ManagedWorktreeInfo>, RegistrationError> {
-        let managed = self.managed_worktrees()?;
-        let claims = if include_all {
-            managed.worktree_claims()?
-        } else {
-            managed.worktree_claims_requiring_cleanup()?
-        };
-        let mut result = Vec::new();
-        for claim in claims {
-            let record = managed.show_record(claim.record_id)?;
-            if workspace.is_none_or(|workspace| record.workspace_id == workspace) {
-                result.push(self.managed_worktree_info(claim.record_id)?);
-            }
-        }
-        Ok(result)
-    }
-
-    /// Returns a Managed Worktree Claim and its local safety assessment.
-    ///
-    /// # Errors
-    ///
-    /// Returns a missing Claim or Git adapter failure.
-    pub fn managed_worktree_info(
-        &self,
-        record_id: u64,
-    ) -> Result<ManagedWorktreeInfo, RegistrationError> {
-        let claim = self
-            .managed_worktrees()?
-            .worktree_claim(record_id)?
-            .ok_or_else(|| {
-                RegistrationError::new("claim-not-found", "Task has no Managed Worktree Claim")
-            })?;
-        let expected = self.managed_worktrees()?.worktree_path(record_id)?;
-        if claim.path != expected {
-            return Err(RegistrationError::new(
-                "managed-worktree-path-invalid",
-                "Retained checkout is outside the fixed Workspace layout; repair its placement explicitly",
-            ));
-        }
-        validate_managed_worktree_placement(&claim.path)?;
-        let safety = self.worktree_adapter()?.assess(&claim.path);
-        Ok(ManagedWorktreeInfo { claim, safety })
-    }
-
-    /// Removes a Managed Worktree after local safety checks, unless explicitly forced.
-    ///
-    /// # Errors
-    ///
-    /// Returns an unsafe-removal, cleanup, or Git adapter failure.
-    pub fn remove_managed_worktree(
-        &self,
-        record_id: u64,
-        force: bool,
-    ) -> Result<(), RegistrationError> {
-        let info = self.managed_worktree_info(record_id)?;
-        if info.claim.state != WorktreeClaimState::Active && !force {
-            return Err(RegistrationError::new(
-                "managed-worktree-invalid",
-                "Managed Worktree Claim requires doctor repair",
-            ));
-        }
-        if !force && !info.safety.removable {
-            return Err(RegistrationError::new(
-                "unsafe-removal",
-                "Managed Worktree cannot be ordinarily removed",
-            ));
-        }
-        if let Err(error) = self.worktree_adapter()?.remove(&info.claim.path, force) {
-            self.managed_worktrees()?
-                .require_worktree_claim_cleanup(record_id)?;
-            return Err(error);
-        }
-        self.managed_worktrees()?.delete_worktree_claim(record_id)
-    }
-
-    /// Explicitly repairs a Claim requiring cleanup by force-removing its checkout.
-    ///
-    /// # Errors
-    ///
-    /// Returns a cleanup or Git adapter failure.
-    pub fn repair_managed_worktree(&self, record_id: u64) -> Result<(), RegistrationError> {
-        let info = self.managed_worktree_info(record_id)?;
-        if let Err(error) = self.worktree_adapter()?.remove(&info.claim.path, true) {
-            self.managed_worktrees()?
-                .require_worktree_claim_cleanup(record_id)?;
-            return Err(error);
-        }
-        self.managed_worktrees()?.delete_worktree_claim(record_id)
     }
 
     /// Registers an eligible Git main checkout using a qualified `<workspace>/<slug>` reference.
@@ -2133,19 +1697,6 @@ mod tests {
             Ok(self.claims.lock().unwrap().clone())
         }
 
-        fn worktree_claims_requiring_cleanup(
-            &self,
-        ) -> Result<Vec<WorktreeClaim>, RegistrationError> {
-            Ok(self
-                .claims
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|claim| claim.state == WorktreeClaimState::CleanupRequired)
-                .cloned()
-                .collect())
-        }
-
         fn delete_worktree_claim(&self, record_id: u64) -> Result<(), RegistrationError> {
             self.claims
                 .lock()
@@ -2173,7 +1724,7 @@ mod tests {
     }
 
     #[test]
-    fn worktree_eligibility_requires_an_open_single_project_task() {
+    fn worktree_eligibility_requires_an_unfinished_single_project_task() {
         let mut record = Record {
             workspace_id: "test".into(),
             id: 7,
@@ -2189,6 +1740,8 @@ mod tests {
             managed_worktree_path(Path::new("/"), "alpha", record.id),
             PathBuf::from("/.forge/worktrees/alpha/7")
         );
+        record.status = RecordStatus::InProgress;
+        assert!(is_worktree_eligible(&record));
         record.status = RecordStatus::Done;
         assert!(!is_worktree_eligible(&record));
         record.status = RecordStatus::Open;

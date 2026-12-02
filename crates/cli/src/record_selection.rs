@@ -71,12 +71,13 @@ macro_rules! worktree_requests {
 }
 worktree_requests! {
     worktree_setup_hook => setup_hook_set(forge_rpc::SetProjectSetupHookRequest) -> ();
+    worktree_setup_hook_show => setup_hook_show(forge_rpc::ShowProjectSetupHookRequest) -> forge_rpc::ProjectSetupHookResponse;
     worktree_create => create(forge_rpc::CreateManagedWorktreeRequest) -> forge_rpc::ManagedWorktreeResponse;
-    worktree_recover => recover(forge_rpc::RecoverManagedWorktreeRequest) -> forge_rpc::ManagedWorktreeResponse;
+    worktree_recover => recover(RecordIdRequest) -> forge_rpc::ManagedWorktreeResponse;
     worktree_info => info(RecordIdRequest) -> forge_rpc::ManagedWorktreeResponse;
     worktree_list => list(forge_rpc::ListManagedWorktreesRequest) -> forge_rpc::ListManagedWorktreesResponse;
     worktree_remove => remove(forge_rpc::RemoveManagedWorktreeRequest) -> ();
-    worktree_doctor => doctor(forge_rpc::DoctorManagedWorktreesRequest) -> forge_rpc::ListManagedWorktreesResponse;
+    worktree_doctor => doctor(forge_rpc::ListManagedWorktreesRequest) -> forge_rpc::WorktreeDoctorResponse;
 }
 requests! {
     check_add(forge_rpc::CheckAddRequest) -> forge_rpc::Check;

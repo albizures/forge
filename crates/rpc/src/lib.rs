@@ -12,6 +12,7 @@ pub use record_selection::*;
 use forge_app::{
     ApplicationStatus, ManagedWorktreeInfo, Project, Record, RecordComment, RecordRelationshipKind,
     RecordStatus, RecordUpdate, RecordUpdateKind, RegistrationError, WorktreeClaimState,
+    WorktreeDoctorReport,
 };
 use jsonrpsee::{core::RpcResult, proc_macros::rpc};
 use serde::{Deserialize, Serialize};
@@ -37,6 +38,8 @@ pub const WORKTREE_INFO_METHOD: &str = "worktree.info";
 pub const WORKTREE_LIST_METHOD: &str = "worktree.list";
 pub const WORKTREE_REMOVE_METHOD: &str = "worktree.remove";
 pub const WORKTREE_DOCTOR_METHOD: &str = "worktree.doctor";
+pub const WORKTREE_SETUP_HOOK_SHOW_METHOD: &str = "worktree.setupHookShow";
+pub const WORKTREE_RECOVER_METHOD: &str = "worktree.recover";
 
 #[rpc(client, server, namespace = "system")]
 pub trait SystemApi {
@@ -58,6 +61,11 @@ pub trait WorktreeApi {
         &self,
         request: SelectedRecordRequest<SetProjectSetupHookRequest>,
     ) -> RpcResult<()>;
+    #[method(name = "setupHookShow")]
+    async fn setup_hook_show(
+        &self,
+        request: SelectedRecordRequest<ShowProjectSetupHookRequest>,
+    ) -> RpcResult<ProjectSetupHookResponse>;
     #[method(name = "create")]
     async fn create(
         &self,
@@ -66,7 +74,7 @@ pub trait WorktreeApi {
     #[method(name = "recover")]
     async fn recover(
         &self,
-        request: SelectedRecordRequest<RecoverManagedWorktreeRequest>,
+        request: SelectedRecordRequest<RecordIdRequest>,
     ) -> RpcResult<ManagedWorktreeResponse>;
     #[method(name = "info")]
     async fn info(
@@ -86,8 +94,8 @@ pub trait WorktreeApi {
     #[method(name = "doctor")]
     async fn doctor(
         &self,
-        request: SelectedRecordRequest<DoctorManagedWorktreesRequest>,
-    ) -> RpcResult<ListManagedWorktreesResponse>;
+        request: SelectedRecordRequest<ListManagedWorktreesRequest>,
+    ) -> RpcResult<WorktreeDoctorResponse>;
 }
 
 #[rpc(client, server, namespace = "record")]
@@ -375,36 +383,42 @@ pub struct SetProjectSetupHookRequest {
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct CreateManagedWorktreeRequest {
-    pub record_id: u64,
-    pub branch: String,
-    pub base: String,
+pub struct ShowProjectSetupHookRequest {
+    pub project_slug: String,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ProjectSetupHookResponse {
+    pub project_slug: String,
+    pub hook: Option<String>,
+}
+/// Creates a Task's checkout. `branch` defaults to `feat/forge-<id>`; `base` is required
+/// for a new branch and refused for an existing one.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateManagedWorktreeRequest {
+    pub record_id: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+}
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct RemoveManagedWorktreeRequest {
     pub record_id: u64,
     pub force: bool,
 }
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+/// Lists, or reports problems with, every Claim in the selected Workspace.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct RecoverManagedWorktreeRequest {
-    pub record_id: u64,
-    pub confirm_no_active_agent: bool,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct ListManagedWorktreesRequest {
-    pub include_all: bool,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct DoctorManagedWorktreesRequest {
-    pub repair: bool,
-}
+pub struct ListManagedWorktreesRequest {}
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ManagedWorktreeResponse {
     pub record_id: u64,
     pub project_slug: String,
     pub path: String,
     pub state: String,
+    pub record_status: String,
     pub facts: Vec<String>,
     pub blockers: Vec<String>,
     pub removable: bool,
@@ -421,9 +435,28 @@ impl From<ManagedWorktreeInfo> for ManagedWorktreeResponse {
                 WorktreeClaimState::CleanupRequired => "cleanup-required",
             }
             .into(),
+            record_status: record_status_name(value.record_status),
             facts: value.safety.facts,
             blockers: value.safety.blockers,
             removable: value.safety.removable,
+        }
+    }
+}
+/// What `doctor` reports; it changes nothing.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct WorktreeDoctorResponse {
+    pub problems: Vec<ManagedWorktreeResponse>,
+    pub unclaimed: Vec<String>,
+}
+impl From<WorktreeDoctorReport> for WorktreeDoctorResponse {
+    fn from(value: WorktreeDoctorReport) -> Self {
+        Self {
+            problems: value.problems.into_iter().map(Into::into).collect(),
+            unclaimed: value
+                .unclaimed
+                .into_iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect(),
         }
     }
 }

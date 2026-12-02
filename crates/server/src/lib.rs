@@ -5,6 +5,8 @@
 
 mod browser;
 mod workspaces;
+mod worktrees;
+pub use worktrees::GitWorktreeAdapter;
 
 use std::{
     env, fs, io,
@@ -25,16 +27,15 @@ use axum::{
     routing::{get, post},
 };
 use forge_app::{
-    Application, ManagedWorktreeAdapter, Project, RecordStatus, RecordType, RegistrationError,
-    RepositoryInspector, WorktreeSafetyAssessment,
+    Application, Project, RecordStatus, RecordType, RegistrationError, RepositoryInspector,
 };
 use forge_rpc::{
     AddRecordCommentRequest, CreateManagedWorktreeRequest, DeleteRecordCommentRequest,
-    DoctorManagedWorktreesRequest, DoneRecordRequest, EditRecordRequest,
-    ListManagedWorktreesRequest, ListManagedWorktreesResponse, ListRecordCommentsResponse,
-    ListRecordUpdatesResponse, ListRecordsRequest, ListRecordsResponse, ManagedWorktreeResponse,
-    ManagementStatus, OpenGrillingUnderWayfinderRequest, OpenRecordRequest, OpenSpecRequest,
-    OpenTaskRequest, OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest, OpenWayfinderRequest,
+    DoneRecordRequest, EditRecordRequest, ListManagedWorktreesRequest,
+    ListManagedWorktreesResponse, ListRecordCommentsResponse, ListRecordUpdatesResponse,
+    ListRecordsRequest, ListRecordsResponse, ManagedWorktreeResponse, ManagementStatus,
+    OpenGrillingUnderWayfinderRequest, OpenRecordRequest, OpenSpecRequest, OpenTaskRequest,
+    OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest, OpenWayfinderRequest,
     ProjectApiServer, ProjectHereRequest, ProjectHereResponse, RecordApiServer, RecordIdRequest,
     RecordResponse, RegisterProjectRequest, RegisterProjectResponse, RelateRecordRequest,
     RemoveManagedWorktreeRequest, RevisionIdentity, SetProjectSetupHookRequest, SystemApiServer,
@@ -297,241 +298,6 @@ fn git(folder: &Path, arguments: &[&str]) -> Result<String, ()> {
     }
 }
 
-/// Server-only adapter for Git worktree lifecycle and platform-shell setup hooks.
-pub struct GitWorktreeAdapter;
-
-impl ManagedWorktreeAdapter for GitWorktreeAdapter {
-    fn validate_recovery(
-        &self,
-        repository: &Path,
-        path: &Path,
-        branch: &str,
-        base: Option<&str>,
-    ) -> Result<(), RegistrationError> {
-        let invalid = || {
-            RegistrationError::new(
-                "worktree-recovery-invalid",
-                "Existing worktree does not match the expected repository, path, branch, and base commit",
-            )
-        };
-        let actual_path = fs::canonicalize(path).map_err(|_| invalid())?;
-        let root = git(path, &["rev-parse", "--show-toplevel"]).map_err(|()| invalid())?;
-        if fs::canonicalize(root).map_err(|_| invalid())? != actual_path {
-            return Err(invalid());
-        }
-        let repo_common = git(
-            repository,
-            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        )
-        .map_err(|()| invalid())?;
-        let tree_common = git(
-            path,
-            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        )
-        .map_err(|()| invalid())?;
-        if fs::canonicalize(repo_common).map_err(|_| invalid())?
-            != fs::canonicalize(tree_common).map_err(|_| invalid())?
-        {
-            return Err(invalid());
-        }
-        if git(path, &["symbolic-ref", "--short", "HEAD"]).map_err(|()| invalid())? != branch {
-            return Err(invalid());
-        }
-        if let Some(base) = base {
-            git(path, &["merge-base", "--is-ancestor", base, "HEAD"]).map_err(|()| invalid())?;
-        }
-        Ok(())
-    }
-    fn create(
-        &self,
-        repository: &Path,
-        path: &Path,
-        branch: &str,
-        base: &str,
-    ) -> Result<(), RegistrationError> {
-        git(
-            repository,
-            &[
-                "worktree",
-                "add",
-                "-b",
-                branch,
-                &path.to_string_lossy(),
-                base,
-            ],
-        )
-        .map(|_| ())
-        .map_err(|()| {
-            RegistrationError::new(
-                "managed-worktree-invalid",
-                "could not create Managed Worktree",
-            )
-        })
-    }
-
-    fn remove(&self, path: &Path, force: bool) -> Result<(), RegistrationError> {
-        if !path.exists() {
-            return Ok(());
-        }
-        let path = path.to_string_lossy();
-        let arguments = if force {
-            vec!["worktree", "remove", "--force", &path]
-        } else {
-            vec!["worktree", "remove", &path]
-        };
-        match git(Path::new(&*path), &arguments) {
-            Ok(_) => Ok(()),
-            Err(()) if force => fs::remove_dir_all(&*path).map_err(|_| {
-                RegistrationError::new(
-                    "managed-worktree-invalid",
-                    "could not remove Managed Worktree",
-                )
-            }),
-            Err(()) => Err(RegistrationError::new(
-                "managed-worktree-invalid",
-                "could not remove Managed Worktree",
-            )),
-        }
-    }
-
-    fn assess(&self, path: &Path) -> WorktreeSafetyAssessment {
-        let mut facts = Vec::new();
-        let mut blockers = Vec::new();
-        if !path.is_dir() {
-            return WorktreeSafetyAssessment {
-                facts: vec!["checkout-missing".into()],
-                blockers: vec!["checkout-missing".into()],
-                removable: false,
-            };
-        }
-        if !path.join(".git").is_file()
-            || git(path, &["rev-parse", "--is-inside-work-tree"]).as_deref() != Ok("true")
-            || git(path, &["rev-parse", "--show-toplevel"])
-                .ok()
-                .and_then(|root| fs::canonicalize(root).ok())
-                != fs::canonicalize(path).ok()
-        {
-            return WorktreeSafetyAssessment {
-                facts: vec!["git-metadata-invalid".into()],
-                blockers: vec!["git-metadata-invalid".into()],
-                removable: false,
-            };
-        }
-        // Repository config must not hide untracked work. Index trust flags can
-        // suppress tracked-byte checks; classify them conservatively as dirty.
-        let status = git(
-            path,
-            &[
-                "status",
-                "--porcelain",
-                "--untracked-files=all",
-                "--ignore-submodules=none",
-            ],
-        )
-        .and_then(|status| git(path, &["ls-files", "-v", "-z"]).map(|files| (status, files)));
-        match status {
-            Ok((status, files))
-                if status.is_empty()
-                    && !files.split('\0').any(|entry| {
-                        entry.starts_with('S')
-                            || entry.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-                    }) =>
-            {
-                facts.push("clean".into());
-            }
-            Ok(_) => {
-                facts.push("dirty".into());
-                blockers.push("dirty");
-            }
-            Err(()) => {
-                facts.push("git-metadata-invalid".into());
-                blockers.push("git-metadata-invalid");
-            }
-        }
-        if git(
-            path,
-            &[
-                "rev-parse",
-                "--abbrev-ref",
-                "--symbolic-full-name",
-                "@{upstream}",
-            ],
-        )
-        .is_err()
-        {
-            facts.push("upstream-unresolvable".into());
-            blockers.push("upstream-unresolvable");
-        } else if let Ok(counts) = git(
-            path,
-            &["rev-list", "--left-right", "--count", "@{upstream}...HEAD"],
-        ) {
-            let values: Vec<_> = counts.split_whitespace().collect();
-            if let [behind, ahead] = values.as_slice() {
-                if *behind != "0" {
-                    facts.push(format!("behind:{behind}"));
-                }
-                if *ahead != "0" {
-                    facts.push(format!("ahead:{ahead}"));
-                    blockers.push("ahead");
-                }
-            } else {
-                facts.push("upstream-unresolvable".into());
-                blockers.push("upstream-unresolvable");
-            }
-        } else {
-            facts.push("upstream-unresolvable".into());
-            blockers.push("upstream-unresolvable");
-        }
-        WorktreeSafetyAssessment {
-            removable: blockers.is_empty(),
-            facts,
-            blockers: blockers.into_iter().map(str::to_owned).collect(),
-        }
-    }
-
-    fn run_setup_hook(
-        &self,
-        path: &Path,
-        hook: &str,
-        project_slug: &str,
-        record_id: u64,
-        branch: &str,
-        base: &str,
-    ) -> Result<(), RegistrationError> {
-        #[cfg(windows)]
-        let mut command = {
-            let mut command = Command::new("cmd");
-            command.args(["/C", hook]);
-            command
-        };
-        #[cfg(not(windows))]
-        let mut command = {
-            let mut command = Command::new("sh");
-            command.args(["-c", hook]);
-            command
-        };
-        let status = command
-            .current_dir(path)
-            .env("FORGE_PROJECT_SLUG", project_slug)
-            .env("FORGE_RECORD_ID", record_id.to_string())
-            .env("FORGE_WORKTREE_PATH", path)
-            .env("FORGE_BRANCH", branch)
-            .env("FORGE_BASE", base)
-            .status()
-            .map_err(|_| {
-                RegistrationError::new("setup-hook-failed", "could not run Project Setup Hook")
-            })?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(RegistrationError::new(
-                "setup-hook-failed",
-                "Project Setup Hook failed",
-            ))
-        }
-    }
-}
-
 fn resolve_git_path(root: &Path, value: &str) -> PathBuf {
     let path = Path::new(value);
     fs::canonicalize(if path.is_absolute() {
@@ -578,6 +344,24 @@ impl WorktreeApiServer for Daemon {
             .set_project_setup_hook(&request.project_slug, request.hook.as_deref())
             .map_err(rpc_error)
     }
+    async fn setup_hook_show(
+        &self,
+        request: forge_rpc::SelectedRecordRequest<forge_rpc::ShowProjectSetupHookRequest>,
+    ) -> RpcResult<forge_rpc::ProjectSetupHookResponse> {
+        let forge_rpc::SelectedRecordRequest {
+            selection,
+            record: mut request,
+        } = request;
+        self.record_application(&selection, std::slice::from_mut(&mut request.project_slug))?;
+        let hook = self
+            .application
+            .project_setup_hook(&request.project_slug)
+            .map_err(rpc_error)?;
+        Ok(forge_rpc::ProjectSetupHookResponse {
+            project_slug: request.project_slug,
+            hook,
+        })
+    }
     async fn create(
         &self,
         request: forge_rpc::SelectedRecordRequest<CreateManagedWorktreeRequest>,
@@ -589,27 +373,30 @@ impl WorktreeApiServer for Daemon {
         self.record_application(&selection, &mut [])?
             .show_record(request.record_id)
             .map_err(rpc_error)?;
-        let result = self
-            .application
-            .create_managed_worktree(request.record_id, &request.branch, &request.base)
-            .and_then(|_| self.application.managed_worktree_info(request.record_id));
-        // Preparation failure can commit a durable Task Comment while returning its error.
-        result.map(Into::into).map_err(rpc_error)
+        self.application
+            .create_managed_worktree(
+                request.record_id,
+                request.branch.as_deref(),
+                request.base.as_deref(),
+            )
+            .and_then(|_| self.application.managed_worktree_info(request.record_id))
+            .map(Into::into)
+            .map_err(rpc_error)
     }
     async fn recover(
         &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecoverManagedWorktreeRequest>,
+        request: forge_rpc::SelectedRecordRequest<RecordIdRequest>,
     ) -> RpcResult<ManagedWorktreeResponse> {
         let forge_rpc::SelectedRecordRequest {
             selection,
             record: request,
         } = request;
         self.record_application(&selection, &mut [])?
-            .show_record(request.record_id)
+            .show_record(request.id)
             .map_err(rpc_error)?;
         self.application
-            .recover_managed_worktree(request.record_id, request.confirm_no_active_agent)
-            .and_then(|_| self.application.managed_worktree_info(request.record_id))
+            .recover_managed_worktree(request.id)
+            .and_then(|_| self.application.managed_worktree_info(request.id))
             .map(Into::into)
             .map_err(rpc_error)
     }
@@ -633,13 +420,10 @@ impl WorktreeApiServer for Daemon {
         &self,
         request: forge_rpc::SelectedRecordRequest<ListManagedWorktreesRequest>,
     ) -> RpcResult<ListManagedWorktreesResponse> {
-        let forge_rpc::SelectedRecordRequest {
-            selection,
-            record: request,
-        } = request;
+        let forge_rpc::SelectedRecordRequest { selection, .. } = request;
         let workspace = self.record_workspace(&selection, &mut [])?;
         self.application
-            .list_workspace_managed_worktrees(&workspace, request.include_all)
+            .list_workspace_managed_worktrees(&workspace)
             .map(|worktrees| ListManagedWorktreesResponse {
                 worktrees: worktrees.into_iter().map(Into::into).collect(),
             })
@@ -662,31 +446,14 @@ impl WorktreeApiServer for Daemon {
     }
     async fn doctor(
         &self,
-        request: forge_rpc::SelectedRecordRequest<DoctorManagedWorktreesRequest>,
-    ) -> RpcResult<ListManagedWorktreesResponse> {
-        let forge_rpc::SelectedRecordRequest {
-            selection,
-            record: request,
-        } = request;
+        request: forge_rpc::SelectedRecordRequest<ListManagedWorktreesRequest>,
+    ) -> RpcResult<forge_rpc::WorktreeDoctorResponse> {
+        let forge_rpc::SelectedRecordRequest { selection, .. } = request;
         let workspace = self.record_workspace(&selection, &mut [])?;
-        let worktrees = self
-            .application
-            .list_workspace_managed_worktrees(&workspace, false)
-            .map_err(rpc_error)?;
-        if request.repair {
-            for worktree in &worktrees {
-                self.application
-                    .repair_managed_worktree(worktree.claim.record_id)
-                    .map_err(rpc_error)?;
-            }
-        }
-        Ok(ListManagedWorktreesResponse {
-            worktrees: if request.repair {
-                Vec::new()
-            } else {
-                worktrees.into_iter().map(Into::into).collect()
-            },
-        })
+        self.application
+            .doctor_workspace_managed_worktrees(&workspace)
+            .map(Into::into)
+            .map_err(rpc_error)
     }
 }
 
@@ -1639,93 +1406,6 @@ mod tests {
                 origin_url: "https://example.test/origin.git".into(),
             })
         }
-    }
-
-    #[test]
-    fn recovery_validates_repository_branch_path_and_base() {
-        use forge_app::ManagedWorktreeAdapter;
-        let root = std::env::temp_dir().join(format!(
-            "forge-recovery-test-{}",
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let repo = root.join("repo");
-        let tree = root.join("tree");
-        std::fs::create_dir_all(&repo).unwrap();
-        super::git(&repo, &["init"]).unwrap();
-        super::git(
-            &repo,
-            &[
-                "-c",
-                "user.name=Test",
-                "-c",
-                "user.email=test@example.invalid",
-                "commit",
-                "--allow-empty",
-                "-m",
-                "base",
-            ],
-        )
-        .unwrap();
-        let base = super::git(&repo, &["rev-parse", "HEAD"]).unwrap();
-        super::git(
-            &repo,
-            &[
-                "worktree",
-                "add",
-                "-b",
-                "feat/forge-2",
-                tree.to_str().unwrap(),
-                &base,
-            ],
-        )
-        .unwrap();
-        let adapter = super::GitWorktreeAdapter;
-        adapter
-            .validate_recovery(&repo, &tree, "feat/forge-2", Some(&base))
-            .unwrap();
-        assert!(
-            adapter
-                .validate_recovery(&repo, &tree, "wrong", Some(&base))
-                .is_err()
-        );
-        assert!(
-            adapter
-                .validate_recovery(&repo, &tree, "feat/forge-2", Some("bad-base"))
-                .is_err()
-        );
-        assert!(
-            adapter
-                .validate_recovery(&repo, &tree.join("missing"), "feat/forge-2", Some(&base))
-                .is_err()
-        );
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn git_worktree_safety_reports_missing_and_invalid_checkouts() {
-        use forge_app::ManagedWorktreeAdapter;
-
-        let adapter = super::GitWorktreeAdapter;
-        let missing = adapter.assess(Path::new("/definitely-not-a-forge-worktree"));
-        assert_eq!(missing.facts, ["checkout-missing"]);
-        assert_eq!(missing.blockers, ["checkout-missing"]);
-        assert!(!missing.removable);
-
-        let directory = std::env::temp_dir().join(format!(
-            "forge-invalid-worktree-{}",
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir(&directory).unwrap();
-        let invalid = adapter.assess(&directory);
-        assert_eq!(invalid.facts, ["git-metadata-invalid"]);
-        assert_eq!(invalid.blockers, ["git-metadata-invalid"]);
-        adapter.remove(&directory, true).unwrap();
     }
 
     fn test_application() -> Application {

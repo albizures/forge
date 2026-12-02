@@ -52,7 +52,7 @@ pub async fn qualify(command: &mut Command, workspace: Option<&str>) -> Result<(
             ProjectSetupHookCommand::Set(args) => {
                 (vec![&mut args.project], args.server_url.as_deref())
             }
-            ProjectSetupHookCommand::Clear(args) => {
+            ProjectSetupHookCommand::Clear(args) | ProjectSetupHookCommand::Show(args) => {
                 (vec![&mut args.project], args.server_url.as_deref())
             }
         },

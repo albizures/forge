@@ -173,6 +173,20 @@ pub async fn request_project_setup_hook(
             format!("could not configure Project Setup Hook through Forge daemon: {error}")
         })
 }
+/// Reads a Project Setup Hook through the daemon.
+///
+/// # Errors
+///
+/// Returns endpoint or daemon validation failures.
+pub async fn request_project_setup_hook_show(
+    url: impl Into<RecordEndpoint>,
+    project_slug: String,
+) -> Result<forge_rpc::ProjectSetupHookResponse, String> {
+    record_selection::record_client(url)?
+        .worktree_setup_hook_show(forge_rpc::ShowProjectSetupHookRequest { project_slug })
+        .await
+        .map_err(record_error("show Project Setup Hook"))
+}
 /// Creates a Managed Worktree through the daemon.
 ///
 /// # Errors
@@ -181,8 +195,8 @@ pub async fn request_project_setup_hook(
 pub async fn request_managed_worktree_create(
     url: impl Into<RecordEndpoint>,
     record_id: u64,
-    branch: String,
-    base: String,
+    branch: Option<String>,
+    base: Option<String>,
 ) -> Result<ManagedWorktreeResponse, String> {
     record_selection::record_client(url)?
         .worktree_create(forge_rpc::CreateManagedWorktreeRequest {
@@ -193,20 +207,16 @@ pub async fn request_managed_worktree_create(
         .await
         .map_err(record_error("create Managed Worktree"))
 }
-/// Recovers an existing unclaimed Managed Worktree after operator confirmation.
+/// Adopts an unclaimed checkout at a Task's fixed path through the daemon.
 ///
 /// # Errors
 /// Returns endpoint, validation, or persistence failures.
 pub async fn request_managed_worktree_recover(
     url: impl Into<RecordEndpoint>,
     record_id: u64,
-    confirmed: bool,
 ) -> Result<ManagedWorktreeResponse, String> {
     record_selection::record_client(url)?
-        .worktree_recover(forge_rpc::RecoverManagedWorktreeRequest {
-            record_id,
-            confirm_no_active_agent: confirmed,
-        })
+        .worktree_recover(RecordIdRequest { id: record_id })
         .await
         .map_err(record_error("recover Managed Worktree"))
 }
@@ -224,17 +234,16 @@ pub async fn request_managed_worktree_info(
         .await
         .map_err(record_error("inspect Managed Worktree"))
 }
-/// Lists Managed Worktrees through the daemon.
+/// Lists every Managed Worktree of the selected Workspace through the daemon.
 ///
 /// # Errors
 ///
 /// Returns endpoint or persistence failures.
 pub async fn request_managed_worktree_list(
     url: impl Into<RecordEndpoint>,
-    include_all: bool,
 ) -> Result<ListManagedWorktreesResponse, String> {
     record_selection::record_client(url)?
-        .worktree_list(forge_rpc::ListManagedWorktreesRequest { include_all })
+        .worktree_list(forge_rpc::ListManagedWorktreesRequest {})
         .await
         .map_err(record_error("list Managed Worktrees"))
 }
@@ -253,26 +262,26 @@ pub async fn request_managed_worktree_remove(
         .await
         .map_err(record_error("remove Managed Worktree"))
 }
-/// Inspects or repairs Managed Worktrees through the daemon.
+/// Reports Managed Worktree problems through the daemon; changes nothing.
 ///
 /// # Errors
 ///
-/// Returns endpoint or repair failures.
+/// Returns endpoint or persistence failures.
 pub async fn request_managed_worktree_doctor(
     url: impl Into<RecordEndpoint>,
-    repair: bool,
-) -> Result<ListManagedWorktreesResponse, String> {
+) -> Result<forge_rpc::WorktreeDoctorResponse, String> {
     record_selection::record_client(url)?
-        .worktree_doctor(forge_rpc::DoctorManagedWorktreesRequest { repair })
+        .worktree_doctor(forge_rpc::ListManagedWorktreesRequest {})
         .await
         .map_err(record_error("doctor Managed Worktrees"))
 }
 #[must_use]
 pub fn render_managed_worktree(worktree: &ManagedWorktreeResponse) -> String {
     format!(
-        "Task {} ({})\nPath: {}\nState: {}\nRemovable: {}\nFacts: {}\nBlockers: {}",
+        "Task {} ({}, {})\nPath: {}\nState: {}\nRemovable: {}\nFacts: {}\nBlockers: {}",
         worktree.record_id,
         worktree.project_slug,
+        worktree.record_status,
         worktree.path,
         worktree.state,
         worktree.removable,
@@ -288,6 +297,22 @@ pub fn render_managed_worktrees(worktrees: &ListManagedWorktreesResponse) -> Str
         .map(render_managed_worktree)
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+#[must_use]
+pub fn render_worktree_doctor(report: &forge_rpc::WorktreeDoctorResponse) -> String {
+    let mut lines = Vec::new();
+    for problem in &report.problems {
+        lines.push(render_managed_worktree(problem));
+    }
+    for path in &report.unclaimed {
+        lines.push(format!("Unclaimed directory: {path}"));
+    }
+    if lines.is_empty() {
+        "No Managed Worktree problems".into()
+    } else {
+        lines.join("\n\n")
+    }
 }
 
 #[must_use]

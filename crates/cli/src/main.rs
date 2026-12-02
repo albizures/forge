@@ -7,16 +7,17 @@ use clap::{Args, Parser, Subcommand};
 use forge_cli::{
     render_human_status, render_json_status, render_managed_worktree, render_managed_worktrees,
     render_project_here, render_project_registered, render_record, render_record_comments,
-    render_record_list, render_record_opened, render_record_updates, request_add_record_comment,
-    request_delete_record_comment, request_edit_record, request_list_records,
-    request_managed_worktree_create, request_managed_worktree_doctor,
+    render_record_list, render_record_opened, render_record_updates, render_worktree_doctor,
+    request_add_record_comment, request_delete_record_comment, request_edit_record,
+    request_list_records, request_managed_worktree_create, request_managed_worktree_doctor,
     request_managed_worktree_info, request_managed_worktree_list, request_managed_worktree_recover,
     request_managed_worktree_remove, request_open_grilling_under_wayfinder, request_open_record,
     request_open_spec, request_open_task, request_open_task_under_spec,
     request_open_task_under_wayfinder, request_open_wayfinder, request_project_setup_hook,
-    request_record_comments, request_record_updates, request_register_project_selected,
-    request_relate_record, request_select_project, request_show_record, request_start_record,
-    request_status, request_unrelate_record, resolve_endpoint as resolve_managed_endpoint,
+    request_project_setup_hook_show, request_record_comments, request_record_updates,
+    request_register_project_selected, request_relate_record, request_select_project,
+    request_show_record, request_start_record, request_status, request_unrelate_record,
+    resolve_endpoint as resolve_managed_endpoint,
 };
 use std::io::Read;
 
@@ -97,7 +98,8 @@ enum Command {
         command: ProjectCommand,
     },
     /// Manage Task checkouts at <workspace-root>/.forge/worktrees/<project-slug>/<record-id>.
-    /// Select a Workspace explicitly or by cwd; placement cannot be overridden.
+    /// Select a Workspace explicitly or by cwd; placement cannot be overridden. Nothing
+    /// creates or removes a checkout by itself, and a checkout never blocks start or done.
     Worktree {
         #[command(subcommand)]
         command: WorktreeCommand,
@@ -112,8 +114,12 @@ enum ProjectCommand {
 }
 #[derive(Debug, Subcommand)]
 enum ProjectSetupHookCommand {
+    /// Set the shell command run in a new checkout during an explicit `worktree create`.
     Set(ProjectSetupHookSetArgs),
+    /// Remove the Project's Setup Hook.
     Clear(ProjectSetupHookClearArgs),
+    /// Print the Project's Setup Hook, if it has one.
+    Show(ProjectSetupHookClearArgs),
 }
 #[derive(Args, Debug)]
 struct ProjectSetupHookSetArgs {
@@ -136,32 +142,33 @@ struct ProjectSetupHookClearArgs {
 }
 #[derive(Debug, Subcommand)]
 enum WorktreeCommand {
-    /// Create a checkout at its fixed Workspace path for an Open single-Project Task.
+    /// Create a checkout at its fixed Workspace path for an Open or In Progress
+    /// single-Project Task, then run the Project's Setup Hook there. Run it again to retry
+    /// a failed creation: a valid checkout is kept and its hook rerun.
     Create(WorktreeCreateArgs),
-    /// Adopt an unclaimed checkout at the same fixed path after operator verification.
-    Recover(WorktreeRecoverArgs),
+    /// Adopt an unclaimed checkout of the Project's repository at the Task's fixed path.
+    Recover(WorktreeIdArgs),
+    /// Show one Task's checkout, its Task's status and its removal safety.
     Info(WorktreeIdArgs),
+    /// List every checkout in the Workspace with its Task's status and removal safety.
     List(WorktreeListArgs),
+    /// Remove a checkout and its claim. Refused for a dirty checkout, a HEAD in no
+    /// remote-tracking branch, or an In Progress Task unless --force. Never deletes a branch
+    /// or a locked worktree.
     Remove(WorktreeRemoveArgs),
-    Doctor(WorktreeDoctorArgs),
+    /// Report broken claims, missing checkouts and unclaimed directories. Changes nothing.
+    Doctor(WorktreeListArgs),
 }
 #[derive(Args, Debug)]
 struct WorktreeCreateArgs {
     task: u64,
+    /// Branch to check out; defaults to feat/forge-<task>. An existing branch is checked
+    /// out as it is.
     #[arg(long)]
-    branch: String,
+    branch: Option<String>,
+    /// Where a new branch starts. Required for a new branch, refused for an existing one.
     #[arg(long)]
-    base: String,
-    #[arg(long, value_name = "URL")]
-    server_url: Option<String>,
-    #[arg(long)]
-    json: bool,
-}
-#[derive(Args, Debug)]
-struct WorktreeRecoverArgs {
-    task: u64,
-    #[arg(long, required = true)]
-    confirm_no_active_agent: bool,
+    base: Option<String>,
     #[arg(long, value_name = "URL")]
     server_url: Option<String>,
     #[arg(long)]
@@ -177,8 +184,6 @@ struct WorktreeIdArgs {
 }
 #[derive(Args, Debug)]
 struct WorktreeListArgs {
-    #[arg(long = "all")]
-    include_all: bool,
     #[arg(long, value_name = "URL")]
     server_url: Option<String>,
     #[arg(long)]
@@ -187,17 +192,9 @@ struct WorktreeListArgs {
 #[derive(Args, Debug)]
 struct WorktreeRemoveArgs {
     task: u64,
+    /// Remove even a dirty or unpushed checkout, or one whose Task is In Progress.
     #[arg(long)]
     force: bool,
-    #[arg(long, value_name = "URL")]
-    server_url: Option<String>,
-    #[arg(long)]
-    json: bool,
-}
-#[derive(Args, Debug)]
-struct WorktreeDoctorArgs {
-    #[arg(long)]
-    repair: bool,
     #[arg(long, value_name = "URL")]
     server_url: Option<String>,
     #[arg(long)]
@@ -674,6 +671,9 @@ async fn run_record(command: RecordCommand, workspace: Option<String>) -> i32 {
 async fn project(command: ProjectCommand, workspace: Option<String>) -> i32 {
     let ProjectCommand::SetupHook { command } = command;
     let (project, hook, server_url, json) = match command {
+        ProjectSetupHookCommand::Show(args) => {
+            return show_setup_hook(args, workspace).await;
+        }
         ProjectSetupHookCommand::Set(args) => {
             (args.project, Some(args.hook), args.server_url, args.json)
         }
@@ -700,11 +700,39 @@ async fn project(command: ProjectCommand, workspace: Option<String>) -> i32 {
         }
     }
 }
+async fn show_setup_hook(args: ProjectSetupHookClearArgs, workspace: Option<String>) -> i32 {
+    match request_project_setup_hook_show(
+        selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
+        args.project,
+    )
+    .await
+    {
+        Ok(hook) => {
+            if args.json {
+                println!("{}", serde_json::to_value(&hook).unwrap());
+            } else {
+                match hook.hook {
+                    Some(hook) => println!("{hook}"),
+                    None => println!("Project {} has no Setup Hook", hook.project_slug),
+                }
+            }
+            0
+        }
+        Err(error) => {
+            eprintln!("forge project setup-hook: {error}");
+            1
+        }
+    }
+}
 async fn worktree(command: WorktreeCommand, workspace: Option<String>) -> i32 {
+    let endpoint = |url: Option<String>| {
+        let workspace = workspace.clone();
+        async move { selected_record_endpoint(url.as_deref(), workspace.as_deref()).await }
+    };
     let (result, json) = match command {
         WorktreeCommand::Create(args) => (
             request_managed_worktree_create(
-                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
+                endpoint(args.server_url).await,
                 args.task,
                 args.branch,
                 args.base,
@@ -714,50 +742,33 @@ async fn worktree(command: WorktreeCommand, workspace: Option<String>) -> i32 {
             args.json,
         ),
         WorktreeCommand::Recover(args) => (
-            request_managed_worktree_recover(
-                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
-                args.task,
-                args.confirm_no_active_agent,
-            )
-            .await
-            .map(|value| serde_json::to_value(value).unwrap()),
+            request_managed_worktree_recover(endpoint(args.server_url).await, args.task)
+                .await
+                .map(|value| serde_json::to_value(value).unwrap()),
             args.json,
         ),
         WorktreeCommand::Info(args) => (
-            request_managed_worktree_info(
-                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
-                args.task,
-            )
-            .await
-            .map(|value| serde_json::to_value(value).unwrap()),
+            request_managed_worktree_info(endpoint(args.server_url).await, args.task)
+                .await
+                .map(|value| serde_json::to_value(value).unwrap()),
             args.json,
         ),
         WorktreeCommand::List(args) => (
-            request_managed_worktree_list(
-                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
-                args.include_all,
-            )
-            .await
-            .map(|value| serde_json::to_value(value).unwrap()),
+            request_managed_worktree_list(endpoint(args.server_url).await)
+                .await
+                .map(|value| serde_json::to_value(value).unwrap()),
             args.json,
         ),
         WorktreeCommand::Remove(args) => (
-            request_managed_worktree_remove(
-                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
-                args.task,
-                args.force,
-            )
-            .await
-            .map(|()| serde_json::Value::Null),
+            request_managed_worktree_remove(endpoint(args.server_url).await, args.task, args.force)
+                .await
+                .map(|()| serde_json::Value::Null),
             args.json,
         ),
         WorktreeCommand::Doctor(args) => (
-            request_managed_worktree_doctor(
-                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
-                args.repair,
-            )
-            .await
-            .map(|value| serde_json::to_value(value).unwrap()),
+            request_managed_worktree_doctor(endpoint(args.server_url).await)
+                .await
+                .map(|value| serde_json::to_value(value).unwrap()),
             args.json,
         ),
     };
@@ -773,6 +784,10 @@ async fn worktree(command: WorktreeCommand, workspace: Option<String>) -> i32 {
                 serde_json::from_value::<forge_rpc::ListManagedWorktreesResponse>(value.clone())
             {
                 println!("{}", render_managed_worktrees(&value));
+            } else if let Ok(value) =
+                serde_json::from_value::<forge_rpc::WorktreeDoctorResponse>(value.clone())
+            {
+                println!("{}", render_worktree_doctor(&value));
             } else {
                 println!("Removed Managed Worktree");
             }
