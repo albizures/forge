@@ -595,28 +595,27 @@ pub async fn request_finding_raise(
         .await
         .map_err(record_error("raise a Finding on"))
 }
-/// Resolves an Open Finding (`resolve`) or reopens a Resolved one.
+/// Moves a Finding to `to`: resolves an Open one or reopens a Resolved one.
 ///
 /// # Errors
 /// Returns endpoint, validation or state errors.
 pub async fn request_finding_change(
     url: impl Into<RecordEndpoint>,
     id: u64,
-    resolve: bool,
+    to: forge_rpc::FindingState,
     note: forge_rpc::FindingNote,
 ) -> Result<forge_rpc::Finding, String> {
     let client = record_client(url)?;
     let request = forge_rpc::FindingChangeRequest { id, note };
-    if resolve {
-        client
+    match to {
+        forge_rpc::FindingState::Resolved => client
             .finding_resolve(request)
             .await
-            .map_err(record_error("resolve a Finding of"))
-    } else {
-        client
+            .map_err(record_error("resolve a Finding of")),
+        forge_rpc::FindingState::Open => client
             .finding_reopen(request)
             .await
-            .map_err(record_error("reopen a Finding of"))
+            .map_err(record_error("reopen a Finding of")),
     }
 }
 /// Lists a Record's Findings with their activities, newest first.

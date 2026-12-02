@@ -1,6 +1,6 @@
 //! `forge record check` and `forge record finding`: optional notes on any Record.
 use clap::{Args, Subcommand, ValueEnum};
-use forge_rpc::{FindingNote, NewCheck, Verdict};
+use forge_rpc::{FindingNote, FindingState, NewCheck, Verdict};
 
 #[derive(Debug, Subcommand)]
 pub enum CheckCommand {
@@ -125,14 +125,35 @@ fn print<T: serde::Serialize>(
     }
 }
 
+impl CheckCommand {
+    fn output(&self) -> &Output {
+        match self {
+            Self::Add(args) => &args.output,
+            Self::Delete(args) => &args.output,
+            Self::List(args) => &args.output,
+        }
+    }
+}
+
+impl FindingCommand {
+    fn output(&self) -> &Output {
+        match self {
+            Self::Raise(args) => &args.output,
+            Self::Resolve(args) | Self::Reopen(args) => &args.output,
+            Self::List(args) => &args.output,
+        }
+    }
+}
+
+async fn endpoint(output: &Output, workspace: Option<&str>) -> forge_cli::RecordEndpoint {
+    super::selected_record_endpoint(output.server_url.as_deref(), workspace).await
+}
+
 pub async fn run_check(command: CheckCommand, workspace: Option<String>) -> i32 {
+    let endpoint = endpoint(command.output(), workspace.as_deref()).await;
+    let json = command.output().json;
     match command {
         CheckCommand::Add(args) => {
-            let endpoint = super::selected_record_endpoint(
-                args.output.server_url.as_deref(),
-                workspace.as_deref(),
-            )
-            .await;
             let check = NewCheck {
                 name: args.name,
                 verdict: match args.verdict {
@@ -144,94 +165,71 @@ pub async fn run_check(command: CheckCommand, workspace: Option<String>) -> i32 
             };
             print(
                 "check add",
-                args.output.json,
+                json,
                 forge_cli::request_check_add(endpoint, args.record, check).await,
                 |check| format!("Added Check {}", check.id),
             )
         }
-        CheckCommand::Delete(args) => {
-            let endpoint = super::selected_record_endpoint(
-                args.output.server_url.as_deref(),
-                workspace.as_deref(),
-            )
-            .await;
-            print(
-                "check delete",
-                args.output.json,
-                forge_cli::request_check_delete(endpoint, args.id).await,
-                |check| format!("Deleted Check {}", check.id),
-            )
-        }
-        CheckCommand::List(args) => {
-            let endpoint = super::selected_record_endpoint(
-                args.output.server_url.as_deref(),
-                workspace.as_deref(),
-            )
-            .await;
-            print(
-                "check list",
-                args.output.json,
-                forge_cli::request_check_list(endpoint, args.record).await,
-                |checks| forge_cli::render_checks(checks),
-            )
-        }
+        CheckCommand::Delete(args) => print(
+            "check delete",
+            json,
+            forge_cli::request_check_delete(endpoint, args.id).await,
+            |check| format!("Deleted Check {}", check.id),
+        ),
+        CheckCommand::List(args) => print(
+            "check list",
+            json,
+            forge_cli::request_check_list(endpoint, args.record).await,
+            |checks| forge_cli::render_checks(checks),
+        ),
     }
 }
 
 pub async fn run_finding(command: FindingCommand, workspace: Option<String>) -> i32 {
+    let endpoint = endpoint(command.output(), workspace.as_deref()).await;
+    let json = command.output().json;
     match command {
         FindingCommand::Raise(args) => {
-            let endpoint = super::selected_record_endpoint(
-                args.output.server_url.as_deref(),
-                workspace.as_deref(),
-            )
-            .await;
             let note = FindingNote {
                 message: args.message,
                 author: args.author,
             };
             print(
                 "finding raise",
-                args.output.json,
+                json,
                 forge_cli::request_finding_raise(endpoint, args.record, note).await,
                 |finding| format!("Raised Finding {}", finding.id),
             )
         }
-        FindingCommand::Resolve(args) => change(args, true, workspace).await,
-        FindingCommand::Reopen(args) => change(args, false, workspace).await,
-        FindingCommand::List(args) => {
-            let endpoint = super::selected_record_endpoint(
-                args.output.server_url.as_deref(),
-                workspace.as_deref(),
-            )
-            .await;
-            print(
-                "finding list",
-                args.output.json,
-                forge_cli::request_finding_list(endpoint, args.record, args.open).await,
-                |findings| forge_cli::render_findings(findings),
-            )
-        }
+        FindingCommand::Resolve(args) => change(endpoint, json, args, FindingState::Resolved).await,
+        FindingCommand::Reopen(args) => change(endpoint, json, args, FindingState::Open).await,
+        FindingCommand::List(args) => print(
+            "finding list",
+            json,
+            forge_cli::request_finding_list(endpoint, args.record, args.open).await,
+            |findings| forge_cli::render_findings(findings),
+        ),
     }
 }
 
-async fn change(args: ChangeArgs, resolve: bool, workspace: Option<String>) -> i32 {
-    let endpoint =
-        super::selected_record_endpoint(args.output.server_url.as_deref(), workspace.as_deref())
-            .await;
+async fn change(
+    endpoint: forge_cli::RecordEndpoint,
+    json: bool,
+    args: ChangeArgs,
+    to: FindingState,
+) -> i32 {
     let note = FindingNote {
         message: args.message,
         author: args.author,
     };
-    let (operation, done) = if resolve {
-        ("finding resolve", "Resolved")
-    } else {
-        ("finding reopen", "Reopened")
+    let (operation, done) = match to {
+        FindingState::Resolved => ("finding resolve", "Resolved"),
+        FindingState::Open => ("finding reopen", "Reopened"),
     };
     print(
         operation,
-        args.output.json,
-        forge_cli::request_finding_change(endpoint, args.id, resolve, note).await,
+        json,
+        forge_cli::request_finding_change(endpoint, args.id, to, note).await,
         |finding| format!("{done} Finding {}", finding.id),
     )
 }

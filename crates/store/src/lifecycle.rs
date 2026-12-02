@@ -35,23 +35,17 @@ pub(super) fn readiness(c: &Connection, id: u64) -> Result<Readiness, Registrati
 }
 
 impl SqliteProjectRepository {
+    /// A writer transaction on Record `id` of this Workspace.
     fn writer<T>(
         &self,
         id: u64,
         change: impl FnOnce(&Transaction<'_>) -> Result<T, RegistrationError>,
     ) -> Result<T, RegistrationError> {
-        let mut c = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "storage lock poisoned"))?;
         // Reserve the writer before reading what may refuse the move.
-        let tx = c
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(storage_error)?;
-        self.ensure_record_workspace(&tx, id)?;
-        let result = change(&tx)?;
-        tx.commit().map_err(storage_error)?;
-        Ok(result)
+        self.immediate_writer(|tx| {
+            self.ensure_record_workspace(tx, id)?;
+            change(tx)
+        })
     }
 
     pub(super) fn start(&self, id: u64) -> Result<Record, RegistrationError> {

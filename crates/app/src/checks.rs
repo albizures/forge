@@ -10,6 +10,30 @@ pub enum Verdict {
     Fail,
 }
 
+impl Verdict {
+    /// The stored and displayed name.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pass => "pass",
+            Self::Fail => "fail",
+        }
+    }
+
+    /// The Verdict named `name`, if any.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::Pass, Self::Fail]
+            .into_iter()
+            .find(|verdict| verdict.as_str() == name)
+    }
+}
+
+/// Rejects a given but blank author.
+pub(crate) fn author_is_blank(author: Option<&str>) -> bool {
+    author.is_some_and(|a| a.trim().is_empty())
+}
+
 /// A plain name and value kept from history, such as a migrated Check's commit.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -62,7 +86,7 @@ impl NewCheck {
     pub fn validate(&self) -> Result<(), RegistrationError> {
         if self.name.trim().is_empty()
             || self.message.trim().is_empty()
-            || self.author.as_deref().is_some_and(|a| a.trim().is_empty())
+            || author_is_blank(self.author.as_deref())
         {
             return Err(RegistrationError::new(
                 "invalid-check",

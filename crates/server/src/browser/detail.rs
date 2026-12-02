@@ -53,11 +53,9 @@ fn load(application: &Application, id: u64, query: &DashboardQuery) -> Response 
                     .checks
                     .iter()
                     .map(|check| {
-                        let verdict = match check.verdict {
-                            Some(forge_app::checks::Verdict::Pass) => "pass",
-                            Some(forge_app::checks::Verdict::Fail) => "fail",
-                            None => "no current verdict",
-                        };
+                        let verdict = check
+                            .verdict
+                            .map_or("no current verdict", forge_app::checks::Verdict::as_str);
                         format!("{}: {verdict}", check.name)
                     })
                     .collect::<Vec<_>>(),

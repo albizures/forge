@@ -5,7 +5,7 @@ use forge_app::{
     checks::{Check, Label, NewCheck, Verdict},
     findings::{Finding, FindingAction, FindingActivity, FindingNote, FindingState},
 };
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 pub(super) fn schema(c: &Connection) -> Result<(), RegistrationError> {
     c.execute_batch(include_str!("schema/notes.sql"))
@@ -34,11 +34,7 @@ pub(super) fn check(row: &rusqlite::Row<'_>) -> rusqlite::Result<Check> {
         id: row.get::<_, i64>(0)?.cast_unsigned(),
         record_id: row.get::<_, i64>(1)?.cast_unsigned(),
         name: row.get(2)?,
-        verdict: match verdict.as_str() {
-            "pass" => Verdict::Pass,
-            "fail" => Verdict::Fail,
-            other => return Err(invalid("verdict", other)),
-        },
+        verdict: Verdict::from_name(&verdict).ok_or_else(|| invalid("verdict", &verdict))?,
         message: row.get(4)?,
         author: row.get(5)?,
         created_at_millis: row.get::<_, i64>(6)?.cast_unsigned(),
@@ -56,13 +52,8 @@ pub(super) fn activity(row: &rusqlite::Row<'_>) -> rusqlite::Result<FindingActiv
     Ok(FindingActivity {
         id: row.get::<_, i64>(0)?.cast_unsigned(),
         finding_id: row.get::<_, i64>(1)?.cast_unsigned(),
-        action: match action.as_str() {
-            "raise" => FindingAction::Raise,
-            "resolve" => FindingAction::Resolve,
-            "reopen" => FindingAction::Reopen,
-            "note" => FindingAction::Note,
-            other => return Err(invalid("Finding action", other)),
-        },
+        action: FindingAction::from_name(&action)
+            .ok_or_else(|| invalid("Finding action", &action))?,
         message: row.get(3)?,
         author: row.get(4)?,
         created_at_millis: row.get::<_, i64>(5)?.cast_unsigned(),
@@ -93,11 +84,8 @@ pub(super) fn load_finding(c: &Connection, id: u64) -> Result<Finding, Registrat
                 let state: String = r.get(1)?;
                 Ok((
                     r.get::<_, i64>(0)?.cast_unsigned(),
-                    match state.as_str() {
-                        "open" => FindingState::Open,
-                        "resolved" => FindingState::Resolved,
-                        other => return Err(invalid("Finding state", other)),
-                    },
+                    FindingState::from_name(&state)
+                        .ok_or_else(|| invalid("Finding state", &state))?,
                     labels(&r.get::<_, String>(2)?)?,
                     r.get::<_, bool>(3)?,
                 ))
@@ -151,34 +139,18 @@ pub(super) fn record_findings(
 fn activity_insert(
     c: &Connection,
     finding: u64,
-    action: &str,
+    action: FindingAction,
     note: &FindingNote,
 ) -> Result<(), RegistrationError> {
     c.execute(
         "INSERT INTO finding_activities (finding_id, action, message, author, created_at_millis) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![finding.cast_signed(), action, note.message, note.author, now_millis()?],
+        params![finding.cast_signed(), action.as_str(), note.message, note.author, now_millis()?],
     )
     .map_err(storage_error)?;
     Ok(())
 }
 
 impl SqliteProjectRepository {
-    fn notes_writer<T>(
-        &self,
-        write: impl FnOnce(&Connection) -> Result<T, RegistrationError>,
-    ) -> Result<T, RegistrationError> {
-        let mut connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        let transaction = connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(storage_error)?;
-        let value = write(&transaction)?;
-        transaction.commit().map_err(storage_error)?;
-        Ok(value)
-    }
-
     fn notes_reader<T>(
         &self,
         record: u64,
@@ -199,7 +171,7 @@ impl SqliteProjectRepository {
         input: &NewCheck,
     ) -> Result<Check, RegistrationError> {
         input.validate()?;
-        self.notes_writer(|c| {
+        self.immediate_writer(|c| {
             self.ensure_record_workspace(c, record)?;
             load_record(c, record)?;
             c.execute(
@@ -207,10 +179,7 @@ impl SqliteProjectRepository {
                 params![
                     record.cast_signed(),
                     input.name,
-                    match input.verdict {
-                        Verdict::Pass => "pass",
-                        Verdict::Fail => "fail",
-                    },
+                    input.verdict.as_str(),
                     input.message,
                     input.author,
                     now_millis()?
@@ -229,7 +198,7 @@ impl SqliteProjectRepository {
     }
 
     pub(super) fn delete_check(&self, id: u64) -> Result<Check, RegistrationError> {
-        self.notes_writer(|c| {
+        self.immediate_writer(|c| {
             let found = c
                 .query_row(
                     &format!("SELECT {CHECK_COLUMNS} FROM checks WHERE id = ?1"),
@@ -267,7 +236,7 @@ impl SqliteProjectRepository {
         input: &FindingNote,
     ) -> Result<Finding, RegistrationError> {
         input.validate()?;
-        self.notes_writer(|c| {
+        self.immediate_writer(|c| {
             self.ensure_record_workspace(c, record)?;
             load_record(c, record)?;
             c.execute(
@@ -276,7 +245,7 @@ impl SqliteProjectRepository {
             )
             .map_err(storage_error)?;
             let id = c.last_insert_rowid().cast_unsigned();
-            activity_insert(c, id, "raise", input)?;
+            activity_insert(c, id, FindingAction::Raise, input)?;
             insert_update(
                 c,
                 record,
@@ -293,41 +262,36 @@ impl SqliteProjectRepository {
         input: &FindingNote,
     ) -> Result<Finding, RegistrationError> {
         input.validate()?;
-        self.notes_writer(|c| {
+        self.immediate_writer(|c| {
             let finding = load_finding(c, id)?;
             self.ensure_record_workspace(c, finding.record_id)?;
-            let (state, action, kind) = match to {
-                FindingState::Resolved => {
-                    if finding.state == FindingState::Resolved {
-                        return Err(RegistrationError::new(
-                            "finding-resolved",
-                            "the Finding is already Resolved",
-                        ));
+            if finding.state == to {
+                return Err(match to {
+                    FindingState::Resolved => RegistrationError::new(
+                        "finding-resolved",
+                        "the Finding is already Resolved",
+                    ),
+                    FindingState::Open => {
+                        RegistrationError::new("finding-open", "the Finding is already Open")
                     }
-                    ("resolved", "resolve", RecordUpdateKind::FindingResolved { finding_id: id })
-                }
-                FindingState::Open => {
-                    if finding.state == FindingState::Open {
-                        return Err(RegistrationError::new(
-                            "finding-open",
-                            "the Finding is already Open",
-                        ));
-                    }
-                    if finding.migrated {
-                        return Err(RegistrationError::new(
-                            "migrated-note",
-                            "a Resolved Finding carried over by the upgrade cannot be reopened; raise a new one",
-                        ));
-                    }
-                    ("open", "reopen", RecordUpdateKind::FindingReopened { finding_id: id })
-                }
-            };
+                });
+            }
+            if to == FindingState::Open && finding.migrated {
+                return Err(RegistrationError::new(
+                    "migrated-note",
+                    "a Resolved Finding carried over by the upgrade cannot be reopened; raise a new one",
+                ));
+            }
             c.execute(
                 "UPDATE findings SET state = ?2 WHERE id = ?1",
-                params![id.cast_signed(), state],
+                params![id.cast_signed(), to.as_str()],
             )
             .map_err(storage_error)?;
-            activity_insert(c, id, action, input)?;
+            activity_insert(c, id, to.entering_action(), input)?;
+            let kind = match to {
+                FindingState::Resolved => RecordUpdateKind::FindingResolved { finding_id: id },
+                FindingState::Open => RecordUpdateKind::FindingReopened { finding_id: id },
+            };
             insert_update(c, finding.record_id, kind)?;
             load_finding(c, id)
         })

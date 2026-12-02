@@ -1,6 +1,9 @@
 //! Findings: optional notes describing one problem on a Record, Open or Resolved, with an
 //! append-only activity history. They never refuse or change any operation.
-use crate::{Application, RegistrationError, checks::Label};
+use crate::{
+    Application, RegistrationError,
+    checks::{Label, author_is_blank},
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -8,6 +11,34 @@ use serde::{Deserialize, Serialize};
 pub enum FindingState {
     Open,
     Resolved,
+}
+
+impl FindingState {
+    /// The stored name.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Resolved => "resolved",
+        }
+    }
+
+    /// The state named `name`, if any.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::Open, Self::Resolved]
+            .into_iter()
+            .find(|state| state.as_str() == name)
+    }
+
+    /// The activity that moves a Finding into this state.
+    #[must_use]
+    pub fn entering_action(self) -> FindingAction {
+        match self {
+            Self::Open => FindingAction::Reopen,
+            Self::Resolved => FindingAction::Resolve,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -18,6 +49,27 @@ pub enum FindingAction {
     Reopen,
     /// A migrated activity that changed no state; its old action name is a label.
     Note,
+}
+
+impl FindingAction {
+    /// The stored name.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Raise => "raise",
+            Self::Resolve => "resolve",
+            Self::Reopen => "reopen",
+            Self::Note => "note",
+        }
+    }
+
+    /// The action named `name`, if any.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::Raise, Self::Resolve, Self::Reopen, Self::Note]
+            .into_iter()
+            .find(|action| action.as_str() == name)
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -63,9 +115,7 @@ impl FindingNote {
     /// # Errors
     /// Rejects blank text or a blank author.
     pub fn validate(&self) -> Result<(), RegistrationError> {
-        if self.message.trim().is_empty()
-            || self.author.as_deref().is_some_and(|a| a.trim().is_empty())
-        {
+        if self.message.trim().is_empty() || author_is_blank(self.author.as_deref()) {
             return Err(RegistrationError::new(
                 "invalid-finding",
                 "a Finding needs nonblank text, and an author, if given, must be nonblank",

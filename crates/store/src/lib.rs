@@ -66,6 +66,24 @@ impl SqliteProjectRepository {
         })
     }
 
+    /// Runs `change` in an immediate transaction, which reserves the writer before any
+    /// read, and commits it.
+    fn immediate_writer<T>(
+        &self,
+        change: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<T, RegistrationError>,
+    ) -> Result<T, RegistrationError> {
+        let mut connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        let transaction = connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(storage_error)?;
+        let value = change(&transaction)?;
+        transaction.commit().map_err(storage_error)?;
+        Ok(value)
+    }
+
     #[allow(clippy::too_many_lines)]
     fn initialize_schema(connection: &Connection) -> Result<(), RegistrationError> {
         // projects.slug is the immutable persistence reference used by the existing
