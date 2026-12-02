@@ -1,0 +1,198 @@
+//! The socket, the directory and the lock.
+use crate::support::{DaemonProcess, World, short};
+use broker::{Daemon, DaemonConfig, Limits, Word};
+use std::{
+    fs::{self, Permissions},
+    os::unix::{
+        fs::{FileTypeExt, PermissionsExt},
+        net::UnixListener,
+    },
+    path::Path,
+    time::{Duration, Instant},
+};
+
+fn mode(path: &Path) -> u32 {
+    fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+#[test]
+fn only_the_owner_can_reach_the_socket() {
+    let world = World::new();
+    assert_eq!(mode(&world.daemon_directory()), 0o700);
+    assert_eq!(mode(&world.socket()), 0o600);
+}
+
+#[test]
+fn a_directory_others_can_enter_is_refused_and_left_alone() {
+    let world = World::without_daemon();
+    let directory = world.daemon_directory();
+    fs::create_dir(&directory).unwrap();
+    fs::set_permissions(&directory, Permissions::from_mode(0o755)).unwrap();
+    let ran = world
+        .person()
+        .run(&["daemon", "run", "--dir", directory.to_str().unwrap()]);
+    assert!(ran.failed(1).starts_with("refused: "));
+    assert_eq!(mode(&directory), 0o755);
+    assert_eq!(fs::read_dir(&directory).unwrap().count(), 0);
+}
+
+#[test]
+fn a_second_daemon_is_refused_and_the_first_goes_on() {
+    let world = World::new();
+    let directory = world.daemon_directory();
+    let ran = world
+        .person()
+        .run(&["daemon", "run", "--dir", directory.to_str().unwrap()]);
+    assert_eq!(
+        ran.failed(1),
+        "refused: a daemon already runs in this directory.\n"
+    );
+    world.person().run(&["agents"]).ok();
+}
+
+#[test]
+fn a_stale_socket_is_replaced() {
+    let mut world = World::without_daemon();
+    world.daemon_process().kill();
+    assert!(
+        fs::symlink_metadata(world.socket())
+            .unwrap()
+            .file_type()
+            .is_socket()
+    );
+    world.start(Limits::default());
+    world.person().run(&["agents"]).ok();
+}
+
+#[test]
+fn a_daemon_that_does_not_hold_the_lock_leaves_a_stale_socket() {
+    let world = World::without_daemon();
+    let directory = world.daemon_directory();
+    world.daemon_process().kill();
+    let lock = fs::File::open(directory.join("broker.lock")).unwrap();
+    lock.lock().unwrap();
+    let refused = Daemon::start(DaemonConfig {
+        directory,
+        limits: Limits::default(),
+        build: broker::Build::current(),
+    })
+    .err()
+    .unwrap();
+    assert_eq!(refused.word, Word::Refused);
+    assert!(world.socket().exists());
+}
+
+#[test]
+fn something_else_in_the_sockets_place_is_not_removed() {
+    let world = World::without_daemon();
+    let directory = world.daemon_directory();
+    fs::create_dir(&directory).unwrap();
+    fs::set_permissions(&directory, Permissions::from_mode(0o700)).unwrap();
+    fs::write(world.socket(), "kept").unwrap();
+    let ran = world
+        .person()
+        .run(&["daemon", "run", "--dir", directory.to_str().unwrap()]);
+    assert!(ran.failed(1).contains("not a socket"));
+    assert_eq!(fs::read_to_string(world.socket()).unwrap(), "kept");
+}
+
+#[test]
+fn a_stopped_daemon_leaves_no_socket_and_another_can_start() {
+    let mut world = World::new();
+    world.stop();
+    assert!(!world.socket().exists());
+    world.start(Limits::default());
+    world.person().run(&["agents"]).ok();
+}
+
+#[test]
+fn the_default_directory_is_in_the_home_directory_whatever_the_environment() {
+    let world = World::without_daemon();
+    let person = world
+        .person()
+        .env("XDG_DATA_HOME", world.root().join("xdg"))
+        .env("BROKER_SOCKET", world.root().join("elsewhere.sock"));
+    let _daemon = DaemonProcess::start(&person, &[]);
+    let directory = world.root().join(".local/share/broker");
+    assert_eq!(mode(&directory), 0o700);
+    assert!(directory.join("broker.sock").exists());
+    assert!(!world.root().join("xdg").exists());
+    assert!(!world.root().join("elsewhere.sock").exists());
+    // A client ignores XDG_DATA_HOME as well.
+    person
+        .clone()
+        .without_env("BROKER_SOCKET")
+        .run(&["agents"])
+        .ok();
+    // And there is no fallback from BROKER_SOCKET to the daemon that runs.
+    for socket in [world.root().join("elsewhere.sock"), "".into()] {
+        let failed = person
+            .clone()
+            .env("BROKER_SOCKET", socket)
+            .run_with(short(), &["agents"])
+            .failed(6);
+        assert!(failed.starts_with("broker unavailable: "), "{failed}");
+    }
+}
+
+#[test]
+fn no_daemon_is_unavailable_after_5_seconds() {
+    assert_eq!(Limits::default().unavailable, Duration::from_secs(5));
+    let world = World::without_daemon();
+    let started = Instant::now();
+    assert_eq!(
+        world
+            .claude("s1")
+            .run_with(short(), &["register", "--name", "planner"])
+            .failed(6),
+        "broker unavailable: no answer on ~/broker/broker.sock for 300ms.\n\
+         next: tell your user. Do not start a daemon.\n"
+    );
+    assert!(started.elapsed() >= short().unavailable);
+}
+
+#[test]
+fn a_daemon_that_starts_in_time_is_found() {
+    let mut world = World::without_daemon();
+    let caller = world.person();
+    let command = std::thread::spawn(move || caller.run(&["agents"]));
+    world.start(Limits::default());
+    command.join().unwrap().ok();
+}
+
+#[test]
+fn why_a_socket_cannot_be_used_is_told() {
+    let world = World::without_daemon();
+    let file = world.root().join("file");
+    fs::write(&file, "").unwrap();
+    let person = world.claude("s1").env("BROKER_SOCKET", file.join("socket"));
+    let limits = Limits {
+        silence: Duration::from_millis(300),
+        ..short()
+    };
+    for args in [&["agents"][..], &["wait"]] {
+        assert_eq!(
+            person.run_with(limits, args).failed(6),
+            "broker unavailable: no answer on ~/file/socket for 300ms (Not a directory (os error 20)).\n\
+             next: tell your user. Do not start a daemon.\n"
+        );
+    }
+}
+
+#[test]
+fn a_daemon_that_never_answers_is_unavailable() {
+    let world = World::without_daemon();
+    let socket = world.root().join("silent.sock");
+    let _silent = UnixListener::bind(&socket).unwrap();
+    let failed = world
+        .person()
+        .env("BROKER_SOCKET", &socket)
+        .run_with(short(), &["agents"])
+        .failed(6);
+    // As long as its answer was waited for, and not only until it was reached.
+    assert_eq!(
+        failed,
+        "broker unavailable: no answer on ~/silent.sock for 600ms.\n\
+         next: tell your user. Do not start a daemon.\n"
+    );
+}

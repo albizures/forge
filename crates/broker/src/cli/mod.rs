@@ -1,0 +1,213 @@
+//! The commands, as agents and the Operator run them.
+mod agents;
+mod daemon;
+#[cfg(test)]
+mod documents;
+mod guide;
+mod inbox;
+mod instructions;
+mod read;
+mod register;
+mod reply;
+mod send;
+mod spawn;
+mod text;
+mod wait;
+
+use crate::{
+    build::Build,
+    client::Client,
+    failure::{Failure, Word},
+    limits::Limits,
+    paths::Env,
+};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, error::ErrorKind};
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    io::{self, Read, Write},
+    path::PathBuf,
+};
+
+/// Everything a command takes from the process that runs it.
+pub struct Invocation {
+    /// The program's name and its arguments.
+    pub args: Vec<OsString>,
+    /// The environment.
+    pub env: BTreeMap<OsString, OsString>,
+    /// The working directory, if there is one.
+    pub directory: Option<PathBuf>,
+    /// Where a command's text comes from, unless it names a file.
+    pub stdin: Box<dyn Read>,
+    /// Time limits. The binary always uses the defaults.
+    pub limits: Limits,
+    /// Which broker to be. The binary is always its own build.
+    pub build: Build,
+}
+
+#[derive(Parser)]
+#[command(
+    name = "broker",
+    about = "Carries Messages between coding agents on this machine. Agents: run broker guide first.",
+    arg_required_else_help = false
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Print how to use the broker, for agents
+    Guide(guide::Args),
+    /// Give this Session a Name others can write to
+    Register(register::Args),
+    /// Send a Message; its text goes on standard input
+    Send(send::Args),
+    /// List what is unread, owed and awaited; marks nothing read
+    Inbox(inbox::Args),
+    /// Print unread Messages and mark them read
+    Read(read::Args),
+    /// Answer a Request, once; the text goes on standard input
+    Reply(reply::Args),
+    /// Block until mail, a Reply or a problem; marks nothing read
+    Wait(wait::Args),
+    /// List Agents
+    Agents(agents::Args),
+    /// Start a new agent; its Instructions go on standard input
+    Spawn(spawn::Args),
+    /// Print what the Operator told this Agent to do
+    Instructions(instructions::Args),
+    /// Run the daemon
+    Daemon(daemon::Args),
+}
+
+/// Rows a list shows before it only counts the rest.
+const ROWS: usize = 20;
+
+/// Why a command stopped early.
+enum Stopped {
+    Failure(Failure),
+    /// It printed its result, which is not plain success and exits so.
+    Printed(u8),
+    /// Its output could not be written.
+    Output(io::Error),
+}
+
+impl From<Failure> for Stopped {
+    fn from(failure: Failure) -> Self {
+        Self::Failure(failure)
+    }
+}
+
+impl From<io::Error> for Stopped {
+    fn from(error: io::Error) -> Self {
+        Self::Output(error)
+    }
+}
+
+/// What a running command needs from its caller.
+struct Caller<'a> {
+    env: &'a Env,
+    directory: Option<PathBuf>,
+    stdin: Box<dyn Read>,
+    limits: Limits,
+    build: &'a Build,
+    stdout: &'a mut dyn Write,
+}
+
+impl Caller<'_> {
+    fn client(&self) -> Result<Client, Failure> {
+        self.client_with(self.limits)
+    }
+
+    fn client_with(&self, limits: Limits) -> Result<Client, Failure> {
+        Client::new(self.env, limits, self.build)
+    }
+}
+
+/// Runs one command and returns its exit code.
+pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Write) -> u8 {
+    let Invocation {
+        args,
+        env,
+        directory,
+        stdin,
+        limits,
+        build,
+    } = invocation;
+    let stopped = match parse(args, &build) {
+        Ok(command) => {
+            let mut caller = Caller {
+                env: &env,
+                directory,
+                stdin,
+                limits,
+                build: &build,
+                stdout: &mut *stdout,
+            };
+            let done = match command {
+                Command::Guide(args) => guide::run(&args, &mut caller),
+                Command::Register(args) => register::run(args, &mut caller),
+                Command::Send(args) => send::run(args, &mut caller),
+                Command::Inbox(args) => inbox::run(&args, &mut caller),
+                Command::Read(args) => read::run(args, &mut caller),
+                Command::Reply(args) => reply::run(&args, &mut caller),
+                Command::Wait(args) => wait::run(&args, &mut caller),
+                Command::Agents(args) => agents::run(args, &mut caller),
+                Command::Spawn(args) => spawn::run(args, &mut caller),
+                Command::Instructions(args) => instructions::run(&args, &mut caller),
+                Command::Daemon(args) => daemon::run(args, &mut caller),
+            };
+            match done {
+                Ok(()) | Err(Stopped::Printed(_)) => {
+                    stdout.flush().map_err(Stopped::from).and(done)
+                }
+                Err(Stopped::Failure(_) | Stopped::Output(_)) => done,
+            }
+        }
+        Err(Unparsed::Printed(text)) => write!(stdout, "{text}")
+            .and_then(|()| stdout.flush())
+            .map_err(Stopped::Output),
+        Err(Unparsed::Usage(failure)) => Err(failure.into()),
+    };
+    let failure = match stopped {
+        Ok(()) => return 0,
+        Err(Stopped::Printed(code)) => return code,
+        Err(Stopped::Failure(failure)) => failure,
+        Err(Stopped::Output(error)) => Failure::new(
+            Word::Unknown,
+            format!("the output could not be written ({error})."),
+        ),
+    };
+    // Nowhere is left to report that standard error cannot be written; the exit code remains.
+    let _ = writeln!(stderr, "{failure}");
+    failure.word.exit_code()
+}
+
+/// Arguments that are no command to run.
+enum Unparsed {
+    /// Help or the version, which was asked for.
+    Printed(String),
+    Usage(Failure),
+}
+
+fn parse(args: Vec<OsString>, build: &Build) -> Result<Command, Unparsed> {
+    let parsed = Cli::command()
+        .version(build.to_string())
+        .try_get_matches_from(args)
+        .and_then(|matches| Cli::from_arg_matches(&matches));
+    match parsed {
+        Ok(cli) => Ok(cli.command),
+        Err(error) => Err(match error.kind() {
+            ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => {
+                Unparsed::Printed(error.to_string())
+            }
+            _ => {
+                let text = error.to_string();
+                let text = text.strip_prefix("error: ").unwrap_or(&text);
+                Unparsed::Usage(Failure::new(Word::Usage, text.trim_end()))
+            }
+        }),
+    }
+}

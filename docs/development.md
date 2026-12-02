@@ -150,6 +150,11 @@ fixtures, not a batch script. `cargo test -p forge-cli --bin forge documented_sk
 checks their syntax without invoking handlers; it does not establish operational
 safety or authorization.
 
+The `broker` skill and [broker.md](broker.md) are checked the same way against the
+broker's commands by `cargo test -p broker documented`, along with code in their text
+that begins with `broker`; blocks there may also hold other programs and quoted
+heredocs. The binary embeds the skill, and `cargo test -p broker guide` compares them.
+
 `python3 -m unittest discover -s tests -p 'test_skill_*.py'` copies each skill into
 an isolated directory and checks local documentation links without sibling skills
 or repository docs. Fenced examples describe destination-project files rather

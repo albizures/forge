@@ -1,0 +1,125 @@
+//! Deciding whether a file is a database this broker may use.
+use crate::{
+    failure::{Failure, Word},
+    paths::{BACKUPS, DATABASE},
+};
+use rusqlite::{Connection, ErrorCode};
+use std::{
+    fs::{self, File},
+    io::{ErrorKind, Read},
+    path::Path,
+};
+
+/// Marks a database as a broker's: `BRKR`.
+pub(super) const APPLICATION_ID: u32 = 0x4252_4b52;
+
+/// Refuses to take a missing database for one that never was.
+pub(super) fn nothing_remains(directory: &Path) -> Result<(), Failure> {
+    let missing = |what: &str| {
+        Err(Failure::refused(format!("{DATABASE} is missing, but {what}.")).next(INSTRUCTIONS))
+    };
+    // `SQLite` would undo it in the new database.
+    if exists(&directory.join(format!("{DATABASE}-journal")))? {
+        return missing("the journal of its unfinished transaction exists");
+    }
+    match fs::read_dir(directory.join(BACKUPS)).map(|mut backups| backups.next().is_some()) {
+        Ok(true) => missing("backups exist"),
+        Ok(false) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(unusable(&error)),
+    }
+}
+
+/// Whether anything has this path. A link to nothing does: what it names may come back.
+pub(super) fn exists(path: &Path) -> Result<bool, Failure> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(unusable(&error)),
+    }
+}
+
+/// Reads the file's header without `SQLite`, which may write to a database by opening it, and
+/// refuses one that is not a broker's or that this broker does not know.
+pub(super) fn header(path: &Path, newest: u32) -> Result<(), Failure> {
+    let mut header = [0_u8; 100];
+    match File::open(path).and_then(|mut file| file.read_exact(&mut header)) {
+        Err(error) if error.kind() == ErrorKind::UnexpectedEof => {
+            return Err(refused("is not a database"));
+        }
+        result => result.map_err(|error| unusable(&error))?,
+    }
+    let number = |at: usize| {
+        u32::from_be_bytes([header[at], header[at + 1], header[at + 2], header[at + 3]])
+    };
+    if !header.starts_with(b"SQLite format 3\0") {
+        return Err(refused("is not a database"));
+    }
+    if number(68) != APPLICATION_ID {
+        return Err(refused("is not a broker database"));
+    }
+    // What the header says would not be the whole truth.
+    if header[18..20] != [1, 1] {
+        return Err(refused(
+            "has a write-ahead log, which a broker database never has",
+        ));
+    }
+    known(number(60), newest)
+}
+
+/// Checks what `SQLite` reads, and returns the schema. It agrees with the header unless `SQLite`
+/// had to undo a transaction that a crash interrupted.
+pub(super) fn contents(connection: &Connection, newest: u32) -> Result<u32, Failure> {
+    let damaged = || refused("is damaged");
+    let read = |error: rusqlite::Error| match error.sqlite_error_code() {
+        Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => damaged(),
+        _ => unusable(&error),
+    };
+    if !is_sound(connection, "quick_check").map_err(read)? {
+        return Err(damaged());
+    }
+    if pragma(connection, "application_id").map_err(read)? != APPLICATION_ID {
+        return Err(refused("is not a broker database"));
+    }
+    let schema = pragma(connection, "user_version").map_err(read)?;
+    known(schema, newest)?;
+    Ok(schema)
+}
+
+/// Runs `quick_check` or `integrity_check`.
+pub(super) fn is_sound(connection: &Connection, check: &str) -> rusqlite::Result<bool> {
+    let result: String =
+        connection.query_row(&format!("PRAGMA {check}(1)"), [], |row| row.get(0))?;
+    Ok(result == "ok")
+}
+
+/// Reads a number as the header stores it, which `SQLite` takes to be signed.
+pub(super) fn pragma(connection: &Connection, name: &str) -> rusqlite::Result<u32> {
+    connection
+        .pragma_query_value(None, name, |row| row.get(0))
+        .map(i32::cast_unsigned)
+}
+
+fn known(schema: u32, newest: u32) -> Result<(), Failure> {
+    if (1..=newest).contains(&schema) {
+        return Ok(());
+    }
+    Err(refused(&format!(
+        "has schema {schema}, and this broker uses schema {newest}"
+    )))
+}
+
+fn refused(what: &str) -> Failure {
+    Failure::refused(format!("{DATABASE} {what}. It was left untouched.")).next(INSTRUCTIONS)
+}
+
+/// Where the Operator learns what to do about a database that cannot be used.
+pub(super) const INSTRUCTIONS: &str =
+    "see Restore a backup in docs/broker.md of the Forge repository.";
+
+pub(super) fn unusable(error: &dyn std::error::Error) -> Failure {
+    Failure::new(
+        Word::StorageError,
+        format!("{DATABASE} cannot be opened ({error})."),
+    )
+}

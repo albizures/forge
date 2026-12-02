@@ -1,0 +1,222 @@
+//! The daemon: one per directory, serving HTTP with JSON bodies on an owner-only socket. It does
+//! nothing that no command asks for.
+mod directory;
+mod listener;
+pub(crate) mod log;
+mod peer;
+mod prompt;
+mod router;
+mod sightings;
+mod spawning;
+mod waiting;
+
+use crate::{
+    build::Build,
+    clock,
+    failure::{Failure, Word},
+    limits::Limits,
+    store::Store,
+    waits::Waits,
+    wire::status::DaemonStatus,
+};
+use directory::LockedDirectory;
+use std::{path::PathBuf, sync::Arc};
+use tokio::{
+    net::UnixListener,
+    runtime::Runtime,
+    signal::unix::{SignalKind, signal},
+    sync::{oneshot, watch},
+    task::JoinHandle,
+};
+use waiting::Waiting;
+
+/// What a daemon needs to know to start.
+pub struct DaemonConfig {
+    /// Holds its socket, lock and database.
+    pub directory: PathBuf,
+    /// Time limits. The binary always uses the defaults.
+    pub limits: Limits,
+    /// Which broker to be. The binary is always its own build.
+    pub build: Build,
+}
+
+/// A running daemon. Dropping it stops it.
+pub struct Daemon {
+    running: Option<Running>,
+    limits: Limits,
+}
+
+struct Running {
+    runtime: Runtime,
+    stop: oneshot::Sender<()>,
+    /// Dropped to end all pending waits.
+    waits: watch::Sender<()>,
+    server: JoinHandle<std::io::Result<()>>,
+    // Dropped last: the socket and the lock outlive everything that uses them.
+    directory: LockedDirectory,
+}
+
+/// What is said of a command that the daemon did not finish.
+const UNFINISHED: &str = "the daemon failed while doing this.";
+
+/// What commands act on.
+struct Shared {
+    store: Store,
+    waits: Arc<Waits>,
+    limits: Limits,
+}
+
+impl Shared {
+    /// Runs something that blocks on the store.
+    async fn on_store<T: Send + 'static>(
+        self: &Arc<Self>,
+        what: impl FnOnce(&Store) -> Result<T, Failure> + Send + 'static,
+    ) -> Result<T, Failure> {
+        let shared = Arc::clone(self);
+        tokio::task::spawn_blocking(move || what(&shared.store))
+            .await
+            .unwrap_or_else(|error| {
+                tracing::error!(%error, "a step of a command did not finish");
+                Err(Failure::new(Word::BrokerUnavailable, UNFINISHED))
+            })
+    }
+}
+
+impl Daemon {
+    /// Takes the directory's lock, opens its database and serves its socket.
+    ///
+    /// # Errors
+    ///
+    /// Fails if another daemon holds the lock, the directory or the database is not fit for use,
+    /// or the socket cannot be made.
+    pub fn start(config: DaemonConfig) -> Result<Self, Failure> {
+        let DaemonConfig {
+            directory,
+            limits,
+            build,
+        } = config;
+        let locked = LockedDirectory::lock(&directory)?;
+        let store = Store::open(&directory, limits.database)?;
+        store.give_up_interrupted()?;
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| cannot("start", &error))?;
+        let listener = {
+            let _entered = runtime.enter();
+            UnixListener::from_std(locked.bind()?)
+                .map_err(|error| cannot("listen on its socket", &error))?
+        };
+        tracing::info!(
+            commit = build.commit,
+            protocol = build.protocol,
+            schema = build.schema,
+            "started"
+        );
+        let status = DaemonStatus {
+            build,
+            started: clock::now()?,
+            directory: directory.to_string_lossy().into_owned(),
+        };
+        let (stop, stopped) = oneshot::channel();
+        let (waits, stopping) = watch::channel(());
+        let waiting = Waiting {
+            shared: Arc::new(Shared {
+                store,
+                waits: Arc::default(),
+                limits,
+            }),
+            sign: limits.sign,
+            stopping,
+        };
+        let server = runtime.spawn(
+            axum::serve(
+                listener::OwnerOnly::new(listener),
+                router::router(status, waiting),
+            )
+            .with_graceful_shutdown(async {
+                // A dropped sender also means stop.
+                let _ = stopped.await;
+            })
+            .into_future(),
+        );
+        Ok(Self {
+            running: Some(Running {
+                runtime,
+                stop,
+                waits,
+                server,
+                directory: locked,
+            }),
+            limits,
+        })
+    }
+
+    /// Stops: accepts nothing more, gives received commands a moment to finish, closes the
+    /// database, and gives up the socket and then the lock.
+    pub fn stop(mut self) {
+        self.shut_down();
+    }
+
+    fn shut_down(&mut self) {
+        let Some(running) = self.running.take() else {
+            return;
+        };
+        let Running {
+            runtime,
+            stop,
+            waits,
+            server,
+            directory,
+        } = running;
+        drop(waits);
+        // Fails only if the server has already ended.
+        let _ = stop.send(());
+        let drain = self.limits.drain;
+        let drained = runtime.block_on(async { tokio::time::timeout(drain, server).await.is_ok() });
+        if !drained {
+            tracing::warn!("stopping with commands unfinished");
+        }
+        // Ends every remaining task, and with the last one the store. A command already in the
+        // database commits or not; its caller is told that the answer was lost.
+        runtime.shutdown_timeout(self.limits.database + drain);
+        drop(directory);
+        tracing::info!("stopped");
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        self.shut_down();
+    }
+}
+
+/// Runs a daemon until the process is told to stop.
+pub(crate) fn run_until_signalled(config: DaemonConfig) -> Result<(), Failure> {
+    let daemon = Daemon::start(config)?;
+    if let Some(running) = &daemon.running {
+        running.runtime.block_on(async {
+            let mut terminate =
+                signal(SignalKind::terminate()).map_err(|error| cannot("take signals", &error))?;
+            let mut interrupt =
+                signal(SignalKind::interrupt()).map_err(|error| cannot("take signals", &error))?;
+            std::future::poll_fn(|context| {
+                if terminate.poll_recv(context).is_ready() {
+                    return std::task::Poll::Ready(());
+                }
+                interrupt.poll_recv(context).map(|_| ())
+            })
+            .await;
+            Ok(())
+        })?;
+    }
+    daemon.stop();
+    Ok(())
+}
+
+fn cannot(what: &str, error: &std::io::Error) -> Failure {
+    Failure::new(
+        Word::BrokerUnavailable,
+        format!("the daemon could not {what} ({error})."),
+    )
+}

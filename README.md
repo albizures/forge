@@ -86,6 +86,7 @@ npx skills add mattpocock/skills --skill grill-me writing-for-agents improve-cod
 | [forge](skills/forge/SKILL.md) | Manage Forge records, worktrees, and assignment recovery; agent dispatch is unsupported. |
 | [spec](skills/spec/SKILL.md) | Publish a Spec. Planning its Tasks into Forge returns with Reduce, the planned later change that removes dispatch, Assignments, Agent Profiles, Stacks and blocking Checks. Requires the `forge` skill. |
 | [grilling](skills/grilling/SKILL.md) | Stress-test a plan or idea through structured questions and explicit decisions. |
+| [broker](skills/broker/SKILL.md) | Exchange Messages with other running coding agents and spawn new ones. Requires an installed [broker](docs/broker.md). |
 | [domain-modeling](skills/domain-modeling/SKILL.md) | Clarify domain terminology, maintain a glossary, and record architectural decisions. |
 
 Each skill directory is directly installable and includes its required local
@@ -113,6 +114,7 @@ uses installed CLI help; no Forge source checkout or online manual is required.
 | [Assignment recovery](docs/assignment-recovery.md) | Investigation, retirement, unknown resources, and holds |
 | [Forgeup operations](crates/docs/forgeup.md) | Revision registration, selection, daemon lifecycle, and recovery |
 | [Revision State upgrades](docs/state-upgrades.md) | Explicit database copy-and-upgrade, activation, rollback, and crash recovery |
+| [Broker](docs/broker.md) | Messages between coding agents, independent of Forge: installation, upgrades, backups, rollback, and accepted limits |
 | [Development](docs/development.md) | Source setup, manual daemon endpoints, browser/RPC, and verification |
 | [Database structure](crates/store/README.md) | SQLite tables, relationships, constraints, indexes, and initialization |
 | [Management Protocol](crates/docs/management-protocol.md) | Forgeup's daemon attestation and lifecycle contract |
