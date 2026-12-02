@@ -85,11 +85,13 @@ npx skills add mattpocock/skills --skill grill-me writing-for-agents improve-cod
 
 | Skill | Description |
 | --- | --- |
-| [forge](skills/forge/SKILL.md) | Manage Forge records and worktrees. |
-| [spec](skills/spec/SKILL.md) | Publish a Spec. Planning its Tasks into Forge returns with Reduce, the planned later change that removes dispatch, Assignments, Agent Profiles, Stacks and blocking Checks. Requires the `forge` skill. |
+| [forge](skills/forge/SKILL.md) | Track work in Forge: Records, claiming and completing Tasks, ready work, Checks and Findings, and worktrees. |
+| [spec](skills/spec/SKILL.md) | Publish a Spec and plan it into a linear chain of Tasks, or add missing Tasks to its plan. Requires the `forge` skill. |
 | [grilling](skills/grilling/SKILL.md) | Stress-test a plan or idea through structured questions and explicit decisions. |
 | [broker](skills/broker/SKILL.md) | Exchange Messages with other running coding agents and spawn new ones. Requires an installed [broker](docs/broker.md). |
 | [domain-modeling](skills/domain-modeling/SKILL.md) | Clarify domain terminology, maintain a glossary, and record architectural decisions. |
+| [review-implementation](skills/review-implementation/SKILL.md) | Review a Task's changes against what the Task and its Spec asked for. |
+| [review-coding-standards](skills/review-coding-standards/SKILL.md) | Review code changes against the project's coding standards. |
 
 Each skill directory is directly installable and includes its required local
 references. To install `spec` individually, also install its named dependency:
