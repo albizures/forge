@@ -89,14 +89,9 @@ pub trait ManagedWorktreeRepository: RecordRepository {
     /// Atomically claims a validated, unclaimed checkout at the fixed path.
     fn recover_worktree_claim(
         &self,
-        _record_id: u64,
-        _path: &Path,
-    ) -> Result<WorktreeClaim, RegistrationError> {
-        Err(RegistrationError::new(
-            "recovery-unavailable",
-            "Worktree recovery is unavailable",
-        ))
-    }
+        record_id: u64,
+        path: &Path,
+    ) -> Result<WorktreeClaim, RegistrationError>;
     /// Atomically reserves the sole Claim for an eligible Record, or returns its Claim.
     fn reserve_worktree_claim(&self, record_id: u64) -> Result<WorktreeClaim, RegistrationError>;
     /// Marks a Claim active once its checkout exists and its hook has run.
@@ -300,8 +295,7 @@ impl Application {
         }
         let claim = managed.reserve_worktree_claim(record_id)?;
         if let Err(error) = adapter.create(&project.project_root, &claim.path, &branch, base) {
-            managed.require_worktree_claim_cleanup(record_id)?;
-            return Err(error);
+            return Err(mark_for_cleanup(managed, record_id, error));
         }
         self.finish_worktree(&claim, &branch, base)
     }
@@ -327,14 +321,16 @@ impl Application {
                 base,
             )
         {
-            managed.require_worktree_claim_cleanup(claim.record_id)?;
-            return Err(error);
+            return Err(mark_for_cleanup(managed, claim.record_id, error));
         }
         if adapter.assess(&claim.path).checkout_invalid() {
-            managed.require_worktree_claim_cleanup(claim.record_id)?;
-            return Err(RegistrationError::new(
-                "managed-worktree-invalid",
-                "the Managed Worktree checkout is missing or invalid after its Setup Hook ran",
+            return Err(mark_for_cleanup(
+                managed,
+                claim.record_id,
+                RegistrationError::new(
+                    "managed-worktree-invalid",
+                    "the Managed Worktree checkout is missing or invalid after its Setup Hook ran",
+                ),
             ));
         }
         managed.activate_worktree_claim(claim.record_id)
@@ -518,6 +514,25 @@ impl Application {
                 .remove(&project.project_root, &info.claim.path, force)?;
         }
         managed.delete_worktree_claim(record_id)
+    }
+}
+
+/// Marks a Claim whose creation failed with `error` for cleanup. If marking fails too,
+/// the returned error keeps both causes.
+fn mark_for_cleanup(
+    managed: &dyn ManagedWorktreeRepository,
+    record_id: u64,
+    error: RegistrationError,
+) -> RegistrationError {
+    match managed.require_worktree_claim_cleanup(record_id) {
+        Ok(_) => error,
+        Err(marking) => RegistrationError::new(
+            error.code,
+            format!(
+                "{}; marking the Claim cleanup-required also failed ({}): {}",
+                error.message, marking.code, marking.message
+            ),
+        ),
     }
 }
 
