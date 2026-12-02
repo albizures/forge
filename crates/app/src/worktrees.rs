@@ -164,6 +164,9 @@ pub trait ManagedWorktreeAdapter: Send + Sync {
         branch: &str,
         base: Option<&str>,
     ) -> Result<(), RegistrationError>;
+    /// Clears what a failed creation left at `path` so it can start again: the directory,
+    /// deleted raw, and Git's registration of it. A locked worktree is refused, untouched.
+    fn clear_leftover(&self, repository: &Path, path: &Path) -> Result<(), RegistrationError>;
     /// Accepts `path` only if it is a checkout of `repository` rooted exactly there.
     fn validate_recovery(&self, repository: &Path, path: &Path) -> Result<(), RegistrationError>;
     /// Removes the checkout at `path` through Git, deleting no branch. With `force`, a dirty
@@ -275,7 +278,9 @@ impl Application {
                 WorktreeClaimState::Reserving | WorktreeClaimState::CleanupRequired if valid => {
                     return self.finish_worktree(&claim, &branch, base);
                 }
-                WorktreeClaimState::Reserving | WorktreeClaimState::CleanupRequired => {}
+                WorktreeClaimState::Reserving | WorktreeClaimState::CleanupRequired => {
+                    adapter.clear_leftover(&project.project_root, &claim.path)?;
+                }
             }
         }
         match (adapter.branch_exists(&project.project_root, &branch)?, base) {

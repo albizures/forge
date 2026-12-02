@@ -68,7 +68,8 @@ pub(super) const CONVERTED: [&str; 5] = [
 
 /// Converted notes keep exactly the IDs of their sources: every Assessment is a Check,
 /// every Finding and every Finding activity is kept. Never-assessed Checks are dropped.
-const CHECK_IDS_BEFORE: &str = "SELECT a.id, c.record_id FROM check_assessments a JOIN record_checks c ON c.id = a.check_id";
+const CHECK_IDS_BEFORE: &str =
+    "SELECT a.id, c.record_id FROM check_assessments a JOIN record_checks c ON c.id = a.check_id";
 const CHECK_IDS_AFTER: &str = "SELECT id, record_id FROM checks";
 const INVALIDATED_BEFORE: &str = "SELECT assessment_id FROM check_invalidations";
 const INVALIDATED_AFTER: &str = "SELECT id FROM checks WHERE invalidated = 1";

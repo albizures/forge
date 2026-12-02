@@ -35,16 +35,79 @@ fn git_failed(code: &'static str, what: &str, text: &str) -> RegistrationError {
     RegistrationError::new(code, format!("{what}; git said: {text}"))
 }
 
-/// Whether Git lists the worktree at `path` of `repository` as locked.
-fn locked(repository: &Path, path: &Path) -> Result<bool, RegistrationError> {
+/// How Git registers `path` among the worktrees of `repository`.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Registration {
+    Unregistered,
+    Registered,
+    Locked,
+}
+
+fn registration(repository: &Path, path: &Path) -> Result<Registration, RegistrationError> {
     let list = git(repository, &["worktree", "list", "--porcelain"])
         .map_err(|text| git_failed("managed-worktree-invalid", "cannot list worktrees", &text))?;
-    let wanted = path.to_string_lossy();
-    Ok(list.split("\n\n").any(|entry| {
-        let mut lines = entry.lines();
-        lines.next() == Some(&format!("worktree {wanted}"))
-            && lines.any(|line| line == "locked" || line.starts_with("locked "))
-    }))
+    let wanted = format!("worktree {}", path.to_string_lossy());
+    let Some(entry) = list
+        .split("\n\n")
+        .find(|entry| entry.lines().next() == Some(wanted.as_str()))
+    else {
+        return Ok(Registration::Unregistered);
+    };
+    if entry
+        .lines()
+        .any(|line| line == "locked" || line.starts_with("locked "))
+    {
+        Ok(Registration::Locked)
+    } else {
+        Ok(Registration::Registered)
+    }
+}
+
+fn locked_error(path: &Path) -> RegistrationError {
+    RegistrationError::new(
+        "managed-worktree-locked",
+        format!(
+            "the worktree at `{}` is locked; Forge never removes a locked worktree (unlock it with `git worktree unlock`)",
+            path.display()
+        ),
+    )
+}
+
+/// Drops Git's registration of a worktree whose directory is gone.
+fn unregister_missing(repository: &Path, path: &Path) -> Result<(), RegistrationError> {
+    git(
+        repository,
+        &["worktree", "remove", "--force", &path.to_string_lossy()],
+    )
+    .map(|_| ())
+    .map_err(|text| {
+        git_failed(
+            "managed-worktree-remove-failed",
+            "could not clear the stale worktree registration",
+            &text,
+        )
+    })
+}
+
+fn delete_raw(path: &Path) -> Result<(), RegistrationError> {
+    fs::remove_dir_all(path).map_err(|error| {
+        RegistrationError::new(
+            "managed-worktree-remove-failed",
+            format!("could not delete `{}`: {error}", path.display()),
+        )
+    })
+}
+
+/// Whether anything exists at `path`. Only `NotFound` means absent.
+fn exists(path: &Path) -> Result<bool, RegistrationError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(RegistrationError::new(
+            "managed-worktree-unreadable",
+            format!("cannot inspect `{}`: {error}", path.display()),
+        )),
+    }
 }
 
 /// The last lines of a hook's standard output and error.
@@ -98,6 +161,20 @@ impl ManagedWorktreeAdapter for GitWorktreeAdapter {
         })
     }
 
+    fn clear_leftover(&self, repository: &Path, path: &Path) -> Result<(), RegistrationError> {
+        let registered = registration(repository, path)?;
+        if registered == Registration::Locked {
+            return Err(locked_error(path));
+        }
+        if exists(path)? {
+            delete_raw(path)?;
+        }
+        if registered == Registration::Registered {
+            unregister_missing(repository, path)?;
+        }
+        Ok(())
+    }
+
     fn validate_recovery(&self, repository: &Path, path: &Path) -> Result<(), RegistrationError> {
         let invalid = |why: &str| {
             RegistrationError::new(
@@ -128,17 +205,15 @@ impl ManagedWorktreeAdapter for GitWorktreeAdapter {
     }
 
     fn remove(&self, repository: &Path, path: &Path, force: bool) -> Result<(), RegistrationError> {
-        if fs::symlink_metadata(path).is_err() {
+        let registered = registration(repository, path)?;
+        if !exists(path)? {
+            if registered == Registration::Registered {
+                unregister_missing(repository, path)?;
+            }
             return Ok(());
         }
-        if locked(repository, path)? {
-            return Err(RegistrationError::new(
-                "managed-worktree-locked",
-                format!(
-                    "the worktree at `{}` is locked; Forge never removes a locked worktree (unlock it with `git worktree unlock`)",
-                    path.display()
-                ),
-            ));
+        if registered == Registration::Locked {
+            return Err(locked_error(path));
         }
         let text = path.to_string_lossy();
         let mut arguments = vec!["worktree", "remove"];
@@ -156,12 +231,11 @@ impl ManagedWorktreeAdapter for GitWorktreeAdapter {
                 .iter()
                 .any(|fact| fact == GIT_METADATA_INVALID)
         {
-            return fs::remove_dir_all(path).map_err(|error| {
-                RegistrationError::new(
-                    "managed-worktree-remove-failed",
-                    format!("could not delete `{}`: {error}", path.display()),
-                )
-            });
+            delete_raw(path)?;
+            if registered == Registration::Registered {
+                unregister_missing(repository, path)?;
+            }
+            return Ok(());
         }
         Err(git_failed(
             "managed-worktree-remove-failed",
@@ -292,5 +366,33 @@ impl ManagedWorktreeAdapter for GitWorktreeAdapter {
                 tail(&output)
             ),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remove_reports_a_path_it_cannot_inspect_instead_of_calling_it_absent() {
+        let folder = std::env::temp_dir().join(format!(
+            "forge-worktree-remove-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let repository = folder.join("repository");
+        fs::create_dir_all(&repository).unwrap();
+        git(&repository, &["init", "-q"]).unwrap();
+        let file = folder.join("file");
+        fs::write(&file, "").unwrap();
+
+        // Below a file, the path is not missing: it cannot exist, and Git cannot say why.
+        let result = GitWorktreeAdapter.remove(&repository, &file.join("checkout"), true);
+
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(result.unwrap_err().code, "managed-worktree-unreadable");
     }
 }

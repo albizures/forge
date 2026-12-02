@@ -176,6 +176,71 @@ async fn a_failed_creation_keeps_its_checkout_and_create_again_reruns_the_hook()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn create_again_starts_over_when_a_failed_creation_left_no_valid_checkout() {
+    let world = World::new().await;
+    let project = world.project_root();
+    let hook = |command: &'static str| {
+        let world = &world;
+        async move {
+            world
+                .json(&[
+                    "project",
+                    "setup-hook",
+                    "set",
+                    "--project",
+                    "test/api",
+                    command,
+                ])
+                .await;
+        }
+    };
+
+    // Git failed first; a stray directory now sits at the fixed path.
+    let stray = world.task("Stray").await;
+    world
+        .refused_create(&stray, &["--base", "no-such-commit"])
+        .await;
+    std::fs::create_dir_all(world.checkout(&stray)).unwrap();
+    std::fs::write(world.checkout(&stray).join("leftover"), "").unwrap();
+    let created = world.create(&stray, &["--base", "HEAD"]).await;
+    assert_eq!(created["state"], "active");
+    assert!(world.checkout(&stray).join(".git").is_file());
+    assert!(!world.checkout(&stray).join("leftover").exists());
+
+    // The hook failed, then the checkout lost its Git metadata or vanished entirely.
+    hook("exit 1").await;
+    let broken = world.task("Broken").await;
+    let vanished = world.task("Vanished").await;
+    for task in [&broken, &vanished] {
+        world.refused_create(task, &["--base", "HEAD"]).await;
+    }
+    std::fs::remove_file(world.checkout(&broken).join(".git")).unwrap();
+    std::fs::remove_dir_all(world.checkout(&vanished)).unwrap();
+    hook("true").await;
+    for task in [&broken, &vanished] {
+        let created = world.create(task, &[]).await;
+        assert_eq!(created["state"], "active");
+        assert_eq!(
+            git_out(&world.checkout(task), &["symbolic-ref", "--short", "HEAD"]),
+            format!("feat/forge-{task}")
+        );
+    }
+
+    // A locked worktree is never deleted to start again.
+    hook("exit 1").await;
+    let locked = world.task("Locked").await;
+    world.refused_create(&locked, &["--base", "HEAD"]).await;
+    let checkout = world.checkout(&locked);
+    git(&project, &["worktree", "lock", checkout.to_str().unwrap()]);
+    std::fs::remove_file(checkout.join(".git")).unwrap();
+    std::fs::write(checkout.join("work"), "kept").unwrap();
+    let error = world.refused_create(&locked, &[]).await;
+    assert!(error.contains("locked"), "{error}");
+    assert!(checkout.join("work").exists());
+    world.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[allow(clippy::too_many_lines)] // Each refusal, then each override.
 async fn remove_refuses_unsafe_checkouts_unless_forced_and_never_deletes_branches() {
     let world = World::new().await;
