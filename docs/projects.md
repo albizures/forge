@@ -1,6 +1,6 @@
 # Workspace-owned Projects
 
-A Project belongs to exactly one Forge Workspace. Its immutable local slug is unique within that Workspace: `personal/api` and `work/api` identify independent Projects, even when their repositories share an origin URL. Project setup hooks, records' Project references, Assignments and Worktree Claims use the immutable Project identity rather than a daemon-wide local slug.
+A Project belongs to exactly one Forge Workspace. Its immutable local slug is unique within that Workspace: `personal/api` and `work/api` identify independent Projects, even when their repositories share an origin URL. Project setup hooks, records' Project references and Worktree Claims use the immutable Project identity rather than a daemon-wide local slug.
 
 ## Register and select
 
@@ -25,7 +25,7 @@ Registration rejects:
 
 - Roots outside the selected Workspace, including symlink escapes.
 - Canonical duplicate roots or an already-used local slug in that Workspace.
-- Manual and Forge-created linked Git Worktrees, even outside the reserved subtree.
+- Manual and Forge-created linked Git Worktrees, wherever they are.
 - Roots in or under any folder named `.forge`, including through a symlink.
 
 Workspace ownership, Project identity and the registered root are immutable. There is no Project reparenting operation. Removing a Workspace containing Projects fails and never deletes its files.

@@ -222,12 +222,9 @@ prerequisite IDs in `blocked_by` and its Open parent Spec's ID, or null, in
 `open_parent_spec`. Ordering is newest first, like
 Record listing. Every result remains in the selected Workspace.
 
-Workflow eligibility is distinct from provider dispatchability. Registration, records,
-planning and inspection work without dispatch profiles or a provider binding.
-Dispatch readiness additionally requires both
-profiles, a verified provider binding and present availability; workflow readiness
-does not promise an Agent can be provisioned. See [Workspaces](workspaces.md) for
-the ownership contract and [Managed Worktrees](worktrees.md) for checkout placement.
+Readiness never starts anything: Forge starts nothing by itself. See
+[Workspaces](workspaces.md) for the ownership contract and
+[Managed Worktrees](worktrees.md) for checkout placement.
 
 ## RPC and persistence
 
@@ -246,11 +243,11 @@ request routing. SQLite constraints protect immutable ownership and prevent
 cross-Workspace scope/relationship insertion. Retained Records, including
 Projectless Records and Initiatives, prevent Workspace removal.
 
-Only fresh stores and restart of the current marked schema revision are supported.
+The daemon opens only a fresh store or one at the current schema revision.
 Unversioned or incompatible stores fail with `fresh-store-required` before schema
-initialization, without conversion, deletion, or reset. Ordinary restart preserves
-ownership, scopes, logs, Checks and Findings. A reset is a separate
-operator action requiring safe ownership retirement and resource reconciliation.
+initialization, without conversion, deletion, or reset; an older store crosses
+through the explicit [Revision State upgrade](state-upgrades.md). Ordinary restart
+preserves ownership, scopes, logs, Checks and Findings.
 
 Checks and Findings are stored in `checks`, `findings` and `finding_activities`,
 owned through `record_id`. Their RPC methods are `record_checkAdd`,

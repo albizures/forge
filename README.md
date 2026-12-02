@@ -53,18 +53,21 @@ Use the Spec ID printed by that command to open a Task:
 forge task under-spec --body 'Implement the migration' --spec <spec-id>
 ```
 
-For manual work, use the returned Task ID to advance it:
+Start the Spec when its plan is ready, then start and complete the Task with
+its returned ID:
 
 ```sh
+forge record start <spec-id>
 forge record start <task-id>
-# Do the work, pass its Checks, then record its completion.
 forge record done <task-id> --message 'Implemented and verified'
 ```
 
-Records normally advance from `open` to `in-progress` to `done`. A Spec can be
-completed after its Tasks are done. Start the Spec before its Tasks. Every Check must
-pass before a Task completes; see [manual completion](docs/manual-release.md).
-Nothing runs automatically: each step is an explicit command.
+Records move from `open` to `in-progress` to `done`, and `forge record reopen`
+returns one to `open`. A Task under an Open Spec cannot start, a Record cannot
+start until the Records it waits for are done, and a parent cannot be completed
+while a child is unfinished. Nothing else refuses a move: Checks and Findings are
+optional notes. See [the lifecycle](docs/records.md#lifecycle). Nothing runs
+automatically: each step is an explicit command.
 
 ## Agent skills
 
@@ -106,10 +109,10 @@ uses installed CLI help; no Forge source checkout or online manual is required.
 | [CLI examples](docs/cli-examples.md) | Illustrative commands for repository readers; installed skills use CLI help |
 | [Workspaces](docs/workspaces.md) | Registration, selection, filesystem boundaries, and configuration ownership |
 | [Projects](docs/projects.md) | Workspace-local identities, nested main checkouts, and canonical roots |
-| [Records](docs/records.md) | Scope, lifecycle, hierarchy, and provenance |
-| [Managed worktrees](docs/worktrees.md) | Manual checkout creation, safety checks, and repair |
+| [Records](docs/records.md) | Scope, lifecycle, relationships, Checks and Findings, and readiness |
+| [Managed worktrees](docs/worktrees.md) | Checkout creation, setup hooks, safety checks, and recovery |
 | [Forgeup operations](crates/docs/forgeup.md) | Revision registration, selection, daemon lifecycle, and recovery |
-| [Revision State upgrades](docs/state-upgrades.md) | Explicit database copy-and-upgrade, activation, rollback, and crash recovery |
+| [Revision State upgrades](docs/state-upgrades.md) | The schema 20 to 21 upgrade, dropped data and the archive, activation, limited rollback, and crash recovery |
 | [Broker](docs/broker.md) | Messages between coding agents, independent of Forge: installation, upgrades, backups, rollback, and accepted limits |
 | [Development](docs/development.md) | Source setup, manual daemon endpoints, browser/RPC, and verification |
 | [Database structure](crates/store/README.md) | SQLite tables, relationships, constraints, indexes, and initialization |
@@ -135,6 +138,7 @@ Run the intended quality gate from the repository root:
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+git diff --check
 ```
 
 These are verification commands, not a claim that the current checkout passes

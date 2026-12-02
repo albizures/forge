@@ -68,14 +68,9 @@ changes to safety policy require separate, explicit approval before implementati
   duplicate work or make cleanup unsafe, persist sufficient intent and resource
   identity to reconcile after restart. Retry only when duplication is prevented
   or the operation is explicitly safe to repeat.
-- **SAFE-2 — Uncertainty.** Preserve unknown outcomes as unknown. Missing
-  heartbeats, timeouts, or failed lookups alone do not establish that an Agent has
-  exited or a resource is absent. Retain capacity reservations when ownership
-  cannot safely be reconciled.
-- **SAFE-3 — Retained evidence.** Preserve recovery facts, history, retry counters,
-  and safety diagnostics. Clear Dispatch Holds, reset budgets, or release retained
-  resources only through their explicitly authorized operations, never as an
-  incidental consequence of retry, completion, or ordinary restart.
+- **SAFE-2 — Uncertainty.** Preserve unknown outcomes as unknown. Timeouts or
+  failed lookups alone do not establish that an operation failed or a resource is
+  absent.
 - **SAFE-4 — Destructive operations.** Verify ownership and canonical filesystem
   boundaries before cleanup. Missing evidence does not grant permission. Preserve
   resources for explicit repair when ownership or removal safety is uncertain.
@@ -85,12 +80,11 @@ When changing cleanup, consult
 
 ## Security
 
-- **SEC-1 — Authorization.** Authorize Assignment operations server-side against
-  their bound identity, scope, and permitted action. Workspace selection is routing,
-  not authentication; Assignment capabilities do not authenticate operator clients.
-- **SEC-2 — Secrets.** Deliver capability secrets through the established
-  owner-only secret-file mechanism. Keep secrets out of prompts, environment
-  values, logs, errors, and ordinary output; test redaction on changed exposure paths.
+- **SEC-1 — Workspace selection is routing, not authentication.** Selecting a
+  Workspace or Project chooses where a request applies; it never grants or proves
+  identity. Do not treat selection as an access-control boundary.
+- **SEC-2 — Secrets.** Keep secrets out of logs, errors, and ordinary output; test
+  redaction on changed exposure paths.
 - **SEC-3 — Processes.** Invoke programs with explicit argument arrays. Use shell
   execution only for intentional shell-command features, such as Project Setup
   Hooks, and preserve their documented trust boundary.

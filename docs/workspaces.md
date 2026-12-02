@@ -95,13 +95,12 @@ any work will start.
 
 ## Non-destructive removal and development stores
 
-Removal requires no Projects, Records, Assignments or retained resources.
-Removal deletes only an empty registration, never root files or repositories. Workspace-root relocation, Project reparenting
+Removal requires no Projects or Records (`workspace-not-empty`). Removal deletes only an empty registration, never root files or repositories. Workspace-root relocation, Project reparenting
 and cascading deletion are unavailable.
 
 Opening an unversioned or incompatible store fails with `fresh-store-required`
 before initialization, without conversion, deletion, reset, or adoption into a
 default Workspace. Restart of the current marked schema retains durable facts.
-Preserve existing evidence before changing stores; a fresh store is not a way to
-reconcile an uncertain old agent. Any separate operator reset first requires safe
-ownership retirement and retained-resource reconciliation.
+An older store crosses through the explicit
+[Revision State upgrade](state-upgrades.md); a fresh store starts empty and
+does not carry Records over.

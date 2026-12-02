@@ -7,38 +7,88 @@ it never migrates, resets, or rewrites an older store's marker.
 
 Supported transfers target schema **21** from schema **20**, plus same-schema
 transfers of schema 21. A store at schema 19 or older is refused with a pointer to
-Forge's Stop revision (`56cd147`): upgrade it to schema 20 there first. The 20 → 21
-step drops the 32 tables nothing reads any more, Assignments and Agent Profiles included, reshapes `records` (no Execution
-Mode), `record_updates` (the reopen and note kinds) and `record_relationships` (every
-prerequisite link, Builds-On, legacy or ordering-only, becomes Waits-For) keeping
-every row and field, converts past Assessments and Findings into Check and
-Finding notes under their IDs, and
-keeps every other table row for row; it refuses only open Assignments, unretired Assignment resources and a live
-dispatch scan lease. The [store README](../crates/store/README.md#upgrading-from-schema-20)
-lists the tables and the checks. Newer, foreign, corrupt and structurally
-inconsistent stores are rejected. A same-schema application update still needs
-state transfer because Revision State is isolated.
+Forge's Stop revision (`56cd147`): upgrade it to schema 20 there first. Newer,
+foreign, corrupt and structurally inconsistent stores are rejected. A same-schema
+application update still needs state transfer because Revision State is isolated.
+
+## The 20 to 21 step
+
+Schema 21 is the tracker. The one step, run in a single transaction on a copy:
+
+- **Keeps** every Record with its ID, Body, status and Completion Resolution, and
+  every Comment, Relationship, Update, Worktree Claim (in any state) and Setup
+  Hook. Past forced completions stay as read-only history.
+- **Reshapes** three tables, keeping every row: `records` loses its Execution
+  Mode; `record_updates` accepts the reopen and note kinds and keeps old wording;
+  `record_relationships` turns every prerequisite link (Builds-On, legacy or
+  ordering-only) into `waits-for`.
+- **Converts** past Assessments into Checks and past Findings into Findings,
+  under their IDs. See [notes from schema 20](records.md#notes-from-schema-20).
+- **Drops** the 32 tables that only served autonomy, listed below.
+- **Refuses** only an open Assignment, an unretired Assignment resource or a live
+  dispatch scan lease, naming the rows, plus any row this version cannot decode or
+  that breaks a foreign key. Open attempts, holds, unfinished Tasks and claims in
+  `reserving` or `cleanup-required` never refuse.
+
+It writes no Comments or Updates and converts no PR links. Integrity, foreign
+keys, the kept, reshaped and converted rows and the exact schema 21 contract are
+checked inside the transaction; any failure rolls back everything. The
+[store README](../crates/store/README.md#upgrading-from-schema-20) lists the
+tables and every check.
+
+## Dropped data and where it lives
+
+Schema 21 has no copy of these tables, and no Forge command reads them. Their rows
+stay in the schema 20 database: the source Revision State, which upgrading never
+modifies, the prepared snapshot `state/<target>/upgrades/<id>/source.db` until
+`upgrade cleanup`, and any archive you keep.
+
+| Data | Schema 20 tables | What schema 21 keeps |
+| --- | --- | --- |
+| Dispatch configuration and scans | `agent_dispatch_configuration`, `dispatch_provider_generation`, `project_agent_dispatch_configuration`, `workspace_dispatch_configuration`, `workspace_profile_preflight_blockers` | Nothing |
+| Agent Profiles | `agent_profiles` | Nothing |
+| Assignments, sessions and their resources | `agent_assignments`, `agent_assignment_resources`, `assignment_unknown_resource_resolutions`, `assignment_execution_bindings`, `assignment_context_bootstrap`, `assignment_authorization_audits`, `assignment_sessions`, `assignment_prompt_intents`, `retained_work_recoveries` | Comments and Updates the Assignments wrote |
+| Nudges | `assignment_nudges` | Nothing |
+| Holds, progress and retry counts | `dispatch_holds`, `task_progress`, `task_progress_resets`, `task_retry_counts` | Record status |
+| Stacks and ordering markers | `task_stacks`, `task_unchanged_results`, `task_base_commits`, `builds_on_dependencies`, `ordering_only_dependencies` | Each link, as Waits-For |
+| Attempts and evidence | `record_attempts`, `record_work`, `record_work_invalidations`, `assignment_check_attempts`, `check_activities` | Assessments, as Checks with their commit as a label |
+| Check Templates | `project_check_templates`, `project_check_template_changes` | Nothing |
+
+### Read the archive
+
+Keep the prepared snapshot before cleanup, for example as
+`~/.local/share/forge-archive/schema-20/source.db`, read-only, with its SHA-256 and
+the source revision beside it. Check it, then open it read-only so that SQLite
+never writes to it:
+
+```sh
+sha256sum -c ~/.local/share/forge-archive/schema-20/source.db.sha256
+sqlite3 -readonly ~/.local/share/forge-archive/schema-20/source.db '.tables'
+sqlite3 'file:/home/me/.local/share/forge-archive/schema-20/source.db?mode=ro' \
+  'SELECT id, record_id, closed_at_millis FROM agent_assignments ORDER BY id;'
+```
+
+Never open the archive with a Forge daemon or the repository initializer: it is a
+schema 20 store, and this version refuses it.
 
 ## Preconditions
 
 - Both revisions must be registered, distinct, and have valid immutable artifacts.
 - The current target implements offline upgrade interface 2. Updated Forgeup also
   accepts interface-1 targets without decision input and retains interface-1 receipt
-  recovery. A source need not implement either interface, but its schema and
-  ownership evidence must be supported. Install the matching updated Forgeup before
-  preparing schema-13 transfers; older managers cannot interpret interface 2.
+  recovery. A source need not implement either interface, but its schema must be
+  supported. Install the matching updated Forgeup first; older managers cannot
+  interpret interface 2.
 - Stop both daemons. Exclusively acquire their existing `.lock` sidecars before
   execution. A live or ambiguous managed runtime record remains a blocker even if
   its database lock is available. Direct SQLite writers and deliberate manager
   bypasses remain outside the advisory-lock boundary.
-- Resolve open Assignments, unretired Assignment resources and unexpired dispatch
-  scan leases. Worktree Claims in any state come through unchanged. A normally stopped dispatcher may leave its
-  scan lease until expiry; wait for it rather than resetting ownership evidence.
-- Independently verify that old agents cannot act. `--confirm-agents-stopped` is
-  the operator's explicit assertion, not automatic proof from a missing heartbeat
-  or daemon shutdown. No provider shutdown or external cleanup is performed.
-- The destination must be zero-length or exactly pristine initialized state,
-  including seed values. No merge or implicit overwrite is supported. Destination
+- From schema 20, close open Assignments, retire their resources and let any
+  dispatch scan lease expire, using the source revision; the step refuses them.
+  Worktree Claims in any state come through unchanged.
+- `--confirm-agents-stopped` is the operator's explicit assertion that no agent
+  from the old revision can still write. Nothing is shut down or cleaned up.
+- The destination must be zero-length or exactly pristine initialized state. No merge or implicit overwrite is supported. Destination
   SQLite WAL/journal sidecars block publication; checkpoint and close them through
   their owner rather than deleting them.
 
@@ -63,12 +113,11 @@ registry lock and both database ownership locks.
 
 Preparation snapshots committed SQLite state, including WAL data, into private
 `state/<target>/upgrades/<id>/source.db`. The target's storage code applies the
-complete schema chain in one transaction to a unique `staging-<nonce>.db`. A schema marker advances
+20 to 21 step in one transaction to a unique `staging-<nonce>.db`. A schema marker advances
 only inside that transaction. Validation covers SQLite integrity, foreign keys, the exact schema 21
 table/index/trigger contract, Record decoding, exact preservation of every kept
-table and field-by-field preservation of every reshaped one. Every prerequisite
-link, whether Builds-On, legacy or ordering-only, becomes Waits-For; Stacks,
-ordering markers and base commits are dropped. No execution evidence is fabricated.
+table, field-by-field preservation of every reshaped one, and exact counts and IDs
+of the converted notes. Nothing is fabricated.
 
 The inventory hashes each typed stored value, independently of row order and page
 layout, and includes row counts and schema definitions. It is not a substitute for
@@ -79,9 +128,8 @@ Only a validated, synced staging artifact is atomically published over a pristin
 destination. The receipt retains both Revision Identities, executable hashes,
 source/destination inventories, migration steps, validation results, and progress.
 No runtime process record or log is adopted as live target state. Registered paths,
-profiles, IDs, relationships, history, retry budgets, holds, and ownership evidence
-are retained; filesystem relocation, worktree repair, and external-resource cleanup
-are not part of upgrading.
+IDs, relationships and history are retained; filesystem relocation, worktree
+repair, and external-resource cleanup are not part of upgrading.
 
 Preparation never selects or starts a revision. Ordinary `forgeup use new` and
 managed startup refuse an unactivated target. Activation checks destination validity
@@ -151,20 +199,28 @@ available for separate operator retention; establish that workers cannot still
 write them before any external cleanup.
 Do not hand-edit receipts or SQLite schema markers to bypass recovery.
 
-## Rollback and older clients
+## Rollback is limited
 
-After activation, restarting the source through current Forgeup requires explicit
-rollback/fork acknowledgement:
+Before activation, `forgeup upgrade discard --to new` abandons the prepared copy;
+the source revision is still selected and nothing was lost.
+
+After activation, the only way back is Stop's revision (`56cd147`), which holds the
+data as of the switch. Every write made on schema 21 is lost there: there is no
+reverse migration, no loading of dropped data back, and no merge. Earlier
+revisions are excluded because they restart the loop. Stop the new daemon and
+confirm it is stopped first, so that two stores never both take writes, then:
 
 ```sh
+forgeup daemon stop
 forgeup use old --acknowledge-divergence
 forgeup daemon start
 ```
 
-The acknowledgement is durable. The source remains its own database: work performed
-on the newer target does not appear there, and restarting both creates independent
-histories. There is no reverse migration, automatic reconciliation, or provider
-resource rollback.
+The acknowledgement is durable. Going forward again needs a newly registered
+revision and a fresh `prepare`. Once real work is recorded on schema 21, fix
+problems forward instead.
+
+### Older clients
 
 **Manager compatibility fence:** first preparation advances the Forgeup registry
 to schema 2. Older Forgeup executables and older Forge CLIs embedding schema-1-only
@@ -177,9 +233,8 @@ Abandoning an attempt does not downgrade the registry.
 For an older CLI after acknowledged rollback, start its daemon with the updated
 Forgeup, find its endpoint using `forgeup list`, and explicitly supply
 `--server-url http://HOST:PORT/rpc`. That override bypasses embedded managed
-resolution. Do not interpret its availability as permission to bypass lineage or
-agent-safety checks. Rollback compatibility must be rehearsed with the actual old
-binaries; unit tests do not certify every historical version.
+resolution. Do not interpret its availability as permission to bypass lineage
+checks. Rollback compatibility must be rehearsed with the actual old binaries; unit tests do not certify every historical version.
 
 ## Implementation and verification
 
@@ -196,8 +251,7 @@ binaries; unit tests do not certify every historical version.
   inventories. Rusqlite's `backup` feature provides consistent SQLite snapshots;
   copying a live main database file would omit committed WAL data.
 
-Every future incompatible schema change must add a frozen contract, sequential
-migration, compatibility advertisement, preservation tests, and failure/recovery
+Every future incompatible schema change must add a frozen contract, a new step, compatibility advertisement, preservation tests, and failure/recovery
 coverage. Never implement a historical migration by calling mutable current-schema
 initializers. Storage schema and offline interface versions are separate from the
 unchanged daemon Management Protocol revision 1.
