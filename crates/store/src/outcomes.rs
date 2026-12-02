@@ -132,7 +132,6 @@ pub(super) fn invalidate(
     record: u64,
     actor: &str,
     message: &str,
-    assignment: Option<&str>,
 ) -> Result<(), RegistrationError> {
     let before = state(c, record)?;
     if before.generation >= i64::MAX.cast_unsigned() {
@@ -147,7 +146,7 @@ pub(super) fn invalidate(
     let latest = c.prepare("SELECT c.id, a.id FROM record_checks c JOIN check_assessments a ON a.id = (SELECT max(id) FROM check_assessments WHERE check_id = c.id) WHERE c.record_id = ?1 AND NOT EXISTS (SELECT 1 FROM check_invalidations WHERE assessment_id = a.id)").map_err(storage_error)?
         .query_map([record.cast_signed()], |r| Ok((r.get::<_, i64>(0)?.cast_unsigned(), r.get::<_, i64>(1)?.cast_unsigned()))).map_err(storage_error)?.collect::<Result<Vec<_>, _>>().map_err(storage_error)?;
     for (check, assessment) in latest {
-        c.execute("INSERT INTO check_invalidations(assessment_id, actor, message, created_at_millis, assignment_id) VALUES (?1, ?2, ?3, ?4, ?5)", params![assessment.cast_signed(), actor, message, now_millis()?, assignment]).map_err(storage_error)?;
+        c.execute("INSERT INTO check_invalidations(assessment_id, actor, message, created_at_millis) VALUES (?1, ?2, ?3, ?4)", params![assessment.cast_signed(), actor, message, now_millis()?]).map_err(storage_error)?;
         let id = c.last_insert_rowid();
         c.execute("INSERT INTO check_activities(check_id, assessment_id, invalidation_id) VALUES (?1, ?2, ?3)", params![check.cast_signed(), assessment.cast_signed(), id]).map_err(storage_error)?;
         insert_update(
@@ -164,28 +163,6 @@ pub(super) fn invalidate(
     )
     .map_err(storage_error)?;
     c.execute("INSERT INTO record_work_invalidations(record_id, generation, actor, message, created_at_millis) VALUES (?1, ?2, ?3, ?4, ?5)", params![record.cast_signed(), (before.generation + 1).cast_signed(), actor, message, now_millis()?]).map_err(storage_error)?;
-    Ok(())
-}
-/// Preserve checkout drift as a durable safety stop, never as a successful outcome.
-fn hold_evidence(
-    c: &Connection,
-    record: u64,
-    observed: &Result<Evidence, RegistrationError>,
-) -> Result<(), RegistrationError> {
-    let detail = match observed {
-        Ok(Evidence::Repository { commit, .. }) => format!("unexpected commit {commit}"),
-        Ok(Evidence::Artifact { .. }) => "unexpected non-Repository evidence".into(),
-        Err(e) => format!("{}: {}", e.code, e.message),
-    };
-    let message = format!(
-        "Unexpected Managed Worktree evidence ({detail}); investigate deliverables and explicitly resume dispatch. Forge has not committed or discarded changes."
-    );
-    invalidate(c, record, "forge", &message, None)?;
-    c.execute(
-        "INSERT OR IGNORE INTO dispatch_holds(record_id, reason) VALUES (?1, ?2)",
-        params![record.cast_signed(), message],
-    )
-    .map_err(storage_error)?;
     Ok(())
 }
 
@@ -285,74 +262,12 @@ impl SqliteProjectRepository {
         tx.commit().map_err(storage_error)?;
         Ok(attempt)
     }
-    /// Review Request: derive the Implementation Pass from the bound attempt and observed clean HEAD
-    /// and accept it through `submit_outcome`. Replay and conflict are decided before the observation
-    /// is consulted so an accepted request stays idempotent after retirement; an invalid observation
-    /// rejects before any hold or Assessment is recorded.
-    pub(super) fn submit_review_request(
-        &self,
-        record: u64,
-        assignment: &str,
-        observed: &Result<Evidence, RegistrationError>,
-    ) -> Result<AcceptedOutcome, RegistrationError> {
-        let attempt = {
-            let c = self
-                .connection
-                .lock()
-                .map_err(|_| error("storage", "storage lock poisoned"))?;
-            let attempt = super::task_attempts::binding(&c, assignment)?
-                .filter(|attempt| attempt.record_id == record)
-                .ok_or_else(|| {
-                    error(
-                        "review-request-not-implementation",
-                        "Review Request requires an Assignment bound to the Implementation Check",
-                    )
-                })?;
-            if checks::load(&c, record, attempt.check_id)?.position != 0 {
-                return Err(error(
-                    "review-request-not-implementation",
-                    "Review Request requires an Assignment bound to the Implementation Check",
-                ));
-            }
-            let stored: (Option<String>, Option<String>) = c
-                .query_row(
-                    "SELECT outcome_json, result_json FROM record_attempts WHERE id = ?1",
-                    [&attempt.id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .map_err(storage_error)?;
-            if let (Some(outcome), Some(result)) = stored {
-                let accepted: OutcomeInput = serde_json::from_str(&outcome).map_err(json_error)?;
-                if !accepted.is_review_request(assignment) {
-                    return Err(error(
-                        "outcome-conflict",
-                        "attempt already accepted a different outcome",
-                    ));
-                }
-                return serde_json::from_str(&result).map_err(json_error);
-            }
-            attempt
-        };
-        let evidence = observed.as_ref().map_err(|e| {
-            RegistrationError::new(
-                "review-request-worktree-invalid",
-                format!(
-                    "Review Request needs a clean, committed Managed Worktree ({}: {}); commit your work and request review again",
-                    e.code, e.message
-                ),
-            )
-        })?;
-        let input = OutcomeInput::review_request(&attempt, evidence.clone(), assignment);
-        self.submit_outcome(record, &input, Some(assignment), Some(observed))
-    }
     // Replay, authorization, Assessment and handback share this acceptance boundary.
     #[allow(clippy::too_many_lines)]
     pub(super) fn submit_outcome(
         &self,
         record: u64,
         input: &OutcomeInput,
-        assignment: Option<&str>,
-        observed: Option<&Result<Evidence, RegistrationError>>,
     ) -> Result<AcceptedOutcome, RegistrationError> {
         let mut c = self
             .connection
@@ -375,22 +290,10 @@ impl SqliteProjectRepository {
             )
             .optional()
             .map_err(storage_error)?;
-        if bound.as_deref() != assignment {
+        if bound.is_some() {
             return Err(error(
-                if assignment.is_none() {
-                    "assignment-outcome-required"
-                } else {
-                    "unauthorized-attempt"
-                },
+                "assignment-outcome-required",
                 "outcome must use its bound authenticated Assignment",
-            ));
-        }
-        if let Some(assignment) = assignment
-            && input.actor != assignment
-        {
-            return Err(error(
-                "unauthorized-attempt",
-                "outcome actor must be the bound Assignment",
             ));
         }
         if let Some(outcome) = outcome {
@@ -423,56 +326,14 @@ impl SqliteProjectRepository {
                 "attempt is closed without an accepted outcome",
             ));
         }
-        if let Some(assignment) = assignment {
-            let task = load_record(&tx, record)?;
-            forge_app::validate_task_dispatch_mode(&task)?;
-            let active: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM agent_assignments WHERE id = ?1 AND record_id = ?2 AND closed_at_millis IS NULL AND acknowledged_at_millis IS NOT NULL AND EXISTS(SELECT 1 FROM assignment_context_bootstrap b WHERE b.assignment_id = agent_assignments.id))", params![assignment, record.cast_signed()], |r| r.get(0)).map_err(storage_error)?;
-            if !active || task.status != RecordStatus::InProgress {
-                return Err(error(
-                    "assignment-inactive",
-                    "an acknowledged, bootstrapped live Assignment and In Progress Task are required",
-                ));
-            }
-        } else {
-            mutable(&tx, record)?;
-        }
+        mutable(&tx, record)?;
         if load_record(&tx, record)?.body != attempt.body {
             return Err(error("stale-generation", "Task inputs changed"));
         }
         ordered(&tx, record, attempt.check_id)?;
         let check = checks::load(&tx, record, attempt.check_id)?;
-        if assignment.is_some()
-            && !matches!((&attempt.evidence, &input.evidence), (Evidence::Repository { repository: before, .. }, Evidence::Repository { repository: after, .. }) if before == after)
-        {
-            return Err(error(
-                "evidence-mismatch",
-                "dispatched output must identify the bound Repository",
-            ));
-        }
         // Authorize and replay first, then reject before even drift/hold effects.
         input.validate_interruption_evidence(&attempt.evidence)?;
-        if assignment.is_some() {
-            let observed = observed.ok_or_else(|| {
-                error("evidence-required", "trusted worktree observation required")
-            })?;
-            if !observed
-                .as_ref()
-                .is_ok_and(|e| check.position == 0 || e == &attempt.evidence)
-            {
-                hold_evidence(&tx, record, observed)?;
-                tx.commit().map_err(storage_error)?;
-                return Err(error(
-                    "evidence-drift",
-                    "outcome does not match a clean Managed Worktree; investigate the durable Dispatch Hold",
-                ));
-            }
-            if !observed.as_ref().is_ok_and(|e| e == &input.evidence) {
-                return Err(error(
-                    "evidence-mismatch",
-                    "outcome must identify the observed clean output commit",
-                ));
-            }
-        }
         if check.position > 0
             && (input.evidence != attempt.evidence || work.output.as_ref() != Some(&input.evidence))
         {
@@ -509,20 +370,6 @@ impl SqliteProjectRepository {
                     "interrupted verification cannot publish substantive review effects",
                 ));
             }
-            if assignment.is_some() {
-                if input.disposition == OutcomeDisposition::HumanInput {
-                    super::task_progress::hold(
-                        &tx,
-                        record,
-                        &format!(
-                            "Human input required: {}. Investigate and explicitly resume dispatch after intervention.",
-                            input.message
-                        ),
-                    )?;
-                } else {
-                    super::task_progress::interrupted(&tx, record, check.id)?;
-                }
-            }
             let result = AcceptedOutcome {
                 attempt,
                 evidence: input.evidence.clone(),
@@ -551,7 +398,7 @@ impl SqliteProjectRepository {
             Evidence::Repository { commit, .. } => Some(commit.as_str()),
             Evidence::Artifact { .. } => None,
         };
-        tx.execute("INSERT INTO check_assessments(check_id, verdict, actor, message, created_at_millis, revision, attempt_id, generation, evidence_json, assignment_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)", params![attempt.check_id.cast_signed(), if input.verdict == Verdict::Pass { "pass" } else { "fail" }, input.actor, input.message, now_millis()?, revision, attempt.id, work.generation.cast_signed(), serde_json::to_string(&input.evidence).map_err(json_error)?, assignment]).map_err(storage_error)?;
+        tx.execute("INSERT INTO check_assessments(check_id, verdict, actor, message, created_at_millis, revision, attempt_id, generation, evidence_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)", params![attempt.check_id.cast_signed(), if input.verdict == Verdict::Pass { "pass" } else { "fail" }, input.actor, input.message, now_millis()?, revision, attempt.id, work.generation.cast_signed(), serde_json::to_string(&input.evidence).map_err(json_error)?]).map_err(storage_error)?;
         let assessment_id = tx.last_insert_rowid().cast_unsigned();
         tx.execute(
             "INSERT INTO check_activities(check_id, assessment_id) VALUES (?1, ?2)",
@@ -578,10 +425,9 @@ impl SqliteProjectRepository {
             record,
             RecordUpdateKind::CheckAssessed { assessment_id },
         )?;
-        let findings =
-            super::outcome_findings::apply(&tx, record, &check, assessment_id, input, assignment)?;
+        let findings = super::outcome_findings::apply(&tx, record, &check, assessment_id, input)?;
         if input.disposition == OutcomeDisposition::Handback {
-            invalidate(&tx, record, &input.actor, &input.message, assignment)?;
+            invalidate(&tx, record, &input.actor, &input.message)?;
             // Remediation starts from the reviewed deliverable, not a superseded initial input.
             tx.execute(
                 "UPDATE record_work SET input_json = ?2 WHERE record_id = ?1",
@@ -594,19 +440,6 @@ impl SqliteProjectRepository {
         }
         if input.verdict == Verdict::Pass {
             super::task_progress::passed(&tx, check.id)?;
-        }
-        if assignment.is_some() {
-            super::task_progress::accepted(&tx, record, &check, input)?;
-            if check.position == 0 && input.verdict == Verdict::Fail {
-                tx.execute(
-                    "UPDATE record_work SET input_json = ?2 WHERE record_id = ?1",
-                    params![
-                        record.cast_signed(),
-                        serde_json::to_string(&input.evidence).map_err(json_error)?
-                    ],
-                )
-                .map_err(storage_error)?;
-            }
         }
         let blocking_findings = super::outcome_findings::retain_blocker_hold(&tx, record)?;
         let result = AcceptedOutcome {
@@ -638,7 +471,7 @@ impl SqliteProjectRepository {
         input.evidence.validate()?;
         attribution(&input.actor, &input.message)?;
         generation(state(&tx, record)?.generation, input.generation)?;
-        invalidate(&tx, record, &input.actor, &input.message, None)?;
+        invalidate(&tx, record, &input.actor, &input.message)?;
         tx.execute(
             "UPDATE record_work SET input_json = ?2 WHERE record_id = ?1",
             params![

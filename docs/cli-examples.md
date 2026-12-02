@@ -1,6 +1,6 @@
 # CLI examples
 
-Read [the Forge skill](../skills/forge/SKILL.md) first for CLI selection, scope, and role boundaries. IDs, Project Slugs, paths, branches, and assignment identifiers below are illustrative: substitute inspected values. Commands are independent examples, not a batch workflow. Add `--json` where supported for structured output; consult the selected CLI's subcommand help for exact flags.
+Read [the Forge skill](../skills/forge/SKILL.md) first for CLI selection, scope, and role boundaries. IDs, Project Slugs, paths, and branches below are illustrative: substitute inspected values. Commands are independent examples, not a batch workflow. Add `--json` where supported for structured output; consult the selected CLI's subcommand help for exact flags.
 
 ## Connection and Project registration
 
@@ -90,7 +90,7 @@ and preserves Checks, Findings, children, dependencies, pins and publication evi
 It reports bypassed gates and newly workflow-eligible dependent IDs with a dispatch
 warning. Done satisfies ordinary dependency gates, but eligibility does not promise
 dispatchability or verified Stack evidence. Already-Done requests cannot rewrite
-completion metadata. Assignment capabilities cannot force completion. This example
+completion metadata. This example
 authorizes no live cleanup or rollout; see the [operator contract](records.md#explicit-operator-forced-completion).
 
 ## Workflow readiness and planning
@@ -119,11 +119,3 @@ forge worktree remove 44 --json
 Select a Forge Workspace with `--workspace` or canonical cwd; worktree IDs, lists and doctor operations stay within it. Placement is fixed at `<workspace-root>/.forge/worktrees/<project-slug>/<record-id>`, including nested Projects. Restore redirected/symlinked placement before retrying; force does not bypass containment or open-Assignment/resource guards. Inspect the Task's Base Commit and ownership before choosing branch/base.
 
 Hooks execute shell commands in newly created Managed Worktrees. A failed hook retains evidence and is never retried automatically. `doctor` diagnoses; `--repair` mutates. `recover --confirm-no-active-agent` is an operator assertion requiring verification that no agent is active. Removal is safety-checked; inspect dirty, missing, invalid, or agent-owned state rather than forcing cleanup. Forge does not automatically remove a Managed Worktree when its Task completes.
-
-## Assignment bootstrap
-
-```sh
-forge assignment bootstrap
-```
-
-Agents use `bootstrap` with their delivered environment, not operator recovery commands. Credentials are read from protected delivery, never copied into command arguments.

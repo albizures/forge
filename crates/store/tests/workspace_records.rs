@@ -85,10 +85,7 @@ fn task_activity_inspection_respects_record_workspace_scope() {
             generated_by_ids: vec![],
         })
         .unwrap();
-    assert_eq!(
-        one.task_activity(task.id).unwrap().state(),
-        forge_app::task_inspection::TaskActivityState::Absent
-    );
+    assert!(one.task_activity(task.id).unwrap().stack.is_none());
     assert!(two.task_activity(task.id).is_err());
 }
 

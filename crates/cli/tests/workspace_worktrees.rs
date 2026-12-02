@@ -98,11 +98,10 @@ fn prepare(
     app.create_managed_worktree(task, &format!("feat/forge-{task}"), &base)
 }
 fn application(database: &Path) -> Application {
-    Application::with_managed_worktrees_and_assignments(
+    Application::with_managed_worktrees(
         Box::new(SqliteProjectRepository::open(database).unwrap()),
         Box::new(SqliteProjectRepository::open(database).unwrap()),
         Box::new(GitWorktreeAdapter),
-        Box::new(SqliteProjectRepository::open(database).unwrap()),
         Box::new(GitInspector),
     )
     .with_workspace_repository(Box::new(SqliteProjectRepository::open(database).unwrap()))

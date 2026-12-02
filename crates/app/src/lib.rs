@@ -3,7 +3,6 @@
 use std::path::{Path, PathBuf};
 
 pub mod agent_profiles;
-pub mod assignment;
 pub mod check_templates;
 pub mod checks;
 pub mod completion;
@@ -569,7 +568,6 @@ pub trait RecordRepository: ProjectRepository {
         &self,
         _expected: &stacks::TaskStack,
         _publication: &stacks::Publication,
-        _assignment: Option<&str>,
     ) -> Result<stacks::TaskStack, RegistrationError> {
         Err(RegistrationError::new(
             "unsupported",
@@ -583,7 +581,6 @@ pub trait RecordRepository: ProjectRepository {
         &self,
         _expected: &stacks::TaskStack,
         _result: &stacks::UnchangedResult,
-        _assignment: Option<&str>,
     ) -> Result<stacks::TaskStack, RegistrationError> {
         Err(RegistrationError::new(
             "unsupported",
@@ -660,35 +657,6 @@ pub trait RecordRepository: ProjectRepository {
             "Findings are not supported",
         ))
     }
-    /// Raise a Finding with authenticated Assignment provenance.
-    /// # Errors
-    /// Returns unsupported-operation or normal Finding validation errors.
-    fn raise_assignment_finding(
-        &self,
-        _task: u64,
-        _input: &findings::FindingRaiseInput,
-        _assignment: &str,
-    ) -> Result<findings::Finding, RegistrationError> {
-        Err(RegistrationError::new(
-            "unsupported",
-            "Assignment Findings are not supported",
-        ))
-    }
-    /// Append a review action with authenticated Assignment provenance.
-    /// # Errors
-    /// Returns unsupported-operation or normal Finding validation errors.
-    fn mutate_assignment_finding(
-        &self,
-        _task: u64,
-        _finding: u64,
-        _input: &findings::FindingMutationInput,
-        _assignment: &str,
-    ) -> Result<findings::Finding, RegistrationError> {
-        Err(RegistrationError::new(
-            "unsupported",
-            "Assignment Findings are not supported",
-        ))
-    }
     /// List a bounded page ordered by Finding ID.
     /// # Errors
     /// Returns scope, type, pagination or storage errors.
@@ -738,37 +706,6 @@ pub trait RecordRepository: ProjectRepository {
         Err(RegistrationError::new(
             "unsupported",
             "Manual outcomes unavailable",
-        ))
-    }
-    /// Authenticated same-owner outcome acceptance; transport credentials are checked by the application.
-    /// # Errors
-    /// Rejects unbound, cross-owner, stale, unauthorized and conflicting outcomes atomically.
-    fn submit_assignment_outcome(
-        &self,
-        _record: u64,
-        _assignment: &str,
-        _input: &outcomes::OutcomeInput,
-        _observed: &Result<outcomes::Evidence, RegistrationError>,
-    ) -> Result<outcomes::AcceptedOutcome, RegistrationError> {
-        Err(RegistrationError::new(
-            "assignment-outcome-required",
-            "Check-bound Assignment required",
-        ))
-    }
-    /// Accept an Implementation Assignment's Review Request as its Pass outcome, with exact replay.
-    /// A failed observation rejects without recording anything.
-    /// # Errors
-    /// Rejects non-Implementation bindings, invalid worktrees, conflicting prior outcomes and
-    /// everything `submit_assignment_outcome` rejects.
-    fn submit_assignment_review_request(
-        &self,
-        _record: u64,
-        _assignment: &str,
-        _observed: &Result<outcomes::Evidence, RegistrationError>,
-    ) -> Result<outcomes::AcceptedOutcome, RegistrationError> {
-        Err(RegistrationError::new(
-            "assignment-outcome-required",
-            "Check-bound Assignment required",
         ))
     }
     /// Atomically submit an attempt's outcome, with durable exact replay.
@@ -838,38 +775,6 @@ pub trait RecordRepository: ProjectRepository {
         Err(RegistrationError::new(
             "checks-unavailable",
             "Task Checks are unavailable",
-        ))
-    }
-    /// Reject unbound Assignment Assessments; live Check-bound outcomes remain unsupported.
-    ///
-    /// # Errors
-    /// Returns `attempt-required`, unsupported-operation or normal Check validation errors.
-    fn assess_assignment_check(
-        &self,
-        _task: u64,
-        _check: u64,
-        _input: &checks::AssessmentInput,
-        _assignment: &str,
-    ) -> Result<checks::RecordCheck, RegistrationError> {
-        Err(RegistrationError::new(
-            "checks-unavailable",
-            "Assignment Checks are unavailable",
-        ))
-    }
-    /// Invalidate with authenticated Assignment provenance.
-    ///
-    /// # Errors
-    /// Returns unsupported-operation or normal Check validation errors.
-    fn invalidate_assignment_check(
-        &self,
-        _task: u64,
-        _check: u64,
-        _input: &checks::InvalidationInput,
-        _assignment: &str,
-    ) -> Result<checks::RecordCheck, RegistrationError> {
-        Err(RegistrationError::new(
-            "checks-unavailable",
-            "Assignment Checks are unavailable",
         ))
     }
     /// Invalidate the latest active Assessment atomically with its Record Update.
@@ -1027,14 +932,6 @@ pub trait RecordRepository: ProjectRepository {
     /// Returns a user-facing error for an invalid transition, absent Record, or storage failure.
     fn start_record(&self, id: u64) -> Result<Record, RegistrationError>;
 
-    /// Start only under a matching open Assignment after capability authorization.
-    /// # Errors
-    /// Returns ownership, lifecycle or storage errors.
-    fn start_owned_record(&self, id: u64, assignment: &str) -> Result<Record, RegistrationError> {
-        let _ = assignment;
-        self.start_record(id)
-    }
-
     /// Change explicit execution policy under safe ownership. Switching a Task to Manual
     /// closes its leftover open attempt; every other change refuses an open attempt.
     ///
@@ -1148,45 +1045,6 @@ pub trait RecordRepository: ProjectRepository {
     /// Returns a user-facing error when the Record is absent or storage fails.
     fn list_record_comments(&self, id: u64) -> Result<Vec<RecordComment>, RegistrationError>;
 
-    /// Returns the greatest existing Comment identifier for a stable page traversal.
-    /// # Errors
-    /// Returns an error when bounded collection reads are unavailable.
-    fn record_comment_head(&self, _id: u64) -> Result<u64, RegistrationError> {
-        Err(RegistrationError::new(
-            "assignment-pages-unavailable",
-            "bounded collection reads unavailable",
-        ))
-    }
-    /// Reads at most `limit` Comments with identifiers in `(after, through]`, ascending.
-    /// # Errors
-    /// Returns an error when bounded collection reads are unavailable.
-    fn record_comment_page(
-        &self,
-        _id: u64,
-        _after: u64,
-        _through: u64,
-        _limit: u32,
-    ) -> Result<Vec<RecordComment>, RegistrationError> {
-        Err(RegistrationError::new(
-            "assignment-pages-unavailable",
-            "bounded collection reads unavailable",
-        ))
-    }
-    /// Reads at most `limit` Record Updates in `(after, through]`, ascending.
-    /// # Errors
-    /// Returns an error when bounded collection reads are unavailable.
-    fn record_update_page(
-        &self,
-        _id: u64,
-        _after: u64,
-        _through: u64,
-        _limit: u32,
-    ) -> Result<Vec<RecordUpdate>, RegistrationError> {
-        Err(RegistrationError::new(
-            "assignment-pages-unavailable",
-            "bounded collection reads unavailable",
-        ))
-    }
     /// Deletes a Comment without retaining its content.
     ///
     /// # Errors
@@ -1219,408 +1077,6 @@ pub struct AgentProfile {
     pub launch_policy: Option<agent_profiles::ResolvedLaunchPolicy>,
 }
 
-/// A durable attempt to dispatch one Task or interactive Grilling to an external Agent.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AgentAssignment {
-    pub id: String,
-    pub record_id: u64,
-    pub project_slug: String,
-    pub profile: AgentProfile,
-    pub attempt_number: u32,
-    pub claimed_at_millis: u64,
-    pub state: AgentAssignmentState,
-    /// Timestamp of the most recent normalized state observation.
-    pub state_changed_at_millis: u64,
-    /// Durable retry gate for adapter and cleanup failures.
-    pub next_retry_at_millis: u64,
-    /// Number of consecutively scheduled reconciliation retries.
-    pub retry_count: u32,
-    pub closed_at_millis: Option<u64>,
-    pub closure_reason: Option<AgentAssignmentClosureReason>,
-}
-
-/// A consistent persisted snapshot for operator investigation. Never includes Task contents.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AgentAssignmentInfo {
-    pub assignment: AgentAssignment,
-    pub task_status: RecordStatus,
-    pub acknowledged_at_millis: Option<u64>,
-    pub resources: Vec<AgentAssignmentResource>,
-    pub sessions: Vec<AssignmentSession>,
-}
-
-/// Provenance of successful bootstrap, not authority or evidence of liveness.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AssignmentSession {
-    pub session_id: String,
-    pub first_bootstrap_at_millis: u64,
-    pub last_bootstrap_at_millis: u64,
-}
-
-/// The durable lifecycle of an Agent Assignment while it retains Project capacity.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AgentAssignmentState {
-    Provisioning,
-    Working,
-    Idle,
-    Blocked,
-    Unknown,
-}
-
-/// Why a closed Agent Assignment no longer retains Project capacity.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AgentAssignmentClosureReason {
-    Lost,
-    Crashed,
-    Retired,
-    Replaced,
-}
-
-/// The caller-supplied immutable identity and provenance for an Agent Assignment.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct NewAgentAssignment {
-    pub id: String,
-    pub record_id: u64,
-    pub project_slug: String,
-    pub profile_revision: u32,
-}
-
-/// A retained provider-neutral external resource fact for an Assignment.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AgentAssignmentResource {
-    pub assignment_id: String,
-    pub resource_kind: String,
-    pub resource_id: String,
-    pub created_at_millis: u64,
-    pub retired_at_millis: Option<u64>,
-}
-
-/// A new retained provider-neutral external resource fact.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct NewAgentAssignmentResource {
-    pub assignment_id: String,
-    pub resource_kind: String,
-    pub resource_id: String,
-}
-
-/// An immutable, redacted authorization decision for an Assignment Capability.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AssignmentAuthorizationAudit {
-    pub assignment_id: String,
-    pub capability_id: String,
-    pub created_at_millis: u64,
-    pub operation: AssignmentAuthorizationOperation,
-    pub target_record_id: u64,
-    pub outcome: AssignmentAuthorizationOutcome,
-    pub reason: String,
-    pub correlation_id: String,
-}
-
-/// The bounded operation attempted with an Assignment Capability.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AssignmentAuthorizationOperation {
-    ReadContext,
-    AddComment,
-    CompleteTask,
-    StartTask,
-    Acknowledge,
-}
-
-/// The recorded decision; neither capability material nor Comment content is retained.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AssignmentAuthorizationOutcome {
-    Allowed,
-    Denied,
-}
-
-/// The records visible through a valid Assignment Capability.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AssignmentContext {
-    pub assignment_id: String,
-    pub task: Record,
-    pub directly_related_records: Vec<Record>,
-}
-
-/// Durable persistence boundary for provider-neutral dispatch foundations.
-#[allow(clippy::missing_errors_doc)]
-pub trait AgentDispatchRepository: RecordRepository {
-    /// Returns the greatest committed global Record Update identifier for read freshness.
-    fn record_update_head(&self) -> Result<RecordUpdateId, RegistrationError>;
-    /// Returns an immutable seeded Agent Profile revision.
-    fn agent_profile(
-        &self,
-        record_type: RecordType,
-        revision: u32,
-    ) -> Result<AgentProfile, RegistrationError>;
-    /// Creates an Assignment with immutable profile provenance.
-    fn create_agent_assignment(
-        &self,
-        assignment: &NewAgentAssignment,
-    ) -> Result<AgentAssignment, RegistrationError>;
-    /// Immutable Task-specific binding; absent on Grilling and legacy test Assignments.
-    fn assignment_check_attempt(
-        &self,
-        _assignment: &str,
-    ) -> Result<Option<outcomes::Attempt>, RegistrationError> {
-        Ok(None)
-    }
-    /// Persists successful trusted-context bootstrap independently of source files.
-    fn mark_assignment_context_read(&self, _assignment_id: &str) -> Result<(), RegistrationError> {
-        Err(RegistrationError::new(
-            "assignment-context-unavailable",
-            "context bootstrap persistence unavailable",
-        ))
-    }
-    /// Records a successful bootstrap observation on an open, started Assignment.
-    fn register_assignment_session(
-        &self,
-        _assignment_id: &str,
-        _session_id: &str,
-    ) -> Result<(), RegistrationError> {
-        Err(RegistrationError::new(
-            "assignment-session-unavailable",
-            "Assignment session persistence unavailable",
-        ))
-    }
-    /// Returns whether trusted context was fetched after acknowledged start.
-    fn assignment_context_read(&self, _assignment_id: &str) -> Result<bool, RegistrationError> {
-        Ok(false)
-    }
-    /// Returns one Assignment by opaque identifier.
-    fn agent_assignment(&self, assignment_id: &str) -> Result<AgentAssignment, RegistrationError>;
-    /// Returns a consistent snapshot of persisted investigation evidence, including closed attempts.
-    fn agent_assignment_info(
-        &self,
-        assignment_id: &str,
-    ) -> Result<AgentAssignmentInfo, RegistrationError>;
-    /// Returns retained Assignment history for a Record, newest attempt first.
-    fn list_agent_assignments(
-        &self,
-        record_id: u64,
-    ) -> Result<Vec<AgentAssignment>, RegistrationError>;
-    /// Atomically acknowledges an open provisioning Assignment, including retries.
-    fn acknowledge_agent_assignment(
-        &self,
-        assignment_id: &str,
-    ) -> Result<AgentAssignment, RegistrationError>;
-    /// Closes an open Assignment conditionally, releasing its capacity for a later attempt.
-    fn close_agent_assignment(
-        &self,
-        assignment_id: &str,
-        reason: AgentAssignmentClosureReason,
-    ) -> Result<AgentAssignment, RegistrationError>;
-    /// Returns the Task's active Managed Worktree or the Grilling's owning Workspace root.
-    fn agent_workspace(&self, record_id: u64) -> Result<Option<PathBuf>, RegistrationError>;
-    /// Returns the Assignment's execution directory once it is available.
-    fn assignment_execution_directory(
-        &self,
-        assignment_id: &str,
-    ) -> Result<Option<PathBuf>, RegistrationError> {
-        self.agent_workspace(self.agent_assignment(assignment_id)?.record_id)
-    }
-    /// Appends a redacted immutable authorization decision.
-    fn add_assignment_authorization_audit(
-        &self,
-        audit: &AssignmentAuthorizationAudit,
-    ) -> Result<(), RegistrationError>;
-    /// Lists immutable authorization decisions oldest first.
-    fn list_assignment_authorization_audits(
-        &self,
-        assignment_id: &str,
-    ) -> Result<Vec<AssignmentAuthorizationAudit>, RegistrationError>;
-}
-
-/// Authorizes a capability-authenticated context read and records its decision.
-#[allow(clippy::missing_errors_doc)]
-pub fn assignment_context<R: AgentDispatchRepository>(
-    repository: &R,
-    assignment_id: &str,
-    capability_id: &str,
-    correlation_id: &str,
-) -> Result<AssignmentContext, RegistrationError> {
-    let assignment = repository.agent_assignment(assignment_id)?;
-    let task = repository.show_record(assignment.record_id)?;
-    let related = task
-        .relationships
-        .iter()
-        .filter(|relationship| {
-            matches!(
-                relationship.kind,
-                RecordRelationshipKind::ParentChild
-                    | RecordRelationshipKind::DependsOn
-                    | RecordRelationshipKind::WaitsFor
-                    | RecordRelationshipKind::BuildsOn
-                    | RecordRelationshipKind::GeneratedBy
-            )
-        })
-        .filter_map(|relationship| {
-            (relationship.from_id == task.id)
-                .then_some(relationship.to_id)
-                .or_else(|| (relationship.to_id == task.id).then_some(relationship.from_id))
-        })
-        .map(|id| repository.show_record(id))
-        .collect::<Result<Vec<_>, _>>()?;
-    authorize_assignment_operation(
-        repository,
-        &assignment,
-        capability_id,
-        correlation_id,
-        AssignmentAuthorizationOperation::ReadContext,
-        task.id,
-        assignment.closed_at_millis.is_none(),
-    )?;
-    Ok(AssignmentContext {
-        assignment_id: assignment.id,
-        task,
-        directly_related_records: related,
-    })
-}
-
-/// Authorizes a capability-authenticated Comment on its bound Task and records its decision.
-#[allow(clippy::missing_errors_doc)]
-pub fn assignment_add_comment<R: AgentDispatchRepository + ?Sized>(
-    repository: &R,
-    assignment_id: &str,
-    capability_id: &str,
-    correlation_id: &str,
-    task_id: u64,
-    body: &str,
-) -> Result<RecordComment, RegistrationError> {
-    let assignment = repository.agent_assignment(assignment_id)?;
-    let allowed = assignment.closed_at_millis.is_none() && assignment.record_id == task_id;
-    authorize_assignment_operation(
-        repository,
-        &assignment,
-        capability_id,
-        correlation_id,
-        AssignmentAuthorizationOperation::AddComment,
-        task_id,
-        allowed,
-    )?;
-    if body.trim().is_empty() {
-        return Err(RegistrationError::new(
-            "invalid-comment",
-            "comment must not be blank",
-        ));
-    }
-    repository.add_record_comment(task_id, body, None)
-}
-
-/// Records an acknowledgement after the daemon authenticates the Assignment Capability.
-#[allow(clippy::missing_errors_doc)]
-pub fn assignment_acknowledge<R: AgentDispatchRepository + ?Sized>(
-    repository: &R,
-    assignment_id: &str,
-    capability_id: &str,
-    correlation_id: &str,
-) -> Result<AgentAssignment, RegistrationError> {
-    let assignment = repository.agent_assignment(assignment_id)?;
-    authorize_assignment_operation(
-        repository,
-        &assignment,
-        capability_id,
-        correlation_id,
-        AssignmentAuthorizationOperation::Acknowledge,
-        assignment.record_id,
-        assignment.closed_at_millis.is_none(),
-    )?;
-    repository.acknowledge_agent_assignment(assignment_id)
-}
-
-/// Authorizes idempotent capability-authenticated start of its bound Open Task.
-#[allow(clippy::missing_errors_doc)]
-pub fn assignment_start_task<R: AgentDispatchRepository + ?Sized>(
-    repository: &R,
-    assignment_id: &str,
-    capability_id: &str,
-    correlation_id: &str,
-    task_id: u64,
-) -> Result<Record, RegistrationError> {
-    let assignment = repository.agent_assignment(assignment_id)?;
-    let task = repository.show_record(task_id)?;
-    let allowed = assignment.closed_at_millis.is_none()
-        && assignment.record_id == task_id
-        && task.record_type == RecordType::Task
-        && matches!(task.status, RecordStatus::Open | RecordStatus::InProgress);
-    authorize_assignment_operation(
-        repository,
-        &assignment,
-        capability_id,
-        correlation_id,
-        AssignmentAuthorizationOperation::StartTask,
-        task_id,
-        allowed,
-    )?;
-    repository.start_owned_record(task_id, assignment_id)
-}
-
-/// Authorizes capability-authenticated completion of its bound Task and records its decision.
-#[allow(clippy::missing_errors_doc)]
-pub fn assignment_complete_task<R: AgentDispatchRepository + ?Sized>(
-    repository: &R,
-    assignment_id: &str,
-    capability_id: &str,
-    correlation_id: &str,
-    task_id: u64,
-    resolution: Option<&str>,
-) -> Result<Record, RegistrationError> {
-    let assignment = repository.agent_assignment(assignment_id)?;
-    let allowed = assignment.closed_at_millis.is_none() && assignment.record_id == task_id;
-    authorize_assignment_operation(
-        repository,
-        &assignment,
-        capability_id,
-        correlation_id,
-        AssignmentAuthorizationOperation::CompleteTask,
-        task_id,
-        allowed,
-    )?;
-    repository.done_record(task_id, resolution)
-}
-
-fn authorize_assignment_operation<R: AgentDispatchRepository + ?Sized>(
-    repository: &R,
-    assignment: &AgentAssignment,
-    _capability_id: &str,
-    _correlation_id: &str,
-    operation: AssignmentAuthorizationOperation,
-    target_record_id: u64,
-    allowed: bool,
-) -> Result<(), RegistrationError> {
-    repository.add_assignment_authorization_audit(&AssignmentAuthorizationAudit {
-        assignment_id: assignment.id.clone(),
-        capability_id: assignment.id.clone(),
-        created_at_millis: 0,
-        operation,
-        // Denials are scoped to the owner: foreign/nonexistent IDs must not become
-        // storage-FK errors or a target-existence oracle in the agent interface.
-        target_record_id: if allowed {
-            target_record_id
-        } else {
-            assignment.record_id
-        },
-        outcome: if allowed {
-            AssignmentAuthorizationOutcome::Allowed
-        } else {
-            AssignmentAuthorizationOutcome::Denied
-        },
-        reason: if allowed {
-            "bound-open-assignment".into()
-        } else {
-            "outside-bound-open-assignment".into()
-        },
-        correlation_id: "assignment-operation".into(),
-    })?;
-    if allowed {
-        Ok(())
-    } else {
-        Err(RegistrationError::new(
-            "assignment-capability-denied",
-            "capability is not authorized for this Assignment operation",
-        ))
-    }
-}
-
 /// The application boundary for operations shared by all transports.
 pub struct Application {
     stack_hosting: Option<std::sync::Arc<dyn stacks::StackHosting>>,
@@ -1628,7 +1084,6 @@ pub struct Application {
     records: Box<dyn RecordRepository>,
     managed_worktrees: Option<Box<dyn ManagedWorktreeRepository>>,
     worktree_adapter: Option<Box<dyn ManagedWorktreeAdapter>>,
-    dispatch: Option<Box<dyn AgentDispatchRepository>>,
     inspector: std::sync::Arc<dyn RepositoryInspector>,
 }
 
@@ -1645,7 +1100,6 @@ impl Application {
             workspaces: None,
             managed_worktrees: None,
             worktree_adapter: None,
-            dispatch: None,
             inspector: inspector.into(),
         }
     }
@@ -1664,45 +1118,6 @@ impl Application {
             workspaces: None,
             managed_worktrees: Some(managed_worktrees),
             worktree_adapter: Some(worktree_adapter),
-            dispatch: None,
-            inspector: inspector.into(),
-        }
-    }
-
-    /// Creates an application with the Assignment boundary enabled.
-    #[must_use]
-    pub fn with_assignments(
-        records: Box<dyn RecordRepository>,
-        dispatch: Box<dyn AgentDispatchRepository>,
-        inspector: Box<dyn RepositoryInspector>,
-    ) -> Self {
-        Self {
-            records,
-            stack_hosting: None,
-            workspaces: None,
-            managed_worktrees: None,
-            worktree_adapter: None,
-            dispatch: Some(dispatch),
-            inspector: inspector.into(),
-        }
-    }
-
-    /// Creates an application with managed Worktrees and the Assignment boundary enabled.
-    #[must_use]
-    pub fn with_managed_worktrees_and_assignments(
-        records: Box<dyn RecordRepository>,
-        managed_worktrees: Box<dyn ManagedWorktreeRepository>,
-        worktree_adapter: Box<dyn ManagedWorktreeAdapter>,
-        dispatch: Box<dyn AgentDispatchRepository>,
-        inspector: Box<dyn RepositoryInspector>,
-    ) -> Self {
-        Self {
-            records,
-            stack_hosting: None,
-            workspaces: None,
-            managed_worktrees: Some(managed_worktrees),
-            worktree_adapter: Some(worktree_adapter),
-            dispatch: Some(dispatch),
             inspector: inspector.into(),
         }
     }
@@ -1720,7 +1135,6 @@ impl Application {
             workspaces: None,
             managed_worktrees: None,
             worktree_adapter: None,
-            dispatch: None,
             inspector: self.inspector.clone(),
         })
     }
@@ -1741,39 +1155,6 @@ impl Application {
                 "Managed Worktree Git operations are not configured for this daemon",
             )
         })
-    }
-
-    fn dispatch(&self) -> Result<&dyn AgentDispatchRepository, RegistrationError> {
-        self.dispatch.as_deref().ok_or_else(|| {
-            RegistrationError::new(
-                "agent-dispatch-unavailable",
-                "Agent Dispatch is not configured for this daemon",
-            )
-        })
-    }
-
-    /// Acknowledges an Assignment after transport-level capability authentication.
-    #[allow(clippy::missing_errors_doc)]
-    pub fn acknowledge_assignment(
-        &self,
-        assignment_id: &str,
-        correlation_id: &str,
-    ) -> Result<AgentAssignment, RegistrationError> {
-        assignment_acknowledge(
-            self.dispatch()?,
-            assignment_id,
-            assignment_id,
-            correlation_id,
-        )
-    }
-
-    /// Returns the greatest committed global Record Update cursor.
-    ///
-    /// # Errors
-    ///
-    /// Returns a dispatch storage error.
-    pub fn record_update_head(&self) -> Result<RecordUpdateId, RegistrationError> {
-        self.dispatch()?.record_update_head()
     }
 
     /// Creates and activates a Managed Worktree for an eligible open Task.
@@ -2348,13 +1729,6 @@ impl Application {
         actor: &str,
         message: &str,
     ) -> Result<Record, RegistrationError> {
-        let record = self.records.show_record(id)?;
-        if record.record_type == RecordType::Task
-            && mode == ExecutionMode::Dispatched
-            && expected != mode
-        {
-            self.validate_record_check_profiles(id)?;
-        }
         self.records
             .set_record_execution_mode(id, expected, mode, actor, message)
     }

@@ -94,11 +94,10 @@ async fn workspace_project_registration_selection_and_configuration_use_the_real
     let store = SqliteProjectRepository::open(&database).unwrap();
     store.create_workspace("one", "One", &one).unwrap();
     store.create_workspace("two", "Two", &two).unwrap();
-    let app = Application::with_managed_worktrees_and_assignments(
+    let app = Application::with_managed_worktrees(
         Box::new(SqliteProjectRepository::open(&database).unwrap()),
         Box::new(SqliteProjectRepository::open(&database).unwrap()),
         Box::new(GitWorktreeAdapter),
-        Box::new(SqliteProjectRepository::open(&database).unwrap()),
         Box::new(GitInspector),
     )
     .with_workspace_repository(Box::new(SqliteProjectRepository::open(&database).unwrap()));

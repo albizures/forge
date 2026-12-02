@@ -1,7 +1,6 @@
 use forge_app::{
-    AgentAssignmentClosureReason, AgentDispatchRepository, ExecutionMode, NewAgentAssignment,
-    NewTypedRecord, Project, ProjectRepository, RecordRepository, RecordStatus, RecordType,
-    WorkspaceRepository,
+    ExecutionMode, NewTypedRecord, Project, ProjectRepository, RecordRepository, RecordStatus,
+    RecordType, WorkspaceRepository,
 };
 use forge_store::SqliteProjectRepository;
 
@@ -213,14 +212,12 @@ fn dispatched_task_cannot_complete_through_operator_done() {
     let f = Fixture::new();
     let task = f.dispatched();
     f.store
-        .create_agent_assignment(&NewAgentAssignment {
-            id: "historical".into(),
-            record_id: task.id,
-            project_slug: "test/api".into(),
-            profile_revision: 1,
-        })
+        .set_stored_execution_mode(task.id, ExecutionMode::Manual)
         .unwrap();
-    f.store.start_owned_record(task.id, "historical").unwrap();
+    f.store.start_record(task.id).unwrap();
+    f.store
+        .set_stored_execution_mode(task.id, ExecutionMode::Dispatched)
+        .unwrap();
     let before = f.store.list_record_updates(task.id).unwrap();
     assert_eq!(
         f.store.done_record(task.id, None).unwrap_err().code,
@@ -234,15 +231,10 @@ fn confirmed_retirement_without_resources_allows_explicit_manual_policy() {
     let f = Fixture::new();
     let task = f.dispatched();
     f.store
-        .create_agent_assignment(&NewAgentAssignment {
-            id: "retired".into(),
-            record_id: task.id,
-            project_slug: "test/api".into(),
-            profile_revision: 1,
-        })
+        .insert_legacy_agent_assignment("retired", task.id, "test/api")
         .unwrap();
     f.store
-        .close_agent_assignment("retired", AgentAssignmentClosureReason::Retired)
+        .close_legacy_agent_assignment("retired", "retired")
         .unwrap();
     change(
         &f.store,
@@ -265,14 +257,12 @@ fn refused_start_and_completion_of_a_dispatched_task_name_the_mode_command() {
     assert_eq!(start.code, "dispatched-start-forbidden");
     assert!(start.message.contains("forge record execution-mode"));
     f.store
-        .create_agent_assignment(&NewAgentAssignment {
-            id: "historical".into(),
-            record_id: task.id,
-            project_slug: "test/api".into(),
-            profile_revision: 1,
-        })
+        .set_stored_execution_mode(task.id, ExecutionMode::Manual)
         .unwrap();
-    f.store.start_owned_record(task.id, "historical").unwrap();
+    f.store.start_record(task.id).unwrap();
+    f.store
+        .set_stored_execution_mode(task.id, ExecutionMode::Dispatched)
+        .unwrap();
     let done = f.store.done_record(task.id, None).unwrap_err();
     assert_eq!(done.code, "dispatched-completion-forbidden");
     assert!(done.message.contains("forge record execution-mode"));

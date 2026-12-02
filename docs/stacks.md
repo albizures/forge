@@ -31,8 +31,7 @@ Dispatched Task criteria and every pinned Task profile's registered launch polic
 It fails on blockers or an older server without preflight support, without changing
 configuration. Successful output includes the observed template version, not
 hosting/provider readiness. Pass that version to `task under-spec
---expected-template-version` so each Task opens only with those Checks. See
-[publication profile behavior](profiles/publication.md).
+--expected-template-version` so each Task opens only with those Checks.
 
 Select the Workspace by canonical cwd or `--workspace`. Substitute inspected IDs:
 
@@ -119,15 +118,7 @@ the authoritative external checks.
 The publication agent uses `git`/`gh` to push without force, reuse or create an open
 non-draft PR, and mark a matching draft ready after verification. Creation is still
 an external operation; retry must inspect for a matching PR before creating another.
-Forge independently verifies the published result:
-
-```sh
-forge assignment stack --json
-forge assignment stack --url https://github.com/acme/widgets/pull/123 --json
-```
-
-Only the bound final Publication Check Assignment may submit publication evidence.
-Operator-driven Manual work uses:
+Forge independently verifies the published result. Manual work uses:
 
 ```sh
 forge task stack publish 44 --url https://github.com/acme/widgets/pull/123 --json
@@ -145,8 +136,6 @@ A Task whose final commit exactly equals its pinned Base Commit can verify an
 unchanged result instead of publishing a PR:
 
 ```sh
-forge assignment stack --unchanged --json
-# Explicit Manual Execution Mode:
 forge task stack publish-unchanged 44 --json
 ```
 

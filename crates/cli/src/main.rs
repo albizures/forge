@@ -1,5 +1,3 @@
-mod assignment_check_commands;
-mod assignment_finding_commands;
 mod check_templates;
 mod checks;
 mod findings;
@@ -40,22 +38,6 @@ struct Cli {
     #[command(subcommand)]
     command: Command,
 }
-/// Disposition reference kept out of worker profiles so rarely valid choices are
-/// not presented as ordinary ways to finish.
-const OUTCOME_DISPOSITIONS_HELP: &str = "\
-Review Checks only. Implementation Assignments never submit outcomes: they commit and run\n\
-`forge assignment request-review`, and Forge rejects `outcome` from them with\n\
-`implementation-outcome-forbidden`.\n\
-\n\
-Dispositions (`verdict` / `disposition`):\n\
-  pass / complete        The review Check is met.\n\
-  fail / handback        Review found substantive issues; add blocking Findings.\n\
-  fail / human-input     A concrete missing prerequisite or human decision blocks the\n\
-                         review; name it. Empty findings and verifications.\n\
-  fail / interrupted     Only when the harness or operator actually stopped this\n\
-                         execution before a substantive result. Repeat the bound input\n\
-                         evidence; empty findings and verifications. Unfinished work,\n\
-                         task size or complexity is never an interruption.";
 
 #[derive(Debug, Subcommand)]
 enum Command {
@@ -124,11 +106,6 @@ enum Command {
     Worktree {
         #[command(subcommand)]
         command: WorktreeCommand,
-    },
-    /// Agent-side Assignment bootstrap and authenticated Task start.
-    Assignment {
-        #[command(subcommand)]
-        command: AssignmentCommand,
     },
 }
 #[derive(Debug, Subcommand)]
@@ -288,111 +265,6 @@ enum TaskCommand {
     UnderSpec(OpenTaskUnderSpecArgs),
     /// Open a Task beneath a Wayfinder, selecting one scoped Project.
     UnderWayfinder(OpenTaskUnderWayfinderArgs),
-}
-#[derive(Debug, Subcommand)]
-enum AssignmentCommand {
-    /// Read this Task's stack, or verify --url / clean unchanged output with --unchanged.
-    Stack {
-        #[arg(long, conflicts_with = "unchanged")]
-        url: Option<String>,
-        #[arg(long)]
-        unchanged: bool,
-        #[arg(long)]
-        json: bool,
-    },
-    /// Inspect and review only the assigned Task's Findings.
-    Finding {
-        #[command(subcommand)]
-        command: assignment_finding_commands::Command,
-    },
-    /// Inspect, assess or invalidate only the assigned Task's Checks.
-    Check {
-        #[command(subcommand)]
-        command: assignment_check_commands::Command,
-    },
-    /// Authenticate, acknowledge, start and fetch context before returning behavior.
-    Bootstrap {
-        /// Return the full versioned JSON response instead of agent-facing Markdown.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Read the authenticated Assignment context.
-    Context {
-        #[arg(long)]
-        json: bool,
-    },
-    /// Read an authorized Record.
-    Record {
-        id: u64,
-        #[arg(long)]
-        json: bool,
-    },
-    /// Submit this review Check attempt's outcome from a JSON file (actor is authenticated).
-    #[command(after_long_help = OUTCOME_DISPOSITIONS_HELP)]
-    Outcome {
-        #[arg(long)]
-        file: std::path::PathBuf,
-        #[arg(long)]
-        json: bool,
-    },
-    /// Finish your work by submitting your committed changes for review; takes no arguments.
-    ///
-    /// Run only when the Task and every open Finding are met and all work is committed.
-    /// Forge records the commit it observes, without any verdict from you. A dirty or
-    /// invalid worktree is rejected. After requesting review, end your turn; the next Check
-    /// starts only when an operator explicitly dispatches it.
-    #[command(name = "request-review")]
-    RequestReview {
-        #[arg(long)]
-        json: bool,
-    },
-    /// Complete the assigned Record; Grilling requires conversational confirmation.
-    Done(AssignmentDoneArgs),
-    /// Comment on the Record bound to this Assignment.
-    Comment(AssignmentCommentArgs),
-    /// Start the Record bound to this Assignment.
-    Start {
-        #[arg(long)]
-        json: bool,
-    },
-    /// Read a bounded page of comments on an authorized Record.
-    Comments(AssignmentPageArgs),
-    /// Read a bounded page of history on an authorized Record.
-    History(AssignmentPageArgs),
-}
-#[derive(Debug, Args)]
-struct AssignmentDoneArgs {
-    #[arg(long)]
-    resolution: Option<String>,
-    /// Confirm a human explicitly agreed in conversation (not independent authentication).
-    #[arg(long, requires_all = ["confirmation", "agreed_outcome"])]
-    confirmed: bool,
-    #[arg(long, requires = "confirmed")]
-    confirmation: Option<String>,
-    #[arg(long, requires = "confirmed")]
-    agreed_outcome: Option<String>,
-    #[arg(long)]
-    json: bool,
-}
-#[derive(Debug, Args)]
-#[command(group(clap::ArgGroup::new("message_source").required(true).args(["message", "message_file"])))]
-struct AssignmentCommentArgs {
-    #[arg(long)]
-    message: Option<String>,
-    #[arg(long)]
-    message_file: Option<String>,
-    #[arg(long)]
-    json: bool,
-}
-#[derive(Debug, Args)]
-struct AssignmentPageArgs {
-    id: u64,
-    #[arg(long, default_value_t = 50)]
-    limit: u32,
-    #[arg(long)]
-    cursor: Option<String>,
-    #[arg(long)]
-    json: bool,
 }
 #[derive(Debug, Subcommand)]
 enum RecordCommand {
@@ -729,7 +601,6 @@ async fn run(cli: Cli) -> i32 {
         },
         Command::Project { command } => project(command, cli.workspace).await,
         Command::Worktree { command } => worktree(command, cli.workspace).await,
-        Command::Assignment { command } => assignment(command).await,
     }
 }
 async fn run_record(command: RecordCommand, workspace: Option<String>) -> i32 {
@@ -947,165 +818,6 @@ async fn worktree(command: WorktreeCommand, workspace: Option<String>) -> i32 {
             eprintln!("forge worktree: {error}");
             1
         }
-    }
-}
-
-async fn assignment_comment_command(args: AssignmentCommentArgs) -> i32 {
-    let body = match (args.message, args.message_file) {
-        (Some(message), None) => Ok(message),
-        (None, Some(file)) if file == "-" => {
-            let mut body = String::new();
-            std::io::stdin()
-                .read_to_string(&mut body)
-                .map(|_| body)
-                .map_err(|_| "could not read comment")
-        }
-        (None, Some(file)) => {
-            std::fs::read_to_string(file).map_err(|_| "could not read comment file")
-        }
-        _ => Err("exactly one comment source is required"),
-    };
-    let result = match body {
-        Ok(body) => forge_cli::assignment_comment(&body).await,
-        Err(error) => Err(error.into()),
-    };
-    render_assignment_result(result, args.json)
-}
-
-fn render_assignment_result(result: Result<serde_json::Value, String>, json: bool) -> i32 {
-    match result {
-        Ok(value) => {
-            let rendered = if json {
-                serde_json::to_string(&value)
-            } else {
-                serde_json::to_string_pretty(&value)
-            };
-            println!("{}", rendered.expect("response is serializable"));
-            0
-        }
-        Err(error) => {
-            eprintln!("forge assignment: {error}");
-            1
-        }
-    }
-}
-
-async fn request_review(json: bool) -> i32 {
-    match forge_cli::assignment_request_review().await {
-        Ok(value) => {
-            if json {
-                println!("{value}");
-            } else {
-                println!(
-                    "Review requested. End your turn; the next Check starts only when an operator explicitly dispatches it."
-                );
-            }
-            0
-        }
-        Err(e) => {
-            eprintln!("forge assignment request-review: {e}");
-            1
-        }
-    }
-}
-
-async fn assignment(command: AssignmentCommand) -> i32 {
-    let history = matches!(&command, AssignmentCommand::History(_));
-    match command {
-        AssignmentCommand::Stack {
-            url,
-            unchanged,
-            json,
-        } => stacks::assignment(url, unchanged, json).await,
-        AssignmentCommand::Check { command } => assignment_check_commands::run(command).await,
-        AssignmentCommand::Finding { command } => assignment_finding_commands::run(command).await,
-        AssignmentCommand::Outcome { file, json } => {
-            let input = std::fs::read(&file)
-                .map_err(|_| "cannot read outcome file".to_string())
-                .and_then(|bytes| {
-                    serde_json::from_slice(&bytes).map_err(|_| "invalid outcome JSON".into())
-                });
-            let result = match input {
-                Ok(input) => forge_cli::assignment_outcome(input).await,
-                Err(e) => Err(e),
-            };
-            match result {
-                Ok(value) => {
-                    if json {
-                        println!("{value}");
-                    } else {
-                        println!("Outcome accepted; Forge controls continuation.");
-                    }
-                    0
-                }
-                Err(e) => {
-                    eprintln!("forge assignment outcome: {e}");
-                    1
-                }
-            }
-        }
-        AssignmentCommand::RequestReview { json } => request_review(json).await,
-        AssignmentCommand::Done(args) => {
-            let human = args.confirmation.zip(args.agreed_outcome);
-            render_assignment_result(
-                forge_cli::assignment_done(args.resolution, human).await,
-                args.json,
-            )
-        }
-        AssignmentCommand::Comment(args) => assignment_comment_command(args).await,
-        AssignmentCommand::Start { json } => {
-            render_assignment_result(forge_cli::assignment_start().await, json)
-        }
-        AssignmentCommand::Comments(args) | AssignmentCommand::History(args) => {
-            match forge_cli::assignment_page(args.id, args.limit, args.cursor, history).await {
-                Ok(page) => {
-                    let rendered = if args.json {
-                        serde_json::to_string(&page)
-                    } else {
-                        serde_json::to_string_pretty(&page)
-                    };
-                    println!("{}", rendered.expect("page is serializable"));
-                    0
-                }
-                Err(error) => {
-                    eprintln!("forge assignment: {error}");
-                    1
-                }
-            }
-        }
-        AssignmentCommand::Bootstrap { json } => match forge_cli::assignment_bootstrap().await {
-            Ok(response) => {
-                let rendered = if json {
-                    serde_json::to_string(&response)
-                } else {
-                    forge_cli::render_assignment_bootstrap(&response)
-                };
-                println!("{}", rendered.expect("bootstrap is serializable"));
-                0
-            }
-            Err(error) => {
-                eprintln!("forge assignment bootstrap: {error}");
-                1
-            }
-        },
-        AssignmentCommand::Record { id, json } => {
-            render_assignment_result(forge_cli::assignment_record(id).await, json)
-        }
-        AssignmentCommand::Context { json } => match forge_cli::assignment_context().await {
-            Ok(context) => {
-                let rendered = if json {
-                    serde_json::to_string(&context)
-                } else {
-                    serde_json::to_string_pretty(&context)
-                };
-                println!("{}", rendered.expect("context is serializable"));
-                0
-            }
-            Err(error) => {
-                eprintln!("forge assignment context: {error}");
-                1
-            }
-        },
     }
 }
 
@@ -1695,24 +1407,8 @@ mod tests {
     }
 
     #[test]
-    fn assignment_command_paths_parse_and_dispatch_commands_are_gone() {
+    fn removed_agent_and_dispatch_commands_are_rejected() {
         use clap::CommandFactory;
-        for args in [
-            vec![
-                "forge",
-                "assignment",
-                "outcome",
-                "--file",
-                "outcome.json",
-                "--json",
-            ],
-            vec!["forge", "assignment", "request-review"],
-            vec!["forge", "assignment", "request-review", "--json"],
-            vec!["forge", "assignment", "bootstrap"],
-            vec!["forge", "assignment", "start"],
-        ] {
-            Cli::try_parse_from(&args).unwrap_or_else(|error| panic!("{args:?}: {error}"));
-        }
         for args in [
             vec!["forge", "dispatcher", "status"],
             vec!["forge", "dispatcher", "dispatch", "42"],
@@ -1720,13 +1416,20 @@ mod tests {
             vec!["forge", "agent-profile", "preview", "profile.md"],
             vec!["forge", "agent-dispatch", "status"],
             vec!["forge", "task", "unstick", "42"],
-            vec!["forge", "assignment", "task-start", "42"],
+            vec!["forge", "assignment", "bootstrap"],
+            vec!["forge", "assignment", "request-review"],
+            vec!["forge", "assignment", "start"],
         ] {
             assert!(Cli::try_parse_from(&args).is_err(), "{args:?}");
         }
         let help = Cli::command().render_long_help().to_string();
-        assert!(help.contains("assignment"));
-        for removed in ["dispatcher", "agent-profile", "agent-dispatch", "Herdr"] {
+        for removed in [
+            "dispatcher",
+            "agent-profile",
+            "agent-dispatch",
+            "Herdr",
+            "assignment",
+        ] {
             assert!(!help.contains(removed), "stale {removed} in help");
         }
     }
@@ -1782,15 +1485,7 @@ mod tests {
             ("projects.md", include_str!("../../../docs/projects.md")),
             ("records.md", include_str!("../../../docs/records.md")),
             ("stacks.md", include_str!("../../../docs/stacks.md")),
-            (
-                "profiles/publication.md",
-                include_str!("../../../docs/profiles/publication.md"),
-            ),
             ("worktrees.md", include_str!("../../../docs/worktrees.md")),
-            (
-                "assignment-context.md",
-                include_str!("../../../docs/assignment-context.md"),
-            ),
         ];
         for (name, document) in documents {
             let mut in_shell = false;
@@ -1836,32 +1531,6 @@ mod tests {
                 "{name}: missing/unfinished examples"
             );
         }
-    }
-
-    #[test]
-    fn outcome_long_help_restricts_interruption_to_actual_stops() {
-        use clap::CommandFactory;
-        let mut command = Cli::command();
-        let help = command
-            .find_subcommand_mut("assignment")
-            .and_then(|c| c.find_subcommand_mut("outcome"))
-            .unwrap()
-            .render_long_help()
-            .to_string();
-        for disposition in [
-            "pass / complete",
-            "fail / handback",
-            "fail / human-input",
-            "fail / interrupted",
-            "implementation-outcome-forbidden",
-        ] {
-            assert!(help.contains(disposition), "missing {disposition}");
-        }
-        for removed in ["fail / complete", "continuation"] {
-            assert!(!help.contains(removed), "stale {removed}");
-        }
-        assert!(help.contains("Only when the harness or operator actually stopped"));
-        assert!(help.contains("never an interruption"));
     }
 
     #[test]
@@ -1922,20 +1591,6 @@ mod tests {
                 "--json"
             ])
             .is_ok()
-        );
-        assert!(
-            Cli::try_parse_from(["forge", "assignment", "stack", "--unchanged", "--json"]).is_ok()
-        );
-        assert!(
-            Cli::try_parse_from([
-                "forge",
-                "assignment",
-                "stack",
-                "--unchanged",
-                "--url",
-                "https://github.com/acme/widgets/pull/1"
-            ])
-            .is_err()
         );
         assert!(
             Cli::try_parse_from([

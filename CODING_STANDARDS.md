@@ -95,9 +95,7 @@ When changing cleanup, consult
   execution only for intentional shell-command features, such as Project Setup
   Hooks, and preserve their documented trust boundary.
 
-For capability delivery and bounded reads, consult
-[Assignment context](docs/assignment-context.md). For listener exposure, consult
-[Security](README.md#security).
+For listener exposure, consult [Security](README.md#security).
 
 ## Storage and interface contracts
 

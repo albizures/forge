@@ -42,45 +42,33 @@ Use the Record Body for Markdown work content, including research, prototype, an
 
 1. Inspect the Record, its Comments, and Update Log before changing it.
 2. Declare prerequisites with `record relate --kind waits-for` for completion only or `--kind builds-on` for completion plus verified repository inheritance; `--to` names the prerequisite. Builds-On connects Tasks in one Project and derives a linear Stack, including unchanged review/verification consumers. Configure its root with `task stack root <id> --repository <owner/repo> --remote <remote> --base <branch>` and inspect with `task stack show <id> --json`; no separate predecessor declaration is needed. Prose and shared parentage do not select intent. `generated-by` records provenance, not a prerequisite or parent.
-3. For manual work, advance Open → In Progress with `record start`. An assigned Task or Grilling instead starts through its assignment bootstrap below.
+3. Advance Open → In Progress with `record start`.
 4. Record substantive outcomes with `record comment --message`. Comments are immutable; revise a non-Done Record's canonical content with `record edit --body`.
 5. Complete In Progress work with `record done`. Completion Resolution is optional free text, not a required slug. Complete a parent only after its children are Done.
 
 Specs remain Open while planning; validated `record start` authorizes child execution only after the complete persisted plan passes validation. Structural Task/prerequisite/root-configuration edits are initially restricted after start. Upgraded In Progress Specs are revalidated, not grandfathered. Open → In Progress → Done remain the three lifecycle statuses.
 
-Normal Task show/list expose Checks and persisted Assignment activity separately. A closed historical Working Assignment is not active; uncertain retained resources are not proof of safe absence. Inspection does not launch or resume work. For a wrong checkout or legacy inheritance rejection, inspect the expected/verified Stack evidence and Assignment recovery facts, establish agent absence and safe resources, then use supported operator recovery; it launches nothing. Changing lifecycle alone does not repair lineage.
+Normal Task show/list expose Checks. Inspection does not launch or resume work. For a wrong checkout or legacy inheritance rejection, inspect the expected/verified Stack evidence, then use supported operator recovery; it launches nothing. Changing lifecycle alone does not repair lineage.
 
 `record list --status open` is a Workspace-local inventory, not a readiness guarantee. `ready` checks direct prerequisites, parent-Spec execution and persisted inheritance configuration. Add `--planning`, `--include-hitl`, or `--blocked` as needed; inspect `blocked_by` separately from `execution_blockers`. Readiness is not a live hosting observation: authoritative execution operations revalidate required predecessor evidence. Cross-Workspace scope, membership, dependency and provenance changes are rejected. This CLI does not expose `next` or store-management commands. If a required capability is absent, report that gap rather than inventing a command or editing persistence directly.
-
-## Assigned agents
-
-When launched with Forge Assignment Capability Delivery, bootstrap before beginning work:
-
-```sh
-forge assignment bootstrap
-```
-
-Bootstrap reads `FORGE_ASSIGNMENT_ID`, `FORGE_ASSIGNMENT_DAEMON_URL`, and the owner-only file named by `FORGE_ASSIGNMENT_CAPABILITY_SECRET_FILE`. It authenticates, acknowledges, starts the bound Task or Grilling and fetches context before returning separately labelled behavior. If any step fails or is uncertain, stop and report the diagnostic. Keep the capability secret out of prompts, comments, shell arguments, and logs.
-
-Work in the bound execution directory and follow the returned trusted constraints and behavior. Use `forge assignment --help` for bounded reads and own-Record actions. Task workers submit the bound Check outcome with `assignment outcome`; Grilling completion requires explicit human confirmation and the agreed outcome via `assignment done`. Bootstrap's assignment endpoint is separate from ordinary CLI endpoint selection. Preserve assignment ownership; report bootstrap failures to the operator rather than starting manually or replacing an unacknowledged agent.
 
 ## Operators
 
 Setup hooks and destructive worktree actions are operator responsibilities. Inspect command help and persisted evidence before acting.
 
 Forge owns managed local worktrees and explicit Task stacks.
-Use `forge task stack --help` for stack configuration and `forge assignment stack`
-for own-Task destination reads and publication verification. Stack branches use
+Use `forge task stack --help` for stack configuration, destination reads and
+publication verification. Stack branches use
 `feat/forge-<record-id>`; links identify predecessors explicitly, never by ID
 arithmetic. The final `Publication` Check requires either verified changed output
 in an open non-draft PR, or independently verified clean output at exactly the
 prepared input commit. For unchanged output, use:
 
 ```sh
-forge assignment stack --unchanged --json
+forge task stack publish-unchanged 44 --json
 ```
 
-Then submit the ordinary bound passing Publication outcome; verification alone
+Then record the ordinary passing Publication outcome; verification alone
 neither passes the Check nor completes the Task. Changed commits require normal
 publication even with identical trees: agents use `git`/`gh` to push and
 create/reuse PRs, while Forge independently validates their stack evidence.

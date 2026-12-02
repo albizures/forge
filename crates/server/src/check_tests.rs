@@ -301,8 +301,14 @@ async fn checks_round_trip_over_typed_rpc_and_preserve_workspace_bounds() {
 
 #[tokio::test]
 async fn selected_rpc_completion_rechecks_dependencies_and_safe_ownership() {
-    let (fixture, _, _) = assignment_test_daemon();
-    let store = SqliteProjectRepository::open(&fixture.database_path).unwrap();
+    let database_path = std::env::temp_dir().join(format!(
+        "forge-completion-rpc-{}-{}.sqlite3",
+        std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+    ));
+    let store = SqliteProjectRepository::open(&database_path).unwrap();
+    store.insert_legacy_agent_profiles().unwrap();
+    crate::test_projects::register(&store, "alpha", None);
     let task = store.open_typed_record(&NewTypedRecord {
         record_type: RecordType::Task, body: "Complete explicitly".into(),
         project_slugs: vec!["alpha".into()], generated_by_ids: vec![],
@@ -314,31 +320,32 @@ async fn selected_rpc_completion_rechecks_dependencies_and_safe_ownership() {
     }).unwrap();
     store.relate_records(task.id, prerequisite.id, forge_app::RecordRelationshipKind::DependsOn).unwrap();
     let daemon = Daemon::new(Application::new(
-        Box::new(SqliteProjectRepository::open(&fixture.database_path).unwrap()),
+        Box::new(SqliteProjectRepository::open(&database_path).unwrap()),
         Box::new(TestInspector),
-    ).with_workspace_repository(Box::new(SqliteProjectRepository::open(&fixture.database_path).unwrap())));
+    ).with_workspace_repository(Box::new(SqliteProjectRepository::open(&database_path).unwrap())));
     let request = serde_json::json!({"workspace":"test", "id":task.id});
     let before = store.list_record_updates(task.id).unwrap();
-    let blocked = assignment_rpc(daemon.clone(), "record.done", request.clone()).await;
+    let blocked = rpc_call(daemon.clone(), "record.done", request.clone()).await;
     assert_eq!(blocked["error"]["data"], "dependencies-not-done", "{blocked}");
     assert_eq!(store.list_record_updates(task.id).unwrap(), before);
     pass_checks(&store, prerequisite.id);
     store.done_record(prerequisite.id, None).unwrap();
-    store.create_agent_assignment(&NewAgentAssignment { id: "completion-rpc".into(), record_id: task.id, project_slug: "alpha".into(), profile_revision: 1 }).unwrap();
-    let blocked = assignment_rpc(daemon.clone(), "record.done", request.clone()).await;
+    store.insert_legacy_agent_assignment("completion-rpc", task.id, "alpha").unwrap();
+    let blocked = rpc_call(daemon.clone(), "record.done", request.clone()).await;
     assert_eq!(blocked["error"]["data"], "execution-mode-unsafe-ownership", "{blocked}");
-    store.close_agent_assignment("completion-rpc", forge_app::AgentAssignmentClosureReason::Retired).unwrap();
-    let wrong_scope = assignment_rpc(daemon.clone(), "record.done", serde_json::json!({"workspace":"missing", "id":task.id})).await;
+    store.close_legacy_agent_assignment("completion-rpc", "retired").unwrap();
+    let wrong_scope = rpc_call(daemon.clone(), "record.done", serde_json::json!({"workspace":"missing", "id":task.id})).await;
     assert!(wrong_scope.get("error").is_some());
     assert_eq!(store.show_record(task.id).unwrap().status, forge_app::RecordStatus::InProgress);
-    let done = assignment_rpc(daemon, "record.done", request).await;
+    let done = rpc_call(daemon, "record.done", request).await;
     assert_eq!(done["result"]["status"], "done", "{done}");
+    let _ = std::fs::remove_file(database_path);
 }
 
 #[tokio::test]
 async fn obsolete_operator_methods_and_inputs_are_rejected_without_writes() {
     let daemon = Daemon::new(super::test_application());
-    let created = super::assignment_rpc(
+    let created = super::rpc_call(
         daemon.clone(),
         "record.openTask",
         serde_json::json!({
@@ -350,10 +357,10 @@ async fn obsolete_operator_methods_and_inputs_are_rejected_without_writes() {
     assert!(created["result"].get("task_kind").is_none());
     let selector = serde_json::json!({"workspace":"test", "record":record});
     let before =
-        super::assignment_rpc(daemon.clone(), "record.recordCheckList", selector.clone()).await;
+        super::rpc_call(daemon.clone(), "record.recordCheckList", selector.clone()).await;
     assert_eq!(before["result"][0]["record_id"], record);
     assert!(before["result"][0].get("task_id").is_none());
-    let updates = super::assignment_rpc(
+    let updates = super::rpc_call(
         daemon.clone(),
         "record.updates",
         serde_json::json!({
@@ -372,7 +379,7 @@ async fn obsolete_operator_methods_and_inputs_are_rejected_without_writes() {
         "taskFindingResolve",
         "taskFindingMutate",
     ] {
-        let response = super::assignment_rpc(
+        let response = super::rpc_call(
             daemon.clone(),
             &format!("record.{method}"),
             selector.clone(),
@@ -386,7 +393,7 @@ async fn obsolete_operator_methods_and_inputs_are_rejected_without_writes() {
             params["limit"] = 50.into();
         }
         let response =
-            super::assignment_rpc(daemon.clone(), &format!("record.{method}"), params).await;
+            super::rpc_call(daemon.clone(), &format!("record.{method}"), params).await;
         assert_eq!(response["error"]["code"], -32602, "{method}: {response}");
     }
     for (method, mut params) in [
@@ -407,15 +414,15 @@ async fn obsolete_operator_methods_and_inputs_are_rejected_without_writes() {
         params["workspace"] = "test".into();
         params["task_kind"] = serde_json::Value::Null;
         let response =
-            super::assignment_rpc(daemon.clone(), &format!("record.{method}"), params).await;
+            super::rpc_call(daemon.clone(), &format!("record.{method}"), params).await;
         assert_eq!(response["error"]["code"], -32602, "{method}: {response}");
     }
     assert_eq!(
-        super::assignment_rpc(daemon.clone(), "record.recordCheckList", selector).await,
+        super::rpc_call(daemon.clone(), "record.recordCheckList", selector).await,
         before
     );
     assert_eq!(
-        super::assignment_rpc(
+        super::rpc_call(
             daemon.clone(),
             "record.updates",
             serde_json::json!({
@@ -425,7 +432,7 @@ async fn obsolete_operator_methods_and_inputs_are_rejected_without_writes() {
         .await,
         updates
     );
-    let records = super::assignment_rpc(
+    let records = super::rpc_call(
         daemon,
         "record.list",
         serde_json::json!({"workspace":"test"}),

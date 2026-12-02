@@ -1,6 +1,5 @@
 //! Completion reports actual workflow changes without claiming dispatch or lineage evidence.
 use super::*;
-use forge_app::AgentDispatchRepository;
 
 fn force(store: &SqliteProjectRepository, id: u64) -> Vec<u64> {
     let result = store
@@ -47,7 +46,6 @@ fn force_reports_only_newly_eligible_dependents_and_retries_report_no_transition
         relationships
     );
     assert_eq!(store.show_record(ready).unwrap().status, RecordStatus::Open);
-    assert!(store.list_agent_assignments(ready).unwrap().is_empty());
     let retry = store
         .force_done_record(prerequisite, Some("different"), "operator")
         .unwrap();

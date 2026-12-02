@@ -7,18 +7,14 @@ use std::{
 };
 
 use forge_app::{
-    AgentAssignment, AgentAssignmentClosureReason, AgentAssignmentResource, AgentAssignmentState,
-    AgentDispatchRepository, AgentProfile, AssignmentAuthorizationAudit,
-    AssignmentAuthorizationOperation, AssignmentAuthorizationOutcome, ManagedWorktreeRepository,
-    NewAgentAssignment, NewRecord, NewTypedRecord, Project, ProjectRepository, Record,
-    RecordComment, RecordCommentId, RecordListFilter, RecordRelationship, RecordRelationshipKind,
-    RecordRepository, RecordStatus, RecordType, RecordUpdate, RecordUpdateId, RecordUpdateKind,
-    RegistrationError, WorktreeClaim, WorktreeClaimState, is_worktree_eligible,
-    managed_worktree_path,
+    AgentProfile, ManagedWorktreeRepository, NewRecord, NewTypedRecord, Project, ProjectRepository,
+    Record, RecordComment, RecordCommentId, RecordListFilter, RecordRelationship,
+    RecordRelationshipKind, RecordRepository, RecordStatus, RecordType, RecordUpdate,
+    RecordUpdateId, RecordUpdateKind, RegistrationError, WorktreeClaim, WorktreeClaimState,
+    is_worktree_eligible, managed_worktree_path,
 };
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 
-mod assignment_sessions;
 mod check_templates;
 mod checks;
 mod completion;
@@ -33,7 +29,6 @@ mod record_workspaces;
 mod schema_compatibility;
 mod spec_plans;
 mod stacks;
-mod task_attempts;
 mod task_inspection;
 mod task_progress;
 #[cfg(any(test, feature = "test-support"))]
@@ -727,18 +722,16 @@ impl RecordRepository for SqliteProjectRepository {
         &self,
         expected: &forge_app::stacks::TaskStack,
         publication: &forge_app::stacks::Publication,
-        assignment: Option<&str>,
     ) -> Result<forge_app::stacks::TaskStack, RegistrationError> {
-        self.stack_publish(expected, publication, assignment)
+        self.stack_publish(expected, publication)
     }
 
     fn record_stack_unchanged(
         &self,
         expected: &forge_app::stacks::TaskStack,
         result: &forge_app::stacks::UnchangedResult,
-        assignment: Option<&str>,
     ) -> Result<forge_app::stacks::TaskStack, RegistrationError> {
-        self.stack_unchanged(expected, result, assignment)
+        self.stack_unchanged(expected, result)
     }
     fn show_check_template(
         &self,
@@ -761,14 +754,14 @@ impl RecordRepository for SqliteProjectRepository {
         check: u64,
         input: &forge_app::checks::InvalidationInput,
     ) -> Result<forge_app::checks::RecordCheck, RegistrationError> {
-        self.invalidate_check(task, check, input, None)
+        self.invalidate_check(task, check, input)
     }
     fn raise_record_finding(
         &self,
         task: u64,
         input: &forge_app::findings::FindingRaiseInput,
     ) -> Result<forge_app::findings::Finding, RegistrationError> {
-        self.raise_finding(task, input, None)
+        self.raise_finding(task, input)
     }
     fn resolve_record_finding(
         &self,
@@ -784,24 +777,7 @@ impl RecordRepository for SqliteProjectRepository {
         finding: u64,
         input: &forge_app::findings::FindingMutationInput,
     ) -> Result<forge_app::findings::Finding, RegistrationError> {
-        self.mutate_finding(task, finding, input, None)
-    }
-    fn raise_assignment_finding(
-        &self,
-        task: u64,
-        input: &forge_app::findings::FindingRaiseInput,
-        assignment: &str,
-    ) -> Result<forge_app::findings::Finding, RegistrationError> {
-        self.raise_finding(task, input, Some(assignment))
-    }
-    fn mutate_assignment_finding(
-        &self,
-        task: u64,
-        finding: u64,
-        input: &forge_app::findings::FindingMutationInput,
-        assignment: &str,
-    ) -> Result<forge_app::findings::Finding, RegistrationError> {
-        self.mutate_finding(task, finding, input, Some(assignment))
+        self.mutate_finding(task, finding, input)
     }
     fn list_record_findings(
         &self,
@@ -841,25 +817,7 @@ impl RecordRepository for SqliteProjectRepository {
         check: u64,
         input: &forge_app::checks::AssessmentInput,
     ) -> Result<forge_app::checks::RecordCheck, RegistrationError> {
-        self.assess_check(task, check, input, None)
-    }
-    fn assess_assignment_check(
-        &self,
-        task: u64,
-        check: u64,
-        input: &forge_app::checks::AssessmentInput,
-        assignment: &str,
-    ) -> Result<forge_app::checks::RecordCheck, RegistrationError> {
-        self.assess_check(task, check, input, Some(assignment))
-    }
-    fn invalidate_assignment_check(
-        &self,
-        task: u64,
-        check: u64,
-        input: &forge_app::checks::InvalidationInput,
-        assignment: &str,
-    ) -> Result<forge_app::checks::RecordCheck, RegistrationError> {
-        self.invalidate_check(task, check, input, Some(assignment))
+        self.assess_check(task, check, input)
     }
     fn task_activity(
         &self,
@@ -1325,31 +1283,13 @@ impl RecordRepository for SqliteProjectRepository {
     ) -> Result<forge_app::outcomes::Attempt, RegistrationError> {
         self.begin_attempt(record, input)
     }
-    fn submit_assignment_outcome(
-        &self,
-        record: u64,
-        assignment: &str,
-        input: &forge_app::outcomes::OutcomeInput,
-        observed: &Result<forge_app::outcomes::Evidence, RegistrationError>,
-    ) -> Result<forge_app::outcomes::AcceptedOutcome, RegistrationError> {
-        self.submit_outcome(record, input, Some(assignment), Some(observed))
-    }
-
-    fn submit_assignment_review_request(
-        &self,
-        record: u64,
-        assignment: &str,
-        observed: &Result<forge_app::outcomes::Evidence, RegistrationError>,
-    ) -> Result<forge_app::outcomes::AcceptedOutcome, RegistrationError> {
-        self.submit_review_request(record, assignment, observed)
-    }
 
     fn submit_record_outcome(
         &self,
         record: u64,
         input: &forge_app::outcomes::OutcomeInput,
     ) -> Result<forge_app::outcomes::AcceptedOutcome, RegistrationError> {
-        self.submit_outcome(record, input, None, None)
+        self.submit_outcome(record, input)
     }
     fn invalidate_record_work(
         &self,
@@ -1375,7 +1315,7 @@ impl RecordRepository for SqliteProjectRepository {
             return record_or_transition_error(&transaction, id);
         }
         if load_record(&transaction, id)?.record_type == RecordType::Task {
-            outcomes::invalidate(&transaction, id, "operator", "Task inputs edited", None)?;
+            outcomes::invalidate(&transaction, id, "operator", "Task inputs edited")?;
         }
         insert_update(&transaction, id, RecordUpdateKind::BodyEdited)?;
         let record = load_record(&transaction, id)?;
@@ -1395,11 +1335,7 @@ impl RecordRepository for SqliteProjectRepository {
     }
 
     fn start_record(&self, id: u64) -> Result<Record, RegistrationError> {
-        self.start_with_ownership(id, None)
-    }
-
-    fn start_owned_record(&self, id: u64, assignment: &str) -> Result<Record, RegistrationError> {
-        self.start_with_ownership(id, Some(assignment))
+        self.start_with_ownership(id)
     }
 
     fn reopen_record(&self, id: u64) -> Result<Record, RegistrationError> {
@@ -1703,51 +1639,6 @@ impl RecordRepository for SqliteProjectRepository {
             RecordUpdateKind::CommentDeleted { comment_id },
         )?;
         transaction.commit().map_err(storage_error)
-    }
-
-    fn record_comment_head(&self, id: u64) -> Result<u64, RegistrationError> {
-        self.record_workspace(id)?;
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "store lock poisoned"))?;
-        connection
-            .query_row(
-                "SELECT COALESCE(MAX(id), 0) FROM record_comments WHERE record_id = ?1",
-                [id.cast_signed()],
-                |row| Ok(row.get::<_, i64>(0)?.cast_unsigned()),
-            )
-            .map_err(storage_error)
-    }
-
-    fn record_comment_page(
-        &self,
-        id: u64,
-        after: u64,
-        through: u64,
-        limit: u32,
-    ) -> Result<Vec<RecordComment>, RegistrationError> {
-        self.record_workspace(id)?;
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "store lock poisoned"))?;
-        connection.prepare("SELECT id, created_at_millis, author, body FROM record_comments WHERE record_id = ?1 AND id > ?2 AND id <= ?3 ORDER BY id LIMIT ?4").map_err(storage_error)?.query_map(params![id.cast_signed(), after.cast_signed(), through.cast_signed(), limit], |row| Ok(RecordComment { id: RecordCommentId(row.get::<_, i64>(0)?.cast_unsigned()), created_at_millis: row.get::<_, i64>(1)?.cast_unsigned(), author: row.get(2)?, body: row.get(3)? })).map_err(storage_error)?.collect::<Result<Vec<_>, _>>().map_err(storage_error)
-    }
-
-    fn record_update_page(
-        &self,
-        id: u64,
-        after: u64,
-        through: u64,
-        limit: u32,
-    ) -> Result<Vec<RecordUpdate>, RegistrationError> {
-        self.record_workspace(id)?;
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "store lock poisoned"))?;
-        connection.prepare("SELECT id, created_at_millis, kind, from_status, to_status, related_record_id, comment_id, relationship_kind, assessment_id, finding_activity_id, from_mode, to_mode, mode_actor, mode_message FROM record_updates WHERE record_id = ?1 AND id > ?2 AND id <= ?3 ORDER BY id LIMIT ?4").map_err(storage_error)?.query_map(params![id.cast_signed(), after.cast_signed(), through.cast_signed(), limit], update_from_row).map_err(storage_error)?.collect::<Result<Vec<_>, _>>().map_err(storage_error)
     }
 
     fn list_record_updates(&self, id: u64) -> Result<Vec<RecordUpdate>, RegistrationError> {
@@ -2054,426 +1945,6 @@ fn load_agent_profile(
             launch_policy: row.get::<_, Option<String>>(12)?.map(|json| serde_json::from_str(&json).map_err(|error| rusqlite::Error::FromSqlConversionFailure(12, rusqlite::types::Type::Text, Box::new(error)))).transpose()?,
         }),
     ).map_err(|error| match error { rusqlite::Error::QueryReturnedNoRows => RegistrationError::new("agent-profile-not-found", "Agent Profile revision does not exist"), error => storage_error(error) })
-}
-
-fn assignment_state(value: &str) -> Result<AgentAssignmentState, RegistrationError> {
-    match value {
-        "provisioning" => Ok(AgentAssignmentState::Provisioning),
-        "working" => Ok(AgentAssignmentState::Working),
-        "idle" => Ok(AgentAssignmentState::Idle),
-        "blocked" => Ok(AgentAssignmentState::Blocked),
-        "unknown" => Ok(AgentAssignmentState::Unknown),
-        _ => Err(RegistrationError::new(
-            "storage",
-            "stored Assignment has an invalid state",
-        )),
-    }
-}
-
-fn closure_reason_name(reason: AgentAssignmentClosureReason) -> &'static str {
-    match reason {
-        AgentAssignmentClosureReason::Lost => "lost",
-        AgentAssignmentClosureReason::Crashed => "crashed",
-        AgentAssignmentClosureReason::Retired => "retired",
-        AgentAssignmentClosureReason::Replaced => "replaced",
-    }
-}
-
-fn closure_reason(value: &str) -> Result<AgentAssignmentClosureReason, RegistrationError> {
-    match value {
-        "lost" => Ok(AgentAssignmentClosureReason::Lost),
-        "crashed" => Ok(AgentAssignmentClosureReason::Crashed),
-        "retired" => Ok(AgentAssignmentClosureReason::Retired),
-        "replaced" => Ok(AgentAssignmentClosureReason::Replaced),
-        _ => Err(RegistrationError::new(
-            "storage",
-            "stored Assignment has an invalid closure reason",
-        )),
-    }
-}
-
-fn agent_assignment_from_row(
-    row: &rusqlite::Row<'_>,
-    connection: &Connection,
-) -> rusqlite::Result<AgentAssignment> {
-    let profile_type: String = row.get(3)?;
-    let revision: u32 = row
-        .get::<_, i64>(4)?
-        .cast_unsigned()
-        .try_into()
-        .expect("profile revision fits u32");
-    let state: String = row.get(7)?;
-    let stored_closure_reason: Option<String> = row.get(9)?;
-    let state_changed_at_millis = row.get::<_, i64>(10)?.cast_unsigned();
-    let next_retry_at_millis = row.get::<_, i64>(11)?.cast_unsigned();
-    let retry_count = row
-        .get::<_, i64>(12)?
-        .cast_unsigned()
-        .try_into()
-        .expect("retry count fits u32");
-    let profile = load_agent_profile(
-        connection,
-        record_type(&profile_type).map_err(|_| rusqlite::Error::InvalidQuery)?,
-        revision,
-    )
-    .map_err(|_| rusqlite::Error::InvalidQuery)?;
-    Ok(AgentAssignment {
-        id: row.get(0)?,
-        record_id: row.get::<_, i64>(1)?.cast_unsigned(),
-        project_slug: row.get(2)?,
-        profile,
-        attempt_number: row
-            .get::<_, i64>(5)?
-            .cast_unsigned()
-            .try_into()
-            .expect("attempt number fits u32"),
-        claimed_at_millis: row.get::<_, i64>(6)?.cast_unsigned(),
-        state: assignment_state(&state).map_err(|_| rusqlite::Error::InvalidQuery)?,
-        state_changed_at_millis,
-        next_retry_at_millis,
-        retry_count,
-        closed_at_millis: row.get::<_, Option<i64>>(8)?.map(i64::cast_unsigned),
-        closure_reason: stored_closure_reason
-            .map(|reason| closure_reason(&reason).map_err(|_| rusqlite::Error::InvalidQuery))
-            .transpose()?,
-    })
-}
-
-impl AgentDispatchRepository for SqliteProjectRepository {
-    fn record_update_head(&self) -> Result<RecordUpdateId, RegistrationError> {
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        connection
-            .query_row(
-                "SELECT COALESCE(MAX(id), 0) FROM record_updates",
-                [],
-                |row| row.get::<_, i64>(0).map(i64::cast_unsigned),
-            )
-            .map(RecordUpdateId)
-            .map_err(storage_error)
-    }
-
-    fn agent_profile(
-        &self,
-        record_type: RecordType,
-        revision: u32,
-    ) -> Result<AgentProfile, RegistrationError> {
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        load_agent_profile(&connection, record_type, revision)
-    }
-
-    fn assignment_check_attempt(
-        &self,
-        assignment: &str,
-    ) -> Result<Option<forge_app::outcomes::Attempt>, RegistrationError> {
-        let c = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "storage lock poisoned"))?;
-        task_attempts::binding(&c, assignment)
-    }
-
-    fn create_agent_assignment(
-        &self,
-        assignment: &NewAgentAssignment,
-    ) -> Result<AgentAssignment, RegistrationError> {
-        if assignment.id.trim().is_empty() {
-            return Err(RegistrationError::new(
-                "invalid-assignment-id",
-                "assignment id must not be blank",
-            ));
-        }
-        let mut connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        let transaction = connection
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(storage_error)?;
-        let record = load_record(&transaction, assignment.record_id)?;
-        if record.status == RecordStatus::Done {
-            return Err(RegistrationError::new(
-                "record-not-ready",
-                "Done Records cannot acquire an Assignment",
-            ));
-        }
-        spec_plans::authorize(&transaction, assignment.record_id, None)?;
-        if !matches!(
-            record.record_type,
-            RecordType::Spec | RecordType::Task | RecordType::Grilling
-        ) || record.project_slugs.as_slice() != [assignment.project_slug.as_str()]
-        {
-            return Err(RegistrationError::new(
-                "invalid-assignment-record",
-                "an Assignment requires a single-Project Spec or Task",
-            ));
-        }
-        let profile = load_agent_profile(
-            &transaction,
-            record.record_type,
-            assignment.profile_revision,
-        )?;
-        let attempt_number: u32 = transaction.query_row(
-            "SELECT COALESCE(MAX(attempt_number), 0) + 1 FROM agent_assignments WHERE record_id = ?1",
-            [assignment.record_id.cast_signed()], |row| row.get::<_, i64>(0),
-        ).map_err(storage_error)?.cast_unsigned().try_into().expect("attempt number fits u32");
-        let claimed_at_millis = now_millis()?;
-        match transaction.execute(
-            "INSERT INTO agent_assignments (id, record_id, project_slug, profile_record_type, profile_revision, attempt_number, claimed_at_millis, state_changed_at_millis, safe_dispatch_generation) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, 1)",
-            params![assignment.id, assignment.record_id.cast_signed(), assignment.project_slug, record_type_name(record.record_type), assignment.profile_revision, attempt_number, claimed_at_millis],
-        ) {
-            Ok(_) => {},
-            Err(error) if matches!(error.sqlite_error_code(), Some(ErrorCode::ConstraintViolation)) => return Err(RegistrationError::new("open-assignment-exists", "Record already has an open Agent Assignment")),
-            Err(error) => return Err(storage_error(error)),
-        }
-        transaction.commit().map_err(storage_error)?;
-        Ok(AgentAssignment {
-            id: assignment.id.clone(),
-            record_id: assignment.record_id,
-            project_slug: assignment.project_slug.clone(),
-            profile,
-            attempt_number,
-            claimed_at_millis: claimed_at_millis.cast_unsigned(),
-            state: AgentAssignmentState::Provisioning,
-            state_changed_at_millis: claimed_at_millis.cast_unsigned(),
-            next_retry_at_millis: 0,
-            retry_count: 0,
-            closed_at_millis: None,
-            closure_reason: None,
-        })
-    }
-
-    fn agent_assignment(&self, assignment_id: &str) -> Result<AgentAssignment, RegistrationError> {
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        connection.query_row("SELECT id, record_id, project_slug, profile_record_type, profile_revision, attempt_number, claimed_at_millis, state, closed_at_millis, closure_reason, state_changed_at_millis, next_retry_at_millis, retry_count FROM agent_assignments WHERE id = ?1", [assignment_id], |row| agent_assignment_from_row(row, &connection))
-            .map_err(|error| match error { rusqlite::Error::QueryReturnedNoRows => RegistrationError::new("assignment-not-found", "Agent Assignment does not exist"), _ => storage_error(error) })
-    }
-
-    fn agent_assignment_info(
-        &self,
-        assignment_id: &str,
-    ) -> Result<forge_app::AgentAssignmentInfo, RegistrationError> {
-        let mut connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        // A transaction keeps reads coherent across other daemon/store connections.
-        let transaction = connection.transaction().map_err(storage_error)?;
-        let assignment = transaction.query_row("SELECT id, record_id, project_slug, profile_record_type, profile_revision, attempt_number, claimed_at_millis, state, closed_at_millis, closure_reason, state_changed_at_millis, next_retry_at_millis, retry_count FROM agent_assignments WHERE id = ?1", [assignment_id], |row| agent_assignment_from_row(row, &transaction))
-            .map_err(|error| match error { rusqlite::Error::QueryReturnedNoRows => RegistrationError::new("assignment-not-found", "Agent Assignment does not exist"), _ => storage_error(error) })?;
-        let task_status = load_record(&transaction, assignment.record_id)?.status;
-        let acknowledged_at_millis = transaction
-            .query_row(
-                "SELECT acknowledged_at_millis FROM agent_assignments WHERE id = ?1",
-                [assignment_id],
-                |row| Ok(row.get::<_, Option<i64>>(0)?.map(i64::cast_unsigned)),
-            )
-            .map_err(storage_error)?;
-        let resources = transaction.prepare("SELECT assignment_id, resource_kind, resource_id, created_at_millis, retired_at_millis FROM agent_assignment_resources WHERE assignment_id = ?1 ORDER BY created_at_millis, resource_kind, resource_id").map_err(storage_error)?
-            .query_map([assignment_id], |row| Ok(AgentAssignmentResource {
-                assignment_id: row.get(0)?, resource_kind: row.get(1)?, resource_id: row.get(2)?,
-                created_at_millis: row.get::<_, i64>(3)?.cast_unsigned(),
-                retired_at_millis: row.get::<_, Option<i64>>(4)?.map(i64::cast_unsigned),
-            })).map_err(storage_error)?.collect::<Result<Vec<_>, _>>().map_err(storage_error)?;
-        let sessions = assignment_sessions::load(&transaction, assignment_id)?;
-        transaction.commit().map_err(storage_error)?;
-        Ok(forge_app::AgentAssignmentInfo {
-            assignment,
-            task_status,
-            acknowledged_at_millis,
-            resources,
-            sessions,
-        })
-    }
-
-    fn list_agent_assignments(
-        &self,
-        record_id: u64,
-    ) -> Result<Vec<AgentAssignment>, RegistrationError> {
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        load_record(&connection, record_id)?;
-        let rows = connection.prepare("SELECT id, record_id, project_slug, profile_record_type, profile_revision, attempt_number, claimed_at_millis, state, closed_at_millis, closure_reason, state_changed_at_millis, next_retry_at_millis, retry_count FROM agent_assignments WHERE record_id = ?1 ORDER BY attempt_number DESC").map_err(storage_error)?
-            .query_map([record_id.cast_signed()], |row| agent_assignment_from_row(row, &connection))
-            .map_err(storage_error)?.collect::<Result<Vec<_>, _>>().map_err(storage_error)?;
-        Ok(rows)
-    }
-
-    fn acknowledge_agent_assignment(
-        &self,
-        assignment_id: &str,
-    ) -> Result<AgentAssignment, RegistrationError> {
-        let mut connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        let transaction = connection.transaction().map_err(storage_error)?;
-        let changed = transaction.execute("UPDATE agent_assignments SET state = CASE WHEN acknowledged_at_millis IS NULL THEN 'working' ELSE state END, state_changed_at_millis = CASE WHEN acknowledged_at_millis IS NULL THEN ?2 ELSE state_changed_at_millis END, acknowledged_at_millis = COALESCE(acknowledged_at_millis, ?2), next_retry_at_millis = 0, retry_count = 0 WHERE id = ?1 AND closed_at_millis IS NULL AND (state = 'provisioning' OR acknowledged_at_millis IS NOT NULL)", params![assignment_id, now_millis()?]).map_err(storage_error)?;
-        if changed != 1 {
-            return Err(RegistrationError::new(
-                "assignment-acknowledgement-denied",
-                "Assignment is closed or not provisioning",
-            ));
-        }
-        let assignment = transaction.query_row("SELECT id, record_id, project_slug, profile_record_type, profile_revision, attempt_number, claimed_at_millis, state, closed_at_millis, closure_reason, state_changed_at_millis, next_retry_at_millis, retry_count FROM agent_assignments WHERE id = ?1", [assignment_id], |row| agent_assignment_from_row(row, &transaction)).map_err(storage_error)?;
-        transaction.commit().map_err(storage_error)?;
-        Ok(assignment)
-    }
-
-    fn close_agent_assignment(
-        &self,
-        assignment_id: &str,
-        reason: AgentAssignmentClosureReason,
-    ) -> Result<AgentAssignment, RegistrationError> {
-        let mut connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        let transaction = connection.transaction().map_err(storage_error)?;
-        let closed_at_millis = now_millis()?;
-        let reason_name = closure_reason_name(reason);
-        if transaction.execute("UPDATE agent_assignments SET closed_at_millis = ?1, closure_reason = ?2 WHERE id = ?3 AND closed_at_millis IS NULL", params![closed_at_millis, reason_name, assignment_id]).map_err(storage_error)? != 1 {
-            return Err(RegistrationError::new("assignment-not-open", "Agent Assignment is absent or already closed"));
-        }
-        let assignment = transaction.query_row("SELECT id, record_id, project_slug, profile_record_type, profile_revision, attempt_number, claimed_at_millis, state, closed_at_millis, closure_reason, state_changed_at_millis, next_retry_at_millis, retry_count FROM agent_assignments WHERE id = ?1", [assignment_id], |row| agent_assignment_from_row(row, &transaction)).map_err(storage_error)?;
-        transaction.commit().map_err(storage_error)?;
-        Ok(assignment)
-    }
-
-    fn add_assignment_authorization_audit(
-        &self,
-        audit: &AssignmentAuthorizationAudit,
-    ) -> Result<(), RegistrationError> {
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        let created_at_millis = if audit.created_at_millis == 0 {
-            now_millis()?
-        } else {
-            audit.created_at_millis.cast_signed()
-        };
-        let operation = match audit.operation {
-            AssignmentAuthorizationOperation::ReadContext => "read-context",
-            AssignmentAuthorizationOperation::AddComment => "add-comment",
-            AssignmentAuthorizationOperation::CompleteTask => "complete-task",
-            AssignmentAuthorizationOperation::StartTask => "start-task",
-            AssignmentAuthorizationOperation::Acknowledge => "acknowledge",
-        };
-        let outcome = match audit.outcome {
-            AssignmentAuthorizationOutcome::Allowed => "allowed",
-            AssignmentAuthorizationOutcome::Denied => "denied",
-        };
-        connection.execute("INSERT INTO assignment_authorization_audits (assignment_id, capability_id, created_at_millis, operation, target_record_id, outcome, reason, correlation_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)", params![audit.assignment_id, audit.capability_id, created_at_millis, operation, audit.target_record_id.cast_signed(), outcome, audit.reason, audit.correlation_id]).map_err(storage_error)?;
-        Ok(())
-    }
-
-    fn list_assignment_authorization_audits(
-        &self,
-        assignment_id: &str,
-    ) -> Result<Vec<AssignmentAuthorizationAudit>, RegistrationError> {
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        connection.prepare("SELECT assignment_id, capability_id, created_at_millis, operation, target_record_id, outcome, reason, correlation_id FROM assignment_authorization_audits WHERE assignment_id = ?1 ORDER BY id").map_err(storage_error)?
-            .query_map([assignment_id], |row| {
-                let operation = match row.get::<_, String>(3)?.as_str() { "read-context" => AssignmentAuthorizationOperation::ReadContext, "add-comment" => AssignmentAuthorizationOperation::AddComment, "complete-task" => AssignmentAuthorizationOperation::CompleteTask, "start-task" => AssignmentAuthorizationOperation::StartTask, "acknowledge" => AssignmentAuthorizationOperation::Acknowledge, _ => return Err(rusqlite::Error::InvalidQuery) };
-                let outcome = match row.get::<_, String>(5)?.as_str() { "allowed" => AssignmentAuthorizationOutcome::Allowed, "denied" => AssignmentAuthorizationOutcome::Denied, _ => return Err(rusqlite::Error::InvalidQuery) };
-                Ok(AssignmentAuthorizationAudit { assignment_id: row.get(0)?, capability_id: row.get(1)?, created_at_millis: row.get::<_, i64>(2)?.cast_unsigned(), operation, target_record_id: row.get::<_, i64>(4)?.cast_unsigned(), outcome, reason: row.get(6)?, correlation_id: row.get(7)? })
-            }).map_err(storage_error)?.collect::<Result<Vec<_>, _>>().map_err(storage_error)
-    }
-
-    fn assignment_execution_directory(
-        &self,
-        assignment_id: &str,
-    ) -> Result<Option<PathBuf>, RegistrationError> {
-        let assignment = self.agent_assignment(assignment_id)?;
-        let current = self.agent_workspace(assignment.record_id)?;
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "store lock poisoned"))?;
-        if let Some(path) = current {
-            let path = path.to_str().ok_or_else(|| {
-                RegistrationError::new(
-                    "assignment-execution-unavailable",
-                    "execution directory cannot be represented",
-                )
-            })?;
-            connection.execute("INSERT OR IGNORE INTO assignment_execution_bindings (assignment_id, directory) VALUES (?1, ?2)", params![assignment_id, path]).map_err(storage_error)?;
-        }
-        connection
-            .query_row(
-                "SELECT directory FROM assignment_execution_bindings WHERE assignment_id = ?1",
-                [assignment_id],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()
-            .map(|path| path.map(PathBuf::from))
-            .map_err(storage_error)
-    }
-
-    fn mark_assignment_context_read(&self, assignment_id: &str) -> Result<(), RegistrationError> {
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "store lock poisoned"))?;
-        connection
-            .execute(
-                "INSERT OR IGNORE INTO assignment_context_bootstrap (assignment_id) VALUES (?1)",
-                [assignment_id],
-            )
-            .map_err(storage_error)?;
-        Ok(())
-    }
-
-    fn register_assignment_session(
-        &self,
-        assignment_id: &str,
-        session_id: &str,
-    ) -> Result<(), RegistrationError> {
-        self.persist_assignment_session(assignment_id, session_id)
-    }
-
-    fn assignment_context_read(&self, assignment_id: &str) -> Result<bool, RegistrationError> {
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "store lock poisoned"))?;
-        connection.query_row("SELECT EXISTS(SELECT 1 FROM assignment_context_bootstrap WHERE assignment_id = ?1)", [assignment_id], |row| row.get(0)).map_err(storage_error)
-    }
-
-    fn agent_workspace(&self, record_id: u64) -> Result<Option<PathBuf>, RegistrationError> {
-        self.record_workspace(record_id)?;
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        connection
-            .query_row(
-                "SELECT w.root FROM records r JOIN workspaces w ON w.id = r.workspace_id
-                 WHERE r.id = ?1 AND r.record_type = 'grilling'
-                 UNION ALL
-                 SELECT c.path FROM worktree_claims c JOIN records r ON r.id = c.record_id
-                 WHERE c.record_id = ?1 AND c.state = 'active' AND r.record_type = 'task'",
-                [record_id.cast_signed()],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()
-            .map_err(storage_error)
-            .map(|path| path.map(PathBuf::from))
-    }
 }
 
 fn relationship_kind_name(kind: RecordRelationshipKind) -> &'static str {
@@ -3159,11 +2630,9 @@ mod tests {
         }
     }
     use forge_app::{
-        AgentDispatchRepository, AssignmentAuthorizationOperation, ManagedWorktreeRepository,
-        NewAgentAssignment, NewRecord, NewTypedRecord, Project, ProjectRepository, Record,
+        ManagedWorktreeRepository, NewRecord, NewTypedRecord, Project, ProjectRepository, Record,
         RecordListFilter, RecordRelationshipKind, RecordRepository, RecordStatus, RecordType,
-        RecordUpdateKind, assignment_add_comment, assignment_complete_task, assignment_context,
-        assignment_start_task,
+        RecordUpdateKind,
     };
     use std::{
         path::{Path, PathBuf},
@@ -3369,13 +2838,8 @@ mod tests {
         store
             .relate_records(blocked.id, other.id, RecordRelationshipKind::DependsOn)
             .unwrap();
-        let assigned = store
-            .create_agent_assignment(&NewAgentAssignment {
-                id: "assigned".into(),
-                record_id: blocked.id,
-                project_slug: "alpha".into(),
-                profile_revision: 1,
-            })
+        store
+            .insert_legacy_agent_assignment("assigned", blocked.id, "alpha")
             .unwrap();
         assert_eq!(
             store
@@ -3384,7 +2848,6 @@ mod tests {
                 .code,
             "agent-owned-task"
         );
-        assert_eq!(assigned.record_id, blocked.id);
     }
 
     #[test]
@@ -4031,108 +3494,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::too_many_lines)]
-    fn assignment_context_includes_only_direct_provenance() {
-        let store = SqliteProjectRepository::in_memory().unwrap();
-        for (slug, folder) in [
-            ("alpha", "/repos/alpha"),
-            ("beta", "/repos/beta"),
-            ("gamma", "/repos/gamma"),
-        ] {
-            store.register(&project(slug, folder)).unwrap();
-        }
-        let task = |body: &str, project_slug: &str| NewTypedRecord {
-            record_type: RecordType::Task,
-            body: body.into(),
-            project_slugs: vec![project_slug.into()],
-            generated_by_ids: vec![],
-        };
-        let assigned = store.open_typed_record(&task("assigned", "alpha")).unwrap();
-        let prerequisite = store
-            .open_typed_record(&task("prerequisite", "beta"))
-            .unwrap();
-        let dependent = store
-            .open_typed_record(&task("dependent", "gamma"))
-            .unwrap();
-        let transitive = store
-            .open_typed_record(&task("transitive", "beta"))
-            .unwrap();
-        let generator = store
-            .open_typed_record(&task("generator", "gamma"))
-            .unwrap();
-        let transitive_generator = store
-            .open_typed_record(&task("transitive generator", "beta"))
-            .unwrap();
-        store
-            .relate_records(
-                assigned.id,
-                prerequisite.id,
-                RecordRelationshipKind::DependsOn,
-            )
-            .unwrap();
-        store
-            .relate_records(dependent.id, assigned.id, RecordRelationshipKind::DependsOn)
-            .unwrap();
-        store
-            .relate_records(
-                prerequisite.id,
-                transitive.id,
-                RecordRelationshipKind::DependsOn,
-            )
-            .unwrap();
-        store
-            .relate_records(
-                assigned.id,
-                generator.id,
-                RecordRelationshipKind::GeneratedBy,
-            )
-            .unwrap();
-        store
-            .relate_records(
-                generator.id,
-                transitive_generator.id,
-                RecordRelationshipKind::GeneratedBy,
-            )
-            .unwrap();
-        store
-            .create_agent_assignment(&NewAgentAssignment {
-                id: "owner".into(),
-                record_id: assigned.id,
-                project_slug: "alpha".into(),
-                profile_revision: 1,
-            })
-            .unwrap();
-
-        let context = assignment_context(&store, "owner", "cap-owner", "context").unwrap();
-        assert_eq!(context.task.id, assigned.id);
-        let mut related_ids = context
-            .directly_related_records
-            .iter()
-            .map(|record| record.id)
-            .collect::<Vec<_>>();
-        related_ids.sort_unstable();
-        assert_eq!(
-            related_ids,
-            vec![prerequisite.id, dependent.id, generator.id]
-        );
-        assert_eq!(
-            context
-                .directly_related_records
-                .iter()
-                .find(|record| record.id == generator.id)
-                .unwrap()
-                .project_slugs,
-            ["gamma"]
-        );
-        assert!(
-            !context
-                .directly_related_records
-                .iter()
-                .any(|record| record.id == transitive_generator.id)
-        );
-    }
-
-    #[test]
     fn persists_project_hooks_and_workspace_worktree_claim_lifecycle() {
         let store = SqliteProjectRepository::in_memory().unwrap();
         store.register(&project("alpha", "/repos/alpha")).unwrap();
@@ -4188,148 +3549,6 @@ mod tests {
         assert_eq!(
             store.delete_worktree_claim(task.id).unwrap_err().code,
             "worktree-claim-not-found"
-        );
-    }
-
-    #[test]
-    fn bound_assignment_capability_starts_its_open_task_idempotently() {
-        let store = SqliteProjectRepository::in_memory().unwrap();
-        store.register(&project("alpha", "/repos/alpha")).unwrap();
-        let spec = store
-            .open_typed_record(&NewTypedRecord {
-                record_type: RecordType::Spec,
-                body: "spec".into(),
-                project_slugs: vec!["alpha".into()],
-                generated_by_ids: vec![],
-            })
-            .unwrap();
-        let task = store.open_task_under_spec("task", spec.id, vec![]).unwrap();
-        let sibling = store
-            .open_task_under_spec("sibling", spec.id, vec![])
-            .unwrap();
-        store.start_record(spec.id).unwrap();
-        store
-            .create_agent_assignment(&NewAgentAssignment {
-                id: "attempt".into(),
-                record_id: task.id,
-                project_slug: "alpha".into(),
-                profile_revision: 1,
-            })
-            .unwrap();
-
-        assert_eq!(
-            assignment_start_task(&store, "attempt", "cap", "first", task.id)
-                .unwrap()
-                .status,
-            RecordStatus::InProgress
-        );
-        assert_eq!(
-            assignment_start_task(&store, "attempt", "cap", "retry", task.id)
-                .unwrap()
-                .status,
-            RecordStatus::InProgress
-        );
-        assert_eq!(
-            assignment_start_task(&store, "attempt", "cap", "wrong", sibling.id)
-                .unwrap_err()
-                .code,
-            "assignment-capability-denied"
-        );
-        assert_eq!(
-            store
-                .list_assignment_authorization_audits("attempt")
-                .unwrap()
-                .iter()
-                .filter(|audit| matches!(
-                    audit.operation,
-                    AssignmentAuthorizationOperation::StartTask
-                ))
-                .count(),
-            3
-        );
-    }
-
-    #[test]
-    fn capability_operations_are_bounded_and_audited_without_secrets_or_comment_bodies() {
-        let store = SqliteProjectRepository::in_memory().unwrap();
-        store.register(&project("alpha", "/repos/alpha")).unwrap();
-        let spec = store
-            .open_typed_record(&NewTypedRecord {
-                record_type: RecordType::Spec,
-                body: "spec".into(),
-                project_slugs: vec!["alpha".into()],
-                generated_by_ids: vec![],
-            })
-            .unwrap();
-        let task = store.open_task_under_spec("task", spec.id, vec![]).unwrap();
-        let sibling = store
-            .open_task_under_spec("sibling", spec.id, vec![])
-            .unwrap();
-        check_tests::manual(&store, task.id);
-        store.start_record(spec.id).unwrap();
-        store.start_record(task.id).unwrap();
-        check_tests::assess(&store, task.id, forge_app::checks::Verdict::Pass);
-        store
-            .create_agent_assignment(&NewAgentAssignment {
-                id: "attempt".into(),
-                record_id: task.id,
-                project_slug: "alpha".into(),
-                profile_revision: 1,
-            })
-            .unwrap();
-
-        let context = assignment_context(&store, "attempt", "cap-1", "read-1").unwrap();
-        assert_eq!(context.task.id, task.id);
-        assert_eq!(
-            context.directly_related_records,
-            vec![store.show_record(spec.id).unwrap()]
-        );
-        assert_eq!(
-            assignment_add_comment(
-                &store,
-                "attempt",
-                "cap-1",
-                "comment-1",
-                sibling.id,
-                "hidden"
-            )
-            .unwrap_err()
-            .code,
-            "assignment-capability-denied"
-        );
-        assignment_add_comment(&store, "attempt", "cap-1", "comment-2", task.id, "finished")
-            .unwrap();
-        assert_eq!(
-            assignment_complete_task(
-                &store,
-                "attempt",
-                "cap-1",
-                "done-1",
-                task.id,
-                Some("complete"),
-            )
-            .unwrap_err()
-            .code,
-            "execution-mode-unsafe-ownership"
-        );
-        store
-            .close_agent_assignment("attempt", forge_app::AgentAssignmentClosureReason::Retired)
-            .unwrap();
-        store
-            .done_record(task.id, Some("Human verified completion"))
-            .unwrap();
-        let audit = store
-            .list_assignment_authorization_audits("attempt")
-            .unwrap();
-        assert_eq!(audit.len(), 4);
-        assert!(
-            audit
-                .iter()
-                .all(|entry| entry.capability_id == "attempt" && !entry.reason.contains("hidden"))
-        );
-        assert_eq!(
-            audit[1].outcome,
-            forge_app::AssignmentAuthorizationOutcome::Denied
         );
     }
 }

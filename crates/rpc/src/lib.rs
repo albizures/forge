@@ -1,8 +1,6 @@
 //! Shared JSON-RPC wire contract ownership boundary.
 
-mod assignment;
 mod task_inspection;
-pub use assignment::*;
 pub use task_inspection::*;
 mod workspaces;
 pub use workspaces::*;
@@ -1018,7 +1016,7 @@ impl From<RegistrationError> for RegistrationErrorResponse {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn operator_force_is_explicit_and_assignment_completion_has_no_override_shape() {
+    fn operator_force_is_explicit() {
         let old: super::DoneRecordRequest =
             serde_json::from_value(serde_json::json!({"id": 1, "completion_resolution": null}))
                 .unwrap();
@@ -1028,45 +1026,6 @@ mod tests {
         )
         .unwrap();
         assert!(operator.force);
-        let base = serde_json::json!({"assignmentId": "bound", "secret": "fixture", "resolution": "Obsolete", "human": null});
-        assert!(
-            serde_json::from_value::<crate::assignment::AssignmentDoneRequest>(base.clone())
-                .is_ok()
-        );
-        let outcome = serde_json::json!({"assignmentId":"bound", "secret":"fixture", "outcome": {
-            "attempt_id":"bound", "generation":1,
-            "evidence":{"kind":"artifact", "uri":"urn:test:output", "sha256":"a".repeat(64)},
-            "verdict":"pass", "actor":"worker", "message":"Complete"
-        }});
-        assert!(
-            serde_json::from_value::<crate::assignment::AssignmentOutcomeRequest>(outcome.clone())
-                .is_ok()
-        );
-        for field in [
-            "force",
-            "forced",
-            "forceCompletion",
-            "forced_completion",
-            "override",
-        ] {
-            let mut input = base.clone();
-            input[field] = serde_json::json!(true);
-            assert!(
-                serde_json::from_value::<crate::assignment::AssignmentDoneRequest>(input).is_err(),
-                "{field}"
-            );
-            let mut top = outcome.clone();
-            top[field] = serde_json::json!(true);
-            assert!(
-                serde_json::from_value::<crate::assignment::AssignmentOutcomeRequest>(top).is_err()
-            );
-            let mut nested = outcome.clone();
-            nested["outcome"][field] = serde_json::json!(true);
-            assert!(
-                serde_json::from_value::<crate::assignment::AssignmentOutcomeRequest>(nested)
-                    .is_err()
-            );
-        }
     }
     use super::*;
 

@@ -320,7 +320,7 @@ fn cumulative_exact_git_input_and_publication_lineage_survive_database_reopen() 
         pass(&store, &root, id, 1, output);
         if index == 1 || index == 2 {
             git(&root, &["checkout", "--detach", output]);
-            app.publish_unchanged_task_stack(id, None).unwrap();
+            app.publish_unchanged_task_stack(id).unwrap();
         } else {
             let url = format!("https://github.com/acme/widgets/pull/{id}");
             git(&root, &["branch", &task_branch(id), output]);
@@ -337,7 +337,7 @@ fn cumulative_exact_git_input_and_publication_lineage_survive_database_reopen() 
                     head_repository: "acme/widgets".into(),
                 },
             );
-            app.publish_task_stack(id, &url, None).unwrap();
+            app.publish_task_stack(id, &url).unwrap();
         }
         pass(&store, &root, id, 2, output);
         app.done_record(id, None).unwrap();

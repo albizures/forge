@@ -87,39 +87,6 @@ pub(super) fn authorize(
     stacks::execution_gate(c, task, evidence)
 }
 
-/// A retained Provisioning Assignment is not permission to launch stale work after restart.
-pub(super) fn assignment_execution(
-    c: &Connection,
-    assignment: &str,
-) -> Result<(), RegistrationError> {
-    let record: Option<i64> = c
-        .query_row(
-            "SELECT record_id FROM agent_assignments WHERE id = ?1 AND closed_at_millis IS NULL",
-            [assignment],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(storage_error)?;
-    if let Some(record) = record {
-        let record = record.cast_unsigned();
-        let attempt = super::task_attempts::binding(c, assignment)?;
-        authorize(c, record, attempt.as_ref().map(|a| &a.evidence))?;
-        if let Some(attempt) = attempt
-            && super::outcomes::state(c, record)?.generation != attempt.generation
-        {
-            return Err(RegistrationError::new(
-                "stale-generation",
-                "retire the stale Assignment before another launch",
-            ));
-        }
-        let unfinished = super::unfinished_prerequisite_ids(c, record)?;
-        if !unfinished.is_empty() {
-            return Err(super::dependencies_not_done_error(&unfinished));
-        }
-    }
-    Ok(())
-}
-
 pub(super) fn validate(c: &Connection, spec: u64) -> Result<(), RegistrationError> {
     let mut statement = c.prepare(
         "SELECT child_id FROM record_relationships WHERE parent_id = ?1 AND kind = 'parent-child' ORDER BY child_id"

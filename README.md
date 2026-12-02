@@ -1,7 +1,7 @@
 # Forge
 
 Forge tracks project work from planning to completion. A local daemon
-keeps Projects, Specs, Tasks, managed Git worktrees, and agent assignments in
+keeps Projects, Specs, Tasks, and managed Git worktrees in
 SQLite; the `forge` CLI operates on that shared state.
 
 - **Plan work:** register a Forge Workspace and its Git Projects, then create Specs and Tasks.
@@ -121,8 +121,7 @@ uses installed CLI help; no Forge source checkout or online manual is required.
 The daemon uses **unauthenticated plaintext HTTP** and binds to loopback by
 default. Its operator RPC surface can mutate state; keep access restricted to
 trusted clients. A non-loopback bind is suitable only for an explicitly trusted
-private network, not public exposure. Assignment capabilities restrict agent
-operations but do not authenticate operator clients.
+private network, not public exposure.
 
 Workspace selection is routing, not authentication or OS/process isolation.
 

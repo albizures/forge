@@ -29,13 +29,10 @@ fn application_inspection_emits_canonical_waits_for_and_preserves_unrelated_kind
             edge(RecordRelationshipKind::GeneratedBy, false, 20),
         ],
     };
-    let assigned = forge_rpc::AssignmentLiveRecord::from(record.clone());
     let response = forge_rpc::RecordResponse::from(record);
     let serialized = serde_json::to_value(&response).unwrap();
-    let assigned = serde_json::to_value(assigned).unwrap();
-    assert_eq!(assigned["relationships"], serialized["relationships"]);
     assert!(
-        assigned["relationships"]
+        serialized["relationships"]
             .as_array()
             .unwrap()
             .iter()

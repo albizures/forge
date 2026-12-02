@@ -67,7 +67,7 @@ fn derived_chain_prepares_non_default_root_and_carries_multiple_unchanged_result
     let publication = super::publication(c, &"c".repeat(40), &task_branch(a));
     hosting.prs.lock().unwrap().insert(publication.url.clone(), observation(&publication));
     hosting.branches.lock().unwrap().insert(task_branch(c), "c".repeat(40));
-    app.publish_task_stack(c, &publication.url, None).unwrap();
+    app.publish_task_stack(c, &publication.url).unwrap();
     pass(&store, c, 2, &"c".repeat(40));
     app.done_record(c, None).unwrap();
 }

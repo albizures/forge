@@ -28,11 +28,7 @@ pub(super) fn safe_ownership(c: &Connection, record: u64) -> Result<(), Registra
 }
 
 impl SqliteProjectRepository {
-    pub(super) fn start_with_ownership(
-        &self,
-        id: u64,
-        assignment: Option<&str>,
-    ) -> Result<Record, RegistrationError> {
+    pub(super) fn start_with_ownership(&self, id: u64) -> Result<Record, RegistrationError> {
         let mut c = self
             .connection
             .lock()
@@ -47,16 +43,7 @@ impl SqliteProjectRepository {
         if record.record_type == RecordType::Spec && record.status == RecordStatus::Open {
             super::spec_plans::validate(&tx, id)?;
         }
-        if let Some(assignment) = assignment {
-            let owned: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM agent_assignments WHERE id = ?1 AND record_id = ?2 AND closed_at_millis IS NULL)", params![assignment, id.cast_signed()], |r| r.get(0)).map_err(storage_error)?;
-            if !owned {
-                return Err(RegistrationError::new(
-                    "assignment-inactive",
-                    "a matching open Assignment is required",
-                ));
-            }
-            super::spec_plans::assignment_execution(&tx, assignment)?;
-        } else if record.record_type == RecordType::Task {
+        if record.record_type == RecordType::Task {
             if record.execution_mode == ExecutionMode::Dispatched {
                 return Err(RegistrationError::new(
                     "dispatched-start-forbidden",
@@ -73,9 +60,6 @@ impl SqliteProjectRepository {
         let unfinished = super::unfinished_prerequisite_ids(&tx, id)?;
         if !unfinished.is_empty() {
             return Err(super::dependencies_not_done_error(&unfinished));
-        }
-        if assignment.is_some() && record.status == RecordStatus::InProgress {
-            return Ok(record);
         }
         if tx
             .execute(
@@ -173,7 +157,7 @@ impl SqliteProjectRepository {
             // A pristine Task has no attempt, work evidence or Assessments to invalidate.
             let has_work: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM record_work WHERE record_id = ?1) OR EXISTS(SELECT 1 FROM check_assessments a JOIN record_checks c ON c.id = a.check_id WHERE c.record_id = ?1)", [id.cast_signed()], |r| r.get(0)).map_err(storage_error)?;
             if has_work || closes_attempt {
-                outcomes::invalidate(&tx, id, actor, message, None)?;
+                outcomes::invalidate(&tx, id, actor, message)?;
             }
         }
         tx.execute(

@@ -472,7 +472,6 @@ impl Application {
         &self,
         record: u64,
         url: &str,
-        assignment: Option<&str>,
     ) -> Result<TaskStack, RegistrationError> {
         let stack = self
             .task_stack(record)?
@@ -507,8 +506,7 @@ impl Application {
             base_branch: observed.base_branch,
             generation: work.generation,
         };
-        self.records
-            .record_stack_publication(&stack, &publication, assignment)
+        self.records.record_stack_publication(&stack, &publication)
     }
 
     fn unchanged_evidence(&self, record: u64) -> Result<Evidence, RegistrationError> {
@@ -536,7 +534,6 @@ impl Application {
     pub fn publish_unchanged_task_stack(
         &self,
         record: u64,
-        assignment: Option<&str>,
     ) -> Result<TaskStack, RegistrationError> {
         let stack = self
             .task_stack(record)?
@@ -557,7 +554,6 @@ impl Application {
                 evidence,
                 generation: work.generation,
             },
-            assignment,
         )
     }
 

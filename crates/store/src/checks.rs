@@ -300,7 +300,6 @@ impl SqliteProjectRepository {
         task: u64,
         check: u64,
         input: &InvalidationInput,
-        assignment: Option<&str>,
     ) -> Result<RecordCheck, RegistrationError> {
         let mut connection = self
             .connection
@@ -310,14 +309,6 @@ impl SqliteProjectRepository {
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(storage_error)?;
         let record = self.check_task(&transaction, task)?;
-        if let Some(assignment) = assignment
-            && super::task_attempts::binding(&transaction, assignment)?.is_some()
-        {
-            return Err(RegistrationError::new(
-                "attempt-required",
-                "Check-bound agents submit outcomes; Forge owns handback invalidation",
-            ));
-        }
         input.validate()?;
         let current = load(&transaction, task, check)?;
         if record.status == RecordStatus::Done {
@@ -342,7 +333,7 @@ impl SqliteProjectRepository {
                 "only the latest, not-yet-invalidated Assessment may be invalidated",
             ));
         }
-        super::outcomes::invalidate(&transaction, task, &input.actor, &input.message, assignment)?;
+        super::outcomes::invalidate(&transaction, task, &input.actor, &input.message)?;
         transaction
             .execute(
                 "UPDATE check_invalidations SET revision = ?2, dirty = ?3 WHERE assessment_id = ?1",
@@ -362,7 +353,6 @@ impl SqliteProjectRepository {
         task: u64,
         check: u64,
         input: &AssessmentInput,
-        assignment: Option<&str>,
     ) -> Result<RecordCheck, RegistrationError> {
         let mut connection = self
             .connection
@@ -386,7 +376,6 @@ impl SqliteProjectRepository {
                 "Check version changed; read it again before assessing",
             ));
         }
-        let _ = assignment;
         Err(RegistrationError::new(
             "attempt-required",
             "unbound Assessments are unsupported; begin a Manual attempt and submit its evidence-bound outcome",

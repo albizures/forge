@@ -77,7 +77,7 @@ fn complete(store: &SqliteProjectRepository, id: u64, commit: &str) {
     pass(store, id, 0, commit);
     pass(store, id, 1, commit);
     let stack = store.task_stack(id).unwrap().unwrap();
-    store.record_stack_publication(&stack, &publication(id, commit, &stack.base_branch), None).unwrap();
+    store.record_stack_publication(&stack, &publication(id, commit, &stack.base_branch)).unwrap();
     pass(store, id, 2, commit);
     store.done_record(id, None).unwrap();
 }
@@ -166,7 +166,7 @@ fn publication_is_required_and_stale_evidence_never_completes() {
     pin(&store, id, &"1".repeat(40));
     store.start_record(id).unwrap();
     let initial = store.task_stack(id).unwrap().unwrap();
-    assert!(store.record_stack_publication(&initial, &publication(id, &"a".repeat(40), &initial.base_branch), None).is_err());
+    assert!(store.record_stack_publication(&initial, &publication(id, &"a".repeat(40), &initial.base_branch)).is_err());
     pass(&store, id, 0, &"a".repeat(40));
     pass(&store, id, 1, &"a".repeat(40));
     let input = outcome(&store, id, 2, &"a".repeat(40));
@@ -174,9 +174,9 @@ fn publication_is_required_and_stale_evidence_never_completes() {
     let stack = store.task_stack(id).unwrap().unwrap();
     let mut pr = publication(id, &"a".repeat(40), &stack.base_branch);
     pr.generation = 2;
-    assert!(store.record_stack_publication(&stack, &pr, None).is_err());
+    assert!(store.record_stack_publication(&stack, &pr).is_err());
     pr.generation = 1;
-    let saved = store.record_stack_publication(&stack, &pr, None).unwrap();
+    let saved = store.record_stack_publication(&stack, &pr).unwrap();
     assert_eq!(saved.publication, Some(pr));
     store.submit_record_outcome(id, &input).unwrap();
     store.invalidate_record_work(id, &forge_app::outcomes::WorkInvalidationInput {
@@ -260,13 +260,13 @@ fn application_fetches_any_root_branch_and_rejects_draft_wrong_base_and_wrong_he
     hosting.branches.lock().unwrap().insert(task_branch(id), "a".repeat(40));
     for bad in [PullRequestObservation { draft: true, ..observation(&pr) }, PullRequestObservation { base_branch: "main".into(), ..observation(&pr) }, PullRequestObservation { head_commit: "b".repeat(40), ..observation(&pr) }, PullRequestObservation { head_repository: "other/widgets".into(), ..observation(&pr) }, PullRequestObservation { open: false, ..observation(&pr) }] {
         hosting.prs.lock().unwrap().insert(pr.url.clone(), bad);
-        assert!(app.publish_task_stack(id, &pr.url, None).is_err());
+        assert!(app.publish_task_stack(id, &pr.url).is_err());
         assert!(store.task_stack(id).unwrap().unwrap().publication.is_none());
     }
     hosting.prs.lock().unwrap().insert(pr.url.clone(), observation(&pr));
-    app.publish_task_stack(id, &pr.url, None).unwrap();
+    app.publish_task_stack(id, &pr.url).unwrap();
     // Identical verification is safe to repeat after an uncertain response.
-    app.publish_task_stack(id, &pr.url, None).unwrap();
+    app.publish_task_stack(id, &pr.url).unwrap();
     pass(&store, id, 2, &"a".repeat(40));
     hosting.branches.lock().unwrap().insert(task_branch(id), "b".repeat(40));
     assert!(app.done_record(id, None).is_err());

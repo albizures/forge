@@ -1,23 +1,6 @@
 use forge_rpc::{StackDestination, StackSource, TaskStackAction, TaskStackRequest};
 
 #[test]
-fn assignment_unchanged_is_explicit_and_ordinary_reads_keep_the_old_wire_shape() {
-    let old = serde_json::json!({"assignmentId": "bound", "secret": "test", "url": null});
-    let mut request: forge_rpc::AssignmentStackRequest =
-        serde_json::from_value(old.clone()).unwrap();
-    assert!(!request.unchanged);
-    assert_eq!(serde_json::to_value(&request).unwrap(), old);
-    request.unchanged = true;
-    let wire = serde_json::to_value(request).unwrap();
-    assert_eq!(wire["unchanged"], true);
-    assert!(
-        serde_json::from_value::<forge_rpc::AssignmentStackRequest>(wire)
-            .unwrap()
-            .unchanged
-    );
-}
-
-#[test]
 fn old_stack_responses_default_to_no_unchanged_result() {
     let old = serde_json::json!({
         "record_id": 42, "predecessor": null,

@@ -106,6 +106,3 @@ default Workspace. Restart of the current marked schema retains durable facts.
 Preserve existing evidence before changing stores; a fresh store is not a way to
 reconcile an uncertain old agent. Any separate operator reset first requires safe
 ownership retirement and retained-resource reconciliation.
-
-For an existing Assignment's
-bounded bootstrap, reads and actions, see [Assignment context](assignment-context.md).

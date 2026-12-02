@@ -88,10 +88,6 @@ pub async fn run(args: StackArgs, workspace: Option<String>) -> i32 {
     render(result, args.json)
 }
 
-pub async fn assignment(url: Option<String>, unchanged: bool, json: bool) -> i32 {
-    render(forge_cli::assignment_stack(url, unchanged).await, json)
-}
-
 fn render(result: Result<Option<forge_rpc::TaskStack>, String>, json: bool) -> i32 {
     match result {
         Ok(stack) => {

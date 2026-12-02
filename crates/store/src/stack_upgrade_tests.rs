@@ -21,7 +21,7 @@ fn legacy_completed_and_prepared_chain_round_trips_without_inventing_evidence() 
     store.record_stack_unchanged(&store.task_stack(review).unwrap().unwrap(), &forge_app::stacks::UnchangedResult {
         generation:1,
         evidence: Evidence::Repository {repository:store.project("alpha").unwrap().project_root.display().to_string(),commit:"a".repeat(40)},
-    },None).unwrap();
+    }).unwrap();
     pass(&store,review,2,&"a".repeat(40));
     store.done_record(review,None).unwrap();
     pin(&store,successor,&"a".repeat(40));

@@ -9,7 +9,6 @@ pub(super) fn unchanged(store: &SqliteProjectRepository, id: u64, commit: &str) 
     store.record_stack_unchanged(
         &store.task_stack(id).unwrap().unwrap(),
         &UnchangedResult { evidence: work.output.unwrap(), generation: work.generation },
-        None,
     ).unwrap();
     pass(store, id, 2, commit);
     store.done_record(id, None).unwrap();
@@ -50,7 +49,7 @@ fn changed_unchanged_changed_retains_immediate_identity_and_earlier_publication_
     let pr = publication(last, &"b".repeat(40), &task_branch(first));
     hosting.prs.lock().unwrap().insert(pr.url.clone(), observation(&pr));
     hosting.branches.lock().unwrap().insert(task_branch(last), "b".repeat(40));
-    let saved = app.publish_task_stack(last, &pr.url, None).unwrap();
+    let saved = app.publish_task_stack(last, &pr.url).unwrap();
     assert_eq!(saved.publication.unwrap().base_branch, task_branch(first));
     pass(&store, last, 2, &"b".repeat(40));
     app.done_record(last, None).unwrap();
@@ -78,7 +77,7 @@ fn unchanged_root_and_consecutive_unchanged_results_preserve_selected_branch_and
         pass(&store, id, 0, &"a".repeat(40));
         pass(&store, id, 1, &"a".repeat(40));
         *hosting.checkout.lock().unwrap() = Some(CheckoutObservation { commit: "a".repeat(40), clean: true });
-        app.publish_unchanged_task_stack(id, None).unwrap();
+        app.publish_unchanged_task_stack(id).unwrap();
         pass(&store, id, 2, &"a".repeat(40));
         app.done_record(id, None).unwrap();
         previous = Some(id);

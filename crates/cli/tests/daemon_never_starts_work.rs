@@ -251,3 +251,62 @@ async fn dispatch_profiles_and_unstick_are_gone_from_the_cli_and_the_rpc() {
     }
     daemon.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn agent_assignment_commands_are_gone_from_the_cli_and_the_rpc() {
+    let world = World::new();
+    let daemon = world.daemon().await;
+
+    for command in [
+        &["assignment", "bootstrap"][..],
+        &["assignment", "context"][..],
+        &["assignment", "record"][..],
+        &["assignment", "start"][..],
+        &["assignment", "done", "--resolution", "done"][..],
+        &["assignment", "comment", "note"][..],
+        &["assignment", "comments"][..],
+        &["assignment", "history"][..],
+        &["assignment", "stack"][..],
+        &["assignment", "check", "list"][..],
+        &["assignment", "finding", "list"][..],
+        &["assignment", "outcome"][..],
+        &["assignment", "request-review"][..],
+    ] {
+        let output = daemon.forge(command).await;
+        assert_eq!(output.status.code(), Some(2), "{command:?}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("unrecognized subcommand 'assignment'"),
+            "{command:?}: {output:?}"
+        );
+    }
+
+    for method in [
+        "assignment_stack",
+        "assignment_outcomeSubmit",
+        "assignment_reviewRequest",
+        "assignment_findingList",
+        "assignment_findingShow",
+        "assignment_findingRaise",
+        "assignment_findingMutate",
+        "assignment_checkList",
+        "assignment_checkShow",
+        "assignment_checkAssess",
+        "assignment_checkInvalidate",
+        "assignment_bootstrap",
+        "assignment_context",
+        "assignment_record",
+        "assignment_comments",
+        "assignment_history",
+        "assignment_comment",
+        "assignment_start",
+        "assignment_done",
+    ] {
+        assert_eq!(
+            daemon.rpc_error_code(method).await,
+            jsonrpsee::types::error::METHOD_NOT_FOUND_CODE,
+            "{method}"
+        );
+    }
+    daemon.stop().await;
+}

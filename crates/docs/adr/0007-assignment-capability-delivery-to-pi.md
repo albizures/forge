@@ -9,7 +9,7 @@
 The subscription extension and its tools have been removed. References to that
 consumer below are historical; protected Assignment Capability Delivery remains
 accepted and is used by `forge assignment` for authenticated reads and actions.
-See [Assignment context](../../../docs/assignment-context.md).
+See Assignment context.
 
 ## Context
 

@@ -1,6 +1,6 @@
 use super::*;
 use forge_app::stacks::{PullRequestObservation, StackDestination, StackHosting, StackSource};
-use forge_rpc::{AssignmentApiClient, StackDestination as Destination, TaskStackAction as Action, TaskStackRequest as Request};
+use forge_rpc::{StackDestination as Destination, TaskStackAction as Action, TaskStackRequest as Request};
 
 struct Hosting;
 impl StackHosting for Hosting {
@@ -54,9 +54,6 @@ async fn stack_configuration_and_preparation_round_trip_through_scoped_rpc() {
     assert_eq!(client.task_stack(selected(task.id, Action::Show)).await.unwrap(), Some(prepared));
     assert!(client.task_stack(forge_rpc::SelectedRecordRequest::selected("missing", Request { record_id: task.id, action: Action::Show })).await.is_err());
     assert!(client.task_stack(selected(task.id, Action::Publish { url: "https://github.com/acme/widgets/pull/1".into() })).await.is_err());
-    let secret = "must-not-appear-in-response";
-    let denied = client.stack(forge_rpc::AssignmentStackRequest { assignment_id: "unknown".into(), secret: secret.into(), url: None, unchanged: false }).await.unwrap_err().to_string();
-    assert!(!denied.contains(secret));
     assert!(client.task_stack(selected(task.id, Action::PublishUnchanged)).await.is_err());
     forge_rpc::RecordApiClient::start(&client, forge_rpc::SelectedRecordRequest::selected("test", forge_rpc::RecordIdRequest { id: task.id })).await.unwrap();
     let checks = client.record_check_list(forge_rpc::SelectedRecordRequest::selected("test", forge_rpc::RecordCheckListRequest { record: task.id, compare_revision: None })).await.unwrap();

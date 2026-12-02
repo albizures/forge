@@ -25,34 +25,24 @@ outside any particular Project, never daemon-wide work. Identical Project slugs
 in different Workspaces do not mix records or relationships.
 
 Workspace selection is trusted-operator routing, not authentication or process
-isolation. Assignment capabilities retain their separate authorization rules.
+isolation.
 
 ## Inspect Task activity
 
 `forge record show ID` and `forge record list` display Task lifecycle separately
-from persisted Assignment activity, Dispatch Holds and current Checks. A closed
-Assignment can retain historical `working` state: it is not an active worker.
-An unacknowledged launch or retained resource is not proof of agent absence.
-Human-input holds require investigation and explicit intervention, not automatic
-resume. The output links to Assignment inspection for deeper recovery evidence.
+from current Checks and persisted Stack lineage.
 
-Structured Record responses add an optional `activity` object on Task show/list:
-`state`, `assignment_id`, `historical_assignment_state`, `closed_at_millis`,
-`acknowledged_at_millis`, `retained_resources`, `dispatch_hold`, and `stack`.
-States are `absent`, `closed`, `provisioning`, `working`, `idle`, `blocked`,
-`unknown`, or `retained-resources`. Closure overrides historical state; resources
-retained by any attempt prevent claiming safe absence. `checks` contains current
-Check summaries on both Task show and list; null verdict means pending. Remaining
-Checks are those without a current Pass. Other Record/mutation responses may omit
-`activity`; missing activity means not inspected, not no assignment.
+Structured Record responses add an optional `activity` object on Task show/list
+holding only `stack`. `checks` contains current Check summaries on both Task show
+and list; null verdict means pending. Remaining Checks are those without a current
+Pass. Other Record/mutation responses may omit `activity`; missing activity means
+not inspected.
 
 `stack`, when present, reports predecessor ID, expected prepared input commit,
 verified predecessor commit and any evidence problem. These are persisted facts,
 not a new Git/hosting verification. Inspection is read-only: no provider calls,
-reconciliation, launches, hold clearing or resource retirement. Activity, hold,
-resource count and lineage share a storage read snapshot; lifecycle and Checks
-are separate reads, so the complete response is not an atomic execution snapshot.
-Profiles, capabilities and provider resource identities are not embedded.
+reconciliation or launches. Lifecycle and Checks are separate reads, so the
+complete response is not an atomic execution snapshot.
 
 This is an additive wire change. Clients reading new responses must tolerate the
 new member; older responses without it still decode. Old clients that reject
@@ -593,106 +583,6 @@ Typed operator RPCs (flattened Workspace/cwd envelope):
   - `{ "action": "amend", "severity": "minor", "blocking": false }` (at least one field)
   - `{ "action": "assign-verification", "check_id": 3 }` (operator-only, unlinked Finding)
 
-### Capability-bound Assignment Findings
-
-```sh
-forge assignment finding list --after 0 --limit 50 --json
-forge assignment finding show 2 --limit 50 --compare-revision aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --json
-forge assignment finding raise --severity major --check 1 --assessment 7 --message 'Validation missing' --dirty false --json
-forge assignment finding respond 2 --response fixed --expected-version 1 --message-file - --json
-forge assignment finding resolve 2 --expected-version 2 --message-file verification.md --json
-forge assignment finding reopen 2 --expected-version 3 --message 'Still reproducible'
-forge assignment finding dismiss 2 --expected-version 4 --message 'Not applicable'
-forge assignment finding amend 2 --severity minor --blocking false --expected-version 5 --message 'Impact clarified'
-forge assignment finding note 2 --expected-version 6 --message-file correction.md
-```
-
-All nine commands implicitly target only the authenticated Assignment's Task.
-They use protected Assignment delivery (`FORGE_ASSIGNMENT_ID`,
-`FORGE_ASSIGNMENT_DAEMON_URL`, `FORGE_ASSIGNMENT_CAPABILITY_SECRET_FILE`), never
-operator Workspace selection or endpoint overrides. No Task selector or `--actor`
-is accepted. Findings and origin Check/Assessment IDs from other Tasks or
-Workspaces are unavailable, even when a related Record is readable through
-Assignment context. Unknown and foreign IDs have the same non-disclosing errors.
-Grilling Assignments cannot operate on Task Findings.
-
-Every operation revalidates delivery and durable Assignment validity. Closed
-Assignments and revoked/replaced secret files fail `assignment-capability-denied`.
-Task completion requires retirement/reconciliation first, so historical Assignment
-credentials do not permit post-Done review. Operator review never revives capabilities
-or reverses Task completion. There is no template mutation,
-identity registration, or execution orchestration through these commands.
-
-The same explanation, evidence, observed-version, lifecycle, pagination and atomic
-Record Update rules apply as for operators. Mutations require exactly one of
-`--message` and `--message-file` (`-` reads stdin). Text and JSON expose current
-state and bounded history. Each activity retains authenticated Assignment ID as
-`actor` and a separate `assignment_id` linking immutable profile/execution
-provenance. Operator activities keep `assignment_id: null`, even if actor text
-matches an Assignment ID. Neither route requires distinct reviewer identities.
-Assignment completion cannot bypass Manual mode, Check/Finding or ownership gates;
-a human completes the Task after confirmed retirement and resource reconciliation.
-
-Typed RPC requests contain `assignmentId` and `secret` (no Debug implementation),
-with no Workspace/cwd envelope or caller Task/actor override:
-- `assignment_findingList`: optional `after`, required `limit`, optional
-  `compareRevision` → Finding list page.
-- `assignment_findingShow`: `finding`, optional `after`, required `limit`, optional
-  `compareRevision` → Finding/activity page.
-- `assignment_findingRaise`: `severity`, optional `blocking`, `checkId`,
-  `assessmentId`, required `message`, optional `revision`, `dirty` → Finding.
-- `assignment_findingMutate`: `finding`, mandatory `expectedVersion`, `message`,
-  optional `revision`, `dirty`, and `change` → Finding. `change` uses the same
-  typed action objects listed above; all six existing-Finding CLI actions use
-  this method (including resolve).
-
-Unknown request fields, including Task/actor overrides inside `change`, are
-rejected as invalid RPC parameters. Valid requests retain stable domain errors
-listed above; the CLI reports allowlisted categories without echoing server
-messages, secrets, or delivery endpoints.
-
-## Capability-bound Assignment Checks
-
-```sh
-forge assignment check list --compare-revision aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --json
-forge assignment check show 3 --after 9 --limit 50 --json
-forge assignment check invalidate 3 --assessment 4 --expected-version 2 --message-file - --json
-```
-
-These use only protected Assignment delivery (`FORGE_ASSIGNMENT_ID`,
-`FORGE_ASSIGNMENT_DAEMON_URL`, `FORGE_ASSIGNMENT_CAPABILITY_SECRET_FILE`), not
-operator Workspace selection or endpoint overrides. No Task selector or `--actor`
-is accepted: these operations implicitly target the authenticated Assignment's
-Task. They grant no template mutation or arbitrary cross-Task access, even to
-Checks of Records readable through the existing one-hop context API. Grilling
-Assignments cannot operate on Task Checks. Every operation revalidates delivery
-and durable Assignment validity; revoked secret files and closed Assignments fail
-with the existing redacted authorization failure. Done Tasks freeze mutations
-without extending or reviving capability lifetime.
-
-The same input, evidence, pagination, version, transaction and completion rules
-apply as for operators. Mutations require exactly one nonblank `--message` or
-`--message-file` (including stdin via `-`). Invalidations retain `actor` derived
-from authenticated Assignment identity and a separate
-`assignment_id` provenance field; operator mutations have `assignment_id: null`,
-even if the supplied actor text happens to equal an Assignment ID. The immutable
-Assignment retains its profile/execution provenance. Attribution is not an
-independent reviewer identity registry. Text and JSON expose current state and
-bounded history using the same views as operator Check commands.
-
-Typed RPCs are `assignment_checkList`, `assignment_checkShow`,
-and `assignment_checkInvalidate`. Unbound `assignment_checkAssess` rejects with
-`attempt-required`; Check-bound live Assignment outcomes are not enabled in this release. All requests contain
-`assignmentId` and `secret` (never Debug-logged). List adds optional
-`compareRevision`; show adds `check`, `after`, `limit` and optional
-`compareRevision`. Assessment adds `check`, `expectedVersion`, `verdict`, `message`,
-optional `revision` and optional `dirty`; invalidation replaces `verdict` with
-`assessmentId`. Unknown fields, including caller `actor` or Task selectors, are
-rejected. Responses are the same Check array, Check page and updated Check shapes
-as the operator APIs. Stable server domain errors are retained; the CLI reports
-allowlisted error categories without echoing arbitrary credential-bearing server
-messages. No Git commands or automatic evidence collection are performed.
-
 This Check schema requires a fresh development store: no pre-feature Task backfill,
 legacy database upgrade or no-Check completion fallback is provided.
 
@@ -735,9 +625,8 @@ JSON are rejected. `profile_revision` is optional (or null) for Manual work and 
 a positive immutable Task Agent Profile revision, not a live Workspace selection.
 Projectless Tasks receive a profile-less Implementation baseline.
 
-The application exposes `validate_record_check_profiles` for later Dispatched
-eligibility gates: every Check must have a pinned registered revision whose
-prerequisites pass profile preflight. Missing/unusable revisions yield Check-specific
+Switching a Task to Dispatched requires every Check to have a pinned registered
+revision with a launch policy. Missing/unusable revisions yield Check-specific
 `invalid-check-profile` diagnostics; validation never substitutes a revision, skips
 a Check, rewrites a binding or launches an agent. Restore prerequisites or use
 Manual work; an existing Task cannot repair a binding by rebinding. Template

@@ -447,18 +447,16 @@ impl SqliteProjectRepository {
         &self,
         expected: &TaskStack,
         publication: &Publication,
-        assignment: Option<&str>,
     ) -> Result<TaskStack, RegistrationError> {
-        self.stack_accept_result(expected, ObservedResult::Published(publication), assignment)
+        self.stack_accept_result(expected, ObservedResult::Published(publication))
     }
 
     pub(super) fn stack_unchanged(
         &self,
         expected: &TaskStack,
         result: &UnchangedResult,
-        assignment: Option<&str>,
     ) -> Result<TaskStack, RegistrationError> {
-        self.stack_accept_result(expected, ObservedResult::Unchanged(result), assignment)
+        self.stack_accept_result(expected, ObservedResult::Unchanged(result))
     }
 
     // Keep authorization, freshness, evidence and required audit in one writer transaction.
@@ -467,7 +465,6 @@ impl SqliteProjectRepository {
         &self,
         expected: &TaskStack,
         observed: ObservedResult<'_>,
-        assignment: Option<&str>,
     ) -> Result<TaskStack, RegistrationError> {
         let mut c = self
             .connection
@@ -517,28 +514,13 @@ impl SqliteProjectRepository {
         if pending {
             return Err(error("all preceding Checks must pass before publication"));
         }
-        if let Some(id) = assignment {
-            let valid: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM agent_assignments a JOIN assignment_check_attempts b ON b.assignment_id = a.id JOIN record_attempts t ON t.id = b.attempt_id WHERE a.id = ?1 AND a.record_id = ?2 AND a.closed_at_millis IS NULL AND t.check_id = ?3 AND t.closed = 0)", params![id, record.cast_signed(), last], |r| r.get(0)).map_err(storage_error)?;
-            let bound = super::task_attempts::binding(&tx, id)?;
-            let current = bound.is_some_and(|attempt| {
-                attempt.generation == work.generation
-                    && work.output.as_ref() == Some(&attempt.evidence)
-            });
-            if !valid || !current {
-                return Err(RegistrationError::new(
-                    "assignment-capability-denied",
-                    "publication requires the bound final Check attempt",
-                ));
-            }
-        } else {
-            if task.execution_mode != ExecutionMode::Manual {
-                return Err(RegistrationError::new(
-                    "dispatched-publication-forbidden",
-                    "operator publication requires explicit Manual Execution Mode",
-                ));
-            }
-            super::execution_modes::safe_ownership(&tx, record)?;
+        if task.execution_mode != ExecutionMode::Manual {
+            return Err(RegistrationError::new(
+                "dispatched-publication-forbidden",
+                "operator publication requires explicit Manual Execution Mode",
+            ));
         }
+        super::execution_modes::safe_ownership(&tx, record)?;
         // Exact retries do not add history; conflicting evidence requires explicit invalidation.
         if let Some(existing) = &expected.unchanged_result
             && existing.generation == work.generation

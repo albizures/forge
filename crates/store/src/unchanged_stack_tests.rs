@@ -27,16 +27,16 @@ fn manual_unchanged_result_requires_observation_and_all_reviews_then_completes_w
     let app = app(&store, &hosting);
     let id = prepared(&store);
     let commit = "a".repeat(40);
-    assert!(app.publish_unchanged_task_stack(id, None).is_err());
+    assert!(app.publish_unchanged_task_stack(id).is_err());
     observe(&hosting, &commit, true);
-    assert!(app.publish_unchanged_task_stack(id, None).is_err());
+    assert!(app.publish_unchanged_task_stack(id).is_err());
     pass(&store, id, 0, &commit);
-    assert!(app.publish_unchanged_task_stack(id, None).is_err());
+    assert!(app.publish_unchanged_task_stack(id).is_err());
     let mut review = outcome(&store, id, 1, &commit);
     review.verdict = Verdict::Fail;
     review.disposition = OutcomeDisposition::Interrupted;
     store.submit_record_outcome(id, &review).unwrap();
-    assert!(app.publish_unchanged_task_stack(id, None).is_err());
+    assert!(app.publish_unchanged_task_stack(id).is_err());
     // A fresh successful review, not a worker's unchanged assertion, unlocks verification.
     let check = store.list_record_checks(id).unwrap()[1].clone();
     let retry = AttemptInput {
@@ -54,15 +54,15 @@ fn manual_unchanged_result_requires_observation_and_all_reviews_then_completes_w
     let final_outcome = outcome(&store, id, 2, &commit);
     assert!(store.submit_record_outcome(id, &final_outcome).is_err());
     observe(&hosting, &commit, false);
-    assert!(app.publish_unchanged_task_stack(id, None).is_err());
+    assert!(app.publish_unchanged_task_stack(id).is_err());
     observe(&hosting, &"b".repeat(40), true);
-    assert!(app.publish_unchanged_task_stack(id, None).is_err());
+    assert!(app.publish_unchanged_task_stack(id).is_err());
     observe(&hosting, &commit, true);
-    let saved = app.publish_unchanged_task_stack(id, None).unwrap();
+    let saved = app.publish_unchanged_task_stack(id).unwrap();
     assert!(saved.publication.is_none());
     assert_eq!(saved.unchanged_result.as_ref().unwrap().generation, 1);
     let updates = store.list_record_updates(id).unwrap();
-    assert_eq!(app.publish_unchanged_task_stack(id, None).unwrap(), saved);
+    assert_eq!(app.publish_unchanged_task_stack(id).unwrap(), saved);
     assert_eq!(store.list_record_updates(id).unwrap(), updates);
     let accepted = store.submit_record_outcome(id, &final_outcome).unwrap();
     assert_eq!(
@@ -129,16 +129,11 @@ fn stale_mismatched_and_unauthorized_unchanged_evidence_is_atomic() {
             ..result.clone()
         },
     ] {
-        assert!(store.record_stack_unchanged(&stack, &bad, None).is_err());
+        assert!(store.record_stack_unchanged(&stack, &bad).is_err());
     }
-    assert!(
-        store
-            .record_stack_unchanged(&stack, &result, Some("not-an-assignment"))
-            .is_err()
-    );
     assert_eq!(store.task_stack(id).unwrap(), Some(stack.clone()));
     assert_eq!(store.list_record_updates(id).unwrap(), updates);
-    store.record_stack_unchanged(&stack, &result, None).unwrap();
+    store.record_stack_unchanged(&stack, &result).unwrap();
     pass(&store, id, 2, &"a".repeat(40));
     store
         .invalidate_record_work(
@@ -154,7 +149,7 @@ fn stale_mismatched_and_unauthorized_unchanged_evidence_is_atomic() {
     assert!(store.done_record(id, None).is_err());
     assert!(
         store
-            .record_stack_unchanged(&store.task_stack(id).unwrap().unwrap(), &result, None)
+            .record_stack_unchanged(&store.task_stack(id).unwrap().unwrap(), &result)
             .is_err()
     );
     // Re-verification at a new generation is allowed after all reviews are repeated.
@@ -168,7 +163,6 @@ fn stale_mismatched_and_unauthorized_unchanged_evidence_is_atomic() {
                 generation: 2,
                 ..result
             },
-            None,
         )
         .unwrap();
     pass(&store, id, 2, &"a".repeat(40));
@@ -184,7 +178,7 @@ fn changed_output_after_invalidation_requires_pr_and_replaces_stale_unchanged_ev
     pass(&store, id, 0, &"a".repeat(40));
     pass(&store, id, 1, &"a".repeat(40));
     observe(&hosting, &"a".repeat(40), true);
-    let saved = app.publish_unchanged_task_stack(id, None).unwrap();
+    let saved = app.publish_unchanged_task_stack(id).unwrap();
     pass(&store, id, 2, &"a".repeat(40));
     store
         .invalidate_record_work(
@@ -211,7 +205,7 @@ fn changed_output_after_invalidation_requires_pr_and_replaces_stale_unchanged_ev
     store.submit_record_outcome(id, &implementation).unwrap();
     pass(&store, id, 1, &"b".repeat(40));
     observe(&hosting, &"b".repeat(40), true);
-    assert!(app.publish_unchanged_task_stack(id, None).is_err());
+    assert!(app.publish_unchanged_task_stack(id).is_err());
     let final_outcome = outcome(&store, id, 2, &"b".repeat(40));
     assert!(store.submit_record_outcome(id, &final_outcome).is_err());
     let stack = store.task_stack(id).unwrap().unwrap();
@@ -227,7 +221,7 @@ fn changed_output_after_invalidation_requires_pr_and_replaces_stale_unchanged_ev
         .lock()
         .unwrap()
         .insert(task_branch(id), "b".repeat(40));
-    let saved = app.publish_task_stack(id, &pr.url, None).unwrap();
+    let saved = app.publish_task_stack(id, &pr.url).unwrap();
     assert!(saved.unchanged_result.is_none());
     assert_eq!(saved.publication, Some(pr));
     store.submit_record_outcome(id, &final_outcome).unwrap();
@@ -259,7 +253,6 @@ fn failed_unchanged_audit_rolls_back_evidence() {
                         commit: "a".repeat(40)
                     }
                 },
-                None
             )
             .is_err()
     );

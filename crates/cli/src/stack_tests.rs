@@ -28,15 +28,6 @@ fn retained_stack_commands_parse_without_execution() {
             "--url",
             "https://github.com/acme/widgets/pull/123",
         ],
-        vec!["forge", "assignment", "stack", "--json"],
-        vec![
-            "forge",
-            "assignment",
-            "stack",
-            "--url",
-            "https://github.com/acme/widgets/pull/123",
-            "--json",
-        ],
     ] {
         Cli::try_parse_from(arguments).unwrap();
     }
@@ -52,5 +43,4 @@ fn retained_stack_commands_parse_without_execution() {
     .unwrap_err()
     .to_string();
     assert!(legacy.contains("record relate <task> --kind builds-on --to <predecessor>"));
-    assert!(Cli::try_parse_from(["forge", "assignment", "stack", "--predecessor", "41"]).is_err());
 }

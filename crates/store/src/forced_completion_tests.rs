@@ -305,12 +305,7 @@ fn ownership_and_retained_resources_block_but_safely_retired_dispatched_work_can
         let store = SqliteProjectRepository::in_memory().unwrap();
         let task = project_task(&store);
         store
-            .create_agent_assignment(&NewAgentAssignment {
-                id: "old".into(),
-                record_id: task.id,
-                project_slug: "alpha".into(),
-                profile_revision: 1,
-            })
+            .insert_legacy_agent_assignment("old", task.id, "alpha")
             .unwrap();
         if state != "active" {
             let c = store.connection.lock().unwrap();
@@ -489,57 +484,6 @@ fn failed_checks_findings_stack_and_all_associated_tables_are_preserved() {
             .unwrap(),
         history
     );
-}
-
-#[test]
-fn force_racing_assignment_claim_cannot_leave_done_with_live_ownership() {
-    use std::sync::{Arc, Barrier};
-    for n in 0..12 {
-        let path = std::env::temp_dir().join(format!(
-            "forge-force-claim-{}-{n}-{}.sqlite",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let store = SqliteProjectRepository::open(&path).unwrap();
-        let task = project_task(&store);
-        let other = SqliteProjectRepository::open(&path).unwrap();
-        let barrier = Arc::new(Barrier::new(2));
-        let b = barrier.clone();
-        let complete = std::thread::spawn(move || {
-            b.wait();
-            store.force_done_record(task.id, Some("Obsolete"), "operator")
-        });
-        let claim = std::thread::spawn(move || {
-            barrier.wait();
-            other.create_agent_assignment(&NewAgentAssignment {
-                id: "racing-claim".into(),
-                record_id: task.id,
-                project_slug: "alpha".into(),
-                profile_revision: 1,
-            })
-        });
-        let completed = complete.join().unwrap();
-        let claimed = claim.join().unwrap();
-        assert_ne!(
-            completed.is_ok(),
-            claimed.is_ok(),
-            "{completed:?} {claimed:?}"
-        );
-        let store = SqliteProjectRepository::open(&path).unwrap();
-        assert_eq!(
-            store.forced_completion(task.id).unwrap().is_some(),
-            completed.is_ok()
-        );
-        assert_eq!(
-            !store.list_agent_assignments(task.id).unwrap().is_empty(),
-            claimed.is_ok()
-        );
-        drop(store);
-        std::fs::remove_file(path).unwrap();
-    }
 }
 
 #[test]
