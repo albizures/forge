@@ -322,6 +322,25 @@ async fn remove_refuses_unsafe_checkouts_unless_forced_and_never_deletes_branche
     assert!(!checkout.exists());
     assert!(world.branch_exists(&format!("feat/forge-{locked}")));
 
+    // When Git cannot tell whether HEAD is in a remote-tracking branch, that is unknown,
+    // not a known fact, and it still refuses ordinary removal.
+    let unborn = world.task("Unborn").await;
+    world.create(&unborn, &["--base", "HEAD"]).await;
+    git(
+        &world.checkout(&unborn),
+        &["checkout", "-q", "--orphan", "fresh"],
+    );
+    let info = world.json(&["worktree", "info", &unborn]).await;
+    assert_eq!(
+        info["facts"],
+        serde_json::json!(["clean", "head-containment-unknown"])
+    );
+    let error = world.refused(&["worktree", "remove", &unborn]).await;
+    assert!(error.contains("head-containment-unknown"), "{error}");
+    world
+        .json(&["worktree", "remove", &unborn, "--force"])
+        .await;
+
     // A vanished checkout has nothing to lose: removed without --force, and created again.
     let vanished = world.task("Vanished").await;
     world.create(&vanished, &["--base", "HEAD"]).await;

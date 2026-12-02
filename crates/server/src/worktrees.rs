@@ -316,9 +316,13 @@ impl ManagedWorktreeAdapter for GitWorktreeAdapter {
             ],
         ) {
             Ok(found) if !found.is_empty() => facts.push("head-in-remote-branch"),
-            _ => {
+            Ok(_) => {
                 facts.push("head-not-in-remote-branch");
                 blockers.push("head-not-in-remote-branch");
+            }
+            Err(_) => {
+                facts.push("head-containment-unknown");
+                blockers.push("head-containment-unknown");
             }
         }
         WorktreeSafetyAssessment {
