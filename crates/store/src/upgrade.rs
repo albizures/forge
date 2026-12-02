@@ -75,57 +75,57 @@ fn inventory(c: &Connection) -> Result<Vec<TableInventory>, RegistrationError> {
         .into_iter()
         .map(|(name, definition)| {
             let quoted = name.replace('"', "\"\"");
-            let mut query = c
-                .prepare(&format!("SELECT * FROM \"{quoted}\""))
-                .map_err(storage_error)?;
-            let columns = query.column_count();
-            let mut rows = query.query([]).map_err(storage_error)?;
-            let mut hashes = Vec::new();
-            while let Some(row) = rows.next().map_err(storage_error)? {
-                let mut hash = Sha256::new();
-                for column in 0..columns {
-                    match row.get_ref(column).map_err(storage_error)? {
-                        ValueRef::Null => hash.update([0]),
-                        ValueRef::Integer(v) => {
-                            hash.update([1]);
-                            hash.update(v.to_le_bytes());
-                        }
-                        ValueRef::Real(v) => {
-                            hash.update([2]);
-                            hash.update(v.to_bits().to_le_bytes());
-                        }
-                        ValueRef::Text(v) | ValueRef::Blob(v) => {
-                            hash.update([
-                                if matches!(
-                                    row.get_ref(column).map_err(storage_error)?,
-                                    ValueRef::Text(_)
-                                ) {
-                                    3
-                                } else {
-                                    4
-                                },
-                            ]);
-                            hash.update((v.len() as u64).to_le_bytes());
-                            hash.update(v);
-                        }
-                    }
-                }
-                hashes.push(hash.finalize());
-            }
-            hashes.sort();
-            let count = hashes.len() as u64;
-            let mut hash = Sha256::new();
-            for row in hashes {
-                hash.update(row);
-            }
+            let (count, digest) = rows_digest(c, &format!("SELECT * FROM \"{quoted}\""))?;
             Ok(TableInventory {
                 name,
                 definition,
                 rows: count,
-                digest: format!("{:x}", hash.finalize()),
+                digest,
             })
         })
         .collect()
+}
+
+/// Row count and an order-independent digest of what `sql` selects.
+fn rows_digest(c: &Connection, sql: &str) -> Result<(u64, String), RegistrationError> {
+    let mut query = c.prepare(sql).map_err(storage_error)?;
+    let columns = query.column_count();
+    let mut rows = query.query([]).map_err(storage_error)?;
+    let mut hashes = Vec::new();
+    while let Some(row) = rows.next().map_err(storage_error)? {
+        let mut hash = Sha256::new();
+        for column in 0..columns {
+            match row.get_ref(column).map_err(storage_error)? {
+                ValueRef::Null => hash.update([0]),
+                ValueRef::Integer(v) => {
+                    hash.update([1]);
+                    hash.update(v.to_le_bytes());
+                }
+                ValueRef::Real(v) => {
+                    hash.update([2]);
+                    hash.update(v.to_bits().to_le_bytes());
+                }
+                ValueRef::Text(v) => {
+                    hash.update([3]);
+                    hash.update((v.len() as u64).to_le_bytes());
+                    hash.update(v);
+                }
+                ValueRef::Blob(v) => {
+                    hash.update([4]);
+                    hash.update((v.len() as u64).to_le_bytes());
+                    hash.update(v);
+                }
+            }
+        }
+        hashes.push(hash.finalize());
+    }
+    hashes.sort();
+    let count = hashes.len() as u64;
+    let mut hash = Sha256::new();
+    for row in hashes {
+        hash.update(row);
+    }
+    Ok((count, format!("{:x}", hash.finalize())))
 }
 
 fn check_integrity(c: &Connection) -> Result<(), RegistrationError> {
@@ -184,6 +184,7 @@ fn decode_records(c: &Connection) -> Result<(), RegistrationError> {
         // Stacks decode with the Record while they exist (ticket 05 removes them).
         super::load_record(c, id)
             .and_then(|_| super::stacks::load(c, id))
+            .and_then(|_| super::completion::load(c, id))
             .map_err(named(record.clone()))?;
         for update in ids(
             c,
@@ -191,7 +192,10 @@ fn decode_records(c: &Connection) -> Result<(), RegistrationError> {
             [id.cast_signed()],
         )? {
             c.query_row(
-                "SELECT id, created_at_millis, kind, from_status, to_status, related_record_id, comment_id, relationship_kind, assessment_id, finding_activity_id, from_mode, to_mode, mode_actor, mode_message FROM record_updates WHERE id = ?1",
+                &format!(
+                    "SELECT {} FROM record_updates WHERE id = ?1",
+                    super::UPDATE_COLUMNS
+                ),
                 [update.cast_signed()],
                 super::update_from_row,
             )
@@ -415,9 +419,9 @@ fn migrate_connection(
     }
     match before.schema {
         Some(20) => {
-            v020_to_v021::apply(&tx)?;
+            let kept = v020_to_v021::apply(&tx)?;
             after_apply(&tx)?;
-            v020_to_v021::verify(&tx, &before.tables)?;
+            v020_to_v021::verify(&tx, &before.tables, &kept)?;
         }
         Some(TARGET_SCHEMA) => {}
         _ => return Err(error("unsupported migration source")),

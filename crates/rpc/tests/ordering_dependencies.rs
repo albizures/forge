@@ -2,9 +2,7 @@ use forge_rpc::RecordRelationshipResponse;
 
 #[test]
 fn application_inspection_emits_canonical_waits_for_and_preserves_unrelated_kinds() {
-    use forge_app::{
-        ExecutionMode, Record, RecordRelationship, RecordRelationshipKind, RecordStatus, RecordType,
-    };
+    use forge_app::{Record, RecordRelationship, RecordRelationshipKind, RecordStatus, RecordType};
     let edge = |kind, ordering_only, to_id| RecordRelationship {
         kind,
         ordering_only,
@@ -19,7 +17,6 @@ fn application_inspection_emits_canonical_waits_for_and_preserves_unrelated_kind
         record_type: RecordType::Task,
         body: "wait without code inheritance".into(),
         project_slugs: vec![],
-        execution_mode: ExecutionMode::Manual,
         status: RecordStatus::Open,
         completion_resolution: None,
         relationships: vec![

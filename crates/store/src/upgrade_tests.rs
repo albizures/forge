@@ -68,3 +68,27 @@ fn a_dropped_table_left_behind_rolls_back_the_step() {
         "the step kept dropped table assignment_nudges",
     );
 }
+
+#[test]
+fn a_changed_kept_record_field_rolls_back_the_step() {
+    assert_rolled_back(
+        "UPDATE records SET body = 'Rewritten' WHERE id = 4",
+        "the step changed the kept fields of records",
+    );
+}
+
+#[test]
+fn a_changed_kept_update_field_rolls_back_the_step() {
+    assert_rolled_back(
+        "UPDATE record_updates SET created_at_millis = 1 WHERE id = 12",
+        "the step changed the kept fields of record_updates",
+    );
+}
+
+#[test]
+fn reopen_fields_on_an_old_update_roll_back_the_step() {
+    assert_rolled_back(
+        "UPDATE record_updates SET message = 'Invented' WHERE id = 5",
+        "the step wrote reopen fields into 1 old record_updates rows",
+    );
+}

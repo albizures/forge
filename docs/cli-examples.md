@@ -69,29 +69,24 @@ forge record relate 42 --kind initiative --to 40
 forge record unrelate 42 --kind initiative --to 40
 forge record start 44
 forge record comment 44 --message 'Verified the outcome and recorded evidence.' --author operator
-forge record done 44 --resolution 'Implemented and verified'
+forge record done 44 --message 'Implemented and verified'
+forge record reopen 44 --message 'Reverted; the fix broke the build'
 ```
 
-For `child-of`, the first ID is the child; use typed creation commands for typed parent membership. Relationship handlers enforce Record Type constraints; generic relationship syntax is not a way to reparent typed work. Dependencies must be satisfied before starting; an agent-owned In Progress Task cannot gain a new dependency. Generated-By Relationships may cross Project Scopes within one Workspace and imply neither ordering nor lifecycle control. A Spec or Wayfinder may attach to one Initiative in the same Workspace; membership is independent of parentage and can be detached explicitly.
+For `child-of`, the first ID is the child; use typed creation commands for typed parent membership. Relationship handlers enforce Record Type constraints; generic relationship syntax is not a way to reparent typed work. Dependencies must be satisfied before starting, and a Task under an Open Spec cannot start; an agent-owned In Progress Task cannot gain a new dependency. Generated-By Relationships may cross Project Scopes within one Workspace and imply neither ordering nor lifecycle control. A Spec or Wayfinder may attach to one Initiative in the same Workspace; membership is independent of parentage and can be detached explicitly.
 
 List status values are `open`, `in-progress`, and `done`; Record Types are `generic`, `spec`, `task`, `wayfinder`, `grilling`, and `initiative`. A list without a Project filter remains confined to the selected Workspace, not the containing Project. `record updates` is the Forge-authored Update Log, not editable history. Body edits and comment messages are inline strings, unlike creation's stdin support; do not assume `--body -` works for edit or that file flags exist.
 
-### Operator-only administrative closure
+### Completing and reopening
 
-Resolve active/uncertain execution, open Manual attempts and unsafe retained resources
-through existing recovery operations first. This command launches no work.
+`done` works from Open or In Progress on every Record Type and is refused only
+while a child is unfinished; from Open it needs a nonblank `--message`. `reopen`
+returns In Progress or Done work to Open with a required `--message`, and keeps
+the cleared resolution in its Update. See the [lifecycle](records.md#lifecycle).
 
 ```sh
-forge record done 44 --force --resolution 'Superseded by completed replacement work' --json
+forge record done 45 --message 'Finished in another repository' --json
 ```
-
-This noninteractive override closes only the selected safe Open/In Progress Record
-and preserves Checks, Findings, children, dependencies, pins and publication evidence.
-It reports bypassed gates and newly workflow-eligible dependent IDs with a dispatch
-warning. Done satisfies ordinary dependency gates, but eligibility does not promise
-dispatchability or verified Stack evidence. Already-Done requests cannot rewrite
-completion metadata. This example
-authorizes no live cleanup or rollout; see the [operator contract](records.md#explicit-operator-forced-completion).
 
 ## Workflow readiness and planning
 

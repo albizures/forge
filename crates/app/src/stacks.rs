@@ -209,9 +209,6 @@ pub fn validate_stack_member(
             "stack membership requires a final Publication Check after Implementation",
         ));
     }
-    if task.execution_mode == crate::ExecutionMode::Dispatched && last.profile_revision.is_none() {
-        return Err(error("Publication Check requires a pinned profile"));
-    }
     Ok(())
 }
 
@@ -510,10 +507,6 @@ impl Application {
     }
 
     fn unchanged_evidence(&self, record: u64) -> Result<Evidence, RegistrationError> {
-        let task = self.records.show_record(record)?;
-        if task.execution_mode == crate::ExecutionMode::Dispatched {
-            return self.observe_task_evidence(record);
-        }
         let root = self.stack_root(record)?;
         let observed = self.hosting()?.checkout(&root)?;
         if !observed.clean {
@@ -555,48 +548,6 @@ impl Application {
                 generation: work.generation,
             },
         )
-    }
-
-    /// Observe again before completion; persistence separately rechecks pinned evidence.
-    pub(crate) fn verify_stack_completion(&self, record: u64) -> Result<(), RegistrationError> {
-        let Some(stack) = self.task_stack(record)? else {
-            return Ok(());
-        };
-        if let Some(result) = &stack.unchanged_result {
-            self.verify_predecessor(&stack, &self.stack_root(record)?)?;
-            let work = self.record_work_state(record)?;
-            if result.generation != work.generation
-                || work.output.as_ref() != Some(&result.evidence)
-                || self.unchanged_evidence(record)? != result.evidence
-            {
-                return Err(error("unchanged publication evidence is stale"));
-            }
-            return Ok(());
-        }
-        let publication = stack
-            .publication
-            .as_ref()
-            .ok_or_else(|| error("verified publication missing"))?;
-        let root = self.stack_root(record)?;
-        self.verify_predecessor(&stack, &root)?;
-        let observed =
-            self.hosting()?
-                .pull_request(&root, &publication.repository, &publication.url)?;
-        verify_pr(
-            &stack.destination.repository,
-            &task_branch(record),
-            &publication.head_commit,
-            &stack.base_branch,
-            &observed,
-        )?;
-        if self
-            .hosting()?
-            .fetch_branch(&root, &stack.destination, &task_branch(record))?
-            != publication.head_commit
-        {
-            return Err(error("published branch moved after verification"));
-        }
-        Ok(())
     }
 }
 

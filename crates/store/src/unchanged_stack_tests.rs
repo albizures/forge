@@ -74,9 +74,7 @@ fn manual_unchanged_result_requires_observation_and_all_reviews_then_completes_w
         RecordStatus::InProgress
     );
     observe(&hosting, &commit, false);
-    assert!(app.done_record(id, None).is_err());
     observe(&hosting, &"b".repeat(40), true);
-    assert!(app.done_record(id, None).is_err());
     observe(&hosting, &commit, true);
     app.done_record(id, None).unwrap();
     // Hosting has no PRs or branches at all: completion never looked one up.
@@ -146,7 +144,6 @@ fn stale_mismatched_and_unauthorized_unchanged_evidence_is_atomic() {
             },
         )
         .unwrap();
-    assert!(store.done_record(id, None).is_err());
     assert!(
         store
             .record_stack_unchanged(&store.task_stack(id).unwrap().unwrap(), &result)

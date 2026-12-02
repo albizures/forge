@@ -70,7 +70,7 @@ VALUES
   (14, 4, 112, 'relationship-removed', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 6, NULL, 'generated-by');
 
 INSERT INTO forced_completions VALUES
-  (3, 11, 'operator', 'Shipped by hand', '["Implementation"]');
+  (3, 11, 'operator', 'Shipped by hand', '[{"code":"checks-not-passed","message":"pending or failed Check IDs: [3]"}]');
 
 INSERT INTO project_managed_worktree_configuration VALUES ('alpha', 'scripts/setup.sh');
 

@@ -61,14 +61,11 @@ pub(super) fn removal_intent(
         )
         .map_err(storage_error)?;
     }
-    if kind == RecordRelationshipKind::DependsOn {
-        if stacks::builds_on(c, from)? == Some(to) {
-            return Err(RegistrationError::new(
-                "invalid-relationship",
-                "remove the Builds-On Relationship explicitly",
-            ));
-        }
-        super::spec_plans::editable_task(c, from)?;
+    if kind == RecordRelationshipKind::DependsOn && stacks::builds_on(c, from)? == Some(to) {
+        return Err(RegistrationError::new(
+            "invalid-relationship",
+            "remove the Builds-On Relationship explicitly",
+        ));
     }
     Ok(kind)
 }
@@ -129,9 +126,6 @@ impl SqliteProjectRepository {
         } else {
             kind
         };
-        if stored_kind == RecordRelationshipKind::DependsOn {
-            super::spec_plans::editable_task(&tx, from)?;
-        }
         if builds_on {
             validate_builds_on(&tx, &child, &parent)?;
         }

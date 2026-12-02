@@ -58,7 +58,6 @@ pub(super) fn state(c: &Connection, record: u64) -> Result<WorkState, Registrati
     let (generation, input, output) = row.unwrap_or((1, None, None));
     let latest_invalidation = c.query_row("SELECT generation, actor, message, created_at_millis FROM record_work_invalidations WHERE record_id = ?1 ORDER BY id DESC LIMIT 1", [record.cast_signed()], |r| Ok(WorkInvalidation { generation: r.get::<_, i64>(0)?.cast_unsigned(), actor: r.get(1)?, message: r.get(2)?, created_at_millis: r.get::<_, i64>(3)?.cast_unsigned() })).optional().map_err(storage_error)?;
     Ok(WorkState {
-        progress: super::task_progress::state(c, record)?,
         generation,
         latest_invalidation,
         input: input
@@ -87,13 +86,19 @@ fn mutable(c: &Connection, record: u64) -> Result<(), RegistrationError> {
             "Manual attempts require an In Progress Task",
         ));
     }
-    if load_record(c, record)?.execution_mode != forge_app::ExecutionMode::Manual {
-        return Err(error(
-            "manual-mode-required",
-            "explicit Manual Execution Mode is required for Manual attempts",
+    safe_ownership(c, record)
+}
+
+/// Refuses work on a Record an Assignment may still hold (goes with Assignments).
+pub(super) fn safe_ownership(c: &Connection, record: u64) -> Result<(), RegistrationError> {
+    let unsafe_state: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM agent_assignments a WHERE a.record_id = ?1 AND (a.closed_at_millis IS NULL OR EXISTS(SELECT 1 FROM agent_assignment_resources r WHERE r.assignment_id = a.id AND r.retired_at_millis IS NULL) OR (a.closure_reason IS NOT 'retired' AND NOT EXISTS(SELECT 1 FROM assignment_unknown_resource_resolutions u WHERE u.assignment_id = a.id) AND NOT EXISTS(SELECT 1 FROM agent_assignment_resources r WHERE r.assignment_id = a.id))))", [record.cast_signed()], |r| r.get(0)).map_err(storage_error)?;
+    if unsafe_state {
+        return Err(RegistrationError::new(
+            "execution-mode-unsafe-ownership",
+            "confirm Assignment retirement and reconcile retained/uncertain resources before doing Manual work",
         ));
     }
-    super::execution_modes::safe_ownership(c, record)
+    Ok(())
 }
 fn ordered(c: &Connection, record: u64, check: u64) -> Result<(), RegistrationError> {
     let current = checks::load(c, record, check)?;
@@ -437,9 +442,6 @@ impl SqliteProjectRepository {
                 ],
             )
             .map_err(storage_error)?;
-        }
-        if input.verdict == Verdict::Pass {
-            super::task_progress::passed(&tx, check.id)?;
         }
         let blocking_findings = super::outcome_findings::retain_blocker_hold(&tx, record)?;
         let result = AcceptedOutcome {

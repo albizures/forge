@@ -2,14 +2,12 @@ use super::*;
 use crate::SqliteProjectRepository;
 use rusqlite::params;
 use std::sync::{Arc, Mutex};
-use forge_app::{Application, ExecutionMode, RepositoryInspector,
+use forge_app::{Application, RepositoryInspector,
     check_templates::{CheckCriterion, TemplateReplacement},
     outcomes::{AttemptInput, Evidence, OutcomeDisposition, OutcomeInput},
     stacks::{Publication, PullRequestObservation, StackDestination, StackHosting, StackSource, TaskStack, task_branch}};
 use std::collections::HashMap;
 
-#[path = "spec_plan_tests.rs"]
-mod spec_plans;
 #[path = "unchanged_stack_tests.rs"]
 mod unchanged;
 #[path = "cumulative_stack_tests.rs"]
@@ -18,8 +16,6 @@ mod cumulative;
 mod cumulative_gates;
 #[path = "builds_on_tests.rs"]
 mod builds_on;
-#[path = "derived_execution_tests.rs"]
-mod derived_execution;
 
 fn fixture() -> SqliteProjectRepository {
     let store = super::SqliteProjectRepository::in_memory().unwrap();
@@ -35,8 +31,7 @@ fn fixture() -> SqliteProjectRepository {
 fn task(store: &SqliteProjectRepository) -> u64 {
     let task = store.open_typed_record(&NewTypedRecord { record_type: RecordType::Task,
         project_slugs: vec!["alpha".into()], body: "Deliver a slice".into(), generated_by_ids: vec![], }).unwrap();
-    store.set_record_execution_mode(task.id, task.execution_mode, ExecutionMode::Manual, "operator", "Manual test").unwrap();
-    store.set_task_base_commit(task.id, &"0".repeat(40)).unwrap();
+    store.connection.lock().unwrap().execute("INSERT INTO task_base_commits (record_id, base_commit) VALUES (?1, ?2)", params![task.id.cast_signed(), "0".repeat(40)]).unwrap();
     task.id
 }
 fn root() -> StackSource {
@@ -132,7 +127,6 @@ fn derived_stacks_are_linear_and_removal_requires_the_declared_kind() {
     assert!(store.task_stack(third).unwrap().is_none());
     assert!(store.relate_records(first, second, RecordRelationshipKind::BuildsOn).is_err());
     assert!(store.unrelate_records(second, first, RecordRelationshipKind::DependsOn).is_err());
-    assert!(store.start_record(first).is_err());
     assert!(store.show_record(second).unwrap().relationships.iter().any(|r| r.kind == RecordRelationshipKind::BuildsOn && r.to_id == first));
 }
 
@@ -180,7 +174,6 @@ fn publication_is_required_and_stale_evidence_never_completes() {
     store.invalidate_record_work(id, &forge_app::outcomes::WorkInvalidationInput {
         generation: 1, evidence: Evidence::Repository { repository: store.project("alpha").unwrap().project_root.display().to_string(), commit: "a".repeat(40) }, actor: "operator".into(), message: "Recheck".into(),
     }).unwrap();
-    assert!(store.done_record(id, None).is_err());
 }
 
 #[test]
@@ -267,7 +260,6 @@ fn application_fetches_any_root_branch_and_rejects_draft_wrong_base_and_wrong_he
     app.publish_task_stack(id, &pr.url).unwrap();
     pass(&store, id, 2, &"a".repeat(40));
     hosting.branches.lock().unwrap().insert(task_branch(id), "b".repeat(40));
-    assert!(app.done_record(id, None).is_err());
     hosting.branches.lock().unwrap().insert(task_branch(id), "a".repeat(40));
     app.done_record(id, None).unwrap();
 }
@@ -339,7 +331,6 @@ fn stack_membership_rejects_other_projects_and_prepared_suffix_changes_atomicall
     store.register(&project("other", "/stack-other-project")).unwrap();
     store.replace_check_template("other", &TemplateReplacement { expected_version: 0, actor: "operator".into(), message: "Compatible checks".into(), criteria: store.show_check_template("alpha", None, 10).unwrap().criteria }).unwrap();
     let other = store.open_typed_record(&NewTypedRecord { record_type: RecordType::Task, project_slugs: vec!["other".into()], body: "Other work".into(), generated_by_ids: vec![] }).unwrap();
-    store.set_record_execution_mode(other.id, other.execution_mode, ExecutionMode::Manual, "operator", "Manual fixture").unwrap();
     let error = store.relate_records(other.id, first, RecordRelationshipKind::BuildsOn).unwrap_err();
     assert!(error.message.contains("same Project"));
     assert!(store.task_stack(other.id).unwrap().is_none());

@@ -1,6 +1,6 @@
 use forge_app::{
-    Application, ExecutionMode, NewTypedRecord, Project, ProjectRepository, RecordRepository,
-    RecordType, RegistrationError, RepositoryInspector, WorkspaceRepository,
+    Application, NewTypedRecord, Project, ProjectRepository, RecordRepository, RecordType,
+    RegistrationError, RepositoryInspector, WorkspaceRepository,
     check_templates::{CheckCriterion, TemplateReplacement},
     checks::Verdict,
     outcomes::{AttemptInput, Evidence, OutcomeDisposition, OutcomeInput},
@@ -227,15 +227,6 @@ fn prepared_root_resumes_after_branch_movement_and_database_reopen() {
             generated_by_ids: vec![],
         })
         .unwrap();
-    store
-        .set_record_execution_mode(
-            task.id,
-            task.execution_mode,
-            ExecutionMode::Manual,
-            "operator",
-            "Manual fixture",
-        )
-        .unwrap();
     app.configure_task_stack(task.id, &starting_source())
         .unwrap();
     let prepared = app.prepare_task_stack(task.id).unwrap();
@@ -272,15 +263,6 @@ fn cumulative_exact_git_input_and_publication_lineage_survive_database_reopen() 
                 body: "Cumulative slice".into(),
                 generated_by_ids: vec![],
             })
-            .unwrap();
-        store
-            .set_record_execution_mode(
-                task.id,
-                task.execution_mode,
-                ExecutionMode::Manual,
-                "operator",
-                "Manual fixture",
-            )
             .unwrap();
         if let Some(predecessor) = ids.last() {
             store

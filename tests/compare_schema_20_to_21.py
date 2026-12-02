@@ -27,13 +27,18 @@ UNCHANGED = {
     "forced_completions",
 }
 
+# Reshaped: every row keeps its ID and every field it had, except the columns
+# dropped; columns added are empty on every old row.
+RESHAPED = {
+    "records": {"dropped": ["execution_mode"], "added": []},
+    "record_updates": {"dropped": [], "added": ["message", "previous_resolution"]},
+}
+
 # Tables later steps reshape, convert or drop. Until then the step keeps them
 # exactly as they were.
 NOT_YET_HANDLED = {
     # Reshaped.
-    "records",
     "record_relationships",
-    "record_updates",
     # Converted into Checks and Findings.
     "check_assessments",
     "record_checks",
@@ -49,9 +54,6 @@ NOT_YET_HANDLED = {
     "assignment_unknown_resource_resolutions",
     "assignment_check_attempts",
     "task_base_commits",
-    "task_progress",
-    "task_progress_resets",
-    "task_retry_counts",
     "task_stacks",
     "builds_on_dependencies",
     "ordering_only_dependencies",
@@ -75,6 +77,9 @@ DROPPED = {
     "dispatch_provider_generation",
     "project_agent_dispatch_configuration",
     "retained_work_recoveries",
+    "task_progress",
+    "task_progress_resets",
+    "task_retry_counts",
     "workspace_profile_preflight_blockers",
 }
 
@@ -100,8 +105,30 @@ def columns(connection, table):
     return [row[1] for row in connection.execute(f'PRAGMA table_info("{table}")')]
 
 
-def rows(connection, table):
-    return Counter(connection.execute(f'SELECT * FROM "{table}"').fetchall())
+def rows(connection, table, selected="*"):
+    return Counter(connection.execute(f'SELECT {selected} FROM "{table}"').fetchall())
+
+
+def compare_reshaped(old, new, table, change):
+    problems = []
+    old_columns, new_columns = columns(old, table), columns(new, table)
+    kept = [c for c in old_columns if c not in change["dropped"]]
+    if new_columns != kept + change["added"]:
+        return [f"{table} columns are {new_columns}, expected {kept + change['added']}"]
+    selected = ", ".join(f'"{c}"' for c in kept)
+    before, after = rows(old, table, selected), rows(new, table, selected)
+    if before != after:
+        problems.append(
+            f"{table} kept fields differ: {sum((before - after).values())} lost, "
+            f"{sum((after - before).values())} added"
+        )
+    for column in change["added"]:
+        (filled,) = new.execute(
+            f'SELECT count(*) FROM "{table}" WHERE "{column}" IS NOT NULL'
+        ).fetchone()
+        if filled:
+            problems.append(f"{table}.{column} is set on {filled} old rows")
+    return problems
 
 
 def compare(old, new):
@@ -114,7 +141,7 @@ def compare(old, new):
         if pragma(connection, "application_id") != APPLICATION_ID:
             problems.append(f"{label} store is not a Forge store")
     old_tables, new_tables = tables(old), tables(new)
-    expected_old = UNCHANGED | NOT_YET_HANDLED | DROPPED
+    expected_old = UNCHANGED | set(RESHAPED) | NOT_YET_HANDLED | DROPPED
     if old_tables != expected_old:
         problems.append(
             f"old store tables differ from schema 20: missing {sorted(expected_old - old_tables)}, "
@@ -124,6 +151,11 @@ def compare(old, new):
         problems.append(f"{table} should be dropped")
     for table in sorted(new_tables - old_tables):
         problems.append(f"{table} is new")
+    for table in sorted(set(RESHAPED) & old_tables):
+        if table not in new_tables:
+            problems.append(f"{table} is missing")
+            continue
+        problems.extend(compare_reshaped(old, new, table, RESHAPED[table]))
     for table in sorted((UNCHANGED | NOT_YET_HANDLED) & old_tables):
         if table not in new_tables:
             problems.append(f"{table} is missing")

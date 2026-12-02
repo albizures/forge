@@ -85,17 +85,12 @@ fn outside_path(root: &Path) -> String {
         .to_string_lossy()
         .into_owned()
 }
-/// Creates a Task's checkout on its default branch at its stored Base Commit.
+/// Creates a Task's checkout on its default branch from the Project's `HEAD`.
 fn prepare(
     app: &Application,
-    store: &SqliteProjectRepository,
     task: u64,
 ) -> Result<forge_app::WorktreeClaim, forge_app::RegistrationError> {
-    let base = store
-        .task_base_commit(task)
-        .unwrap()
-        .expect("Task has a Base Commit");
-    app.create_managed_worktree(task, &format!("feat/forge-{task}"), &base)
+    app.create_managed_worktree(task, &format!("feat/forge-{task}"), "HEAD")
 }
 fn application(database: &Path) -> Application {
     Application::with_managed_worktrees(
@@ -327,9 +322,6 @@ async fn fixed_layout_selection_and_lifecycle_survive_reopen_without_dispatch_co
     ));
     assert!(!nested_path.exists());
     // Completion retains the Claim, and a new application can inspect/remove it.
-    store
-        .set_stored_execution_mode(task.id, forge_rpc::ExecutionMode::Manual)
-        .unwrap();
     store.start_record(task.id).unwrap();
     for check in store.list_record_checks(task.id).unwrap() {
         manual::pass(&store, task.id, check.id);
@@ -346,10 +338,7 @@ async fn fixed_layout_selection_and_lifecycle_survive_reopen_without_dispatch_co
     let invalid_task = reopened
         .open_task("invalid metadata", Some("one/tools".into()))
         .unwrap();
-    store
-        .set_stored_execution_mode(invalid_task.id, forge_app::ExecutionMode::Dispatched)
-        .unwrap();
-    let invalid = prepare(&reopened, &store, invalid_task.id).unwrap();
+    let invalid = prepare(&reopened, invalid_task.id).unwrap();
     std::fs::remove_file(invalid.path.join(".git")).unwrap();
     let info = reopened.managed_worktree_info(invalid_task.id).unwrap();
     assert!(
@@ -360,9 +349,7 @@ async fn fixed_layout_selection_and_lifecycle_survive_reopen_without_dispatch_co
     );
     assert!(!info.safety.removable);
     assert_eq!(
-        prepare(&reopened, &store, invalid_task.id)
-            .unwrap_err()
-            .code,
+        prepare(&reopened, invalid_task.id).unwrap_err().code,
         "managed-worktree-invalid"
     );
     reopened
@@ -402,14 +389,8 @@ async fn fixed_layout_selection_and_lifecycle_survive_reopen_without_dispatch_co
     let failed_one = reopened
         .open_task("failed hook", Some("one/api".into()))
         .unwrap();
-    let failed_one = store
-        .set_stored_execution_mode(failed_one.id, forge_app::ExecutionMode::Dispatched)
-        .unwrap();
     let failed_two = reopened
         .open_task("failed hook", Some("two/api".into()))
-        .unwrap();
-    let failed_two = store
-        .set_stored_execution_mode(failed_two.id, forge_app::ExecutionMode::Dispatched)
         .unwrap();
     store
         .set_project_setup_hook("one/api", Some("exit 9"))
@@ -417,8 +398,8 @@ async fn fixed_layout_selection_and_lifecycle_survive_reopen_without_dispatch_co
     store
         .set_project_setup_hook("two/api", Some("exit 9"))
         .unwrap();
-    assert!(prepare(&reopened, &store, failed_one.id).is_err());
-    assert!(prepare(&reopened, &store, failed_two.id).is_err());
+    assert!(prepare(&reopened, failed_one.id).is_err());
+    assert!(prepare(&reopened, failed_two.id).is_err());
     assert_eq!(
         store.worktree_claim(failed_one.id).unwrap().unwrap().state,
         forge_app::WorktreeClaimState::CleanupRequired
@@ -498,10 +479,7 @@ fn symlink_redirection_is_rejected_before_git_effects_and_during_recovery_or_rem
         std::fs::remove_file(link).unwrap();
     }
     let task = app.open_task("retained", Some("one/api".into())).unwrap();
-    let task = store
-        .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
-        .unwrap();
-    let claim = prepare(&app, &store, task.id).unwrap();
+    let claim = prepare(&app, task.id).unwrap();
     let moved = outside.join("retained");
     std::fs::rename(&claim.path, &moved).unwrap();
     std::os::unix::fs::symlink(&moved, &claim.path).unwrap();

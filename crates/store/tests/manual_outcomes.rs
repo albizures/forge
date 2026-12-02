@@ -355,9 +355,5 @@ fn racing_invalidation_and_outcome_never_revives_a_pass_and_restart_retains_fres
                 "stale-generation"
             );
         }
-        assert_eq!(
-            store.done_record(task, None).unwrap_err().code,
-            "checks-not-passed"
-        );
     }
 }

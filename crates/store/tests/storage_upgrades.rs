@@ -1,6 +1,6 @@
 //! The 20 to 21 step, driven through the store's offline upgrade entry point on a
 //! synthetic schema 20 store built from the frozen contract.
-use forge_app::{RecordRepository, RecordStatus};
+use forge_app::{RecordRepository, RecordStatus, RecordUpdateKind};
 use forge_store::{SqliteProjectRepository, upgrade};
 use rusqlite::Connection;
 use std::{
@@ -14,7 +14,7 @@ const SCHEMA_20: &str = include_str!("../src/upgrade/schema20.sql");
 const SYNTHETIC: &str = include_str!("fixtures/schema20_synthetic.sql");
 
 /// Tables the 20 to 21 step drops so far.
-const DROPPED: [&str; 11] = [
+const DROPPED: [&str; 14] = [
     "agent_dispatch_configuration",
     "assignment_authorization_audits",
     "assignment_context_bootstrap",
@@ -25,8 +25,25 @@ const DROPPED: [&str; 11] = [
     "dispatch_provider_generation",
     "project_agent_dispatch_configuration",
     "retained_work_recoveries",
+    "task_progress",
+    "task_progress_resets",
+    "task_retry_counts",
     "workspace_profile_preflight_blockers",
 ];
+
+/// Tables the step reshapes; the comparison script checks what they keep.
+const RESHAPED: [&str; 2] = ["record_updates", "records"];
+
+fn columns(path: &Path, table: &str) -> Vec<String> {
+    Connection::open(path)
+        .unwrap()
+        .prepare(&format!("SELECT name FROM pragma_table_info('{table}')"))
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
 
 struct Fixture {
     root: PathBuf,
@@ -105,7 +122,11 @@ fn a_synthetic_schema_20_store_upgrades_to_21_and_keeps_everything_else() {
     for dropped in DROPPED {
         assert!(!remaining.contains(&dropped.to_string()), "{dropped} kept");
     }
-    for table in &after.tables {
+    for table in after
+        .tables
+        .iter()
+        .filter(|t| !RESHAPED.contains(&t.name.as_str()))
+    {
         assert!(
             before.tables.contains(table),
             "{} changed in the step",
@@ -113,6 +134,11 @@ fn a_synthetic_schema_20_store_upgrades_to_21_and_keeps_everything_else() {
         );
     }
     assert_eq!(after.tables.len(), before.tables.len() - DROPPED.len());
+    assert!(!columns(&copy, "records").contains(&"execution_mode".to_string()));
+    assert!(
+        columns(&copy, "record_updates")
+            .ends_with(&["message".to_string(), "previous_resolution".to_string()])
+    );
 
     let store = SqliteProjectRepository::open(&copy)
         .unwrap()
@@ -121,6 +147,21 @@ fn a_synthetic_schema_20_store_upgrades_to_21_and_keeps_everything_else() {
     let task = store.show_record(2).unwrap();
     assert_eq!(task.status, RecordStatus::InProgress);
     assert_eq!(task.body, "Task with work");
+    let forced = store.forced_completion(3).unwrap().unwrap();
+    assert_eq!(
+        (forced.update_id, forced.resolution.as_str()),
+        (11, "Shipped by hand")
+    );
+    // The Update Log keeps its old wording, and takes the new reopen kind.
+    let updates = store.list_record_updates(2).unwrap();
+    assert!(updates.iter().any(|u| u.id.0 == 4
+        && u.kind
+            == RecordUpdateKind::ExecutionModeChanged {
+                from: "manual".into(),
+                to: "dispatched".into(),
+                actor: "operator".into(),
+                message: "Dispatch it".into(),
+            }));
     drop(store);
 
     let compared = compare(&f.source, &copy);
@@ -130,6 +171,21 @@ fn a_synthetic_schema_20_store_upgrades_to_21_and_keeps_everything_else() {
         String::from_utf8_lossy(&compared.stdout),
         String::from_utf8_lossy(&compared.stderr)
     );
+
+    let store = SqliteProjectRepository::open(&copy)
+        .unwrap()
+        .in_record_workspace("main")
+        .unwrap();
+    let reopened = store.reopen_record(3, "Not shipped after all").unwrap();
+    assert_eq!(reopened.status, RecordStatus::Open);
+    let RecordUpdateKind::Reopened {
+        previous_resolution,
+        ..
+    } = &store.list_record_updates(3).unwrap()[0].kind
+    else {
+        panic!("not a reopen");
+    };
+    assert_eq!(previous_resolution.as_deref(), Some("Shipped by hand"));
 }
 
 #[test]
@@ -342,8 +398,12 @@ fn an_undecodable_finding_check_or_update_refuses_the_step_naming_it() {
             "Record 2 Check 1 cannot be read by this version",
         ),
         (
-            "UPDATE record_updates SET from_mode = 'sideways' WHERE id = 4",
-            "Record 2 Update 4 cannot be read by this version",
+            "UPDATE forced_completions SET bypassed_gates_json = '[\"Implementation\"]'",
+            "Record 3 cannot be read by this version",
+        ),
+        (
+            "UPDATE record_updates SET from_status = 'sideways' WHERE id = 5",
+            "Record 2 Update 5 cannot be read by this version",
         ),
     ];
     for (sql, named) in cases {

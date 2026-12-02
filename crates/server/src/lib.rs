@@ -5,8 +5,6 @@
 
 mod browser;
 mod stacks;
-#[cfg(test)]
-mod test_projects;
 mod workspaces;
 
 use std::{
@@ -284,15 +282,6 @@ impl RepositoryInspector for GitInspector {
             origin_url,
         })
     }
-
-    fn head_commit(&self, folder: &Path) -> Result<String, RegistrationError> {
-        git(folder, &["rev-parse", "HEAD"]).map_err(|()| {
-            RegistrationError::new(
-                "base-commit-unavailable",
-                "could not resolve Project root HEAD",
-            )
-        })
-    }
 }
 
 fn git(folder: &Path, arguments: &[&str]) -> Result<String, ()> {
@@ -318,7 +307,7 @@ impl ManagedWorktreeAdapter for GitWorktreeAdapter {
         repository: &Path,
         path: &Path,
         branch: &str,
-        base: &str,
+        base: Option<&str>,
     ) -> Result<(), RegistrationError> {
         let invalid = || {
             RegistrationError::new(
@@ -349,7 +338,9 @@ impl ManagedWorktreeAdapter for GitWorktreeAdapter {
         if git(path, &["symbolic-ref", "--short", "HEAD"]).map_err(|()| invalid())? != branch {
             return Err(invalid());
         }
-        git(path, &["merge-base", "--is-ancestor", base, "HEAD"]).map_err(|()| invalid())?;
+        if let Some(base) = base {
+            git(path, &["merge-base", "--is-ancestor", base, "HEAD"]).map_err(|()| invalid())?;
+        }
         Ok(())
     }
     fn create(
@@ -1162,32 +1153,6 @@ impl RecordApiServer for Daemon {
             .map_err(rpc_error)
     }
 
-    async fn execution_mode_set(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::SetExecutionModeRequest>,
-    ) -> RpcResult<RecordResponse> {
-        let forge_rpc::SelectedRecordRequest {
-            selection,
-            record: request,
-        } = request;
-        // Scope authorization precedes provider/profile access. The record-only
-        // composition deliberately has no adapter factory; use the daemon's
-        // configured application after this immutable-owner check.
-        self.record_application(&selection, &mut [])?
-            .show_record(request.id)
-            .map_err(rpc_error)?;
-        self.application
-            .set_record_execution_mode(
-                request.id,
-                request.expected,
-                request.mode,
-                &request.actor,
-                &request.message,
-            )
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-
     async fn start(
         &self,
         request: forge_rpc::SelectedRecordRequest<RecordIdRequest>,
@@ -1210,36 +1175,24 @@ impl RecordApiServer for Daemon {
             selection,
             record: request,
         } = request;
-        let application = self.record_application(&selection, &mut [])?;
-        let (record, already_done, dependency_consequences) = if request.force {
-            let result = application
-                .force_done_record(
-                    request.id,
-                    request.completion_resolution.as_deref(),
-                    "operator",
-                )
-                .map_err(rpc_error)?;
-            (
-                result.record,
-                result.already_done,
-                result.dependency_consequences,
-            )
-        } else {
-            (
-                application
-                    .done_record(request.id, request.completion_resolution.as_deref())
-                    .map_err(rpc_error)?,
-                false,
-                None,
-            )
-        };
-        let mut response = RecordResponse::from(record);
-        response.already_done = already_done;
-        response.dependency_consequences = dependency_consequences;
-        response.forced_completion = application
-            .forced_completion(request.id)
-            .map_err(rpc_error)?;
-        Ok(response)
+        self.record_application(&selection, &mut [])?
+            .done_record(request.id, request.completion_resolution.as_deref())
+            .map(Into::into)
+            .map_err(rpc_error)
+    }
+
+    async fn reopen(
+        &self,
+        request: forge_rpc::SelectedRecordRequest<forge_rpc::ReopenRecordRequest>,
+    ) -> RpcResult<RecordResponse> {
+        let forge_rpc::SelectedRecordRequest {
+            selection,
+            record: request,
+        } = request;
+        self.record_application(&selection, &mut [])?
+            .reopen_record(request.id, &request.message)
+            .map(Into::into)
+            .map_err(rpc_error)
     }
 
     async fn relate(
@@ -1821,10 +1774,7 @@ mod tests {
         body::{Body, to_bytes},
         http::{Request, StatusCode, header},
     };
-    use forge_app::{
-        Application, NewTypedRecord, Project, RecordRepository, RecordType, RegistrationError,
-        RepositoryInspector,
-    };
+    use forge_app::{Application, Project, RegistrationError, RepositoryInspector};
     use forge_rpc::{
         DoneRecordRequest, EditRecordRequest, ListRecordsRequest,
         OpenGrillingUnderWayfinderRequest, OpenRecordRequest, OpenSpecRequest, OpenTaskRequest,
@@ -1852,10 +1802,6 @@ mod tests {
                 project_root: PathBuf::from(folder),
                 origin_url: "https://example.test/origin.git".into(),
             })
-        }
-
-        fn head_commit(&self, _: &Path) -> Result<String, RegistrationError> {
-            Ok("test-base".into())
         }
     }
 
@@ -1902,21 +1848,21 @@ mod tests {
         .unwrap();
         let adapter = super::GitWorktreeAdapter;
         adapter
-            .validate_recovery(&repo, &tree, "feat/forge-2", &base)
+            .validate_recovery(&repo, &tree, "feat/forge-2", Some(&base))
             .unwrap();
         assert!(
             adapter
-                .validate_recovery(&repo, &tree, "wrong", &base)
+                .validate_recovery(&repo, &tree, "wrong", Some(&base))
                 .is_err()
         );
         assert!(
             adapter
-                .validate_recovery(&repo, &tree, "feat/forge-2", "bad-base")
+                .validate_recovery(&repo, &tree, "feat/forge-2", Some("bad-base"))
                 .is_err()
         );
         assert!(
             adapter
-                .validate_recovery(&repo, &tree.join("missing"), "feat/forge-2", &base)
+                .validate_recovery(&repo, &tree.join("missing"), "feat/forge-2", Some(&base))
                 .is_err()
         );
         std::fs::remove_dir_all(root).unwrap();
@@ -2446,7 +2392,6 @@ mod tests {
             .done(selected(DoneRecordRequest {
                 id: record.id,
                 completion_resolution: Some("complete".into()),
-                force: false,
             }))
             .await
             .unwrap();

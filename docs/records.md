@@ -75,57 +75,6 @@ forge grilling open --body 'Choose the route' --wayfinder 43 --workspace persona
   Projectless Wayfinder children inherit empty scope.
 - Describe research, prototype, and review deliverables in the Task body; they are not separate execution categories.
 
-## Explicit Execution Mode
-
-Every Record stores `execution_mode` independently of its type, lifecycle and
-profiles. Every new Record is `manual`, including Project-scoped Tasks opened
-standalone or under a Spec or Wayfinder; existing Records keep their stored mode.
-Missing Assignments never imply Manual.
-Other types' metadata does not authorize unsupported execution; Grilling's
-existing explicit Assignment workflow remains separate from Task mode gates.
-
-Ordinary operator start of a Dispatched Task returns `dispatched-start-forbidden`,
-which names `forge record execution-mode`.
-Select Manual explicitly before starting such a Task without agents:
-
-```sh
-forge record execution-mode 44 manual --expected dispatched \
-  --actor human --message 'Deliver and verify manually' --workspace personal
-forge record start 44 --workspace personal
-```
-
-`record_executionModeSet` exposes the same selected-scope RPC contract with
-`id`, `expected`, `mode`, `actor` and `message`. Only `manual` and `dispatched`
-are accepted. Inspection includes the mode; Update Logs retain both modes,
-attribution and explanation. A stale expected mode rejects without writes.
-Starting never changes mode, and Done Records cannot change it.
-
-Changes require safe ownership: confirm Assignment retirement, and reconcile retained
-or uncertain resources. Once ownership is safe, switching a Dispatched Task to Manual
-closes an open attempt left by a lost or retired Assignment, in the same transaction
-and with the given actor and explanation. Switching to Dispatched refuses an open
-attempt with `attempt-active`: close or explicitly invalidate it first. Active, idle,
-blocked and uncertain ownership all reject with `execution-mode-unsafe-ownership`;
-silence is not retirement. Switching to
-Dispatched validates **every immutable pinned Check profile**, including external
-prerequisites, without selecting an adapter or substituting profiles. Missing or
-unusable bindings return `invalid-check-profile` identifying the Check. Restore
-prerequisites or remain Manual; profile-less Manual Checks need no launch setup.
-
-Successful changes invalidate current Assessments and advance existing work
-freshness without deleting history, Findings, holds, Assignment resources or
-retry counters. A pristine Task has no attempt or work to invalidate. No-op
-selections do not rewrite history. Neither mode selection nor a passing outcome
-clears a hold.
-
-Manual Tasks reject explicit dispatch with `manual-dispatch-forbidden`. Nothing is
-scheduled automatically in either mode. A Dispatched Projectless Task is ineligible
-with `dispatch-requires-project`; Dispatched metadata cannot supply a Project.
-Each explicit dispatch of an eligible Task launches its next ordered Check with the
-pinned profile; dispatch is unsupported. See dispatch operations
-for prerequisites, bounded progress and how to finish dispatched work by hand.
-It never silently falls back to Manual.
-
 ## Relationships and lifecycle
 
 ```sh
@@ -134,7 +83,7 @@ forge record relate 44 --kind generated-by --to 41 --workspace personal
 forge record relate 42 --kind initiative --to 40 --workspace personal
 forge record unrelate 42 --kind initiative --to 40 --workspace personal
 forge record start 44 --workspace personal
-forge record done 44 --resolution 'Implemented and verified' --workspace personal
+forge record done 44 --message 'Implemented and verified' --workspace personal
 ```
 
 Relationships cannot cross Workspaces: this includes parentage, dependencies,
@@ -186,106 +135,45 @@ compatibility break: update clients to declare and inspect canonical `kind`, rat
 than relying on legacy aliases or the removed flag. It does not change daemon
 Management Protocol 1 or offline upgrade interface 2.
 
-Starting a Spec validates its persisted initial Task plan in the same transaction
-as its Open → In Progress transition. Builds-On chains require complete root
-configuration and valid inheritance; same-Spec Waits-For Relationships require no
-Stack ancestry or publication configuration. Independent Tasks, independent derived
-Stacks with Waits-For coordination, and direct waits on transitive ancestors remain
-supported; Forge does not merge multiple code branches. Configured members must retain compatible Publication
-Checks and dispatched profiles. Invalid plans remain Open without transition history.
-
-Open Specs permit incomplete intermediate plans. Once a Spec starts, ordinary
-child Task creation, prerequisite addition/removal, and root reconfiguration are
-rejected transactionally. Comments and otherwise permitted Body edits remain available. Preparation and existing explicit
-ownership/evidence recovery operations are not structural replanning; they do not
-grant permission to rewrite a started plan. This initial product limitation does
-not make Spec plans inherently immutable. See
-[the Spec-start decision](../crates/docs/adr/0009-spec-start-gates-initial-plan-execution.md).
-
-Spec child Tasks execute only while their parent is In Progress. Manual start,
-Manual attempt begin, Assignment-bound start, explicit claims and
-Check-bound dispatch revalidate the persisted plan at authorization, including
-upgraded In Progress plans. An Open parent reports `spec-execution-blocked`; missing
-required inheritance reports Task/prerequisite identities with `invalid-spec-plan`.
-Configured Stack execution also rechecks the pinned Base Commit and verified
-predecessor lineage; an initial attempt must bind the exact Stack input commit.
-Standalone Tasks and Wayfinder children have no Spec-parent gate. Planning and
-read-only operations remain available. See safe recovery
-for retained legacy checkouts; changing lifecycle alone does not repair a plan.
+An Open Spec is a draft plan: its Tasks cannot start until the Spec starts.
+Starting a Spec validates nothing about its plan. Tasks may be added under an
+Open or In Progress Spec; a Done Spec refuses new Tasks with `spec-done`.
 
 A Spec or Wayfinder may belong to one Initiative. Membership is non-hierarchical,
 independent of lifecycle, and explicitly detachable; it neither reparents Records
 nor creates dependencies.
 
-Normal lifecycle remains `open` → `in-progress` → `done`. Direct prerequisites
-must be Done before starting, and children must be Done before completing their
-parent. Done bodies and completion resolutions are immutable. Records remain
-retained rather than deleted. Comments are immutable; `record updates` is the
-Forge-authored Update Log. Assignment recovery retains its separate, conservative
-reopen and retirement rules.
+### Lifecycle
 
-### Explicit operator-forced completion
+Any client moves any Record; no owner is stored. Only these refuse a move:
 
-Establish safety first: inspect Assignment/recovery evidence and close or invalidate
-open Manual attempts through existing supported operations. Resolve uncertain
-ownership and unsafe retained resources using Assignment recovery
-and [Managed Worktrees](worktrees.md), not force. Missing heartbeats are not proof
-of retirement; a clean retained historical checkout is not a cleanup target merely
-because its Record is obsolete.
-
-Completion launches no work: newly eligible work waits for an explicit command.
+- `start` (Open to In Progress): the Record is not Open
+  (`invalid-status-transition`), a direct prerequisite is not Done
+  (`dependencies-not-done`), or its parent Spec is Open (`parent-spec-open`).
+  There is no override.
+- `done` (Open or In Progress to Done, every Record Type): a child is not Done
+  (`children-not-done`). From Open, a nonblank `--message` (the Completion
+  Resolution) is required (`resolution-required`); from In Progress it is optional.
+  Prerequisites, Checks and Findings are never read.
+- `reopen` (In Progress or Done to Open): a nonblank `--message` is required, and a
+  Done Record whose parent is Done stays Done (`parent-done`). An In Progress child
+  of a Done Spec may be reopened. Dependents already started are left alone.
 
 ```sh
-forge record done 44 --force --resolution 'Superseded by replacement work' --workspace personal --json
+forge record done 44 --message 'Shipped in another repository' --workspace personal
+forge record reopen 44 --message 'Reverted; the fix broke the build' --workspace personal
 ```
 
-Force closes only the selected safe Open or In Progress Record, of any type,
-without starting it. It requires a nonblank Completion Resolution and bypasses
-workflow/completion gates, not active Assignments, open Manual attempts,
-unresolved ownership, or unsafe retained resource state. It performs no cleanup,
-mode change, hold clearing, assessment rewrite, or child closure. Unmet prerequisites,
-unfinished children, pending/failed Checks, blocking Findings, invalid legacy plans,
-parent execution gates and missing publication can be bypassed. Their evidence,
-dependency links, Stack configuration, profile revisions and Check pins are unchanged.
-This is not a new status or replacement relationship.
+The `reopened` Update carries the explanation and the cleared Completion
+Resolution as `message` and `previous_resolution`, so reopening loses nothing.
+Body edits are allowed until Done, and again after reopen; they log only
+`body-edited` and change nothing else. Opening a Task reads no Git. Records are
+retained rather than deleted, Comments are immutable, and `record updates` is
+the Forge-authored Update Log.
 
-The operator `record_done` RPC accepts the additive `force` boolean (default
-`false`) alongside `id` and `completion_resolution` in its existing selected
-Workspace envelope. `forced_completion` in completion and show/list responses
-contains the linked Update ID, operator authority attribution, supplied resolution,
-and transaction-time `{code, message}` bypassed gates. Readable inspection reports
-the same override. Already-Done force replies set `already_done: true` and cannot
-rewrite original metadata, label normal completion forced, or append an Update.
-Assignment Capability completion and outcome payloads reject override fields:
-workers cannot waive their own requirements. `--force` and the required existing
-`--resolution` are sufficient explicit authorization; execution is noninteractive,
-with no preview, confirmation or second reason flag. The existing operator API's
-`operator` attribution is an authority label, not newly authenticated personal identity.
-
-A new forced transition returns `dependency_consequences` with
-`newly_eligible_record_ids` and a `warning`; readable output reports the same IDs
-(or explicitly none) and warning. These are transaction-time workflow consequences,
-not a later readiness inventory. Only Open direct dependents with all prerequisites
-Done and valid persisted parent/plan/Stack authorization are reported. Other
-prerequisites or an independently blocked plan/Stack can keep a dependent ineligible.
-Already-Done replies and read-only inspection omit this operation-only result;
-retries do not imply new eligibility changes. This additive response member defaults
-to absent when decoding older responses; clients rejecting unknown fields need a
-matching revision. Non-forced completion responses omit it and retain normal semantics.
-
-Forced Done satisfies ordinary dependency gates exactly like normal Done. Workflow
-eligibility is **not dispatchability**, a launch promise, passing Checks or verified
-publication. Provider configuration, Execution Mode, holds and execution safety
-remain independent dispatch gates. Stack inheritance still requires its own verified
-repository result: forcing a predecessor Done supplies no missing commit or
-publication evidence. Newly eligible work never launches by itself. Closing a parent leaves every child unchanged (and a Spec's
-children still require an In Progress parent for execution).
-
-Done is closure, not assessment certification. Completion without force retains all
-normal requirements. Already-Done requests preserve the original resolution,
-forced/normal distinction and immutable Update Log even if a different explanation
-is supplied. This feature does not authorize live Record cleanup, legacy Stack
-migration, installation, release activation or rollout.
+Forced completion is gone. A Record that an older version force-completed still
+shows `forced_completion` (its Update ID, actor, resolution and bypassed gates)
+in `record show`, as history.
 
 ## Record Checks and Assessments (Tasks only)
 
@@ -383,8 +271,7 @@ For a complete two-review handback walkthrough, see [Complete a Task manually](m
 
 Start the Task explicitly, then inspect `record check work <record>`. Freshness starts
 at generation 1. No Managed Worktree, Agent Profile or provider launch is needed.
-Explicit Manual Execution Mode and confirmed safe ownership/resource state are required
-for Manual attempts and completion. These commands do not retire ownership, reconcile
+Confirmed safe ownership/resource state is required for Manual attempts. These commands do not retire ownership, reconcile
 resources or clear holds.
 Dispatched Tasks instead use Check-bound Assignment outcomes, not Manual attempts.
 

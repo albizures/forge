@@ -40,10 +40,6 @@ async fn stack_configuration_and_preparation_round_trip_through_scoped_rpc() {
     let task = client.open_task(forge_rpc::SelectedRecordRequest::selected("test", forge_rpc::OpenTaskRequest {
         body: "Publish a slice".into(), project_slug: Some("alpha".into()), generated_by_ids: vec![],
     })).await.unwrap();
-    client.execution_mode_set(forge_rpc::SelectedRecordRequest::selected("test", forge_rpc::SetExecutionModeRequest {
-        id: task.id, expected: task.execution_mode, mode: forge_app::ExecutionMode::Manual,
-        actor: "operator".into(), message: "Manual stack fixture".into(),
-    })).await.unwrap();
     assert!(client.task_stack(selected(task.id, Action::Show)).await.unwrap().is_none());
     let source = StackSource::Root { destination: Destination { repository: "acme/widgets".into(), remote: "origin".into(), branch: "release/2.x".into() } };
     let configured = client.task_stack(selected(task.id, Action::Configure { source })).await.unwrap().unwrap();
@@ -71,7 +67,7 @@ async fn stack_configuration_and_preparation_round_trip_through_scoped_rpc() {
             disposition: forge_app::outcomes::OutcomeDisposition::Complete, findings: vec![], verifications: vec![] };
         client.record_outcome_submit(forge_rpc::SelectedRecordRequest::selected("test", forge_rpc::RecordOutcomeSubmitRequest { record: task.id, outcome })).await.unwrap();
     }
-    forge_rpc::RecordApiClient::done(&client, forge_rpc::SelectedRecordRequest::selected("test", forge_rpc::DoneRecordRequest { id: task.id, completion_resolution: None, force: false })).await.unwrap();
+    forge_rpc::RecordApiClient::done(&client, forge_rpc::SelectedRecordRequest::selected("test", forge_rpc::DoneRecordRequest { id: task.id, completion_resolution: None })).await.unwrap();
     server.abort();
     let _ = server.await;
     std::fs::remove_dir_all(root).unwrap();

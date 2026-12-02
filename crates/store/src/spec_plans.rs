@@ -1,46 +1,7 @@
-//! Writer-transaction enforcement for initial Spec plans. No external observations.
+//! Spec plan and Stack checks for `ready` and Stack preparation (ticket 05 replaces them).
 use super::{load_record, stacks, storage_error};
 use forge_app::{RecordStatus, RecordType, RegistrationError};
 use rusqlite::{Connection, OptionalExtension};
-
-pub(super) fn editable_spec(c: &Connection, spec: u64) -> Result<(), RegistrationError> {
-    let record = load_record(c, spec)?;
-    if record.record_type == RecordType::Spec && record.status != RecordStatus::Open {
-        return Err(RegistrationError::new(
-            "spec-plan-started",
-            format!(
-                "Spec {spec} has started; ordinary structural edits are disabled; preserve prepared work and use explicit supported recovery"
-            ),
-        ));
-    }
-    Ok(())
-}
-
-pub(super) fn editable_task(c: &Connection, task: u64) -> Result<(), RegistrationError> {
-    let spec: Option<i64> = c.query_row(
-        "SELECT r.id FROM record_relationships p JOIN records r ON r.id = p.parent_id WHERE p.child_id = ?1 AND p.kind = 'parent-child' AND r.record_type = 'spec'",
-        [task.cast_signed()], |r| r.get(0),
-    ).optional().map_err(storage_error)?;
-    if let Some(spec) = spec {
-        editable_spec(c, spec.cast_unsigned())?;
-    }
-    Ok(())
-}
-
-pub(super) fn editable_stack_suffix(c: &Connection, task: u64) -> Result<(), RegistrationError> {
-    let mut statement = c.prepare(
-        "WITH RECURSIVE links(record_id, predecessor) AS (SELECT record_id, predecessor FROM task_stacks UNION SELECT from_id, to_id FROM builds_on_dependencies), suffix(id) AS (SELECT ?1 UNION SELECT record_id FROM links JOIN suffix ON predecessor = suffix.id) SELECT id FROM suffix"
-    ).map_err(storage_error)?;
-    let ids = statement
-        .query_map([task.cast_signed()], |r| r.get::<_, i64>(0))
-        .map_err(storage_error)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(storage_error)?;
-    for id in ids {
-        editable_task(c, id.cast_unsigned())?;
-    }
-    Ok(())
-}
 
 /// Parent/plan preflight is also used before external preparation. It never mutates state.
 pub(super) fn execution_plan(c: &Connection, task: u64) -> Result<(), RegistrationError> {

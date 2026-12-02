@@ -53,7 +53,6 @@ async fn operators_submit_bound_manual_outcomes_with_evidence_freshness_and_dura
     let check = checks[0]["id"].as_u64().unwrap();
     assert_eq!(checks[0]["name"], "Implementation");
     json(run(&["record", "start", &task, "--json"]));
-    assert!(!run(&["record", "done", &task]).status.success());
     let evidence =
         serde_json::json!({"kind":"artifact", "uri":"urn:report:v1", "sha256":"a".repeat(64)});
     let path = root.path().join("input.json");
@@ -137,7 +136,6 @@ async fn operators_submit_bound_manual_outcomes_with_evidence_freshness_and_dura
         json(submit("invalidate-work", &invalidate))["generation"],
         2
     );
-    assert!(!run(&["record", "done", &task]).status.success());
     assert_eq!(
         json(submit("outcome", &outcome)),
         accepted,
@@ -178,9 +176,6 @@ async fn operators_submit_bound_manual_outcomes_with_evidence_freshness_and_dura
             forge_app::RecordRelationshipKind::DependsOn,
         )
         .unwrap();
-    let blocked = run(&["record", "done", &task]);
-    assert!(!blocked.status.success());
-    assert!(String::from_utf8_lossy(&blocked.stderr).contains("dependencies-not-done"));
     repository.start_record(prerequisite.id).unwrap();
     let prerequisite_check = repository
         .list_record_checks(prerequisite.id)

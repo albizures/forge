@@ -129,33 +129,11 @@ pub struct AcceptedOutcome {
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct WorkState {
-    pub progress: TaskProgress,
     pub generation: u64,
     pub input: Option<Evidence>,
     pub output: Option<Evidence>,
     pub latest_invalidation: Option<WorkInvalidation>,
 }
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub struct TaskProgress {
-    pub remediation_cycles: u32,
-    pub baseline: Option<Evidence>,
-    pub verified_resolutions: u64,
-    pub stop_reason: Option<String>,
-    pub interrupted_checks: Vec<CheckRetries>,
-    pub resets: Vec<ProgressReset>,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct CheckRetries {
-    pub check_id: u64,
-    pub interruptions: u32,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct ProgressReset {
-    pub actor: String,
-    pub message: String,
-    pub created_at_millis: u64,
-}
-
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct WorkInvalidation {
     pub generation: u64,

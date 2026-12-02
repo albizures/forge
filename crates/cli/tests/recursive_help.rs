@@ -51,15 +51,6 @@ fn subtree_nested_and_leaf_paths_are_bounded() {
 }
 
 #[test]
-fn execution_mode_help_promises_nothing_automatic() {
-    let words = help(&["record", "execution-mode", "--help"])
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    assert!(words.contains("Dispatched launches nothing"));
-}
-
-#[test]
 fn ordinary_help_remains_equivalent() {
     for path in [
         vec![],

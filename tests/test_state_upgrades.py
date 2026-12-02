@@ -74,7 +74,7 @@ class StateUpgradeTests(unittest.TestCase):
                 identity = str(record["id"])
                 self.command("forge", "record", "comment", identity, "--workspace", "personal", "--message", "Preserve my comment")
                 self.command("forge", "record", "start", identity, "--workspace", "personal")
-                self.command("forge", "record", "done", identity, "--workspace", "personal", "--resolution", "Ordinary historical closure")
+                self.command("forge", "record", "done", identity, "--workspace", "personal", "--message", "Ordinary historical closure")
                 before = self.command("forge", "record", "show", identity, "--workspace", "personal", "--json").stdout
                 history = self.command("forge", "record", "updates", identity, "--workspace", "personal", "--json").stdout
                 comments = self.command("forge", "record", "comments", identity, "--workspace", "personal", "--json").stdout

@@ -43,10 +43,6 @@ fn successive_cycles_retain_responses_dispositions_amendments_and_notes_after_re
         assert_eq!(f.state, FindingState::AwaitingReview);
         assert_eq!(f.latest_activity.response, Some(response));
         assert!(f.blocking);
-        assert_eq!(
-            repo.done_record(task.id, None).unwrap_err().code,
-            "completion-blocked"
-        );
     }
     f = mutate(
         &repo,
@@ -337,67 +333,6 @@ fn independent_connections_serialize_every_review_action_with_observed_versions(
         assert_eq!(repo.list_record_updates(task.id).unwrap().len(), before + 1);
         drop(repo);
         std::fs::remove_file(path).unwrap();
-    }
-}
-#[test]
-fn completion_racing_amend_or_reopen_never_leaves_a_done_task_with_a_blocker() {
-    use std::sync::{Arc, Barrier};
-    for reopen in [false, true] {
-        for _ in 0..10 {
-            let path = path("done-race");
-            let repo = Repository::open(&path).unwrap();
-            let task = task(&repo);
-            repo.start_record(task.id).unwrap();
-            check_tests::assess(&repo, task.id, Verdict::Pass);
-            let mut f = repo
-                .raise_record_finding(
-                    task.id,
-                    &raise(if reopen {
-                        Severity::Major
-                    } else {
-                        Severity::Minor
-                    }),
-                )
-                .unwrap();
-            if reopen {
-                f = mutate(&repo, &f, Change::Resolve).unwrap();
-            }
-            let other = Repository::open(&path).unwrap();
-            let barrier = Arc::new(Barrier::new(2));
-            let b = barrier.clone();
-            let a = std::thread::spawn(move || {
-                b.wait();
-                repo.done_record(task.id, None)
-            });
-            let b = std::thread::spawn(move || {
-                barrier.wait();
-                mutate(
-                    &other,
-                    &f,
-                    if reopen {
-                        Change::Reopen
-                    } else {
-                        Change::Amend {
-                            severity: None,
-                            blocking: Some(true),
-                        }
-                    },
-                )
-            });
-            let (done, changed) = (a.join().unwrap(), b.join().unwrap());
-            assert_ne!(done.is_ok(), changed.is_ok());
-            match done {
-                Ok(_) => assert_eq!(changed.unwrap_err().code, "record-done"),
-                Err(error) => assert_eq!(error.code, "completion-blocked"),
-            }
-            let repo = Repository::open(&path).unwrap();
-            let f = &repo.list_record_findings(task.id, None, 10).unwrap().findings[0];
-            if repo.show_record(task.id).unwrap().status == RecordStatus::Done {
-                assert!(!f.blocking || f.state == FindingState::Resolved);
-            }
-            drop(repo);
-            std::fs::remove_file(path).unwrap();
-        }
     }
 }
 #[test]

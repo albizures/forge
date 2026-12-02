@@ -40,105 +40,6 @@ fn resolve(version: u64) -> FindingResolveInput {
     }
 }
 #[test]
-fn blocking_findings_combine_with_checks_and_only_verified_resolution_unblocks() {
-    let repository = Repository::in_memory().unwrap();
-    let task = task(&repository);
-    repository.start_record(task.id).unwrap();
-    let major = repository
-        .raise_record_finding(task.id, &raise(Severity::Major))
-        .unwrap();
-    let critical = repository
-        .raise_record_finding(task.id, &raise(Severity::Critical))
-        .unwrap();
-    let minor = repository
-        .raise_record_finding(task.id, &raise(Severity::Minor))
-        .unwrap();
-    assert!(major.blocking && critical.blocking && !minor.blocking);
-    let check = repository.list_record_checks(task.id).unwrap().remove(0);
-    let error = repository.done_record(task.id, None).unwrap_err();
-    assert!(
-        error
-            .message
-            .contains(&format!("Check IDs: [{}]", check.id))
-    );
-    assert!(
-        error
-            .message
-            .contains(&format!("Finding IDs: [{}, {}]", major.id, critical.id))
-    );
-    check_tests::assess(&repository, task.id, Verdict::Pass);
-    assert_eq!(
-        repository
-            .show_record_finding(task.id, major.id, None, 10)
-            .unwrap()
-            .finding
-            .state,
-        FindingState::Open
-    );
-    assert_eq!(
-        repository.done_record(task.id, None).unwrap_err().code,
-        "completion-blocked"
-    );
-    for finding in [major, critical] {
-        let resolved = repository
-            .resolve_record_finding(task.id, finding.id, &resolve(1))
-            .unwrap();
-        assert_eq!(resolved.state, FindingState::Resolved);
-        assert_eq!(resolved.version, 2);
-        assert_eq!(resolved.raised, finding.raised);
-        let before = repository.list_record_updates(task.id).unwrap();
-        assert_eq!(
-            repository
-                .resolve_record_finding(task.id, finding.id, &resolve(1))
-                .unwrap_err()
-                .code,
-            "stale-version"
-        );
-        assert_eq!(
-            repository
-                .resolve_record_finding(task.id, finding.id, &resolve(2))
-                .unwrap_err()
-                .code,
-            "invalid-transition"
-        );
-        assert_eq!(repository.list_record_updates(task.id).unwrap(), before);
-        let page = repository
-            .show_record_finding(task.id, finding.id, None, 1)
-            .unwrap();
-        assert_eq!(page.activities.len(), 1);
-        assert_eq!(page.activities[0], finding.raised);
-        let next = repository
-            .show_record_finding(task.id, finding.id, page.next_cursor, 1)
-            .unwrap();
-        assert_eq!(next.activities[0], resolved.latest_activity);
-        assert!(next.next_cursor.is_none());
-        assert!(before.iter().any(|u| u.kind
-            == RecordUpdateKind::FindingActivity {
-                activity_id: resolved.latest_activity.id
-            }));
-    }
-    let before = repository.list_record_updates(task.id).unwrap().len();
-    repository.done_record(task.id, None).unwrap();
-    assert_eq!(
-        repository.list_record_updates(task.id).unwrap().len(),
-        before + 1
-    );
-    assert_eq!(
-        repository
-            .raise_record_finding(task.id, &raise(Severity::Minor))
-            .unwrap_err()
-            .code,
-        "record-done"
-    );
-    assert_eq!(
-        repository
-            .resolve_record_finding(task.id, minor.id, &resolve(1))
-            .unwrap()
-            .state,
-        FindingState::Resolved
-    );
-}
-#[test]
 fn origins_are_same_task_and_invalidated_assessments_remain_historical_origins() {
     let repository = Repository::in_memory().unwrap();
     let first = task(&repository);
@@ -279,52 +180,6 @@ fn finding_and_record_update_roll_back_together() {
     assert_eq!(page.finding, finding);
     assert_eq!(page.activities.len(), 1);
 }
-#[test]
-fn completion_racing_blocker_creation_never_commits_a_blocked_done_task() {
-    use std::sync::{Arc, Barrier};
-    for _ in 0..20 {
-        let path = std::env::temp_dir().join(format!(
-            "forge-finding-race-{}-{}.sqlite",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let repository = Repository::open(&path).unwrap();
-        let task = task(&repository);
-        repository.start_record(task.id).unwrap();
-        check_tests::assess(&repository, task.id, Verdict::Pass);
-        let other = Repository::open(&path).unwrap();
-        let barrier = Arc::new(Barrier::new(2));
-        let b = barrier.clone();
-        let completion = std::thread::spawn(move || {
-            b.wait();
-            repository.done_record(task.id, None)
-        });
-        let mutation = std::thread::spawn(move || {
-            barrier.wait();
-            other.raise_record_finding(task.id, &raise(Severity::Critical))
-        });
-        let completion = completion.join().unwrap();
-        let mutation = mutation.join().unwrap();
-        assert!(!(completion.is_ok() && mutation.is_ok()));
-        if let Err(error) = &mutation {
-            assert_eq!(error.code, "record-done");
-        }
-        let repository = Repository::open(&path).unwrap();
-        let findings = repository.list_record_findings(task.id, None, 10).unwrap();
-        assert_eq!(findings.findings.len(), usize::from(mutation.is_ok()));
-        if mutation.is_ok() {
-            assert_eq!(
-                repository.done_record(task.id, None).unwrap_err().code,
-                "completion-blocked"
-            );
-        }
-        drop(repository);
-        std::fs::remove_file(path).unwrap();
-    }
-}
 
 #[test]
 #[allow(clippy::too_many_lines)]
@@ -358,9 +213,6 @@ fn findings_survive_restart_and_application_compares_evidence_without_git() {
             project_slugs: vec!["alpha".into()],
             generated_by_ids: vec![],
         })
-        .unwrap();
-    repository
-        .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
         .unwrap();
     let finding = repository
         .raise_record_finding(task.id, &raise(Severity::Major))

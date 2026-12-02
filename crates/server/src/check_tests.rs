@@ -5,60 +5,6 @@ use forge_rpc::{
     RecordIdRequest, SelectedRecordRequest,
 };
 
-pub(super) fn pass_checks(repository: &dyn forge_app::RecordRepository, record: u64) {
-    let mode = repository.show_record(record).unwrap().execution_mode;
-    if mode != forge_app::ExecutionMode::Manual {
-        repository.set_record_execution_mode(record, mode, forge_app::ExecutionMode::Manual, "fixture", "Manual evidence setup").unwrap();
-    }
-    for check in repository.list_record_checks(record).unwrap() {
-        if check.current_verdict == Some(Verdict::Pass) {
-            continue;
-        }
-        if repository.show_record(record).unwrap().status == forge_app::RecordStatus::Open {
-            repository.start_record(record).unwrap();
-        }
-        let work = repository.record_work_state(record).unwrap();
-        let evidence = if check.position == 0 {
-            work.input
-        } else {
-            work.output
-        }
-        .unwrap_or_else(|| forge_app::outcomes::Evidence::Artifact {
-            uri: "urn:fixture:deliverable".into(),
-            sha256: "a".repeat(64),
-        });
-        let id = format!("fixture-{record}-{}-{}", check.id, work.generation);
-        repository
-            .begin_record_attempt(
-                record,
-                &forge_app::outcomes::AttemptInput {
-                    id: id.clone(),
-                    check_id: check.id,
-                    generation: work.generation,
-                    evidence: evidence.clone(),
-                    actor: "test operator".into(),
-                },
-            )
-            .unwrap();
-        repository
-            .submit_record_outcome(
-                record,
-                &forge_app::outcomes::OutcomeInput {
-                    attempt_id: id,
-                    generation: work.generation,
-                    evidence,
-                    verdict: Verdict::Pass,
-                    actor: "test operator".into(),
-                    message: "Fixture deliverables verified".into(),
-                    disposition: forge_app::outcomes::OutcomeDisposition::Complete,
-                    findings: vec![],
-                    verifications: vec![],
-                },
-            )
-            .unwrap();
-    }
-}
-
 async fn manual_pass(
     client: &jsonrpsee::http_client::HttpClient,
     record: u64,
@@ -141,16 +87,6 @@ async fn checks_round_trip_over_typed_rpc_and_preserve_workspace_bounds() {
         .start(selected(RecordIdRequest { id: task.id }))
         .await
         .unwrap();
-    assert!(
-        client
-            .done(selected(DoneRecordRequest {
-                id: task.id,
-                completion_resolution: None,
-                force: false,
-            }))
-            .await
-            .is_err()
-    );
     let input = AssessmentInput {
         expected_version: check.version,
         verdict: Verdict::Pass,
@@ -262,25 +198,14 @@ async fn checks_round_trip_over_typed_rpc_and_preserve_workspace_bounds() {
         next.activities[0].invalidation.as_ref().unwrap().message,
         "Withdraw verdict"
     );
-    assert!(
-        client
-            .done(selected(DoneRecordRequest {
-                id: task.id,
-                completion_resolution: None,
-                force: false,
-            }))
-            .await
-            .is_err()
-    );
     let passed = manual_pass(&client, task.id, check.id, 2, "rpc-second").await;
     assert_eq!(client.show(selected(RecordIdRequest { id: task.id })).await.unwrap().status, "in_progress");
-    let unauthorized = client.done(SelectedRecordRequest::selected("missing", DoneRecordRequest { id: task.id, completion_resolution: None, force: false })).await;
+    let unauthorized = client.done(SelectedRecordRequest::selected("missing", DoneRecordRequest { id: task.id, completion_resolution: None })).await;
     assert!(unauthorized.is_err());
     client
         .done(selected(DoneRecordRequest {
             id: task.id,
             completion_resolution: None,
-            force: false,
         }))
         .await
         .unwrap();
@@ -297,49 +222,6 @@ async fn checks_round_trip_over_typed_rpc_and_preserve_workspace_bounds() {
         .unwrap_err();
     assert!(frozen.to_string().contains("record-done"));
     server.abort();
-}
-
-#[tokio::test]
-async fn selected_rpc_completion_rechecks_dependencies_and_safe_ownership() {
-    let database_path = std::env::temp_dir().join(format!(
-        "forge-completion-rpc-{}-{}.sqlite3",
-        std::process::id(),
-        SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
-    ));
-    let store = SqliteProjectRepository::open(&database_path).unwrap();
-    store.insert_legacy_agent_profiles().unwrap();
-    crate::test_projects::register(&store, "alpha", None);
-    let task = store.open_typed_record(&NewTypedRecord {
-        record_type: RecordType::Task, body: "Complete explicitly".into(),
-        project_slugs: vec!["alpha".into()], generated_by_ids: vec![],
-    }).unwrap();
-    pass_checks(&store, task.id);
-    let prerequisite = store.in_record_workspace("test").unwrap().open_typed_record(&NewTypedRecord {
-        record_type: RecordType::Task, body: "Late prerequisite".into(),
-        project_slugs: vec![], generated_by_ids: vec![],
-    }).unwrap();
-    store.relate_records(task.id, prerequisite.id, forge_app::RecordRelationshipKind::DependsOn).unwrap();
-    let daemon = Daemon::new(Application::new(
-        Box::new(SqliteProjectRepository::open(&database_path).unwrap()),
-        Box::new(TestInspector),
-    ).with_workspace_repository(Box::new(SqliteProjectRepository::open(&database_path).unwrap())));
-    let request = serde_json::json!({"workspace":"test", "id":task.id});
-    let before = store.list_record_updates(task.id).unwrap();
-    let blocked = rpc_call(daemon.clone(), "record.done", request.clone()).await;
-    assert_eq!(blocked["error"]["data"], "dependencies-not-done", "{blocked}");
-    assert_eq!(store.list_record_updates(task.id).unwrap(), before);
-    pass_checks(&store, prerequisite.id);
-    store.done_record(prerequisite.id, None).unwrap();
-    store.insert_legacy_agent_assignment("completion-rpc", task.id, "alpha").unwrap();
-    let blocked = rpc_call(daemon.clone(), "record.done", request.clone()).await;
-    assert_eq!(blocked["error"]["data"], "execution-mode-unsafe-ownership", "{blocked}");
-    store.close_legacy_agent_assignment("completion-rpc", "retired").unwrap();
-    let wrong_scope = rpc_call(daemon.clone(), "record.done", serde_json::json!({"workspace":"missing", "id":task.id})).await;
-    assert!(wrong_scope.get("error").is_some());
-    assert_eq!(store.show_record(task.id).unwrap().status, forge_app::RecordStatus::InProgress);
-    let done = rpc_call(daemon, "record.done", request).await;
-    assert_eq!(done["result"]["status"], "done", "{done}");
-    let _ = std::fs::remove_file(database_path);
 }
 
 #[tokio::test]

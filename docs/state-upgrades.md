@@ -8,8 +8,9 @@ it never migrates, resets, or rewrites an older store's marker.
 Supported transfers target schema **21** from schema **20**, plus same-schema
 transfers of schema 21. A store at schema 19 or older is refused with a pointer to
 Forge's Stop revision (`56cd147`): upgrade it to schema 20 there first. The 20 → 21
-step drops the tables nothing reads any more and keeps every other table row for
-row; it refuses only open Assignments, unretired Assignment resources and a live
+step drops the tables nothing reads any more, reshapes `records` (no Execution
+Mode) and `record_updates` (the reopen kind) keeping every row and field, and
+keeps every other table row for row; it refuses only open Assignments, unretired Assignment resources and a live
 dispatch scan lease. The [store README](../crates/store/README.md#upgrading-from-schema-20)
 lists the tables and the checks. Newer, foreign, corrupt and structurally
 inconsistent stores are rejected. A same-schema application update still needs

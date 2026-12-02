@@ -6,8 +6,8 @@ use forge_app::outcomes::{
     WorkInvalidationInput,
 };
 use forge_app::{
-    ExecutionMode, NewTypedRecord, Project, ProjectRepository, RecordRepository, RecordStatus,
-    RecordType, WorkspaceRepository,
+    NewTypedRecord, Project, ProjectRepository, RecordRepository, RecordStatus, RecordType,
+    WorkspaceRepository,
 };
 use forge_store::SqliteProjectRepository;
 
@@ -137,9 +137,6 @@ fn complete_manual_release_survives_restart_with_repository_and_artifact_evidenc
             })
             .unwrap()
             .id;
-        store
-            .set_stored_execution_mode(task, ExecutionMode::Manual)
-            .unwrap();
         store.start_record(task).unwrap();
         let checks = store.list_record_checks(task).unwrap();
         let a = evidence(repository, "a");
@@ -178,7 +175,6 @@ fn complete_manual_release_survives_restart_with_repository_and_artifact_evidenc
                 .iter()
                 .all(|c| c.current_verdict.is_none())
         );
-        assert!(store.done_record(task, None).is_err());
         // An unaccepted late submission is stale, unlike exact accepted replay.
         assert_eq!(
             store.submit_record_outcome(task, &first).unwrap_err().code,

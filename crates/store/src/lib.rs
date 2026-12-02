@@ -18,8 +18,8 @@ use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 mod check_templates;
 mod checks;
 mod completion;
-mod execution_modes;
 mod findings;
+mod lifecycle;
 mod ordering_dependencies;
 mod outcome_findings;
 mod outcomes;
@@ -29,7 +29,6 @@ mod schema_compatibility;
 mod spec_plans;
 mod stacks;
 mod task_inspection;
-mod task_progress;
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
 pub mod upgrade;
@@ -98,9 +97,7 @@ impl SqliteProjectRepository {
                 workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE RESTRICT,
                 body TEXT NOT NULL,
                 status TEXT NOT NULL CHECK (status IN ('open', 'in_progress', 'done')),
-                completion_resolution TEXT,
-                execution_mode TEXT NOT NULL DEFAULT 'manual' CHECK(execution_mode IN ('manual', 'dispatched'))
-            );
+                completion_resolution TEXT);
             CREATE TABLE IF NOT EXISTS record_projects (
                 record_id INTEGER NOT NULL REFERENCES records(id),
                 project_slug TEXT NOT NULL REFERENCES projects(slug),
@@ -114,11 +111,11 @@ impl SqliteProjectRepository {
                 kind TEXT NOT NULL CHECK (kind IN ('parent-child', 'depends-on', 'generated-by', 'initiative')),
                 PRIMARY KEY (from_id, to_id, kind)
             );
-            CREATE TABLE IF NOT EXISTS record_updates (
+            CREATE TABLE IF NOT EXISTS \"record_updates\" (
                 id INTEGER PRIMARY KEY NOT NULL,
                 record_id INTEGER NOT NULL REFERENCES records(id),
                 created_at_millis INTEGER NOT NULL,
-                kind TEXT NOT NULL CHECK (kind IN ('created', 'body-edited', 'status-transition', 'relationship-added', 'relationship-removed', 'comment-added', 'comment-deleted', 'check-assessed', 'check-invalidated', 'finding-activity', 'execution-mode-changed')),
+                kind TEXT NOT NULL CHECK (kind IN ('created', 'body-edited', 'status-transition', 'relationship-added', 'relationship-removed', 'comment-added', 'comment-deleted', 'check-assessed', 'check-invalidated', 'finding-activity', 'execution-mode-changed', 'reopened')),
                 from_mode TEXT,
                 to_mode TEXT,
                 mode_actor TEXT,
@@ -129,7 +126,9 @@ impl SqliteProjectRepository {
                 to_status TEXT,
                 related_record_id INTEGER REFERENCES records(id),
                 comment_id INTEGER,
-                relationship_kind TEXT CHECK (relationship_kind IN ('parent-child', 'depends-on', 'generated-by', 'initiative'))
+                relationship_kind TEXT CHECK (relationship_kind IN ('parent-child', 'depends-on', 'generated-by', 'initiative')),
+                message TEXT,
+                previous_resolution TEXT
             );
             CREATE TABLE IF NOT EXISTS record_comments (
                 id INTEGER PRIMARY KEY NOT NULL,
@@ -212,7 +211,6 @@ impl SqliteProjectRepository {
         completion::schema(connection)?;
         checks::schema(connection)?;
         outcomes::schema(connection)?;
-        task_progress::schema(connection)?;
         findings::schema(connection)?;
         check_templates::schema(connection)?;
         migrate_record_status_schema(connection)?;
@@ -795,43 +793,6 @@ impl RecordRepository for SqliteProjectRepository {
         Ok(Box::new(self.in_record_workspace(workspace)?))
     }
 
-    fn set_task_base_commit(&self, record_id: u64, commit: &str) -> Result<(), RegistrationError> {
-        self.record_workspace(record_id)?;
-        if commit.trim().is_empty() {
-            return Err(RegistrationError::new(
-                "invalid-base-commit",
-                "Task Base Commit must not be blank",
-            ));
-        }
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        let record = load_record(&connection, record_id)?;
-        if record.record_type != RecordType::Task || record.project_slugs.len() != 1 {
-            return Err(RegistrationError::new(
-                "invalid-base-commit",
-                "only a single-Project Task has a Task Base Commit",
-            ));
-        }
-        connection
-            .execute(
-                "INSERT INTO task_base_commits (record_id, base_commit) VALUES (?1, ?2)",
-                params![record_id.cast_signed(), commit],
-            )
-            .map_err(|error| {
-                if matches!(
-                    error.sqlite_error_code(),
-                    Some(ErrorCode::ConstraintViolation)
-                ) {
-                    RegistrationError::new("base-commit-exists", "Task Base Commit is immutable")
-                } else {
-                    storage_error(error)
-                }
-            })?;
-        Ok(())
-    }
-
     fn task_base_commit(&self, record_id: u64) -> Result<Option<String>, RegistrationError> {
         self.record_workspace(record_id)?;
         let connection = self
@@ -943,11 +904,16 @@ impl RecordRepository for SqliteProjectRepository {
         self.ensure_record_workspace(&transaction, spec_id)?;
         let workspace = record_workspaces::owner(&transaction, spec_id)?;
         let spec = load_record(&transaction, spec_id)?;
-        spec_plans::editable_spec(&transaction, spec_id)?;
         if spec.record_type != RecordType::Spec {
             return Err(RegistrationError::new(
                 "invalid-parent-type",
                 "a Task may be opened under a Spec only",
+            ));
+        }
+        if spec.status == RecordStatus::Done {
+            return Err(RegistrationError::new(
+                "spec-done",
+                format!("Spec {spec_id} is Done; a finished plan takes no new Tasks"),
             ));
         }
         if let Some(expected) = expected_template_version {
@@ -1275,56 +1241,18 @@ impl RecordRepository for SqliteProjectRepository {
         if updated == 0 {
             return record_or_transition_error(&transaction, id);
         }
-        if load_record(&transaction, id)?.record_type == RecordType::Task {
-            outcomes::invalidate(&transaction, id, "operator", "Task inputs edited")?;
-        }
         insert_update(&transaction, id, RecordUpdateKind::BodyEdited)?;
         let record = load_record(&transaction, id)?;
         transaction.commit().map_err(storage_error)?;
         Ok(record)
     }
 
-    fn set_record_execution_mode(
-        &self,
-        id: u64,
-        expected: forge_app::ExecutionMode,
-        mode: forge_app::ExecutionMode,
-        actor: &str,
-        message: &str,
-    ) -> Result<Record, RegistrationError> {
-        self.change_execution_mode(id, expected, mode, actor, message)
-    }
-
     fn start_record(&self, id: u64) -> Result<Record, RegistrationError> {
-        self.start_with_ownership(id)
+        self.start(id)
     }
 
-    fn reopen_record(&self, id: u64) -> Result<Record, RegistrationError> {
-        let mut connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        let transaction = connection.transaction().map_err(storage_error)?;
-        let updated = transaction
-            .execute(
-                "UPDATE records SET status = 'open' WHERE id = ?1 AND record_type = 'task' AND status = 'in_progress'",
-                [id.cast_signed()],
-            )
-            .map_err(storage_error)?;
-        if updated == 0 {
-            return record_or_transition_error(&transaction, id);
-        }
-        insert_update(
-            &transaction,
-            id,
-            RecordUpdateKind::StatusTransition {
-                from: RecordStatus::InProgress,
-                to: RecordStatus::Open,
-            },
-        )?;
-        let record = load_record(&transaction, id)?;
-        transaction.commit().map_err(storage_error)?;
-        Ok(record)
+    fn reopen_record(&self, id: u64, message: &str) -> Result<Record, RegistrationError> {
+        self.reopen(id, message)
     }
 
     fn forced_completion(
@@ -1339,85 +1267,12 @@ impl RecordRepository for SqliteProjectRepository {
         completion::load(&c, id)
     }
 
-    fn force_done_record(
-        &self,
-        id: u64,
-        resolution: Option<&str>,
-        actor: &str,
-    ) -> Result<forge_app::completion::CompletionResult, RegistrationError> {
-        self.force_complete(id, resolution, actor)
-    }
-
     fn done_record(
         &self,
         id: u64,
         completion_resolution: Option<&str>,
     ) -> Result<Record, RegistrationError> {
-        self.record_workspace(id)?;
-        let mut connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        // Serialize completion with Check/Finding mutations before reading blockers.
-        let transaction = connection
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(storage_error)?;
-        let incomplete_child: Option<i64> = transaction.query_row(
-            "SELECT child.id FROM record_relationships relationship JOIN records child ON child.id = relationship.child_id WHERE relationship.parent_id = ?1 AND child.status != 'done' LIMIT 1",
-            [id.cast_signed()], |row| row.get(0),
-        ).optional().map_err(storage_error)?;
-        if incomplete_child.is_some() {
-            return Err(RegistrationError::new(
-                "children-not-done",
-                "all child Records must be Done before completing a parent",
-            ));
-        }
-        let current = load_record(&transaction, id)?;
-        if current.status != RecordStatus::InProgress {
-            return record_or_transition_error(&transaction, id);
-        }
-        if current.record_type == RecordType::Task {
-            let unfinished = unfinished_prerequisite_ids(&transaction, id)?;
-            if !unfinished.is_empty() {
-                return Err(dependencies_not_done_error(&unfinished));
-            }
-            if current.execution_mode != forge_app::ExecutionMode::Manual {
-                return Err(RegistrationError::new(
-                    "dispatched-completion-forbidden",
-                    format!(
-                        "Task completion requires an explicit human request in Manual Execution Mode; autonomous Task completion is unsupported; {}",
-                        execution_modes::SWITCH_MODE_ADVICE
-                    ),
-                ));
-            }
-            checks::gate(&transaction, id)?;
-            execution_modes::safe_ownership(&transaction, id)?;
-            let open: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM record_attempts WHERE record_id = ?1 AND closed = 0)",
-                [id.cast_signed()], |row| row.get(0),
-            ).map_err(storage_error)?;
-            if open {
-                return Err(RegistrationError::new(
-                    "attempt-active",
-                    "close or invalidate the current attempt before completing Manual work",
-                ));
-            }
-        }
-        let updated = transaction.execute("UPDATE records SET status = 'done', completion_resolution = ?1 WHERE id = ?2 AND status = 'in_progress'", params![completion_resolution, id.cast_signed()]).map_err(storage_error)?;
-        if updated == 0 {
-            return record_or_transition_error(&transaction, id);
-        }
-        insert_update(
-            &transaction,
-            id,
-            RecordUpdateKind::StatusTransition {
-                from: RecordStatus::InProgress,
-                to: RecordStatus::Done,
-            },
-        )?;
-        let record = load_record(&transaction, id)?;
-        transaction.commit().map_err(storage_error)?;
-        Ok(record)
+        self.complete(id, completion_resolution)
     }
 
     fn relate_records(
@@ -1609,7 +1464,7 @@ impl RecordRepository for SqliteProjectRepository {
             .lock()
             .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
         load_record(&connection, id)?;
-        connection.prepare("SELECT id, created_at_millis, kind, from_status, to_status, related_record_id, comment_id, relationship_kind, assessment_id, finding_activity_id, from_mode, to_mode, mode_actor, mode_message FROM record_updates WHERE record_id = ?1 ORDER BY created_at_millis DESC, id DESC")
+        connection.prepare(&format!("SELECT {UPDATE_COLUMNS} FROM record_updates WHERE record_id = ?1 ORDER BY created_at_millis DESC, id DESC"))
             .map_err(storage_error)?
             .query_map([id.cast_signed()], update_from_row)
             .map_err(storage_error)?
@@ -1921,7 +1776,6 @@ fn insert_relationship(
         RecordRelationshipKind::DependsOn
         | RecordRelationshipKind::WaitsFor
         | RecordRelationshipKind::BuildsOn => {
-            spec_plans::editable_task(transaction, child.id)?;
             if child.status == RecordStatus::Done {
                 return Err(RegistrationError::new(
                     "blocked-record-not-open",
@@ -1991,7 +1845,15 @@ fn insert_update(
                 actor,
                 message,
             } => {
-                connection.execute("INSERT INTO record_updates (record_id, created_at_millis, kind, from_mode, to_mode, mode_actor, mode_message) VALUES (?1, ?2, 'execution-mode-changed', ?3, ?4, ?5, ?6)", params![record_id.cast_signed(), now_millis()?, from.as_str(), to.as_str(), actor, message]).map_err(storage_error)?;
+                connection.execute("INSERT INTO record_updates (record_id, created_at_millis, kind, from_mode, to_mode, mode_actor, mode_message) VALUES (?1, ?2, 'execution-mode-changed', ?3, ?4, ?5, ?6)", params![record_id.cast_signed(), now_millis()?, from, to, actor, message]).map_err(storage_error)?;
+                return Ok(());
+            }
+            RecordUpdateKind::Reopened {
+                from,
+                message,
+                previous_resolution,
+            } => {
+                connection.execute("INSERT INTO record_updates (record_id, created_at_millis, kind, from_status, to_status, message, previous_resolution) VALUES (?1, ?2, 'reopened', ?3, 'open', ?4, ?5)", params![record_id.cast_signed(), now_millis()?, status_name(from), message, previous_resolution]).map_err(storage_error)?;
                 return Ok(());
             }
             RecordUpdateKind::FindingActivity { activity_id } => {
@@ -2065,6 +1927,9 @@ fn insert_update(
     Ok(())
 }
 
+/// The `record_updates` columns `update_from_row` reads, in its order.
+pub(crate) const UPDATE_COLUMNS: &str = "id, created_at_millis, kind, from_status, to_status, related_record_id, comment_id, relationship_kind, assessment_id, finding_activity_id, from_mode, to_mode, mode_actor, mode_message, message, previous_resolution";
+
 fn update_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RecordUpdate> {
     update_from_row_at(row, 0, 1)
 }
@@ -2088,12 +1953,15 @@ fn update_from_row_at(
     };
     let kind = match kind.as_str() {
         "execution-mode-changed" => RecordUpdateKind::ExecutionModeChanged {
-            from: execution_modes::parse(&row.get::<_, String>(created_at_index + 9)?)
-                .map_err(|_| rusqlite::Error::InvalidQuery)?,
-            to: execution_modes::parse(&row.get::<_, String>(created_at_index + 10)?)
-                .map_err(|_| rusqlite::Error::InvalidQuery)?,
+            from: row.get(created_at_index + 9)?,
+            to: row.get(created_at_index + 10)?,
             actor: row.get(created_at_index + 11)?,
             message: row.get(created_at_index + 12)?,
+        },
+        "reopened" => RecordUpdateKind::Reopened {
+            from: status(from_status.ok_or(rusqlite::Error::InvalidQuery)?)?,
+            message: row.get(created_at_index + 13)?,
+            previous_resolution: row.get(created_at_index + 14)?,
         },
         "finding-activity" => RecordUpdateKind::FindingActivity {
             activity_id: row.get::<_, i64>(created_at_index + 8)?.cast_unsigned(),
@@ -2184,9 +2052,12 @@ fn record_or_transition_error(
     id: u64,
 ) -> Result<Record, RegistrationError> {
     match load_record(connection, id) {
-        Ok(_) => Err(RegistrationError::new(
+        Ok(record) => Err(RegistrationError::new(
             "invalid-status-transition",
-            "record status can only advance from open to in-progress to done",
+            format!(
+                "Record {id} is {}; start needs Open, done needs Open or In Progress, and reopen needs In Progress or Done",
+                status_name(record.status)
+            ),
         )),
         Err(error) => Err(error),
     }
@@ -2323,9 +2194,9 @@ fn record_type(value: &str) -> Result<RecordType, RegistrationError> {
 }
 
 fn load_record(connection: &Connection, id: u64) -> Result<Record, RegistrationError> {
-    let (stored_record_type, body, status, completion_resolution, execution_mode) = connection
+    let (stored_record_type, body, status, completion_resolution) = connection
         .query_row(
-            "SELECT record_type, body, status, completion_resolution, execution_mode FROM records WHERE id = ?1",
+            "SELECT record_type, body, status, completion_resolution FROM records WHERE id = ?1",
             [id.cast_signed()],
             |row| {
                 Ok((
@@ -2333,7 +2204,6 @@ fn load_record(connection: &Connection, id: u64) -> Result<Record, RegistrationE
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
                     row.get(3)?,
-                    row.get::<_, String>(4)?,
                 ))
             },
         )
@@ -2386,7 +2256,6 @@ fn load_record(connection: &Connection, id: u64) -> Result<Record, RegistrationE
         workspace_id: record_workspaces::owner(connection, id)?,
         id,
         record_type: record_type(&stored_record_type)?,
-        execution_mode: execution_modes::parse(&execution_mode)?,
         body,
         project_slugs,
         status,
@@ -2509,12 +2378,6 @@ mod tests {
     mod check_invalidation_tests {
         include!("check_invalidation_tests.rs");
     }
-    mod check_completion_tests {
-        include!("check_completion_tests.rs");
-    }
-    mod forced_completion_tests {
-        include!("forced_completion_tests.rs");
-    }
     include!("subscription_removal_tests.rs");
     use super::SqliteProjectRepository as Repository;
     use forge_app::{RegistrationError, WorkspaceRepository};
@@ -2581,9 +2444,6 @@ mod tests {
                 project_slugs: vec!["alpha".into()],
                 generated_by_ids: vec![],
             })
-            .unwrap();
-        store
-            .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Manual)
             .unwrap();
         // Shorten only the test connection's wait, not the production policy.
         store
@@ -2687,8 +2547,6 @@ mod tests {
         let prerequisite = store.open_typed_record(&task("prerequisite")).unwrap();
         let other = store.open_typed_record(&task("other")).unwrap();
         let later = store.open_typed_record(&task("later")).unwrap();
-        check_tests::manual(&store, blocked.id);
-        check_tests::manual(&store, prerequisite.id);
 
         let related = store
             .relate_records(
@@ -2918,7 +2776,7 @@ mod tests {
         );
         assert_eq!(
             store.done_record(record.id, None).unwrap_err().code,
-            "invalid-status-transition"
+            "resolution-required"
         );
         assert_eq!(
             store.start_record(record.id).unwrap().status,
@@ -3021,7 +2879,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             store.done_record(child.id, None).unwrap_err().code,
-            "invalid-status-transition"
+            "resolution-required"
         );
         assert_eq!(store.list_record_updates(child.id).unwrap().len(), 1);
         store.edit_record(child.id, "edited").unwrap();
@@ -3219,7 +3077,6 @@ mod tests {
         let alpha_task = store
             .open_task_under_wayfinder("alpha task", wayfinder.id, Some("alpha".into()), vec![])
             .unwrap();
-        check_tests::manual(&store, alpha_task.id);
         store
             .relate_records(
                 alpha_task.id,
@@ -3443,7 +3300,6 @@ mod tests {
             store.worktree_claims_requiring_cleanup().unwrap(),
             vec![cleanup.clone()]
         );
-        check_tests::manual(&store, task.id);
         store.start_record(task.id).unwrap();
         check_tests::assess(&store, task.id, forge_app::checks::Verdict::Pass);
         store.done_record(task.id, None).unwrap();

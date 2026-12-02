@@ -19,7 +19,6 @@ pub use forge_app::outcomes::Evidence;
 pub use forge_app::outcomes::{AcceptedOutcome, Attempt, WorkState};
 pub use record_selection::*;
 
-pub use forge_app::ExecutionMode;
 pub use forge_app::stacks::{StackDestination, StackSource, TaskStack};
 use forge_app::{
     ApplicationStatus, ManagedWorktreeInfo, Project, Record, RecordComment, RecordRelationshipKind,
@@ -264,11 +263,6 @@ pub trait RecordApi {
         &self,
         request: SelectedRecordRequest<EditRecordRequest>,
     ) -> RpcResult<RecordResponse>;
-    #[method(name = "executionModeSet")]
-    async fn execution_mode_set(
-        &self,
-        request: SelectedRecordRequest<SetExecutionModeRequest>,
-    ) -> RpcResult<RecordResponse>;
     #[method(name = "start")]
     async fn start(
         &self,
@@ -278,6 +272,11 @@ pub trait RecordApi {
     async fn done(
         &self,
         request: SelectedRecordRequest<DoneRecordRequest>,
+    ) -> RpcResult<RecordResponse>;
+    #[method(name = "reopen")]
+    async fn reopen(
+        &self,
+        request: SelectedRecordRequest<ReopenRecordRequest>,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "relate")]
     async fn relate(
@@ -748,10 +747,17 @@ impl From<RecordComment> for RecordCommentResponse {
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct RecordUpdateResponse {
-    pub from_mode: Option<forge_app::ExecutionMode>,
-    pub to_mode: Option<forge_app::ExecutionMode>,
+    /// Historical Execution Mode changes only.
+    pub from_mode: Option<String>,
+    pub to_mode: Option<String>,
     pub mode_actor: Option<String>,
     pub mode_message: Option<String>,
+    /// The explanation of a reopen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// The Completion Resolution a reopen cleared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_resolution: Option<String>,
     pub id: u64,
     pub created_at_millis: u64,
     pub kind: String,
@@ -765,103 +771,94 @@ pub struct RecordUpdateResponse {
 }
 impl From<RecordUpdate> for RecordUpdateResponse {
     fn from(update: RecordUpdate) -> Self {
-        let (from_mode, to_mode, mode_actor, mode_message) = match &update.kind {
+        let mut response = Self {
+            from_mode: None,
+            to_mode: None,
+            mode_actor: None,
+            mode_message: None,
+            message: None,
+            previous_resolution: None,
+            id: update.id.0,
+            created_at_millis: update.created_at_millis,
+            kind: String::new(),
+            from_status: None,
+            to_status: None,
+            related_record_id: None,
+            relationship_kind: None,
+            comment_id: None,
+            assessment_id: None,
+            finding_activity_id: None,
+        };
+        let kind = match update.kind {
             RecordUpdateKind::ExecutionModeChanged {
                 from,
                 to,
                 actor,
                 message,
-            } => (
-                Some(*from),
-                Some(*to),
-                Some(actor.clone()),
-                Some(message.clone()),
-            ),
-            _ => (None, None, None, None),
+            } => {
+                response.from_mode = Some(from);
+                response.to_mode = Some(to);
+                response.mode_actor = Some(actor);
+                response.mode_message = Some(message);
+                "execution-mode-changed"
+            }
+            RecordUpdateKind::Reopened {
+                from,
+                message,
+                previous_resolution,
+            } => {
+                response.from_status = Some(record_status_name(from));
+                response.to_status = Some(record_status_name(RecordStatus::Open));
+                response.message = Some(message);
+                response.previous_resolution = previous_resolution;
+                "reopened"
+            }
+            RecordUpdateKind::FindingActivity { activity_id } => {
+                response.finding_activity_id = Some(activity_id);
+                "finding-activity"
+            }
+            RecordUpdateKind::CheckInvalidated { assessment_id } => {
+                response.assessment_id = Some(assessment_id);
+                "check-invalidated"
+            }
+            RecordUpdateKind::CheckAssessed { assessment_id } => {
+                response.assessment_id = Some(assessment_id);
+                "check-assessed"
+            }
+            RecordUpdateKind::Created => "created",
+            RecordUpdateKind::BodyEdited => "body-edited",
+            RecordUpdateKind::StatusTransition { from, to } => {
+                response.from_status = Some(record_status_name(from));
+                response.to_status = Some(record_status_name(to));
+                "status-transition"
+            }
+            RecordUpdateKind::RelationshipAdded {
+                related_record_id,
+                relationship_kind,
+            } => {
+                response.related_record_id = Some(related_record_id);
+                response.relationship_kind = relationship_kind.map(record_relationship_kind_name);
+                "relationship-added"
+            }
+            RecordUpdateKind::RelationshipRemoved {
+                related_record_id,
+                relationship_kind,
+            } => {
+                response.related_record_id = Some(related_record_id);
+                response.relationship_kind = relationship_kind.map(record_relationship_kind_name);
+                "relationship-removed"
+            }
+            RecordUpdateKind::CommentAdded { comment_id } => {
+                response.comment_id = Some(comment_id.0);
+                "comment-added"
+            }
+            RecordUpdateKind::CommentDeleted { comment_id } => {
+                response.comment_id = Some(comment_id.0);
+                "comment-deleted"
+            }
         };
-        let finding_activity_id = match &update.kind {
-            RecordUpdateKind::FindingActivity { activity_id } => Some(*activity_id),
-            _ => None,
-        };
-        let assessment_id = match &update.kind {
-            RecordUpdateKind::CheckAssessed { assessment_id }
-            | RecordUpdateKind::CheckInvalidated { assessment_id } => Some(*assessment_id),
-            _ => None,
-        };
-        let (kind, from_status, to_status, related_record_id, relationship_kind, comment_id) =
-            match update.kind {
-                RecordUpdateKind::ExecutionModeChanged { .. } => {
-                    ("execution-mode-changed", None, None, None, None, None)
-                }
-                RecordUpdateKind::FindingActivity { .. } => {
-                    ("finding-activity", None, None, None, None, None)
-                }
-                RecordUpdateKind::CheckInvalidated { .. } => {
-                    ("check-invalidated", None, None, None, None, None)
-                }
-                RecordUpdateKind::CheckAssessed { .. } => {
-                    ("check-assessed", None, None, None, None, None)
-                }
-                RecordUpdateKind::Created => ("created", None, None, None, None, None),
-                RecordUpdateKind::BodyEdited => ("body-edited", None, None, None, None, None),
-                RecordUpdateKind::StatusTransition { from, to } => (
-                    "status-transition",
-                    Some(record_status_name(from)),
-                    Some(record_status_name(to)),
-                    None,
-                    None,
-                    None,
-                ),
-                RecordUpdateKind::RelationshipAdded {
-                    related_record_id,
-                    relationship_kind,
-                } => (
-                    "relationship-added",
-                    None,
-                    None,
-                    Some(related_record_id),
-                    relationship_kind.map(record_relationship_kind_name),
-                    None,
-                ),
-                RecordUpdateKind::RelationshipRemoved {
-                    related_record_id,
-                    relationship_kind,
-                } => (
-                    "relationship-removed",
-                    None,
-                    None,
-                    Some(related_record_id),
-                    relationship_kind.map(record_relationship_kind_name),
-                    None,
-                ),
-                RecordUpdateKind::CommentAdded { comment_id } => {
-                    ("comment-added", None, None, None, None, Some(comment_id.0))
-                }
-                RecordUpdateKind::CommentDeleted { comment_id } => (
-                    "comment-deleted",
-                    None,
-                    None,
-                    None,
-                    None,
-                    Some(comment_id.0),
-                ),
-            };
-        Self {
-            from_mode,
-            to_mode,
-            mode_actor,
-            mode_message,
-            id: update.id.0,
-            created_at_millis: update.created_at_millis,
-            kind: kind.into(),
-            from_status,
-            to_status,
-            related_record_id,
-            relationship_kind,
-            comment_id,
-            assessment_id,
-            finding_activity_id,
-        }
+        response.kind = kind.into();
+        response
     }
 }
 fn record_relationship_kind_name(kind: RecordRelationshipKind) -> String {
@@ -896,26 +893,23 @@ fn record_status_name(status: RecordStatus) -> String {
     .into()
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct SetExecutionModeRequest {
-    pub id: u64,
-    pub expected: forge_app::ExecutionMode,
-    pub mode: forge_app::ExecutionMode,
-    pub actor: String,
-    pub message: String,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct EditRecordRequest {
     pub id: u64,
     pub body: String,
 }
+/// Completes an Open or In Progress Record. A resolution is required from Open.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct DoneRecordRequest {
-    /// Explicit operator authority; omitted by historical clients.
-    #[serde(default)]
-    pub force: bool,
     pub id: u64,
     pub completion_resolution: Option<String>,
+}
+/// Returns an In Progress or Done Record to Open, with a required explanation.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReopenRecordRequest {
+    pub id: u64,
+    pub message: String,
 }
 /// Links or unlinks a typed directional Record Relationship.
 /// `waits-for` requires completion only; `builds-on` additionally selects immediate
@@ -940,17 +934,11 @@ pub struct RecordResponse {
     /// Additive persisted activity summary on normal Task show/list; absent on other responses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity: Option<TaskActivityResponse>,
-    /// Immutable override evidence; absent for ordinary and historical completions.
+    /// A past forced completion, kept as history; absent for ordinary completions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forced_completion: Option<forge_app::completion::ForcedCompletion>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub already_done: bool,
-    /// Transaction-time consequences of a new forced transition, absent on retries/inspection.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dependency_consequences: Option<forge_app::completion::DependencyConsequences>,
     /// Current Check summaries on Task inspection; no history is embedded.
     pub checks: Option<Vec<RecordCheck>>,
-    pub execution_mode: forge_app::ExecutionMode,
     pub workspace_id: String,
     pub id: u64,
     pub record_type: String,
@@ -965,10 +953,7 @@ impl From<Record> for RecordResponse {
         Self {
             activity: None,
             forced_completion: None,
-            already_done: false,
-            dependency_consequences: None,
             checks: None,
-            execution_mode: record.execution_mode,
             workspace_id: record.workspace_id,
             id: record.id,
             record_type: record_type_name(record.record_type),
@@ -1016,16 +1001,15 @@ impl From<RegistrationError> for RegistrationErrorResponse {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn operator_force_is_explicit() {
-        let old: super::DoneRecordRequest =
-            serde_json::from_value(serde_json::json!({"id": 1, "completion_resolution": null}))
-                .unwrap();
-        assert!(!old.force);
-        let operator: super::DoneRecordRequest = serde_json::from_value(
+    fn done_has_no_force_field() {
+        let error = serde_json::from_value::<super::DoneRecordRequest>(
             serde_json::json!({"id": 1, "completion_resolution": "Obsolete", "force": true}),
         )
-        .unwrap();
-        assert!(operator.force);
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("unknown field `force`"),
+            "{error}"
+        );
     }
     use super::*;
 

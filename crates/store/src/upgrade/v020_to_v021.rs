@@ -1,8 +1,8 @@
 //! The 20 to 21 step: the only schema step this version runs.
 //!
 //! Every schema 20 table falls in one of three groups. `DROPPED` tables are gone
-//! after the step. `REWRITTEN` tables change rows and each has its own check in
-//! `verify`. Every other table is kept and must come through row for row,
+//! after the step. `REWRITTEN` tables change shape or rows and each has its own
+//! check in `verify`. Every other table is kept and must come through row for row,
 //! unchanged, which `kept_tables_are_unchanged` proves.
 use forge_app::{RegistrationError, storage_upgrade::TableInventory};
 use rusqlite::Connection;
@@ -13,7 +13,7 @@ use super::{error, storage_error};
 pub(super) const SQL: &str = include_str!("v020_to_v021.sql");
 
 /// Tables the step drops. Keep in step with `v020_to_v021.sql`.
-pub(super) const DROPPED: [&str; 11] = [
+pub(super) const DROPPED: [&str; 14] = [
     "agent_dispatch_configuration",
     "assignment_authorization_audits",
     "assignment_context_bootstrap",
@@ -24,11 +24,27 @@ pub(super) const DROPPED: [&str; 11] = [
     "dispatch_provider_generation",
     "project_agent_dispatch_configuration",
     "retained_work_recoveries",
+    "task_progress",
+    "task_progress_resets",
+    "task_retry_counts",
     "workspace_profile_preflight_blockers",
 ];
 
 /// Kept tables whose rows the step rewrites. Each needs its own check in `verify`.
-const REWRITTEN: [&str; 0] = [];
+const REWRITTEN: [&str; 2] = ["record_updates", "records"];
+
+/// What `records` keeps: every field but `execution_mode`.
+const RECORD_FIELDS: &str =
+    "SELECT id, record_type, workspace_id, body, status, completion_resolution FROM records";
+
+/// What `record_updates` keeps: every schema 20 field. The reopen fields are new.
+const UPDATE_FIELDS: &str = "SELECT id, record_id, created_at_millis, kind, from_mode, to_mode, mode_actor, mode_message, assessment_id, finding_activity_id, from_status, to_status, related_record_id, comment_id, relationship_kind FROM record_updates";
+
+/// Digests of what the reshaped tables keep, taken before the step.
+pub(super) struct Kept {
+    records: (u64, String),
+    updates: (u64, String),
+}
 
 /// What refuses the step at a schema 20 source: open Assignments, unretired
 /// Assignment resources and a live dispatch scan lease. Each names its rows.
@@ -64,21 +80,56 @@ fn strings(
         .map_err(storage_error)
 }
 
-/// Run the step. The caller holds the migration transaction.
-pub(super) fn apply(c: &Connection) -> Result<(), RegistrationError> {
+/// Run the step. The caller holds the migration transaction. Returns what the
+/// reshaped tables must still hold afterwards.
+pub(super) fn apply(c: &Connection) -> Result<Kept, RegistrationError> {
+    let kept = Kept {
+        records: super::rows_digest(c, RECORD_FIELDS)?,
+        updates: super::rows_digest(c, UPDATE_FIELDS)?,
+    };
     c.execute_batch(SQL).map_err(storage_error)?;
     c.pragma_update(None, "user_version", 21)
-        .map_err(storage_error)
+        .map_err(storage_error)?;
+    Ok(kept)
 }
 
 /// In-transaction checks after `apply`, in order. Any error rolls back the step.
 /// The caller then inspects the result as schema 21, which proves the schema matches
 /// and every Record decodes.
-pub(super) fn verify(c: &Connection, before: &[TableInventory]) -> Result<(), RegistrationError> {
+pub(super) fn verify(
+    c: &Connection,
+    before: &[TableInventory],
+    kept: &Kept,
+) -> Result<(), RegistrationError> {
     super::check_integrity(c)?;
     super::check_foreign_keys(c)?;
     let after = super::inventory(c)?;
-    kept_tables_are_unchanged(before, &after)
+    kept_tables_are_unchanged(before, &after)?;
+    reshaped_tables_keep_their_fields(c, kept)
+}
+
+/// Field-by-field: every row of `records` and `record_updates` keeps its ID and every
+/// field it had, and no old Update gains reopen fields.
+fn reshaped_tables_keep_their_fields(c: &Connection, kept: &Kept) -> Result<(), RegistrationError> {
+    if super::rows_digest(c, RECORD_FIELDS)? != kept.records {
+        return Err(error("the step changed the kept fields of records"));
+    }
+    if super::rows_digest(c, UPDATE_FIELDS)? != kept.updates {
+        return Err(error("the step changed the kept fields of record_updates"));
+    }
+    let filled: i64 = c
+        .query_row(
+            "SELECT count(*) FROM record_updates WHERE message IS NOT NULL OR previous_resolution IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(storage_error)?;
+    if filled != 0 {
+        return Err(error(format!(
+            "the step wrote reopen fields into {filled} old record_updates rows"
+        )));
+    }
+    Ok(())
 }
 
 fn kept_tables_are_unchanged(

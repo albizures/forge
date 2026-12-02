@@ -58,7 +58,7 @@ For manual work, use the returned Task ID to advance it:
 ```sh
 forge record start <task-id>
 # Do the work, pass its Checks, then record its completion.
-forge record done <task-id> --resolution 'Implemented and verified'
+forge record done <task-id> --message 'Implemented and verified'
 ```
 
 Records normally advance from `open` to `in-progress` to `done`. A Spec can be

@@ -2,12 +2,6 @@ use super::*;
 use forge_app::checks::{AssessmentInput, Verdict};
 use forge_app::outcomes::{AttemptInput, Evidence, OutcomeInput, WorkInvalidationInput};
 
-pub(super) fn manual(repository: &dyn RecordRepository, task: u64) {
-    let mode = repository.show_record(task).unwrap().execution_mode;
-    if mode != forge_app::ExecutionMode::Manual {
-        repository.set_record_execution_mode(task, mode, forge_app::ExecutionMode::Manual, "fixture", "Manual lifecycle setup").unwrap();
-    }
-}
 pub(super) fn evidence() -> Evidence {
     Evidence::Artifact {
         uri: "urn:test:deliverable".into(),
@@ -75,7 +69,6 @@ pub(super) fn assess_check(
     check: u64,
     verdict: Verdict,
 ) {
-    manual(repository, task);
     if repository.show_record(task).unwrap().status == RecordStatus::Open {
         repository.start_record(task).unwrap();
     }
@@ -192,7 +185,7 @@ fn project_template_replacement_snapshots_future_tasks_only() {
 }
 
 #[test]
-fn implementation_check_gates_completion_and_unbound_assessments_cannot_bypass_attempts() {
+fn implementation_check_is_provisioned_and_unbound_assessments_cannot_bypass_attempts() {
     let repository = SqliteProjectRepository::in_memory().unwrap();
     let task = task(&repository);
     let check = repository.list_record_checks(task.id).unwrap().remove(0);
@@ -203,10 +196,6 @@ fn implementation_check_gates_completion_and_unbound_assessments_cannot_bypass_a
     );
     assert_eq!(check.latest_assessment, None);
     repository.start_record(task.id).unwrap();
-    assert_eq!(
-        repository.done_record(task.id, None).unwrap_err().code,
-        "checks-not-passed"
-    );
     let unbound = AssessmentInput {
         expected_version: 1,
         verdict: Verdict::Pass,
@@ -225,10 +214,6 @@ fn implementation_check_gates_completion_and_unbound_assessments_cannot_bypass_a
     );
     assert_eq!(repository.list_record_updates(task.id).unwrap(), updates);
     assess(&repository, task.id, Verdict::Fail);
-    assert_eq!(
-        repository.done_record(task.id, None).unwrap_err().code,
-        "checks-not-passed"
-    );
     assess(&repository, task.id, Verdict::Pass);
     repository.done_record(task.id, None).unwrap();
     assert_eq!(

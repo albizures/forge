@@ -1,7 +1,7 @@
 //! Transactional stack membership, preparation and publication gates.
 use super::{SqliteProjectRepository, checks, insert_update, load_record, outcomes, storage_error};
 use forge_app::{
-    ExecutionMode, RecordStatus, RecordUpdateKind, RegistrationError,
+    RecordStatus, RecordUpdateKind, RegistrationError,
     outcomes::Evidence,
     stacks::{Publication, StackSource, TaskStack, UnchangedResult, task_branch},
 };
@@ -96,7 +96,6 @@ fn validate_historical_topology(
 }
 
 pub(super) fn editable_topology(c: &Connection, record: u64) -> Result<(), RegistrationError> {
-    super::spec_plans::editable_stack_suffix(c, record)?;
     unprepared(c, record)
 }
 
@@ -302,40 +301,6 @@ pub(super) fn compatible(c: &Connection, record: u64) -> Result<(), Registration
         .map(|id| checks::load(c, record, id.cast_unsigned()))
         .transpose()?;
     forge_app::stacks::validate_stack_member(&task, last.as_ref())?;
-    if task.execution_mode == ExecutionMode::Dispatched {
-        let mut statement = c.prepare(
-            "SELECT id, name, profile_revision FROM record_checks WHERE record_id = ?1 ORDER BY position",
-        ).map_err(storage_error)?;
-        let checks = statement
-            .query_map([record.cast_signed()], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, Option<u32>>(2)?,
-                ))
-            })
-            .map_err(storage_error)?;
-        for check in checks {
-            let (id, name, revision) = check.map_err(storage_error)?;
-            let revision = revision.ok_or_else(|| {
-                error(format!(
-                    "Task {record}, Check {id} ({name}) requires a pinned profile"
-                ))
-            })?;
-            let profile = super::load_agent_profile(c, forge_app::RecordType::Task, revision)
-                .map_err(|failure| {
-                    error(format!(
-                        "Task {record}, Check {id} ({name}): {}",
-                        failure.message
-                    ))
-                })?;
-            if profile.launch_policy.is_none() {
-                return Err(error(format!(
-                    "Task {record}, Check {id} ({name}) profile has no registered launch policy"
-                )));
-            }
-        }
-    }
     Ok(())
 }
 
@@ -370,7 +335,6 @@ impl SqliteProjectRepository {
             .map_err(storage_error)?;
         let task = self.check_task(&tx, record)?;
         forge_app::stacks::validate_stack_task(&task)?;
-        super::spec_plans::editable_stack_suffix(&tx, record)?;
         unprepared(&tx, record)?;
         if builds_on(&tx, record)?.is_some() {
             return Err(error(
@@ -514,13 +478,7 @@ impl SqliteProjectRepository {
         if pending {
             return Err(error("all preceding Checks must pass before publication"));
         }
-        if task.execution_mode != ExecutionMode::Manual {
-            return Err(RegistrationError::new(
-                "dispatched-publication-forbidden",
-                "operator publication requires explicit Manual Execution Mode",
-            ));
-        }
-        super::execution_modes::safe_ownership(&tx, record)?;
+        super::outcomes::safe_ownership(&tx, record)?;
         // Exact retries do not add history; conflicting evidence requires explicit invalidation.
         if let Some(existing) = &expected.unchanged_result
             && existing.generation == work.generation

@@ -12,7 +12,6 @@ pub mod prerequisites;
 pub mod spec_plans;
 pub mod stacks;
 pub mod storage_upgrade;
-mod task_attempts;
 pub mod task_inspection;
 mod workspaces;
 pub use workspaces::{Workspace, WorkspaceRepository};
@@ -123,44 +122,6 @@ pub enum RecordType {
     Initiative,
 }
 
-/// Explicit execution policy, independent of lifecycle and ownership.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ExecutionMode {
-    Manual,
-    Dispatched,
-}
-
-impl ExecutionMode {
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Manual => "manual",
-            Self::Dispatched => "dispatched",
-        }
-    }
-}
-
-/// Validate Task mode and Project eligibility without authorizing unsupported dispatch.
-///
-/// # Errors
-/// Rejects Manual Tasks and Projectless Tasks, in that order.
-pub fn validate_task_dispatch_mode(record: &Record) -> Result<(), RegistrationError> {
-    if record.execution_mode == ExecutionMode::Manual {
-        return Err(RegistrationError::new(
-            "manual-dispatch-forbidden",
-            "Manual Tasks cannot be dispatched; explicitly select Dispatched at a safe boundary",
-        ));
-    }
-    if record.project_slugs.is_empty() {
-        return Err(RegistrationError::new(
-            "dispatch-requires-project",
-            "Task dispatch requires a Project",
-        ));
-    }
-    Ok(())
-}
-
 /// A unit of work whose immutable type governs its scope and hierarchy.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Record {
@@ -174,11 +135,9 @@ pub struct Record {
     pub body: String,
     /// Immutable, lexically ordered Project Scope selected at opening.
     pub project_slugs: Vec<String>,
-    /// Explicit policy; never inferred from status or absence of Assignments.
-    pub execution_mode: ExecutionMode,
     /// The Record's lifecycle status.
     pub status: RecordStatus,
-    /// Immutable optional explanation recorded when the Record was completed.
+    /// Optional explanation recorded when the Record was completed; cleared on reopen.
     pub completion_resolution: Option<String>,
     /// All Relationships incident to this Record.
     pub relationships: Vec<RecordRelationship>,
@@ -242,11 +201,18 @@ pub struct RecordComment {
 pub enum RecordUpdateKind {
     Created,
     BodyEdited,
+    /// Historical: Execution Mode is gone; old Updates keep their wording.
     ExecutionModeChanged {
-        from: ExecutionMode,
-        to: ExecutionMode,
+        from: String,
+        to: String,
         actor: String,
         message: String,
+    },
+    /// In Progress or Done back to Open, with the explanation and the cleared resolution.
+    Reopened {
+        from: RecordStatus,
+        message: String,
+        previous_resolution: Option<String>,
     },
     CheckAssessed {
         assessment_id: u64,
@@ -306,18 +272,6 @@ pub trait RepositoryInspector: Send + Sync {
     ///
     /// Returns a user-facing error when the folder is not eligible.
     fn inspect(&self, folder: &Path) -> Result<Project, RegistrationError>;
-    /// Resolves the immutable Git `HEAD` commit for a registered Project folder.
-    ///
-    /// # Errors
-    ///
-    /// Returns a user-facing error when commit resolution is unsupported or fails.
-    fn head_commit(&self, folder: &Path) -> Result<String, RegistrationError> {
-        let _ = folder;
-        Err(RegistrationError::new(
-            "head-unavailable",
-            "the configured repository inspector cannot resolve a Task Base Commit",
-        ))
-    }
 }
 
 /// Persistence boundary owned by the application.
@@ -475,7 +429,7 @@ pub trait ManagedWorktreeAdapter: Send + Sync {
         _repository: &Path,
         _path: &Path,
         _branch: &str,
-        _base: &str,
+        _base: Option<&str>,
     ) -> Result<(), RegistrationError> {
         Err(RegistrationError::new(
             "recovery-unavailable",
@@ -830,19 +784,8 @@ pub trait RecordRepository: ProjectRepository {
     ///
     /// Returns a user-facing validation or storage failure.
     fn open_typed_record(&self, record: &NewTypedRecord) -> Result<Record, RegistrationError>;
-    /// Persists the immutable Task Base Commit captured when the Task opens.
-    ///
-    /// # Errors
-    ///
-    /// Returns a user-facing error when persistence is unsupported or storage fails.
-    fn set_task_base_commit(&self, record_id: u64, commit: &str) -> Result<(), RegistrationError> {
-        let _ = (record_id, commit);
-        Err(RegistrationError::new(
-            "base-commit-unavailable",
-            "Task Base Commit persistence is unavailable",
-        ))
-    }
-    /// Returns the immutable Task Base Commit, if the Task has Project scope.
+    /// Returns the Task Base Commit an older version stored when the Task opened, if any.
+    /// Opening a Task stores none now.
     ///
     /// # Errors
     ///
@@ -932,63 +875,31 @@ pub trait RecordRepository: ProjectRepository {
     /// Returns a user-facing error for an invalid transition, absent Record, or storage failure.
     fn start_record(&self, id: u64) -> Result<Record, RegistrationError>;
 
-    /// Change explicit execution policy under safe ownership. Switching a Task to Manual
-    /// closes its leftover open attempt; every other change refuses an open attempt.
-    ///
-    /// # Errors
-    /// Rejects unsafe ownership/resources, open attempts, invalid profiles or stale mode.
-    fn set_record_execution_mode(
-        &self,
-        id: u64,
-        expected: ExecutionMode,
-        mode: ExecutionMode,
-        actor: &str,
-        message: &str,
-    ) -> Result<Record, RegistrationError> {
-        let _ = (id, expected, mode, actor, message);
-        Err(RegistrationError::new(
-            "unsupported",
-            "Execution Mode changes unavailable",
-        ))
-    }
-    /// Returns an In Progress Task to Open so it can become dispatch-eligible again.
+    /// Returns an In Progress or Done Record to Open, logging `message` and clearing the
+    /// Completion Resolution into the same Update.
     ///
     /// # Errors
     ///
     /// Returns a user-facing error when reopening is unsupported, the transition is invalid,
-    /// the Record is absent, or storage fails.
-    fn reopen_record(&self, id: u64) -> Result<Record, RegistrationError> {
-        let _ = id;
+    /// a Done Record's parent is Done, the Record is absent, or storage fails.
+    fn reopen_record(&self, id: u64, message: &str) -> Result<Record, RegistrationError> {
+        let _ = (id, message);
         Err(RegistrationError::new(
             "reopen-unavailable",
             "Task reopen persistence is unavailable",
         ))
     }
-    /// Advances a Record from In Progress to Done.
+    /// Completes an Open or In Progress Record. From Open a resolution is required.
     ///
     /// # Errors
     ///
-    /// Returns a user-facing error for an invalid transition, absent Record, or storage failure.
+    /// Returns a user-facing error for an invalid transition, unfinished children, a
+    /// missing resolution from Open, an absent Record, or storage failure.
     fn done_record(
         &self,
         id: u64,
         completion_resolution: Option<&str>,
     ) -> Result<Record, RegistrationError>;
-    /// Operator-only override. Implementations must validate safety and persist audit atomically.
-    ///
-    /// # Errors
-    /// Returns validation, ownership, or storage errors without partial closure.
-    fn force_done_record(
-        &self,
-        _id: u64,
-        _resolution: Option<&str>,
-        _actor: &str,
-    ) -> Result<completion::CompletionResult, RegistrationError> {
-        Err(RegistrationError::new(
-            "force-unavailable",
-            "forced completion is unavailable",
-        ))
-    }
     /// Inspect immutable override evidence; historical ordinary completions have none.
     ///
     /// # Errors
@@ -1291,17 +1202,13 @@ impl Application {
         let project = managed.project(&record.project_slugs[0])?;
         let path = managed.worktree_path(record_id)?;
         validate_managed_worktree_placement(&path)?;
-        let base = managed.task_base_commit(record_id)?.ok_or_else(|| {
-            RegistrationError::new(
-                "task-base-commit-unavailable",
-                "Task has no persisted Base Commit",
-            )
-        })?;
+        // Tasks opened before base commits were dropped still have one to check.
+        let base = managed.task_base_commit(record_id)?;
         self.worktree_adapter()?.validate_recovery(
             &project.project_root,
             &path,
             &format!("feat/forge-{record_id}"),
-            &base,
+            base.as_deref(),
         )?;
         managed.recover_worktree_claim(record_id, &path)
     }
@@ -1600,18 +1507,12 @@ impl Application {
         expected_template_version: Option<u64>,
     ) -> Result<Record, RegistrationError> {
         Self::require_body(body)?;
-        let spec = self.records.show_record(spec_id)?;
-        let base_commit = self.task_base_commit_for_scope(&spec.project_slugs)?;
-        let task = self.records.open_task_under_spec_at_template(
+        self.records.open_task_under_spec_at_template(
             body,
             spec_id,
             generated_by_ids,
             expected_template_version,
-        )?;
-        if let Some(base_commit) = base_commit {
-            self.records.set_task_base_commit(task.id, &base_commit)?;
-        }
-        Ok(task)
+        )
     }
 
     /// Opens a Task under a Wayfinder, selecting one Project from its scope.
@@ -1627,21 +1528,8 @@ impl Application {
         generated_by_ids: Vec<u64>,
     ) -> Result<Record, RegistrationError> {
         Self::require_body(body)?;
-        let scope = match &project_slug {
-            Some(project_slug) => vec![project_slug.clone()],
-            None => self.records.show_record(wayfinder_id)?.project_slugs,
-        };
-        let base_commit = self.task_base_commit_for_scope(&scope)?;
-        let task = self.records.open_task_under_wayfinder(
-            body,
-            wayfinder_id,
-            project_slug,
-            generated_by_ids,
-        )?;
-        if let Some(base_commit) = base_commit {
-            self.records.set_task_base_commit(task.id, &base_commit)?;
-        }
-        Ok(task)
+        self.records
+            .open_task_under_wayfinder(body, wayfinder_id, project_slug, generated_by_ids)
     }
 
     /// Opens a Grilling beneath a Wayfinder, inheriting or selecting its Project Scope.
@@ -1713,37 +1601,23 @@ impl Application {
     ///
     /// Returns a user-facing error when the transition is invalid.
     pub fn start_record(&self, id: u64) -> Result<Record, RegistrationError> {
-        self.verify_stack_execution(id)?;
         self.records.start_record(id)
     }
 
-    /// Explicitly change policy without claiming, launching or clearing safety blocks.
+    /// Returns an In Progress or Done Record to Open with a required explanation.
     ///
     /// # Errors
-    /// Rejects invalid pinned profiles, unsafe handoff, stale mode or scope violations.
-    pub fn set_record_execution_mode(
-        &self,
-        id: u64,
-        expected: ExecutionMode,
-        mode: ExecutionMode,
-        actor: &str,
-        message: &str,
-    ) -> Result<Record, RegistrationError> {
-        self.records
-            .set_record_execution_mode(id, expected, mode, actor, message)
-    }
-
-    /// Explicit operator closure; safety and validation are transactional in the repository.
     ///
-    /// # Errors
-    /// Returns validation, ownership, or storage errors without partial closure.
-    pub fn force_done_record(
-        &self,
-        id: u64,
-        resolution: Option<&str>,
-        actor: &str,
-    ) -> Result<completion::CompletionResult, RegistrationError> {
-        self.records.force_done_record(id, resolution, actor)
+    /// Returns a user-facing error for a blank explanation, an invalid transition or a
+    /// Done Record whose parent is Done.
+    pub fn reopen_record(&self, id: u64, message: &str) -> Result<Record, RegistrationError> {
+        if message.trim().is_empty() {
+            return Err(RegistrationError::new(
+                "invalid-message",
+                "reopening requires a nonblank explanation",
+            ));
+        }
+        self.records.reopen_record(id, message)
     }
 
     /// Inspect durable operator override evidence.
@@ -1758,11 +1632,13 @@ impl Application {
         self.records.forced_completion(id)
     }
 
-    /// Completes an in-progress Record with an optional Resolution.
+    /// Completes an Open or In Progress Record. A Resolution is required from Open and
+    /// optional from In Progress; only unfinished children refuse completion.
     ///
     /// # Errors
     ///
-    /// Returns a user-facing error for an invalid transition or blank Resolution.
+    /// Returns a user-facing error for an invalid transition, a blank or missing
+    /// Resolution, or unfinished children.
     pub fn done_record(
         &self,
         id: u64,
@@ -1774,7 +1650,6 @@ impl Application {
                 "completion resolution must not be blank",
             ));
         }
-        self.verify_stack_completion(id)?;
         self.records.done_record(id, completion_resolution)
     }
 
@@ -1842,32 +1717,12 @@ impl Application {
         generated_by_ids: Vec<u64>,
     ) -> Result<Record, RegistrationError> {
         Self::require_body(body)?;
-        let base_commit = (record_type == RecordType::Task)
-            .then(|| self.task_base_commit_for_scope(&project_slugs))
-            .transpose()?;
-        let record = self.records.open_typed_record(&NewTypedRecord {
+        self.records.open_typed_record(&NewTypedRecord {
             record_type,
             body: body.to_owned(),
             project_slugs,
             generated_by_ids,
-        })?;
-        if let Some(Some(base_commit)) = base_commit {
-            self.records.set_task_base_commit(record.id, &base_commit)?;
-        }
-        Ok(record)
-    }
-
-    fn task_base_commit_for_scope(
-        &self,
-        project_slugs: &[String],
-    ) -> Result<Option<String>, RegistrationError> {
-        match project_slugs {
-            [project_slug] => {
-                let project = self.records.project(project_slug)?;
-                self.inspector.head_commit(&project.project_root).map(Some)
-            }
-            _ => Ok(None),
-        }
+        })
     }
 
     /// Lists a Record's Forge-authored Update Log newest first.
@@ -1990,7 +1845,6 @@ mod tests {
                 workspace_id: "test".into(),
                 id: (records.len() + 1) as u64,
                 record_type: RecordType::Generic,
-                execution_mode: ExecutionMode::Manual,
                 body: record.body.clone(),
                 project_slugs: record.project_slugs.clone(),
                 status: RecordStatus::Open,
@@ -2006,7 +1860,6 @@ mod tests {
                 workspace_id: "test".into(),
                 id: (records.len() + 1) as u64,
                 record_type: record.record_type,
-                execution_mode: ExecutionMode::Manual,
                 body: record.body.clone(),
                 project_slugs: record.project_slugs.clone(),
                 status: RecordStatus::Open,
@@ -2016,10 +1869,6 @@ mod tests {
             records.push(record.clone());
             Ok(record)
         }
-        fn set_task_base_commit(&self, _: u64, _: &str) -> Result<(), RegistrationError> {
-            Ok(())
-        }
-
         fn task_base_commit(&self, _: u64) -> Result<Option<String>, RegistrationError> {
             Ok(Some("test-base".into()))
         }
@@ -2053,7 +1902,6 @@ mod tests {
                 record_type: RecordType::Task,
                 body: body.to_owned(),
                 project_slugs: spec.project_slugs,
-                execution_mode: ExecutionMode::Manual,
                 workspace_id: spec.workspace_id,
                 status: RecordStatus::Open,
                 completion_resolution: None,
@@ -2113,7 +1961,6 @@ mod tests {
                 record_type: RecordType::Task,
                 body: body.to_owned(),
                 project_slugs: vec![project_slug],
-                execution_mode: ExecutionMode::Manual,
                 workspace_id: wayfinder.workspace_id,
                 status: RecordStatus::Open,
                 completion_resolution: None,
@@ -2178,7 +2025,6 @@ mod tests {
                 workspace_id: wayfinder.workspace_id,
                 id: grilling_id,
                 record_type: RecordType::Grilling,
-                execution_mode: ExecutionMode::Manual,
                 body: body.to_owned(),
                 project_slugs,
                 status: RecordStatus::Open,
@@ -2654,10 +2500,6 @@ mod tests {
         fn inspect(&self, _: &Path) -> Result<Project, RegistrationError> {
             unreachable!()
         }
-
-        fn head_commit(&self, _: &Path) -> Result<String, RegistrationError> {
-            Ok("test-base".into())
-        }
     }
     fn application() -> Application {
         Application::new(
@@ -2676,7 +2518,6 @@ mod tests {
             workspace_id: "test".into(),
             id: 7,
             record_type: RecordType::Task,
-            execution_mode: ExecutionMode::Dispatched,
             body: "task".into(),
             project_slugs: vec!["alpha".into()],
             status: RecordStatus::Open,
@@ -2973,7 +2814,6 @@ mod tests {
                 workspace_id: "test".into(),
                 id: 1,
                 record_type: RecordType::Generic,
-                execution_mode: ExecutionMode::Manual,
                 body: "body".into(),
                 project_slugs: vec!["alpha".into(), "zeta".into()],
                 status: RecordStatus::Open,

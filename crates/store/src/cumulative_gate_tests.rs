@@ -53,5 +53,4 @@ fn invalidated_ancestor_blocks_publication_and_final_outcome_in_writer_transacti
     let input = outcome(&store, last, 2, &"a".repeat(40));
     store.connection.lock().unwrap().execute("UPDATE record_work SET generation = generation + 1 WHERE record_id = ?1", [first.cast_signed()]).unwrap();
     assert!(store.submit_record_outcome(last, &input).is_err());
-    assert!(store.done_record(last, None).is_err());
 }

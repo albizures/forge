@@ -766,18 +766,6 @@ pub async fn request_edit_record(
         .map_err(record_error("edit"))
 }
 /// # Errors
-///
-/// Returns an endpoint or daemon validation error.
-pub async fn request_set_execution_mode(
-    url: impl Into<RecordEndpoint>,
-    request: forge_rpc::SetExecutionModeRequest,
-) -> Result<RecordResponse, String> {
-    record_client(url)?
-        .execution_mode_set(request)
-        .await
-        .map_err(record_error("execution-mode"))
-}
-/// # Errors
 /// Returns an endpoint or daemon validation error.
 pub async fn request_start_record(
     url: impl Into<RecordEndpoint>,
@@ -788,6 +776,8 @@ pub async fn request_start_record(
         .await
         .map_err(record_error("start"))
 }
+/// Completes an Open or In Progress Record; from Open the resolution is required.
+///
 /// # Errors
 ///
 /// Returns an endpoint or daemon validation error.
@@ -796,27 +786,28 @@ pub async fn request_done_record(
     id: u64,
     completion_resolution: Option<String>,
 ) -> Result<RecordResponse, String> {
-    request_record_completion(url, id, completion_resolution, false).await
-}
-
-/// Operator-only explicit completion override; never used by Assignment transport.
-///
-/// # Errors
-/// Returns endpoint, validation, or mandatory execution safety errors.
-pub async fn request_record_completion(
-    url: impl Into<RecordEndpoint>,
-    id: u64,
-    completion_resolution: Option<String>,
-    force: bool,
-) -> Result<RecordResponse, String> {
     record_client(url)?
         .done(DoneRecordRequest {
             id,
             completion_resolution,
-            force,
         })
         .await
         .map_err(record_error("done"))
+}
+/// Returns an In Progress or Done Record to Open with an explanation.
+///
+/// # Errors
+///
+/// Returns an endpoint or daemon validation error.
+pub async fn request_reopen_record(
+    url: impl Into<RecordEndpoint>,
+    id: u64,
+    message: String,
+) -> Result<RecordResponse, String> {
+    record_client(url)?
+        .reopen(forge_rpc::ReopenRecordRequest { id, message })
+        .await
+        .map_err(record_error("reopen"))
 }
 /// Links a directional Record Relationship through the daemon.
 ///
@@ -920,21 +911,6 @@ fn record_error(operation: &'static str) -> impl FnOnce(jsonrpsee::core::client:
 }
 fn render_completion(record: &RecordResponse, text: &mut String) {
     use std::fmt::Write as _;
-    if let Some(consequences) = &record.dependency_consequences {
-        if consequences.newly_eligible_record_ids.is_empty() {
-            text.push_str("\nNo newly workflow-eligible dependents.");
-        } else {
-            let _ = write!(
-                text,
-                "\nNewly workflow-eligible dependent IDs: {:?}",
-                consequences.newly_eligible_record_ids
-            );
-        }
-        let _ = write!(text, "\nWarning: {}", consequences.warning);
-    }
-    if record.already_done {
-        text.push_str("\nAlready Done; completion evidence unchanged.");
-    }
     if let Some(evidence) = &record.forced_completion {
         let _ = write!(
             text,
@@ -951,12 +927,8 @@ fn render_completion(record: &RecordResponse, text: &mut String) {
 pub fn render_record(record: &RecordResponse) -> String {
     use std::fmt::Write as _;
     let mut text = format!(
-        "{} {} ({}, {})\n\n{}",
-        record.record_type,
-        record.id,
-        record.status,
-        record.execution_mode.as_str(),
-        record.body
+        "{} {} ({})\n\n{}",
+        record.record_type, record.id, record.status, record.body
     );
     render_completion(record, &mut text);
     for relationship in &record.relationships {
@@ -1041,13 +1013,20 @@ pub fn render_record_updates(updates: &ListRecordUpdatesResponse) -> String {
                 format!(" Finding Activity {id}")
             } else if let Some(id) = update.assessment_id {
                 format!(" Assessment {id}")
-            } else if let (Some(from), Some(to)) = (update.from_mode, update.to_mode) {
+            } else if let (Some(from), Some(to)) = (&update.from_mode, &update.to_mode) {
                 format!(
-                    " {} -> {} by {}: {}",
-                    from.as_str(),
-                    to.as_str(),
+                    " {from} -> {to} by {}: {}",
                     update.mode_actor.as_deref().unwrap_or(""),
                     update.mode_message.as_deref().unwrap_or("")
+                )
+            } else if let Some(message) = &update.message {
+                format!(
+                    " {} -> open: {message}{}",
+                    update.from_status.as_deref().unwrap_or(""),
+                    update
+                        .previous_resolution
+                        .as_deref()
+                        .map_or(String::new(), |r| format!(" (was resolved: {r})"))
                 )
             } else {
                 match (
@@ -1123,10 +1102,6 @@ mod tests {
                 project_root: PathBuf::from(folder),
                 origin_url: "https://example.test/origin.git".into(),
             })
-        }
-
-        fn head_commit(&self, _: &Path) -> Result<String, RegistrationError> {
-            Ok("test-base".into())
         }
     }
 
@@ -1240,7 +1215,7 @@ mod tests {
                 .iter()
                 .all(|record| record.record_type == "task")
         );
-        assert_eq!(render_record(&spec), "spec 1 (open, manual)\n\nSpec body");
+        assert_eq!(render_record(&spec), "spec 1 (open)\n\nSpec body");
         assert_eq!(render_record_opened(&child), "Opened task 5 (open)");
 
         server.abort();
@@ -1250,11 +1225,8 @@ mod tests {
     fn record_list_renders_records_in_response_order() {
         let records = ListRecordsResponse {
             records: vec![RecordResponse {
-                dependency_consequences: None,
-                already_done: false,
                 forced_completion: None,
                 activity: None,
-                execution_mode: forge_rpc::ExecutionMode::Manual,
                 checks: None,
                 workspace_id: "test".into(),
                 id: 4,
@@ -1268,10 +1240,7 @@ mod tests {
                 relationships: vec![],
             }],
         };
-        assert_eq!(
-            render_record_list(&records),
-            "generic 4 (open, manual)\n\nbody"
-        );
+        assert_eq!(render_record_list(&records), "generic 4 (open)\n\nbody");
     }
 
     #[test]
@@ -1283,6 +1252,8 @@ mod tests {
                     to_mode: None,
                     mode_actor: None,
                     mode_message: None,
+                    message: None,
+                    previous_resolution: None,
                     assessment_id: None,
                     finding_activity_id: None,
                     id: 7,
@@ -1303,11 +1274,8 @@ mod tests {
     fn record_output_identifies_the_new_record() {
         assert_eq!(
             render_record_opened(&RecordResponse {
-                dependency_consequences: None,
-                already_done: false,
                 forced_completion: None,
                 activity: None,
-                execution_mode: forge_rpc::ExecutionMode::Manual,
                 checks: None,
                 workspace_id: "test".into(),
                 id: 4,

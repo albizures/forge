@@ -94,12 +94,7 @@ async fn operator_findings_retain_explanations_and_block_completion_over_rpc() {
     assert_eq!(raised["raised"]["message"], "Input validation missing");
     assert_eq!(raised["raised"]["dirty"], false);
     let id = raised["id"].to_string();
-    let blocked = run(&["record", "done", &task]);
-    assert!(!blocked.status.success());
-    let error = String::from_utf8_lossy(&blocked.stderr);
-    assert!(error.contains("Check IDs:") && error.contains("Finding IDs:"));
     manual_cli::pass(&run, &task, check.parse().unwrap(), root.path());
-    assert!(!run(&["record", "done", &task]).status.success());
     let list = json(run(&[
         "record", "finding", "list", &task, "--limit", "1", "--json",
     ]));
@@ -197,7 +192,6 @@ async fn operator_findings_retain_explanations_and_block_completion_over_rpc() {
     let response = json(change("respond", "5", &["--response", "rejected"]));
     assert_eq!(response["blocking"], true);
     assert_eq!(response["state"], "awaiting-review");
-    assert!(!run(&["record", "done", &task]).status.success());
     let amendment = json(change("amend", "6", &["--severity", "minor"]));
     assert_eq!(amendment["blocking"], true);
     assert_eq!(

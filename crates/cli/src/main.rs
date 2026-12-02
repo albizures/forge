@@ -286,13 +286,12 @@ enum RecordCommand {
     List(ListRecordsArgs),
     /// Edit a non-Done Record Body.
     Edit(EditRecordArgs),
-    /// Explicitly change Execution Mode after safe ownership/resource handoff.
-    /// Switching to Dispatched launches nothing.
-    ExecutionMode(ExecutionModeArgs),
-    /// Advance an open Record to in-progress (Tasks require Manual mode).
+    /// Start an Open Record. Refused while a direct prerequisite is unfinished or its parent Spec is Open.
     Start(RecordIdArgs),
-    /// Complete an in-progress Record.
+    /// Complete an Open or In Progress Record. Refused while a child is unfinished.
     Done(DoneRecordArgs),
+    /// Return an In Progress or Done Record to Open, clearing its resolution into the Update Log.
+    Reopen(ReopenRecordArgs),
     /// Link Records with child-of, waits-for, builds-on, generated-by, or initiative membership.
     Relate(RelationshipArgs),
     /// Remove a child-of, waits-for, builds-on, generated-by, or initiative Relationship.
@@ -305,22 +304,6 @@ enum RecordCommand {
     Comments(RecordIdArgs),
     /// List a Record's Forge-authored Update Log newest first.
     Updates(RecordIdArgs),
-}
-#[derive(Args, Debug)]
-struct ExecutionModeArgs {
-    id: u64,
-    #[arg(value_parser = ["manual", "dispatched"])]
-    mode: String,
-    #[arg(long, value_parser = ["manual", "dispatched"])]
-    expected: String,
-    #[arg(long)]
-    actor: String,
-    #[arg(long)]
-    message: String,
-    #[arg(long)]
-    server_url: Option<String>,
-    #[arg(long)]
-    json: bool,
 }
 #[derive(Args, Debug)]
 struct ListRecordsArgs {
@@ -376,13 +359,22 @@ struct EditRecordArgs {
     json: bool,
 }
 #[derive(Args, Debug)]
+struct ReopenRecordArgs {
+    id: u64,
+    /// Why the Record goes back to Open.
+    #[arg(long)]
+    message: String,
+    #[arg(long, value_name = "URL")]
+    server_url: Option<String>,
+    #[arg(long)]
+    json: bool,
+}
+#[derive(Args, Debug)]
 struct DoneRecordArgs {
     id: u64,
-    /// Close despite unmet workflow gates, never unsafe execution. Requires a nonblank resolution unless already Done.
+    /// Completion Resolution. Required from Open, optional from In Progress.
     #[arg(long)]
-    force: bool,
-    #[arg(long)]
-    resolution: Option<String>,
+    message: Option<String>,
     #[arg(long, value_name = "URL")]
     server_url: Option<String>,
     #[arg(long)]
@@ -628,31 +620,6 @@ async fn run_record(command: RecordCommand, workspace: Option<String>) -> i32 {
             )
             .await,
         ),
-        RecordCommand::ExecutionMode(args) => {
-            let mode = |s: &str| {
-                if s == "manual" {
-                    forge_rpc::ExecutionMode::Manual
-                } else {
-                    forge_rpc::ExecutionMode::Dispatched
-                }
-            };
-            record_result(
-                "execution-mode",
-                args.json,
-                forge_cli::request_set_execution_mode(
-                    selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref())
-                        .await,
-                    forge_rpc::SetExecutionModeRequest {
-                        id: args.id,
-                        expected: mode(&args.expected),
-                        mode: mode(&args.mode),
-                        actor: args.actor,
-                        message: args.message,
-                    },
-                )
-                .await,
-            )
-        }
         RecordCommand::Start(args) => record_result(
             "start",
             args.json,
@@ -665,11 +632,20 @@ async fn run_record(command: RecordCommand, workspace: Option<String>) -> i32 {
         RecordCommand::Done(args) => record_result(
             "done",
             args.json,
-            forge_cli::request_record_completion(
+            forge_cli::request_done_record(
                 selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
                 args.id,
-                args.resolution,
-                args.force,
+                args.message,
+            )
+            .await,
+        ),
+        RecordCommand::Reopen(args) => record_result(
+            "reopen",
+            args.json,
+            forge_cli::request_reopen_record(
+                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
+                args.id,
+                args.message,
             )
             .await,
         ),

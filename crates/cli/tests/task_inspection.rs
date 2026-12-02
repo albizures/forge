@@ -4,7 +4,7 @@ use forge_rpc::{ListRecordsResponse, RecordResponse};
 fn record() -> RecordResponse {
     serde_json::from_value(serde_json::json!({
         "workspace_id": "test", "id": 7, "record_type": "task", "body": "Inspect",
-        "execution_mode": "manual", "project_scope": {"project_slugs": ["api"]},
+        "project_scope": {"project_slugs": ["api"]},
         "status": "in_progress", "completion_resolution": null, "relationships": [],
         "checks": [{"id": 1, "record_id": 7, "name": "Review", "description": "Review output",
             "position": 0, "profile_revision": 1, "version": 1, "latest_assessment": null,

@@ -94,7 +94,7 @@ fn invalidation_never_revives_history_and_pages_preserve_immutable_attempt_evide
 }
 
 #[test]
-fn same_commit_invalidation_stale_actor_and_body_edits_cannot_reuse_attempts() {
+fn same_commit_invalidation_and_stale_actor_cannot_reuse_attempts_and_body_edits_leave_work_alone() {
     let repository = SqliteProjectRepository::in_memory().unwrap();
     let task = task(&repository);
     repository.start_record(task.id).unwrap();
@@ -120,9 +120,12 @@ fn same_commit_invalidation_stale_actor_and_body_edits_cannot_reuse_attempts() {
         "stale-generation"
     );
     let current = attempt(&repository, task.id, check.id, "new");
+    // A Body edit no longer touches work; only an explicit invalidation does.
     repository
         .edit_record(task.id, "Changed Task deliverables")
         .unwrap();
+    assert_eq!(repository.record_work_state(task.id).unwrap().generation, 2);
+    invalidate(&repository, task.id);
     assert_eq!(repository.record_work_state(task.id).unwrap().generation, 3);
     assert_eq!(
         repository
@@ -232,9 +235,6 @@ fn fixed_order_requires_implementation_output_and_failed_implementation_never_ad
             project_slugs: vec!["alpha".into()],
             generated_by_ids: vec![],
         })
-        .unwrap();
-    repository
-        .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Manual)
         .unwrap();
     repository.start_record(task.id).unwrap();
     let checks = repository.list_record_checks(task.id).unwrap();
@@ -369,9 +369,6 @@ fn application_compares_repository_evidence_without_git_and_cannot_change_author
             project_slugs: vec!["alpha".into()],
             generated_by_ids: vec![],
         })
-        .unwrap();
-    repository
-        .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Manual)
         .unwrap();
     repository.start_record(task.id).unwrap();
     let check = repository.list_record_checks(task.id).unwrap().remove(0);

@@ -467,6 +467,7 @@ dependencies = [
  "forge-store",
  "forgeup",
  "jsonrpsee",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",

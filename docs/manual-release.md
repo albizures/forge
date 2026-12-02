@@ -1,7 +1,6 @@
 # Complete a Task manually
 
-This workflow needs Manual Execution Mode, which every new Task has; dispatch
-never falls back to Manual. Manual work needs neither a
+Manual work needs neither a
 provider nor a Managed Worktree. Evidence is caller-attested, not fetched or
 independently certified by Forge.
 
@@ -36,12 +35,10 @@ independently certified by Forge.
    forge record check work 44 --workspace personal --json
    ```
 
-   Replace all example IDs with returned values. An existing Dispatched Task first
-   needs [explicit Manual selection](records.md#explicit-execution-mode). Safe mode
-   selection cannot override active/uncertain ownership or retained resources:
-   confirm retirement and reconciliation first. Silence and idle state are not
-   retirement. Once ownership is safe, the switch to Manual closes an open attempt
-   left by a lost or retired Assignment. Inspect `check work`, then begin again at
+   Replace all example IDs with returned values. Manual attempts cannot override
+   active/uncertain ownership or retained resources: confirm retirement and
+   reconciliation first. Silence and idle state are not retirement. Inspect
+   `check work`, then begin again at
    its generation.
 
 ## Run the review cycle
@@ -106,7 +103,7 @@ Failed Implementation retains its failed Assessment and cannot advance reviews.
 
   ```sh
   forge record finding list 44 --workspace personal --json
-  forge record done 44 --resolution 'Implemented and verified' --workspace personal
+  forge record done 44 --message 'Implemented and verified' --workspace personal
   ```
 
   Completion rechecks Manual mode, all current ordered Checks, unresolved blockers,

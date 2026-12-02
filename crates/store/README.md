@@ -19,8 +19,8 @@ by migrations—not just the initial `CREATE TABLE` statements.
 - [`src/checks.rs`](src/checks.rs): Task Checks, Assessments, Invalidations,
   activity history, and completion gating.
 - [`src/findings.rs`](src/findings.rs): Task Findings and retained review cycles.
-- [`src/execution_modes.rs`](src/execution_modes.rs): explicit policy handoff,
-  atomic ownership/resource gates, mode-change history and start authorization.
+- [`src/lifecycle.rs`](src/lifecycle.rs): `start`, `done` and `reopen`, each in
+  one writer transaction that reads only what may refuse the move.
 - [`src/check_templates.rs`](src/check_templates.rs): Project Check Templates,
   replacement history, and Task provisioning.
 - [`src/workspace_dispatch.rs`](src/workspace_dispatch.rs): the Workspace dispatch
@@ -69,14 +69,24 @@ The step runs on a staging copy, never on the source, in one exclusive transacti
   `dispatch_provider_generation`, `project_agent_dispatch_configuration`,
   `workspace_profile_preflight_blockers`, `retained_work_recoveries`,
   `assignment_execution_bindings`, `assignment_context_bootstrap`,
-  `assignment_authorization_audits`, `assignment_sessions`, `assignment_nudges` and
-  `assignment_prompt_intents`.
+  `assignment_authorization_audits`, `assignment_sessions`, `assignment_nudges`,
+  `assignment_prompt_intents`, `task_progress`, `task_progress_resets` and
+  `task_retry_counts`.
+- **Reshaped, every row kept with its ID:** `records` loses `execution_mode`;
+  `record_updates` takes the `reopened` kind and its new `message` and
+  `previous_resolution` columns, empty on every old row. Old Updates keep their
+  wording, including `execution-mode-changed`. `forced_completions` references
+  `record_updates`, so its rows step aside while the table is rebuilt and come
+  back unchanged as read-only history.
 - **Kept row for row, with their IDs:** every other table. This includes the
   tables later steps of the same upgrade will reshape, convert or drop.
 - **Checks in the transaction**, in order: `PRAGMA integrity_check`,
   `PRAGMA foreign_key_check`, exact equality of every kept table (definition and
-  rows), then the result must match schema 21 exactly and every Record must decode
-  with this version (the error names the Record). Any failure rolls back the step.
+  rows), field-by-field equality of what each reshaped table keeps (same rows, IDs
+  and values, no reopen fields on old Updates), then the result must match schema
+  21 exactly and every Record must decode with this version, its Updates, Checks,
+  Findings and forced completion included (the error names the row). Any failure
+  rolls back the step.
 
 The target advertises no Waits-For decisions (`waits_for_decisions: false`) and
 refuses a decisions file. `tests/compare_schema_20_to_21.py OLD NEW` compares the
@@ -110,7 +120,8 @@ replacement guidance.
 
 ## Forced completion evidence
 
-`src/completion.rs` adds `forced_completions` without rewriting historical Records:
+Forced completion is gone; `forced_completions` is read-only history that
+`record show` still reports. `src/completion.rs` only reads it:
 
 | Column | Type / constraint |
 | --- | --- |
@@ -120,10 +131,9 @@ replacement guidance.
 | `resolution` | nonblank TEXT; supplied Completion Resolution |
 | `bypassed_gates_json` | TEXT; array of transaction-time `{code, message}` workflow denials |
 
-The row's presence is the explicit forced marker. The linked Update supplies its
-immutable timestamp and original status transition. Status, resolution, Update,
-and evidence insert commit together under an immediate writer transaction.
-Ordinary/historical completions have no row; already-Done force creates none.
+The row's presence is the forced marker. The linked Update supplies its timestamp
+and original status transition. Ordinary completions have no row, and nothing
+writes new rows.
 
 ## Waits-For compatibility representation
 
@@ -214,7 +224,6 @@ erDiagram
         TEXT body
         TEXT status
         TEXT completion_resolution "NULL"
-        TEXT execution_mode
     }
     record_projects {
         INTEGER record_id PK,FK
@@ -239,6 +248,8 @@ erDiagram
         TEXT relationship_kind "NULL"
         INTEGER assessment_id "NULL; no FK"
         INTEGER finding_activity_id "NULL; no FK"
+        TEXT message "NULL; reopen explanation"
+        TEXT previous_resolution "NULL; cleared by reopen"
     }
     record_comments {
         INTEGER id PK
@@ -507,8 +518,7 @@ updates to `slug`, `registered_folder`, `workspace_id`, or `local_slug`.
 | `workspace_id` | TEXT, FK → `workspaces.id`, ON DELETE RESTRICT |
 | `body` | TEXT |
 | `status` | TEXT: `open`, `in_progress`, `done` |
-| `completion_resolution` | TEXT? |
-| `execution_mode` | TEXT: `manual`, `dispatched`; SQL default `manual`, which every new Record keeps |
+| `completion_resolution` | TEXT?; cleared on reopen into the `reopened` Update |
 
 `workspace_records` indexes `(workspace_id, id)`. Triggers require ownership on
 insert and prevent Workspace changes. Type applicability, lifecycle rules,
@@ -553,15 +563,17 @@ repository/application rules rather than SQL checks.
 | `id` | INTEGER, PK |
 | `record_id` | INTEGER, FK → `records.id` |
 | `created_at_millis` | INTEGER |
-| `kind` | TEXT: `created`, `body-edited`, `status-transition`, `relationship-added`, `relationship-removed`, `comment-added`, `comment-deleted`, `check-assessed`, `check-invalidated`, `finding-activity`, `execution-mode-changed` |
-| `from_mode`, `to_mode` | TEXT?, mode-change old/new values |
-| `mode_actor`, `mode_message` | TEXT?, attributed mode-change explanation |
+| `kind` | TEXT: `created`, `body-edited`, `status-transition`, `relationship-added`, `relationship-removed`, `comment-added`, `comment-deleted`, `check-assessed`, `check-invalidated`, `finding-activity`, `execution-mode-changed` (history only), `reopened` |
+| `from_mode`, `to_mode` | TEXT?, historical mode-change old/new values |
+| `mode_actor`, `mode_message` | TEXT?, historical attributed mode-change explanation |
 | `from_status`, `to_status` | TEXT? |
 | `related_record_id` | INTEGER?, FK → `records.id` |
 | `comment_id` | INTEGER?, deliberately no FK |
 | `relationship_kind` | TEXT?: `parent-child`, `depends-on`, `generated-by`, `initiative` |
 | `assessment_id` | INTEGER?, deliberately no FK; used by `check-assessed` and `check-invalidated` |
 | `finding_activity_id` | INTEGER?, deliberately no FK; used by `finding-activity` |
+| `message` | TEXT?; the explanation of a `reopened` Update |
+| `previous_resolution` | TEXT?; the Completion Resolution a `reopened` Update cleared |
 
 Stores durable update history. Check invalidation updates point to the Assessment,
 not the Invalidation. Check/Finding mutations and their update entries are written
@@ -812,7 +824,7 @@ Outcome acceptance uses an immediate transaction to insert the Assessment/activi
 advance the Check version, bind Implementation output, append the Record Update, and
 close the attempt with its original serialized request/result. Exact retries return
 that result before closed-Task/freshness checks; different requests reject. Scope is
-always checked first. Invalidations and Task body edits advance generation, clear
+always checked first. Invalidations advance generation, clear
 output, close outstanding attempts and invalidate all current Assessments in the
 same transaction. They never delete Findings, old evidence, accepted results,
 Assignments, holds or retained resources.
