@@ -28,7 +28,6 @@ pulldown-cmark = { version = "0.13", default-features = false, features = ["html
 time = { version = "0.3", features = ["formatting"] }
 
 [dev-dependencies]
-forge-store = { path = "../store", features = ["test-support"] }
 tokio = { version = "1.48.0", features = ["time"] }
 
 [lints]

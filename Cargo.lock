@@ -518,7 +518,6 @@ name = "forge-store"
 version = "0.1.0"
 dependencies = [
  "forge-app",
- "forge-store",
  "rusqlite",
  "serde_json",
  "sha2",

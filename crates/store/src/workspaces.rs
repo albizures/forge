@@ -16,9 +16,8 @@ pub(super) fn initialize(connection: &Connection) -> Result<(), RegistrationErro
     BEGIN SELECT RAISE(ABORT, 'Workspace ID and root are immutable'); END;",
         )
         .map_err(storage_error)?;
-    // Projects and Records require ownership. Assignment ownership is populated by
-    // its follow-on slice. RESTRICT also protects retained closed Assignments.
-    for table in ["projects", "records", "agent_assignments"] {
+    // Projects and Records require ownership.
+    for table in ["projects", "records"] {
         let mut statement = connection
             .prepare(&format!("PRAGMA table_info({table})"))
             .map_err(storage_error)?;
@@ -220,7 +219,7 @@ impl WorkspaceRepository for SqliteProjectRepository {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(storage_error)?;
         get(&transaction, id)?;
-        for table in ["projects", "records", "agent_assignments"] {
+        for table in ["projects", "records"] {
             let count: i64 = transaction
                 .query_row(
                     &format!("SELECT count(*) FROM {table} WHERE workspace_id = ?1"),

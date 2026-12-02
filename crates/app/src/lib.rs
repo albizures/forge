@@ -356,8 +356,6 @@ pub fn validate_managed_worktree_placement(path: &Path) -> Result<(), Registrati
 pub trait ManagedWorktreeRepository: RecordRepository {
     /// Returns the fixed Workspace-rooted placement for a single-Project Task.
     fn worktree_path(&self, record_id: u64) -> Result<PathBuf, RegistrationError>;
-    /// Rejects removal while an Assignment or unresolved resources retain the checkout.
-    fn ensure_worktree_removable(&self, record_id: u64) -> Result<(), RegistrationError>;
     /// Sets or clears a Project Setup Hook.
     fn set_project_setup_hook(
         &self,
@@ -1009,19 +1007,7 @@ impl Application {
             ));
         }
         validate_managed_worktree_placement(&claim.path)?;
-        let mut safety = self.worktree_adapter()?.assess(&claim.path);
-        match self
-            .managed_worktrees()?
-            .ensure_worktree_removable(record_id)
-        {
-            Ok(()) => {}
-            Err(error) if error.code == "worktree-in-use" => {
-                safety.facts.push("worktree-in-use".into());
-                safety.blockers.push("worktree-in-use".into());
-                safety.removable = false;
-            }
-            Err(error) => return Err(error),
-        }
+        let safety = self.worktree_adapter()?.assess(&claim.path);
         Ok(ManagedWorktreeInfo { claim, safety })
     }
 
@@ -1035,8 +1021,6 @@ impl Application {
         record_id: u64,
         force: bool,
     ) -> Result<(), RegistrationError> {
-        self.managed_worktrees()?
-            .ensure_worktree_removable(record_id)?;
         let info = self.managed_worktree_info(record_id)?;
         if info.claim.state != WorktreeClaimState::Active && !force {
             return Err(RegistrationError::new(
@@ -1064,8 +1048,6 @@ impl Application {
     ///
     /// Returns a cleanup or Git adapter failure.
     pub fn repair_managed_worktree(&self, record_id: u64) -> Result<(), RegistrationError> {
-        self.managed_worktrees()?
-            .ensure_worktree_removable(record_id)?;
         let info = self.managed_worktree_info(record_id)?;
         if let Err(error) = self.worktree_adapter()?.remove(&info.claim.path, true) {
             self.managed_worktrees()?
@@ -2070,10 +2052,6 @@ mod tests {
                 &self.show_record(record_id)?.project_slugs[0],
                 record_id,
             ))
-        }
-
-        fn ensure_worktree_removable(&self, _: u64) -> Result<(), RegistrationError> {
-            Ok(())
         }
 
         fn set_project_setup_hook(

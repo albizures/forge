@@ -19,8 +19,11 @@ pub(super) const SQL: &str = concat!(
 );
 
 /// Tables the step drops. Keep in step with `v020_to_v021.sql`.
-pub(super) const DROPPED: [&str; 27] = [
+pub(super) const DROPPED: [&str; 32] = [
+    "agent_assignment_resources",
+    "agent_assignments",
     "agent_dispatch_configuration",
+    "agent_profiles",
     "assignment_authorization_audits",
     "assignment_check_attempts",
     "assignment_context_bootstrap",
@@ -28,6 +31,7 @@ pub(super) const DROPPED: [&str; 27] = [
     "assignment_nudges",
     "assignment_prompt_intents",
     "assignment_sessions",
+    "assignment_unknown_resource_resolutions",
     "builds_on_dependencies",
     "check_activities",
     "dispatch_holds",
@@ -46,6 +50,7 @@ pub(super) const DROPPED: [&str; 27] = [
     "task_retry_counts",
     "task_stacks",
     "task_unchanged_results",
+    "workspace_dispatch_configuration",
     "workspace_profile_preflight_blockers",
 ];
 

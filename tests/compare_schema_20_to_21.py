@@ -44,15 +44,6 @@ RESHAPED = {
 RELATIONSHIPS = "record_relationships"
 PREREQUISITE_BEFORE, PREREQUISITE_AFTER = "depends-on", "waits-for"
 
-# Tables later steps drop. Until then the step keeps them exactly as they were.
-NOT_YET_HANDLED = {
-    "agent_profiles",
-    "workspace_dispatch_configuration",
-    "agent_assignments",
-    "agent_assignment_resources",
-    "assignment_unknown_resource_resolutions",
-}
-
 # Converted into the Check and Finding notes. Only finding_activities keeps its name.
 CONVERTED = {
     "check_assessments",
@@ -64,7 +55,10 @@ CONVERTED = {
 NOTES = {"checks", "findings", "finding_activities"}
 
 DROPPED = {
+    "agent_assignment_resources",
+    "agent_assignments",
     "agent_dispatch_configuration",
+    "agent_profiles",
     "assignment_authorization_audits",
     "assignment_check_attempts",
     "assignment_context_bootstrap",
@@ -72,6 +66,7 @@ DROPPED = {
     "assignment_nudges",
     "assignment_prompt_intents",
     "assignment_sessions",
+    "assignment_unknown_resource_resolutions",
     "builds_on_dependencies",
     "check_activities",
     "dispatch_holds",
@@ -90,6 +85,7 @@ DROPPED = {
     "task_retry_counts",
     "task_stacks",
     "task_unchanged_results",
+    "workspace_dispatch_configuration",
     "workspace_profile_preflight_blockers",
 }
 
@@ -305,9 +301,7 @@ def compare(old, new):
         if pragma(connection, "application_id") != APPLICATION_ID:
             problems.append(f"{label} store is not a Forge store")
     old_tables, new_tables = tables(old), tables(new)
-    expected_old = (
-        UNCHANGED | set(RESHAPED) | {RELATIONSHIPS} | NOT_YET_HANDLED | CONVERTED | DROPPED
-    )
+    expected_old = UNCHANGED | set(RESHAPED) | {RELATIONSHIPS} | CONVERTED | DROPPED
     if old_tables != expected_old:
         problems.append(
             f"old store tables differ from schema 20: missing {sorted(expected_old - old_tables)}, "
@@ -333,7 +327,7 @@ def compare(old, new):
             problems.extend(compare_relationships(old, new))
         else:
             problems.append(f"{RELATIONSHIPS} is missing")
-    for table in sorted((UNCHANGED | NOT_YET_HANDLED) & old_tables):
+    for table in sorted(UNCHANGED & old_tables):
         if table not in new_tables:
             problems.append(f"{table} is missing")
             continue

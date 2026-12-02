@@ -20,12 +20,10 @@ by migrations—not just the initial `CREATE TABLE` statements.
   their DDL in [`src/schema/notes.sql`](src/schema/notes.sql).
 - [`src/lifecycle.rs`](src/lifecycle.rs): `start`, `done` and `reopen`, each in
   one writer transaction that reads only what may refuse the move.
-- [`src/workspace_dispatch.rs`](src/workspace_dispatch.rs): the Workspace dispatch
-  binding that the Assignment binding trigger still reads.
 
 Keep this reference in sync when those schema definitions change. Domain behavior
 is documented separately in [Records](../../docs/records.md),
-[Workspaces](../../docs/workspaces.md), and Dispatcher.
+[Workspaces](../../docs/workspaces.md) and [Worktrees](../../docs/worktrees.md).
 
 ## Storage conventions
 
@@ -73,7 +71,9 @@ The step runs on a staging copy, never on the source, in one exclusive transacti
   `task_base_commits`, `builds_on_dependencies`, `ordering_only_dependencies`,
   `record_attempts`, `record_work`, `record_work_invalidations`,
   `check_activities`, `assignment_check_attempts`, `dispatch_holds`,
-  `project_check_templates` and `project_check_template_changes`.
+  `project_check_templates`, `project_check_template_changes`,
+  `assignment_unknown_resource_resolutions`, `agent_assignment_resources`,
+  `agent_assignments`, `workspace_dispatch_configuration` and `agent_profiles`.
 - **Converted into notes:** `check_assessments` (with names from `record_checks`
   and invalidations from `check_invalidations`) become `checks`, one per
   Assessment under its ID; never-assessed Checks are dropped. `record_findings`
@@ -92,8 +92,9 @@ The step runs on a staging copy, never on the source, in one exclusive transacti
   prerequisite link into `waits-for`: Builds-On, legacy and ordering-only links
   were all stored as `depends-on`, told apart only by the dropped marker tables.
   Its index and triggers come back unchanged. Old Updates keep `depends-on`.
-- **Kept row for row, with their IDs:** every other table. This includes the
-  tables later steps of the same upgrade will reshape, convert or drop.
+- **Kept row for row, with their IDs:** every other table: `workspaces`,
+  `projects`, `record_projects`, `record_comments`, `worktree_claims` (in any
+  state), `project_managed_worktree_configuration` and `forced_completions`.
 - **Checks in the transaction**, in order: `PRAGMA integrity_check`,
   `PRAGMA foreign_key_check`, exact equality of every kept table (definition and
   rows), field-by-field equality of what each reshaped table keeps (same rows, IDs
@@ -129,7 +130,7 @@ writes new rows.
 
 ## Entity Relationship Diagrams
 
-These four views describe the core tables. The snapshot and Manual outcome
+These three views describe the core tables. The snapshot and Manual outcome
 additions are documented in the appendices below. Boxes without attributes are
 references to a table defined in another view, not incomplete definitions.
 
@@ -218,76 +219,9 @@ erDiagram
     records ||--o{ record_comments : record_id
 ```
 
-### 2. Agent profiles, Assignments, and audits
+### 2. Worktrees
 
-`workspaces`, `projects`, and `records` are reference-only boxes defined in view 1.
-Assignment profile columns are logical references: no FK connects Assignments to
-`agent_profiles`.
-
-```mermaid
-erDiagram
-    agent_profiles {
-        TEXT record_type PK
-        INTEGER revision PK
-        TEXT provider
-        TEXT agent_kind
-        TEXT model
-        TEXT prompt_template
-        INTEGER retry_limit
-        INTEGER retry_backoff_millis
-        INTEGER startup_timeout_millis
-        INTEGER unknown_state_grace_millis
-        INTEGER acknowledgement_timeout_millis
-        INTEGER acknowledgement_timeout_overridden
-        TEXT launch_policy_json "NULL"
-    }
-    agent_assignments {
-        TEXT id PK
-        INTEGER record_id FK "Unique with attempt_number; unique while open"
-        TEXT project_slug FK
-        TEXT profile_record_type "Logical profile reference; no FK"
-        INTEGER profile_revision "Logical profile reference; no FK"
-        INTEGER attempt_number "Unique with record_id"
-        INTEGER claimed_at_millis
-        TEXT state
-        INTEGER state_changed_at_millis
-        INTEGER next_retry_at_millis
-        INTEGER retry_count
-        INTEGER closed_at_millis "NULL"
-        TEXT closure_reason "NULL"
-        INTEGER launch_started_at_millis "NULL"
-        INTEGER acknowledgement_deadline_millis "NULL"
-        INTEGER safe_dispatch_generation
-        INTEGER acknowledged_at_millis "NULL"
-        TEXT workspace_id FK "NULL; populated by trigger"
-        TEXT dispatch_workspace_id "NULL; provider identity; no FK"
-    }
-    agent_assignment_resources {
-        TEXT assignment_id PK,FK
-        TEXT resource_kind PK
-        TEXT resource_id PK
-        INTEGER created_at_millis
-        INTEGER retired_at_millis "NULL"
-    }
-    assignment_unknown_resource_resolutions {
-        TEXT assignment_id PK,FK
-        INTEGER confirmed_at_millis
-        TEXT authority
-        TEXT confirmation
-    }
-
-    workspaces o|--o{ agent_assignments : workspace_id
-    projects ||--o{ agent_assignments : project_slug
-    records ||--o{ agent_assignments : record_id
-    agent_assignments ||--o{ agent_assignment_resources : assignment_id
-    agent_assignments ||--o| assignment_unknown_resource_resolutions : assignment_id
-```
-
-### 3. Dispatch configuration and worktrees
-
-`workspaces`, `projects`, and `records` refer to view 1; `agent_profiles` refers
-to view 2. Profile-selection edges each represent a **composite** FK.
-Generation verification and provider identities have no FK edges.
+`projects` and `records` refer to view 1.
 
 ```mermaid
 erDiagram
@@ -301,25 +235,13 @@ erDiagram
         TEXT path UK
         TEXT state
     }
-    workspace_dispatch_configuration {
-        TEXT workspace_id PK,FK
-        TEXT task_profile_type FK "Composite FK with task_profile_revision"
-        INTEGER task_profile_revision FK "NULL"
-        TEXT grilling_profile_type FK "Composite FK with grilling_profile_revision"
-        INTEGER grilling_profile_revision FK "NULL"
-        TEXT herdr_workspace_id UK "NULL; provider identity"
-        INTEGER verified_generation "NULL; logical generation reference; no FK"
-    }
 
     projects ||--o| project_managed_worktree_configuration : project_slug
     projects ||--o{ worktree_claims : project_slug
     records ||--o| worktree_claims : record_id
-    workspaces ||--o| workspace_dispatch_configuration : workspace_id
-    agent_profiles o|--o{ workspace_dispatch_configuration : task_profile
-    agent_profiles o|--o{ workspace_dispatch_configuration : grilling_profile
 ```
 
-### 4. Checks and Findings
+### 3. Checks and Findings
 
 `records` refers to view 1.
 
@@ -490,65 +412,7 @@ changes only by `resolve` and `reopen`. The current verdict per name (trimmed,
 case ignored) is the newest Check's, absent if that Check is `invalidated`;
 it is computed on read.
 
-## Agent profiles and Assignments
-
-### `agent_profiles`
-
-Composite PK: `(record_type, revision)`.
-
-| Column | Type / constraint |
-| --- | --- |
-| `record_type` | TEXT: `spec`, `task`, `grilling` |
-| `revision` | INTEGER, greater than zero |
-| `provider`, `agent_kind`, `model`, `prompt_template` | TEXT |
-| `retry_limit`, `retry_backoff_millis` | INTEGER |
-| `startup_timeout_millis`, `unknown_state_grace_millis` | INTEGER |
-| `acknowledgement_timeout_millis` | INTEGER, default `300000` |
-| `acknowledgement_timeout_overridden` | INTEGER, default `0` |
-| `launch_policy_json` | TEXT? |
-
-Initialization inserts revision 1 for Spec, Task, and Grilling if missing.
-Selections live in Workspace dispatch configuration rather than in a global
-"current revision" column. Policy validation and revision immutability are
-handled by repository/application code.
-
-### `agent_assignments`
-
-| Column | Type / constraint |
-| --- | --- |
-| `id` | TEXT, PK |
-| `record_id` | INTEGER, FK → `records.id` |
-| `project_slug` | TEXT, FK → `projects.slug` |
-| `profile_record_type` | TEXT; logical reference to profile type |
-| `profile_revision` | INTEGER; logical reference to profile revision |
-| `attempt_number`, `claimed_at_millis` | INTEGER |
-| `state` | TEXT: `provisioning`, `working`, `idle`, `blocked`, `unknown`; default `provisioning` |
-| `state_changed_at_millis`, `next_retry_at_millis`, `retry_count` | INTEGER, default `0` |
-| `closed_at_millis` | INTEGER? |
-| `closure_reason` | TEXT?: `lost`, `crashed`, `retired`, `replaced` |
-| `launch_started_at_millis`, `acknowledgement_deadline_millis`, `acknowledged_at_millis` | INTEGER? |
-| `safe_dispatch_generation` | INTEGER, default `0` |
-| `workspace_id` | TEXT?, FK → `workspaces.id`, ON DELETE RESTRICT |
-| `dispatch_workspace_id` | TEXT?; captured provider Workspace identity, no FK |
-
-`(record_id, attempt_number)` is UNIQUE. The partial unique index
-`one_open_agent_assignment_per_record` on `record_id` where
-`closed_at_millis IS NULL` prevents concurrent open attempts for a Record.
-
-An AFTER INSERT trigger captures `workspace_id` from the Record and
-`dispatch_workspace_id` from its Workspace dispatch configuration. Another
-trigger prevents updates to either binding once the old `workspace_id` is
-nonnull. The nullable schema supports that initial trigger population.
-There is no composite FK to `agent_profiles`.
-
-### Assignment supporting tables
-
-| Table | Columns and keys | Purpose |
-| --- | --- | --- |
-| `agent_assignment_resources` | `assignment_id TEXT` FK → `agent_assignments.id`, `resource_kind TEXT`, `resource_id TEXT`, `created_at_millis INTEGER`, `retired_at_millis INTEGER?`; PK `(assignment_id, resource_kind, resource_id)` | Tracks resources and retained cleanup evidence |
-| `assignment_unknown_resource_resolutions` | `assignment_id TEXT` PK/FK → `agent_assignments.id`, `confirmed_at_millis INTEGER`, `authority TEXT`, `confirmation TEXT` | Explicit resolution evidence for unknown resources |
-
-## Managed worktrees and dispatch controls
+## Managed worktrees
 
 | Table | Columns and keys |
 | --- | --- |
@@ -556,26 +420,8 @@ There is no composite FK to `agent_profiles`.
 | `worktree_claims` | `record_id INTEGER` PK/FK → `records.id`, `project_slug TEXT` FK → `projects.slug`, `path TEXT UNIQUE`, `state TEXT` in `reserving`, `active`, `cleanup-required` |
 
 `worktree_claims_requiring_cleanup` indexes `state` only where
-`state = 'cleanup-required'`. Single-Project Task eligibility, and worktree retention
+`state = 'cleanup-required'`. Single-Project Task eligibility and the fixed path
 are repository/application rules.
-
-### `workspace_dispatch_configuration`
-
-| Column | Type / constraint |
-| --- | --- |
-| `workspace_id` | TEXT, PK/FK → `workspaces.id`, ON DELETE CASCADE |
-| `task_profile_type` | TEXT, fixed to `task`, default `task` |
-| `task_profile_revision` | INTEGER?, greater than zero |
-| `grilling_profile_type` | TEXT, fixed to `grilling`, default `grilling` |
-| `grilling_profile_revision` | INTEGER?, greater than zero |
-| `herdr_workspace_id` | TEXT?, UNIQUE, nonblank when present |
-| `verified_generation` | INTEGER?, nonnegative |
-
-Composite FKs `(task_profile_type, task_profile_revision)` and
-`(grilling_profile_type, grilling_profile_revision)` reference
-`agent_profiles(record_type, revision)`. Null revisions allow incomplete setup.
-The unique provider Workspace identity prevents two Forge Workspaces from sharing
-one binding in the same store.
 
 ## Initialization and compatibility
 
@@ -588,20 +434,19 @@ without conversion, deletion, reset, or initialization writes.
 
 Initialization and compatibility stamping commit together. Concurrent first
 opens serialize through SQLite's write lock. Ordinary restart retains existing
-Records, history, Assignments, resources, and safety state.
+Records, history, Worktree Claims and Setup Hooks.
 
 The initialization helpers still build the current schema in this order:
 base tables → Check and Finding note tables → Record/relationship/update
-initialization → Assignment, profile, audit, and worktree initialization →
-Workspace ownership → Record ownership → Workspace dispatch
-configuration and binding triggers. They are not an upgrade path for incompatible
+initialization → worktree initialization → Workspace ownership → Record
+ownership. They are not an upgrade path for incompatible
 stores. Every subsequent breaking storage-contract change must advance the
 schema revision in `src/schema_compatibility.rs` and extend the offline upgrade
 (see [Upgrading from schema 20](#upgrading-from-schema-20)).
 
 Select a fresh store rather than inventing ownership or rewriting version markers.
-Any local reset is a separate operator action: first safely retire ownership and
-reconcile retained resources. Opening a store never performs that reset.
+Any local reset is a separate operator action. Opening a store never performs
+that reset.
 
 ## Inspecting an existing database safely
 
@@ -610,8 +455,8 @@ an existing store:
 
 ```sh
 sqlite3 -readonly /path/to/forge.sqlite3 '.schema'
-sqlite3 -readonly /path/to/forge.sqlite3 'PRAGMA table_info(agent_assignments);'
-sqlite3 -readonly /path/to/forge.sqlite3 'PRAGMA foreign_key_list(agent_assignments);'
+sqlite3 -readonly /path/to/forge.sqlite3 'PRAGMA table_info(worktree_claims);'
+sqlite3 -readonly /path/to/forge.sqlite3 'PRAGMA foreign_key_list(worktree_claims);'
 sqlite3 -readonly /path/to/forge.sqlite3 'PRAGMA index_list(record_relationships);'
 ```
 

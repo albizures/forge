@@ -1,6 +1,9 @@
 //! The 20 to 21 step, driven through the store's offline upgrade entry point on a
 //! synthetic schema 20 store built from the frozen contract.
-use forge_app::{RecordRelationshipKind, RecordRepository, RecordStatus, RecordUpdateKind};
+use forge_app::{
+    ManagedWorktreeRepository, RecordRelationshipKind, RecordRepository, RecordStatus,
+    RecordUpdateKind, WorktreeClaimState,
+};
 use forge_store::{SqliteProjectRepository, upgrade};
 use rusqlite::Connection;
 use std::{
@@ -13,9 +16,12 @@ use std::{
 const SCHEMA_20: &str = include_str!("../src/upgrade/schema20.sql");
 const SYNTHETIC: &str = include_str!("fixtures/schema20_synthetic.sql");
 
-/// Tables the 20 to 21 step drops so far.
-const DROPPED: [&str; 27] = [
+/// Tables the 20 to 21 step drops.
+const DROPPED: [&str; 32] = [
+    "agent_assignment_resources",
+    "agent_assignments",
     "agent_dispatch_configuration",
+    "agent_profiles",
     "assignment_authorization_audits",
     "assignment_check_attempts",
     "assignment_context_bootstrap",
@@ -23,6 +29,7 @@ const DROPPED: [&str; 27] = [
     "assignment_nudges",
     "assignment_prompt_intents",
     "assignment_sessions",
+    "assignment_unknown_resource_resolutions",
     "builds_on_dependencies",
     "check_activities",
     "dispatch_holds",
@@ -41,6 +48,7 @@ const DROPPED: [&str; 27] = [
     "task_retry_counts",
     "task_stacks",
     "task_unchanged_results",
+    "workspace_dispatch_configuration",
     "workspace_profile_preflight_blockers",
 ];
 
@@ -224,6 +232,36 @@ fn a_synthetic_schema_20_store_upgrades_to_21_and_keeps_everything_else() {
     );
     assert_eq!(store.readiness(4).unwrap().blocked_by, [2]);
     assert!(store.readiness(5).unwrap().may_start());
+    // Worktree Claims in every state and the Setup Hook come through as they were.
+    assert_eq!(
+        store
+            .worktree_claims()
+            .unwrap()
+            .into_iter()
+            .map(|c| (c.record_id, c.path, c.state))
+            .collect::<Vec<_>>(),
+        [
+            (
+                2,
+                "/srv/main/alpha/.forge/worktrees/2".into(),
+                WorktreeClaimState::Active
+            ),
+            (
+                4,
+                "/srv/main/alpha/.forge/worktrees/4".into(),
+                WorktreeClaimState::CleanupRequired
+            ),
+            (
+                10,
+                "/srv/main/alpha/.forge/worktrees/10".into(),
+                WorktreeClaimState::Reserving
+            ),
+        ]
+    );
+    assert_eq!(
+        store.project_setup_hook("alpha").unwrap().as_deref(),
+        Some("scripts/setup.sh")
+    );
 
     drop(store);
 

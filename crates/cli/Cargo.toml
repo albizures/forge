@@ -31,7 +31,7 @@ tempfile = "3"
 axum = "0.8.8"
 forge-app = { path = "../app" }
 forge-server = { path = "../server" }
-forge-store = { path = "../store", features = ["test-support"] }
+forge-store = { path = "../store" }
 rusqlite.workspace = true
 shlex = "2.0.1"
 

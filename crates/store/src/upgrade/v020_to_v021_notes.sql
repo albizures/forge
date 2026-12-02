@@ -61,3 +61,12 @@ DROP TABLE record_work;
 DROP TABLE dispatch_holds;
 DROP TABLE project_check_template_changes;
 DROP TABLE project_check_templates;
+
+-- Assignments and Agent Profiles go last: every table that referenced them is gone.
+-- The binding triggers go with agent_assignments; the refusals read these tables
+-- on the schema 20 source before the step.
+DROP TABLE assignment_unknown_resource_resolutions;
+DROP TABLE agent_assignment_resources;
+DROP TABLE agent_assignments;
+DROP TABLE workspace_dispatch_configuration;
+DROP TABLE agent_profiles;

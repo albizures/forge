@@ -21,10 +21,7 @@ mod lifecycle;
 mod record_browsing;
 mod record_workspaces;
 mod schema_compatibility;
-#[cfg(any(test, feature = "test-support"))]
-mod test_support;
 pub mod upgrade;
-mod workspace_dispatch;
 mod workspaces;
 
 /// SQLite-backed Project and Record storage.
@@ -135,51 +132,6 @@ impl SqliteProjectRepository {
             DROP TABLE IF EXISTS record_update_subscription_filters;
             DROP TABLE IF EXISTS record_update_subscriptions;
             DROP INDEX IF EXISTS record_updates_global_replay;
-            CREATE TABLE IF NOT EXISTS agent_profiles (
-                record_type TEXT NOT NULL CHECK (record_type IN ('spec', 'task', 'grilling')),
-                revision INTEGER NOT NULL CHECK (revision > 0),
-                provider TEXT NOT NULL,
-                agent_kind TEXT NOT NULL,
-                model TEXT NOT NULL,
-                prompt_template TEXT NOT NULL,
-                retry_limit INTEGER NOT NULL,
-                retry_backoff_millis INTEGER NOT NULL,
-                startup_timeout_millis INTEGER NOT NULL,
-                unknown_state_grace_millis INTEGER NOT NULL,
-                PRIMARY KEY (record_type, revision)
-            );
-            CREATE TABLE IF NOT EXISTS agent_assignments (
-                id TEXT PRIMARY KEY NOT NULL,
-                record_id INTEGER NOT NULL REFERENCES records(id),
-                project_slug TEXT NOT NULL REFERENCES projects(slug),
-                profile_record_type TEXT NOT NULL,
-                profile_revision INTEGER NOT NULL,
-                attempt_number INTEGER NOT NULL,
-                claimed_at_millis INTEGER NOT NULL,
-                state TEXT NOT NULL DEFAULT 'provisioning' CHECK (state IN ('provisioning', 'working', 'idle', 'blocked', 'unknown')),
-                state_changed_at_millis INTEGER NOT NULL DEFAULT 0,
-                next_retry_at_millis INTEGER NOT NULL DEFAULT 0,
-                retry_count INTEGER NOT NULL DEFAULT 0,
-                closed_at_millis INTEGER,
-                closure_reason TEXT CHECK (closure_reason IN ('lost', 'crashed', 'retired', 'replaced')),
-                UNIQUE (record_id, attempt_number)
-            );
-            CREATE UNIQUE INDEX IF NOT EXISTS one_open_agent_assignment_per_record
-                ON agent_assignments(record_id) WHERE closed_at_millis IS NULL;
-            CREATE TABLE IF NOT EXISTS agent_assignment_resources (
-                assignment_id TEXT NOT NULL REFERENCES agent_assignments(id),
-                resource_kind TEXT NOT NULL,
-                resource_id TEXT NOT NULL,
-                created_at_millis INTEGER NOT NULL,
-                retired_at_millis INTEGER,
-                PRIMARY KEY (assignment_id, resource_kind, resource_id)
-            );
-            CREATE TABLE IF NOT EXISTS assignment_unknown_resource_resolutions (
-                assignment_id TEXT PRIMARY KEY NOT NULL REFERENCES agent_assignments(id),
-                confirmed_at_millis INTEGER NOT NULL,
-                authority TEXT NOT NULL,
-                confirmation TEXT NOT NULL
-            );
             CREATE TABLE IF NOT EXISTS project_managed_worktree_configuration (
                 project_slug TEXT PRIMARY KEY NOT NULL REFERENCES projects(slug),
                 setup_hook TEXT NOT NULL
@@ -198,12 +150,9 @@ impl SqliteProjectRepository {
         checks::schema(connection)?;
         migrate_record_status_schema(connection)?;
         migrate_record_updates_schema(connection)?;
-        migrate_agent_assignment_schema(connection)?;
-        migrate_agent_profile_schema(connection)?;
         migrate_managed_worktree_schema(connection)?;
         workspaces::initialize(connection)?;
         record_workspaces::initialize(connection)?;
-        workspace_dispatch::initialize(connection)?;
         Ok(())
     }
 }
@@ -397,25 +346,6 @@ impl ManagedWorktreeRepository for SqliteProjectRepository {
         workspace_worktree_path(&connection, record_id)
     }
 
-    fn ensure_worktree_removable(&self, record_id: u64) -> Result<(), RegistrationError> {
-        self.record_workspace(record_id)?;
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        let retained: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM agent_assignments a WHERE a.record_id = ?1 AND (a.closed_at_millis IS NULL OR EXISTS (SELECT 1 FROM agent_assignment_resources r WHERE r.assignment_id = a.id AND r.retired_at_millis IS NULL)))",
-            [record_id.cast_signed()], |row| row.get(0),
-        ).map_err(storage_error)?;
-        if retained {
-            return Err(RegistrationError::new(
-                "worktree-in-use",
-                "Managed Worktree is retained by an open Assignment or unresolved resources; reconcile it before removal",
-            ));
-        }
-        Ok(())
-    }
-
     fn set_project_setup_hook(
         &self,
         project_slug: &str,
@@ -494,13 +424,6 @@ impl ManagedWorktreeRepository for SqliteProjectRepository {
             return Err(RegistrationError::new(
                 "task-not-open",
                 "Recovery requires an Open single-Project Task",
-            ));
-        }
-        let open: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM agent_assignments WHERE record_id = ?1 AND closed_at_millis IS NULL)", [record_id.cast_signed()], |row| row.get(0)).map_err(storage_error)?;
-        if open {
-            return Err(RegistrationError::new(
-                "recovery-blocked",
-                "Recovery requires no open Assignment",
             ));
         }
         if load_worktree_claim(&tx, record_id)?.is_some() {
@@ -604,7 +527,7 @@ impl ManagedWorktreeRepository for SqliteProjectRepository {
     }
 
     fn delete_worktree_claim(&self, record_id: u64) -> Result<(), RegistrationError> {
-        self.ensure_worktree_removable(record_id)?;
+        self.record_workspace(record_id)?;
         let connection = self
             .connection
             .lock()
@@ -1370,139 +1293,6 @@ fn migrate_managed_worktree_schema(connection: &Connection) -> Result<(), Regist
     ).map_err(storage_error)
 }
 
-fn migrate_agent_assignment_schema(connection: &Connection) -> Result<(), RegistrationError> {
-    let columns = connection
-        .prepare("PRAGMA table_info(agent_assignments)")
-        .map_err(storage_error)?
-        .query_map([], |row| row.get::<_, String>(1))
-        .map_err(storage_error)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(storage_error)?;
-    for column in [
-        "launch_started_at_millis",
-        "acknowledgement_deadline_millis",
-    ] {
-        if !columns.iter().any(|existing| existing == column) {
-            connection
-                .execute(
-                    &format!("ALTER TABLE agent_assignments ADD COLUMN {column} INTEGER"),
-                    [],
-                )
-                .map_err(storage_error)?;
-        }
-    }
-    if !columns
-        .iter()
-        .any(|column| column == "safe_dispatch_generation")
-    {
-        connection.execute("ALTER TABLE agent_assignments ADD COLUMN safe_dispatch_generation INTEGER NOT NULL DEFAULT 0", []).map_err(storage_error)?;
-    }
-    if !columns
-        .iter()
-        .any(|column| column == "acknowledged_at_millis")
-    {
-        connection
-            .execute(
-                "ALTER TABLE agent_assignments ADD COLUMN acknowledged_at_millis INTEGER",
-                [],
-            )
-            .map_err(storage_error)?;
-    }
-    if !columns.iter().any(|column| column == "state") {
-        connection.execute("ALTER TABLE agent_assignments ADD COLUMN state TEXT NOT NULL DEFAULT 'provisioning'", []).map_err(storage_error)?;
-    }
-    if !columns.iter().any(|column| column == "closure_reason") {
-        connection
-            .execute(
-                "ALTER TABLE agent_assignments ADD COLUMN closure_reason TEXT",
-                [],
-            )
-            .map_err(storage_error)?;
-    }
-    if !columns
-        .iter()
-        .any(|column| column == "state_changed_at_millis")
-    {
-        connection.execute("ALTER TABLE agent_assignments ADD COLUMN state_changed_at_millis INTEGER NOT NULL DEFAULT 0", []).map_err(storage_error)?;
-    }
-    if !columns
-        .iter()
-        .any(|column| column == "next_retry_at_millis")
-    {
-        connection.execute("ALTER TABLE agent_assignments ADD COLUMN next_retry_at_millis INTEGER NOT NULL DEFAULT 0", []).map_err(storage_error)?;
-    }
-    if !columns.iter().any(|column| column == "retry_count") {
-        connection
-            .execute(
-                "ALTER TABLE agent_assignments ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0",
-                [],
-            )
-            .map_err(storage_error)?;
-    }
-    Ok(())
-}
-
-fn migrate_agent_profile_schema(connection: &Connection) -> Result<(), RegistrationError> {
-    let schema: String = connection
-        .query_row(
-            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agent_profiles'",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(storage_error)?;
-    if !schema.contains("'grilling'") {
-        connection
-            .execute_batch(
-                "ALTER TABLE agent_profiles RENAME TO agent_profiles_old;
-        CREATE TABLE agent_profiles (
-            record_type TEXT NOT NULL CHECK (record_type IN ('spec', 'task', 'grilling')),
-            revision INTEGER NOT NULL CHECK (revision > 0),
-            provider TEXT NOT NULL,
-            agent_kind TEXT NOT NULL,
-            model TEXT NOT NULL,
-            prompt_template TEXT NOT NULL,
-            retry_limit INTEGER NOT NULL,
-            retry_backoff_millis INTEGER NOT NULL,
-            startup_timeout_millis INTEGER NOT NULL,
-            unknown_state_grace_millis INTEGER NOT NULL,
-            PRIMARY KEY (record_type, revision)
-        );
-        INSERT INTO agent_profiles SELECT * FROM agent_profiles_old;
-        DROP TABLE agent_profiles_old;",
-            )
-            .map_err(storage_error)?;
-    }
-    let columns = connection
-        .prepare("PRAGMA table_info(agent_profiles)")
-        .map_err(storage_error)?
-        .query_map([], |row| row.get::<_, String>(1))
-        .map_err(storage_error)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(storage_error)?;
-    if !columns
-        .iter()
-        .any(|column| column == "acknowledgement_timeout_millis")
-    {
-        connection.execute("ALTER TABLE agent_profiles ADD COLUMN acknowledgement_timeout_millis INTEGER NOT NULL DEFAULT 300000", []).map_err(storage_error)?;
-    }
-    if !columns
-        .iter()
-        .any(|column| column == "acknowledgement_timeout_overridden")
-    {
-        connection.execute("ALTER TABLE agent_profiles ADD COLUMN acknowledgement_timeout_overridden INTEGER NOT NULL DEFAULT 0", []).map_err(storage_error)?;
-        connection.execute("UPDATE agent_profiles SET acknowledgement_timeout_overridden = 1 WHERE record_type = 'task' AND revision > 1", []).map_err(storage_error)?;
-    }
-    if !columns.iter().any(|column| column == "launch_policy_json") {
-        connection
-            .execute(
-                "ALTER TABLE agent_profiles ADD COLUMN launch_policy_json TEXT",
-                [],
-            )
-            .map_err(storage_error)?;
-    }
-    Ok(())
-}
-
 fn relationship_kind_name(kind: RecordRelationshipKind) -> &'static str {
     match kind {
         RecordRelationshipKind::ParentChild => "parent-child",
@@ -2181,7 +1971,6 @@ mod tests {
         fn seed(repository: &Repository) -> Result<Repository, RegistrationError> {
             if repository.workspace("test").is_err() {
                 repository.create_workspace("test", "Test", std::path::Path::new("/"))?;
-                repository.insert_legacy_agent_profiles()?;
             }
             repository.in_record_workspace("test")
         }
