@@ -52,9 +52,9 @@ pub struct Attempt {
     pub actor: String,
     /// Task input text at the start of this immutable attempt.
     pub body: String,
-    /// Explicitly authorized salvage context, never a passing result or accepted handoff.
-    #[serde(default)]
-    pub recovery: Option<crate::retained_work::RetainedWorkRecovery>,
+    /// Salvage context authorized by an older Forge; kept so stored attempts still decode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<serde_json::Value>,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -158,8 +158,6 @@ pub struct AcceptedOutcome {
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct WorkState {
-    #[serde(default)]
-    pub recoveries: Vec<crate::retained_work::RetainedWorkRecovery>,
     pub progress: TaskProgress,
     pub generation: u64,
     pub input: Option<Evidence>,
@@ -203,18 +201,6 @@ pub struct WorkInvalidationInput {
     pub message: String,
 }
 impl Application {
-    /// Explicitly reset only remediation policy; retain holds, retries, evidence and ownership.
-    /// # Errors
-    /// Rejects blank attribution, non-Tasks and unsafe ownership.
-    pub fn reset_task_remediation(
-        &self,
-        record: u64,
-        actor: &str,
-        message: &str,
-    ) -> Result<WorkState, RegistrationError> {
-        self.dispatch()?
-            .reset_task_remediation(record, actor, message)
-    }
     /// Inspect freshness and the immutable input/output evidence of a Task.
     /// # Errors
     /// Rejects inaccessible or non-Task owners.

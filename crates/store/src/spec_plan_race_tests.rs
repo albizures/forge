@@ -119,42 +119,6 @@ fn child_start_waits_for_the_authoritative_spec_start_transaction() {
 }
 
 #[test]
-fn assignment_claim_waits_for_spec_start_and_legacy_partial_plan_never_claims() {
-    use forge_app::AgentDispatchRepository;
-    for partial in [false, true] {
-        let database = Database::new();
-        let starter = database.open();
-        let parent = spec(&starter);
-        let task = child(&starter, parent);
-        if partial {
-            let successor = child(&starter, parent);
-            starter.relate_records(successor, task, RecordRelationshipKind::DependsOn).unwrap();
-            // A pre-feature writer can have persisted In Progress without validation.
-            starter.connection.lock().unwrap().execute("UPDATE records SET status = 'in_progress' WHERE id = ?1", [parent.cast_signed()]).unwrap();
-            assert_eq!(starter.claim_record_agent_assignment(task, "partial").unwrap_err().code, "invalid-spec-plan");
-            assert!(starter.list_agent_assignments(task).unwrap().is_empty());
-            continue;
-        }
-        let worker = database.open();
-        let (reserved, release) = pause(&starter, "records");
-        std::thread::scope(|scope| {
-            let start = scope.spawn(|| starter.start_record(parent));
-            reserved.recv_timeout(Duration::from_secs(5)).unwrap();
-            let (entered_tx, entered_rx) = mpsc::channel();
-            let claim = scope.spawn(move || {
-                entered_tx.send(()).unwrap();
-                worker.claim_record_agent_assignment(task, "authorized")
-            });
-            entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-            release.send(()).unwrap();
-            start.join().unwrap().unwrap();
-            assert!(!claim.join().unwrap().unwrap().1);
-        });
-        assert_eq!(database.open().list_agent_assignments(task).unwrap().len(), 1);
-    }
-}
-
-#[test]
 fn manual_begin_and_freshness_change_serialize_without_a_stale_live_attempt() {
     use forge_app::outcomes::{AttemptInput, Evidence, WorkInvalidationInput};
     for attempt_first in [true, false] {

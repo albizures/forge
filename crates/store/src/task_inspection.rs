@@ -37,14 +37,6 @@ impl SqliteProjectRepository {
             "SELECT COUNT(*) FROM agent_assignment_resources r JOIN agent_assignments a ON a.id = r.assignment_id WHERE a.record_id = ?1 AND r.retired_at_millis IS NULL",
             [record_id.cast_signed()], |row| row.get::<_, i64>(0).map(i64::cast_unsigned),
         ).map_err(storage_error)?;
-        let dispatch_hold = tx
-            .query_row(
-                "SELECT reason FROM dispatch_holds WHERE record_id = ?1",
-                [record_id.cast_signed()],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(storage_error)?;
         let stack = super::stacks::load(&tx, record_id)?
             .map(|stack| {
                 let mut inspection = forge_app::task_inspection::StackInspection {
@@ -86,7 +78,6 @@ impl SqliteProjectRepository {
         Ok(TaskActivity {
             assignment,
             retained_resources,
-            dispatch_hold,
             stack,
         })
     }

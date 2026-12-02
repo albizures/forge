@@ -10,16 +10,10 @@ use std::process::{Command, Output};
 
 #[path = "support/daemon.rs"]
 mod daemon;
-#[path = "support/delivered_cli.rs"]
-mod delivered_cli;
-#[path = "../../store/tests/support/dispatch_setup.rs"]
-mod dispatch_setup;
 #[path = "support/manual_cli.rs"]
 mod manual_cli;
 
 use daemon::RunningDaemon;
-use delivered_cli::is_child_with_delivered_cli;
-use dispatch_setup::{pin_checks, register_profile};
 
 /// The real daemon over a throwaway store, driven by the delivered CLI. Its tests observe the
 /// mode a new Task gets, so they never set a stored mode.
@@ -92,21 +86,6 @@ impl Served {
         }
         id
     }
-    fn select(&self, id: &str, mode: &str, expected: &str) -> Output {
-        self.run(&[
-            "record",
-            "execution-mode",
-            id,
-            mode,
-            "--expected",
-            expected,
-            "--actor",
-            "human",
-            "--message",
-            "Explicit policy",
-            "--json",
-        ])
-    }
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn new_project_tasks_are_manual_and_can_be_started_and_completed() {
@@ -155,73 +134,6 @@ async fn new_project_tasks_are_manual_and_can_be_started_and_completed() {
             "{updates}"
         );
     }
-}
-
-/// A Stack-ready Check Template whose Checks pin one launchable Task profile.
-fn pin_profiles(store: &SqliteProjectRepository, workspace: &std::path::Path) {
-    let skill = workspace.join(".agents/skills/entry");
-    std::fs::create_dir_all(&skill).unwrap();
-    std::fs::write(
-        skill.join("SKILL.md"),
-        "---\nname: entry\ndescription: entry\n---\nbody",
-    )
-    .unwrap();
-    let profile = register_profile(
-        store,
-        RecordType::Task,
-        &workspace.join("operator"),
-        workspace,
-        "task.md",
-        "---\nversion: 1\nruntime: herdr/pi\nmodel: openai/gpt-5\nthinkingLevel: low\ntools: [read]\nskills: [{name: entry}]\n---\nDeliver.\n",
-    );
-    pin_checks(store, &["Implementation", "Publication"], profile);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn switching_a_new_task_to_dispatched_validates_its_check_profiles() {
-    // The daemon's profile preflight requires an installed CLI beside its own executable.
-    if !is_child_with_delivered_cli(
-        "switching_a_new_task_to_dispatched_validates_its_check_profiles",
-    ) {
-        return;
-    }
-    let served = Served::new(pin_profiles).await;
-    let spec = served.open(&["spec", "open", "--body", "Spec", "--project", "test/api"]);
-    let id = served.open(&[
-        "task",
-        "under-spec",
-        "--body",
-        "Guarded",
-        "--spec",
-        &spec,
-        "--expected-template-version",
-        "1",
-    ]);
-    let skill = served.root.path().join(".agents/skills/entry/SKILL.md");
-    let contents = std::fs::read(&skill).unwrap();
-    std::fs::remove_file(&skill).unwrap();
-    let refused = served.select(&id, "dispatched", "manual");
-    assert!(!refused.status.success());
-    assert!(
-        String::from_utf8_lossy(&refused.stderr).contains("invalid-check-profile"),
-        "{refused:?}"
-    );
-    let stale = served.select(&id, "manual", "dispatched");
-    assert!(String::from_utf8_lossy(&stale.stderr).contains("stale-execution-mode"));
-    assert_eq!(
-        served.json(&["record", "show", &id])["execution_mode"],
-        "manual"
-    );
-    std::fs::write(&skill, contents).unwrap();
-    let changed = served.select(&id, "dispatched", "manual");
-    assert!(
-        changed.status.success(),
-        "{}",
-        String::from_utf8_lossy(&changed.stderr)
-    );
-    let shown = served.json(&["record", "show", &id]);
-    assert_eq!(shown["execution_mode"], "dispatched");
-    assert_eq!(shown["status"], "open");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

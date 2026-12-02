@@ -28,9 +28,9 @@ forge workspace rename personal 'My projects'
 forge workspace remove personal
 ```
 
-A Forge Workspace owns a fixed canonical filesystem root; it is distinct from a Herdr terminal container. IDs and roots are immutable, display names are editable, and equal or overlapping roots (including symlink aliases) are rejected. `show` and `here` prefer `--workspace`, otherwise infer from canonical cwd; outside all registered roots, supply an explicit selector. There is no saved default. Listing and registration work without selection. Removal requires an empty registration and leaves files and provider containers untouched.
+A Forge Workspace owns a fixed canonical filesystem root; it is not a terminal or provider container. IDs and roots are immutable, display names are editable, and equal or overlapping roots (including symlink aliases) are rejected. `show` and `here` prefer `--workspace`, otherwise infer from canonical cwd; outside all registered roots, supply an explicit selector. There is no saved default. Listing and registration work without selection. Removal requires an empty registration and leaves files and provider containers untouched.
 
-Projects and every Record belong to one Forge Workspace. Record commands select it by `--workspace`, a qualified Project selector, or canonical client cwd. Bare Record IDs do not select a Workspace; outside registered roots, pass `--workspace`. Mixed-Workspace Project scopes, parentage, Initiative membership, dependencies and provenance are rejected atomically. Lists without a Project filter include only the selected Workspace. Managed Worktrees use the fixed Workspace-rooted layout; profile selections and provider binding are Workspace-owned. See [the Workspace guide](workspaces.md) for ownership, readiness, removal and development-store boundaries. Selection is routing, not authentication or OS isolation; no Herdr plugin or change is required.
+Projects and every Record belong to one Forge Workspace. Record commands select it by `--workspace`, a qualified Project selector, or canonical client cwd. Bare Record IDs do not select a Workspace; outside registered roots, pass `--workspace`. Mixed-Workspace Project scopes, parentage, Initiative membership, dependencies and provenance are rejected atomically. Lists without a Project filter include only the selected Workspace. Managed Worktrees use the fixed Workspace-rooted layout. See [the Workspace guide](workspaces.md) for ownership, readiness, removal and development-store boundaries. Selection is routing, not authentication or OS isolation.
 
 ## Open work
 
@@ -79,8 +79,7 @@ List status values are `open`, `in-progress`, and `done`; Record Types are `gene
 ### Operator-only administrative closure
 
 Resolve active/uncertain execution, open Manual attempts and unsafe retained resources
-through existing recovery operations first. If dispatch must be paused, use existing
-dispatch controls before closure; this command does not pause dispatch or launch work.
+through existing recovery operations first. This command launches no work.
 
 ```sh
 forge record done 44 --force --resolution 'Superseded by completed replacement work' --json
@@ -101,7 +100,7 @@ forge ready --workspace personal --json
 forge ready --workspace personal --planning --include-hitl --blocked --json
 ```
 
-`ready` lists Open Tasks whose direct prerequisites are Done. `--planning` also includes Specs, Wayfinders and Initiatives; `--include-hitl` includes Grillings. `--blocked` retains candidates with unfinished prerequisites in `blocked_by`. Results remain Workspace-local. This is workflow readiness, independent of provider availability or dispatch setup; it does not promise that an Agent can be provisioned.
+`ready` lists Open Tasks whose direct prerequisites are Done. `--planning` also includes Specs, Wayfinders and Initiatives; `--include-hitl` includes Grillings. `--blocked` retains candidates with unfinished prerequisites in `blocked_by`. Results remain Workspace-local. This is workflow readiness; Forge starts nothing by itself.
 
 ## Managed Worktrees and hooks
 
@@ -117,91 +116,14 @@ forge worktree recover 44 --confirm-no-active-agent --json
 forge worktree remove 44 --json
 ```
 
-Select a Forge Workspace with `--workspace` or canonical cwd; worktree IDs, lists and doctor operations stay within it. Placement is fixed at `<workspace-root>/.forge/worktrees/<project-slug>/<record-id>`, including nested Projects. Restore redirected/symlinked placement before retrying; force does not bypass containment or open-Assignment/resource guards. Inspect the Task's Base Commit and ownership before choosing branch/base; explicit dispatch uses the captured Base Commit and deterministic Task Branch. An example `main` is not authorization to change the dispatch base or bypass an existing Worktree Claim.
+Select a Forge Workspace with `--workspace` or canonical cwd; worktree IDs, lists and doctor operations stay within it. Placement is fixed at `<workspace-root>/.forge/worktrees/<project-slug>/<record-id>`, including nested Projects. Restore redirected/symlinked placement before retrying; force does not bypass containment or open-Assignment/resource guards. Inspect the Task's Base Commit and ownership before choosing branch/base.
 
 Hooks execute shell commands in newly created Managed Worktrees. A failed hook retains evidence and is never retried automatically. `doctor` diagnoses; `--repair` mutates. `recover --confirm-no-active-agent` is an operator assertion requiring verification that no agent is active. Removal is safety-checked; inspect dirty, missing, invalid, or agent-owned state rather than forcing cleanup. Forge does not automatically remove a Managed Worktree when its Task completes.
 
-## Agent Profile authoring and registration
-
-```sh
-forge agent-profile preview .agents/profiles/implementation.md --workspace personal --json
-forge agent-profile preview .agents/profiles/grilling.md --workspace personal --record-type grilling
-forge agent-profile register .agents/profiles/implementation.md --workspace personal --record-type task --json
-forge agent-profile register .agents/profiles/grilling.md --workspace personal --record-type grilling --json
-```
-
-Operator-only: both operations require explicit `--workspace`. Profile documents must
-be `.md` files beneath that Workspace's `.agents/profiles/` (nested folders allowed).
-Both operations enforce canonical containment and reject legacy skill-directory sources.
-Every new document must include `thinkingLevel: low` (or an explicit `off`,
-`minimal`, `medium`, `high`, or `xhigh`) alongside version/runtime/model/tools.
-Preview and policy inspection expose the choice; a registered revision freezes it
-and supplies Pi `--thinking <level>`. Historical stored policies without the field
-retain their old behavior without an added thinking override, but previewing or
-registering their source now requires the field.
-Document paths resolve from the Workspace root; internal resource paths resolve from
-the profile document directory. Skills are selected explicitly, never by adjacency.
-Preview reads catalogs without executing extensions, connecting MCP servers or
-changing registration/selections. Registration persists a new immutable per-type
-revision and atomically selects it for the requested Workspace and Record Type.
-Use `dispatcher config set task-profile|grilling-profile <revision>` to switch
-to another registered revision.
-Source edits and new registrations do not reconfigure existing Assignments or
-Check pins. Task Checks retain their pinned revisions; configure Project Check
-Templates for future Tasks rather than assuming a Workspace selection updates
-existing Checks. Selection is independent of launch readiness. Registered policies
-use protected bootstrap and Pi flags; selected MCP servers are unsupported, and the flags do
-not attest a closed runtime.
-For schema, catalog membership, redacted output, fingerprint limits and an
-isolated runnable example, read [Agent Profile policy](agent-profile-policy.md).
-
-## Dispatch administration
-
-```sh
-forge dispatcher config get
-forge dispatcher config set herdr-socket /absolute/path/to/herdr.sock
-forge dispatcher config set task-profile 1
-forge dispatcher config set grilling-profile 1
-forge dispatcher config set workspace existing-herdr-workspace-id
-forge dispatcher config get workspace
-forge dispatcher config unset workspace
-forge dispatcher config unset herdr-socket
-forge dispatcher profile
-forge dispatcher profile --kind grilling
-forge dispatcher config set acknowledgement-timeout-ms 300000
-forge dispatcher config unset acknowledgement-timeout-ms
-forge dispatcher config set project-limit 2 --project alpha
-forge dispatcher config get project-limit --project alpha
-forge dispatcher config unset project-limit --project alpha
-forge dispatcher status --project alpha --json
-forge dispatcher dispatch 47 --json
-```
-
-Select the Forge Workspace by `--workspace <id>`, qualified Project reference or canonical cwd, with no saved default. `task-profile` and `grilling-profile` independently select existing revision numbers; both are required for dispatch. Registered-policy selection stores an explicit choice without attesting runtime compatibility; legacy selections retain provider validation. `config set workspace` verifies the exact existing Herdr identity and rejects a binding already owned by another Forge Workspace. Forge never creates, adopts by label, replaces or deletes the Herdr container. `herdr-socket` is the daemon-wide absolute Unix socket, not the Forge RPC endpoint. Reads show effective values, ownership and default/override provenance without contacting Herdr. `profile --kind task|grilling` inspects the Workspace-selected revision.
-
-`config unset` explicitly removes a selection/override. Binding changes are guarded by that Workspace's live Assignments and retained resources, including closed uncertain attempts; socket changes apply that guard daemon-wide and invalidate every Workspace's provider verification. Repeat `config set workspace <bound-id>` for fresh verification at the new endpoint. `status` distinguishes configured completeness from current dispatchability and reports profile, binding, availability and identity blockers. Registration, planning and local inspection remain usable while dispatch is blocked. Investigate with `assignment-info` before safe recovery.
-
-`project-limit` requires explicit `--project` scope for reads, sets and unsets; unset restores capacity 1. Aggregate configuration includes scoped capacity alongside Workspace selections and daemon socket. Timeout set/unset clones the selected Task profile into a new immutable revision selected only by this Workspace; existing Assignments retain their original revision and provider identity. Unset restores 300000 ms.
-
-Dispatch is unsupported and nothing runs automatically. `dispatcher dispatch <record-id>` attempts the requested Task with its Managed Worktree, or an eligible Grilling interactively at its Forge Workspace root without a Managed Worktree. Grilling instructions include applicable Project paths; multi-Project Grillings reserve capacity in every scoped Project. Neither launch inherits Herdr's cwd policy. Projectless Records remain planning-only; other Record Types are unsupported. Readiness, capacity, Dispatch Holds, and recovery blockers still apply. Repeated/concurrent dispatch returns the existing open Assignment (`already_assigned: true`) without another launch or reservation. A closed Assignment with unresolved resources blocks replacement; follow the recovery runbook rather than dispatching around a hold.
-
-## Assignment bootstrap and recovery
+## Assignment bootstrap
 
 ```sh
 forge assignment bootstrap
-forge dispatcher assignment-info assignment-example --json
-forge dispatcher assignment-retire assignment-example --json
-forge dispatcher assignment-resolve-unknown assignment-example --confirm-old-agent-cannot-act --confirm-unknown-resources-safe --json
-forge dispatcher resume 44 --json
-forge dispatcher task-reopen 44 --json
-forge task unstick 44
-forge task unstick 44 --apply --agent-gone --json
 ```
 
 Agents use `bootstrap` with their delivered environment, not operator recovery commands. Credentials are read from protected delivery, never copied into command arguments.
-
-Operators: inspect `assignment-info` before recovery; it reads persisted evidence without contacting the provider. Retirement revokes Assignment access and attempts verified provider cleanup. Unresolved resources can continue reserving capacity after retirement, and the Dispatch Hold remains separate. Investigate before retrying or replacing an agent.
-
-Only use `assignment-resolve-unknown` after verifying both assertions, including external agent activity and unknown resource safety. It is not automatic cleanup. `resume` clears a Dispatch Hold; it neither proves the old agent is gone nor resolves recovery blockers or authorizes replacement. `task-reopen` is for an unassigned manual In Progress Task, not a workaround for an active Assignment.
-
-`task unstick` plans these steps for one Task and, with `--apply`, runs them in runbook order through the same operations, stopping at the first step that needs an operator flag or fails. `--agent-gone` supplies both safety assertions; see [one-command recovery](assignment-recovery.md#one-command-recovery).

@@ -78,26 +78,6 @@ worktree_requests! {
     worktree_remove => remove(forge_rpc::RemoveManagedWorktreeRequest) -> ();
     worktree_doctor => doctor(forge_rpc::DoctorManagedWorktreesRequest) -> forge_rpc::ListManagedWorktreesResponse;
 }
-macro_rules! dispatch_requests {
-    ($($method:ident($request:ty) -> $response:ty;)+) => {
-        impl RecordClient {
-            $(pub(super) async fn $method(&self, record: $request) -> Result<$response, jsonrpsee::core::client::Error> {
-                forge_rpc::AgentDispatchApiClient::$method(&self.client, SelectedRecordRequest { selection: self.selection.clone(), record }).await
-            })+
-        }
-    }
-}
-dispatch_requests! {
-    profile(forge_rpc::AgentDispatchProfileRequest) -> forge_rpc::AgentDispatchProfileResponse;
-    config_get(forge_rpc::DispatcherConfigGetRequest) -> forge_rpc::DispatcherConfigResponse;
-    config_set(forge_rpc::DispatcherConfigSetRequest) -> forge_rpc::DispatcherConfigResponse;
-    config_unset(forge_rpc::DispatcherConfigUnsetRequest) -> forge_rpc::DispatcherConfigResponse;
-    dispatch_status(forge_rpc::AgentDispatchStatusRequest) -> forge_rpc::AgentDispatchStatusResponse;
-    dispatch_record(forge_rpc::DispatchRecordRequest) -> forge_rpc::DispatchRecordResponse;
-    task_check_acceptance(forge_rpc::DispatchRecordRequest) -> forge_rpc::DispatchRecordResponse;
-    unstick_plan(forge_rpc::UnstickRequest) -> forge_rpc::UnstickReport;
-    unstick(forge_rpc::UnstickRequest) -> forge_rpc::UnstickReport;
-}
 requests! {
     task_stack(forge_rpc::TaskStackRequest) -> Option<forge_rpc::TaskStack>;
     project_check_template_show(forge_rpc::CheckTemplateShowRequest) -> forge_rpc::TemplatePage;
@@ -111,7 +91,6 @@ requests! {
     record_check_invalidate(forge_rpc::RecordCheckInvalidateRequest) -> forge_rpc::RecordCheck;
     record_check_show(forge_rpc::RecordCheckShowRequest) -> forge_rpc::CheckPage;
     record_check_assess(forge_rpc::RecordCheckAssessRequest) -> forge_rpc::RecordCheck;
-    recover_retained_work(forge_rpc::RecoverRetainedWorkRequest) -> forge_rpc::RetainedWorkRecovery;
     record_work_state(forge_rpc::RecordWorkStateRequest) -> forge_rpc::WorkState;
     record_attempt_begin(forge_rpc::RecordAttemptBeginRequest) -> forge_rpc::Attempt;
     record_outcome_submit(forge_rpc::RecordOutcomeSubmitRequest) -> forge_rpc::AcceptedOutcome;

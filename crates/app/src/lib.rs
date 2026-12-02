@@ -1,10 +1,6 @@
 //! Application-owned operations and persistence contracts.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::path::{Path, PathBuf};
 
 pub mod agent_profiles;
 pub mod assignment;
@@ -12,25 +8,15 @@ pub mod check_templates;
 pub mod checks;
 pub mod completion;
 pub mod findings;
-pub mod nudges;
 pub mod outcomes;
 pub mod prerequisites;
-mod profile_catalog;
-mod provisioning_holds;
-pub mod retained_work;
 pub mod spec_plans;
 pub mod stacks;
 pub mod storage_upgrade;
 mod task_attempts;
 pub mod task_inspection;
-pub mod unstick;
 mod workspaces;
 pub use workspaces::{Workspace, WorkspaceRepository};
-mod workspace_dispatch;
-pub use workspace_dispatch::{
-    DispatchBlocker, ProfilePreflightBlocker, WorkspaceDispatchConfiguration,
-    WorkspaceDispatchReadiness, WorkspaceDispatchRepository,
-};
 mod projects;
 pub use projects::{ProjectReference, canonical_project_root};
 pub mod record_browsing;
@@ -497,16 +483,6 @@ pub trait ManagedWorktreeAdapter: Send + Sync {
             "Worktree recovery validation is unavailable",
         ))
     }
-    /// Observe retained bytes without modifying Git or following filesystem links.
-    fn retained_state(
-        &self,
-        _path: &Path,
-    ) -> Result<retained_work::RetainedState, RegistrationError> {
-        Err(RegistrationError::new(
-            "recovery-unavailable",
-            "Retained-state observation is unavailable",
-        ))
-    }
     fn create(
         &self,
         repository: &Path,
@@ -742,21 +718,6 @@ pub trait RecordRepository: ProjectRepository {
             "Findings are not supported",
         ))
     }
-    /// Atomically authorize selected retained Implementation evidence after safe retirement.
-    /// # Errors
-    /// Rejects stale scope, ownership, freshness, conflicting retries or unavailable persistence.
-    fn authorize_retained_work(
-        &self,
-        _record: u64,
-        _input: &retained_work::RecoveryInput,
-        _claim: &WorktreeClaim,
-        _retained_state: Option<&retained_work::RetainedState>,
-    ) -> Result<retained_work::RetainedWorkRecovery, RegistrationError> {
-        Err(RegistrationError::new(
-            "unsupported-contract",
-            "Retained-work recovery is unavailable",
-        ))
-    }
     /// Inspect a Task's current work evidence and freshness.
     /// # Errors
     /// Returns unsupported, scope or storage errors.
@@ -808,19 +769,6 @@ pub trait RecordRepository: ProjectRepository {
         Err(RegistrationError::new(
             "assignment-outcome-required",
             "Check-bound Assignment required",
-        ))
-    }
-    /// Reconcile observed deliverables only after ownership and resources are safe.
-    /// # Errors
-    /// Holds and invalidates unexpected evidence; never modifies the checkout.
-    fn reconcile_task_evidence(
-        &self,
-        _record: u64,
-        _observed: &Result<outcomes::Evidence, RegistrationError>,
-    ) -> Result<(), RegistrationError> {
-        Err(RegistrationError::new(
-            "unsupported",
-            "evidence reconciliation unavailable",
         ))
     }
     /// Atomically submit an attempt's outcome, with durable exact replay.
@@ -1296,12 +1244,9 @@ pub struct AgentAssignment {
 pub struct AgentAssignmentInfo {
     pub assignment: AgentAssignment,
     pub task_status: RecordStatus,
-    pub launch_intent: Option<AgentLaunchIntent>,
     pub acknowledged_at_millis: Option<u64>,
-    pub dispatch_hold: Option<DispatchHold>,
     pub resources: Vec<AgentAssignmentResource>,
     pub sessions: Vec<AssignmentSession>,
-    pub unknown_resource_resolution: Option<UnknownResourceResolution>,
 }
 
 /// Provenance of successful bootstrap, not authority or evidence of liveness.
@@ -1310,60 +1255,6 @@ pub struct AssignmentSession {
     pub session_id: String,
     pub first_bootstrap_at_millis: u64,
     pub last_bootstrap_at_millis: u64,
-}
-
-/// Immutable operator assertion, not provider proof of process exit.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct UnknownResourceResolution {
-    pub confirmed_at_millis: u64,
-    pub authority: String,
-    pub confirmation: String,
-}
-
-impl AgentAssignmentInfo {
-    /// Matches dispatch capacity accounting, including retained resources on closed attempts.
-    #[must_use]
-    pub fn capacity_reserved(&self) -> bool {
-        self.assignment.closed_at_millis.is_none()
-            || self
-                .resources
-                .iter()
-                .any(|resource| resource.retired_at_millis.is_none())
-    }
-
-    /// Describes retained recovery evidence, independently of the operator-controlled hold.
-    #[must_use]
-    pub fn recovery_blockers(&self) -> Vec<String> {
-        let mut blockers = Vec::new();
-        if self
-            .resources
-            .iter()
-            .any(|resource| resource.retired_at_millis.is_none())
-        {
-            blockers.push("unretired-resources".into());
-        }
-        if self.resources.iter().any(|resource| {
-            resource.resource_kind == "provision-intent" && resource.retired_at_millis.is_none()
-        }) {
-            blockers.push("uncertain-provisioning".into());
-        }
-        if self.assignment.closed_at_millis.is_none()
-            && matches!(
-                self.assignment.state,
-                AgentAssignmentState::Provisioning | AgentAssignmentState::Unknown
-            )
-        {
-            blockers.push("unresolved-open-assignment".into());
-        }
-        blockers
-    }
-}
-
-/// Durable evidence of a single potentially uncertain agent launch.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AgentLaunchIntent {
-    pub started_at_millis: u64,
-    pub acknowledgement_deadline_millis: u64,
 }
 
 /// The durable lifecycle of an Agent Assignment while it retains Project capacity.
@@ -1383,623 +1274,6 @@ pub enum AgentAssignmentClosureReason {
     Crashed,
     Retired,
     Replaced,
-}
-
-/// Provider-neutral outcome from an adapter call.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum AgentAdapterError {
-    Endpoint(String),
-    Transient(String),
-    NotFound(String),
-    Conflict(String),
-    InvalidRequest(String),
-    Cleanup(String),
-}
-
-// Adapter messages may contain provider-controlled data or credentials. Only emit explicitly
-// reviewed static messages; never write arbitrary adapter payloads to daemon logs.
-fn log_adapter_failure(assignment: &AgentAssignment, operation: &str, error: &AgentAdapterError) {
-    let (category, message) = match error {
-        AgentAdapterError::Endpoint(message) => ("endpoint", message),
-        AgentAdapterError::Transient(message) => ("transient", message),
-        AgentAdapterError::NotFound(message) => ("not-found", message),
-        AgentAdapterError::Conflict(message) => ("conflict", message),
-        AgentAdapterError::InvalidRequest(message) => ("invalid-request", message),
-        AgentAdapterError::Cleanup(message) => ("cleanup", message),
-    };
-    tracing::warn!(record_id = assignment.record_id, assignment_id = %assignment.id, operation, category,
-        detail = %safe_adapter_detail(message), "agent dispatch adapter failed");
-}
-
-/// `Herdr <method>: <code>` when the message is a reviewed Herdr method with a bare
-/// identifier code. Herdr's `error.message`, trailing text and any other code shape stay
-/// withheld: they are provider-controlled and may carry paths or credentials.
-fn safe_herdr_detail(message: &str) -> Option<String> {
-    let (method, code) = message.strip_prefix("Herdr ")?.split_once(": ")?;
-    let method_reviewed = matches!(
-        method,
-        "ping"
-            | "state.get"
-            | "workspace.create"
-            | "workspace.get"
-            | "tab.create"
-            | "tab.get"
-            | "pane.split"
-            | "pane.get"
-            | "agent.start"
-            | "agent.prompt"
-            | "agent.get"
-            | "agent.list"
-            | "agent.stop"
-            | "tab.close"
-            | "pane.close"
-    );
-    // `^[a-z][a-z0-9_-]{0,63}$`
-    let mut bytes = code.bytes();
-    let code_is_identifier = code.len() <= 64
-        && bytes.next().is_some_and(|b| b.is_ascii_lowercase())
-        && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-');
-    (method_reviewed && code_is_identifier).then(|| format!("Herdr {method}: {code}"))
-}
-
-fn adapter_error_message(error: &AgentAdapterError) -> &str {
-    match error {
-        AgentAdapterError::Endpoint(message)
-        | AgentAdapterError::Transient(message)
-        | AgentAdapterError::NotFound(message)
-        | AgentAdapterError::Conflict(message)
-        | AgentAdapterError::InvalidRequest(message)
-        | AgentAdapterError::Cleanup(message) => message,
-    }
-}
-
-fn safe_adapter_detail(message: &str) -> String {
-    if let Some(detail) = safe_herdr_detail(message) {
-        return detail;
-    }
-    match message {
-        "Assignment has no Agent Workspace" => "Assignment has no Agent Workspace",
-        "assignment ID cannot safely name a Herdr resource" => {
-            "assignment ID cannot safely name a Herdr resource"
-        }
-        "assignment ID is too long for a Herdr agent name" => {
-            "assignment ID is too long for a Herdr agent name"
-        }
-        "Herdr Unix socket endpoint is not configured" => {
-            "Herdr Unix socket endpoint is not configured"
-        }
-        "could not connect to Herdr Unix socket" => "could not connect to Herdr Unix socket",
-        "could not issue Assignment Capability" => "could not issue Assignment Capability",
-        "could not resolve Forge data root" => "could not resolve Forge data root",
-        "malformed Herdr response" => "malformed Herdr response",
-        "Herdr response has no result" => "Herdr response has no result",
-        "Herdr resource does not match the persisted resource tuple" => {
-            "Herdr resource does not match the persisted resource tuple"
-        }
-        _ => "details withheld; adapter message is not allowlisted",
-    }
-    .to_owned()
-}
-
-/// Provider-neutral observation of externally managed work.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AgentObservation {
-    Working,
-    Idle,
-    Blocked,
-    Done,
-    Unknown,
-    Absent,
-}
-
-/// A provider observation that also reports whether a turn has finished since the last one.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AgentTurn {
-    pub observation: AgentObservation,
-    /// Monotonic count of the Agent's finished turns, when the provider reports one.
-    pub completion_seq: Option<u64>,
-}
-
-/// A prompt sent to a live Agent after its bootstrap, bound to the finished turn it answers.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AgentPrompt {
-    pub text: String,
-    /// The finished turn this prompt follows; a provider sends only while it is still current.
-    pub completion_seq: u64,
-}
-
-/// Result of a prompt attempt that provably did not fail ambiguously.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AgentPromptOutcome {
-    /// The provider confirmed it admitted the prompt.
-    Delivered,
-    /// The Agent was no longer idle at the finished turn, so nothing was sent.
-    NotReady,
-}
-
-/// Provider-neutral facts supplied to an adapter for one lifecycle operation.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AgentDispatchContext {
-    pub assignment: AgentAssignment,
-    pub project_root: PathBuf,
-    /// The prepared active Managed Worktree in which this Task's Pi process runs.
-    pub agent_workspace: Option<PathBuf>,
-    pub dispatch_workspace: Option<DispatchWorkspace>,
-    /// A short, verified bootstrap instruction.
-    pub bootstrap_prompt: Option<String>,
-    /// Capability delivery is intentionally opaque to the provider. A later capability issuer
-    /// supplies this value without exposing its secret in assignment persistence.
-    pub capability_delivery: Option<AssignmentCapabilityDelivery>,
-    pub resources: Vec<AgentAssignmentResource>,
-}
-
-/// Opaque launch input through which an Assignment Capability is delivered to an Agent.
-#[derive(Clone, Eq, PartialEq)]
-pub struct AssignmentCapabilityDelivery {
-    pub endpoint: String,
-    pub secret_file: PathBuf,
-    pub cli_path: PathBuf,
-}
-
-impl std::fmt::Debug for AssignmentCapabilityDelivery {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("AssignmentCapabilityDelivery")
-            .field("endpoint", &self.endpoint)
-            .field("secret_file", &self.secret_file)
-            .finish_non_exhaustive()
-    }
-}
-
-/// Port implemented by a concrete agent provider; it deliberately exposes no provider semantics.
-#[allow(clippy::missing_errors_doc)]
-pub trait AgentDispatchAdapter: Send + Sync {
-    fn probe(&self) -> Result<(), AgentAdapterError>;
-    fn verify_workspace(&self, _id: &str) -> Result<DispatchWorkspace, AgentAdapterError> {
-        Err(AgentAdapterError::InvalidRequest(
-            "workspace selection is unsupported".into(),
-        ))
-    }
-    fn provision(
-        &self,
-        context: &AgentDispatchContext,
-        resources: &dyn AgentDispatchRepository,
-    ) -> Result<(), AgentAdapterError>;
-    fn observe(
-        &self,
-        context: &AgentDispatchContext,
-    ) -> Result<AgentObservation, AgentAdapterError>;
-    fn recover(
-        &self,
-        context: &AgentDispatchContext,
-    ) -> Result<AgentObservation, AgentAdapterError>;
-    /// Observe the Agent and, when the provider reports it, its finished-turn sequence.
-    fn observe_turn(&self, context: &AgentDispatchContext) -> Result<AgentTurn, AgentAdapterError> {
-        self.observe(context).map(|observation| AgentTurn {
-            observation,
-            completion_seq: None,
-        })
-    }
-    /// Send one post-bootstrap prompt after re-verifying the Agent's pinned identity. Any error
-    /// means delivery cannot be established and the caller must never resend the prompt.
-    fn prompt(
-        &self,
-        _context: &AgentDispatchContext,
-        _prompt: &AgentPrompt,
-    ) -> Result<AgentPromptOutcome, AgentAdapterError> {
-        Err(AgentAdapterError::InvalidRequest(
-            "prompting is unsupported".into(),
-        ))
-    }
-    fn retire(
-        &self,
-        context: &AgentDispatchContext,
-        resources: &dyn AgentDispatchRepository,
-    ) -> Result<(), AgentAdapterError>;
-}
-
-/// Selects the concrete provider adapter from immutable profile provenance.
-#[allow(clippy::missing_errors_doc)]
-pub trait AgentDispatchAdapterFactory: Send + Sync {
-    fn validate_profile(&self, _profile: &AgentProfile) -> Result<(), AgentAdapterError> {
-        Ok(())
-    }
-    /// Validate mutable direct inputs for a new dispatch, not existing Assignment recovery.
-    fn validate_preflight(&self, profile: &AgentProfile) -> Result<(), AgentAdapterError> {
-        self.validate_profile(profile)
-    }
-    fn adapter_for(
-        &self,
-        profile: &AgentProfile,
-    ) -> Result<Box<dyn AgentDispatchAdapter>, AgentAdapterError>;
-}
-
-/// The persisted result of reconciling one already-open assignment.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum AssignmentReconciliation {
-    AwaitingAcknowledgement,
-    StateUpdated(AgentAssignment),
-    Closed(AgentAssignment),
-    Stale,
-    Retained(AdapterRetention),
-}
-
-/// Why reconciliation retained an Assignment without mutating its durable state.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AdapterRetention {
-    Endpoint,
-    Transient,
-    Conflict,
-    InvalidRequest,
-    Cleanup,
-    NotFound,
-}
-
-/// Reconciles one Assignment without holding persistence while the adapter runs.
-///
-/// A stale observer is harmless: its compare-and-set fails after another reconciliation
-/// changes or closes the attempt. Provider terminal observations never complete the Task.
-#[allow(clippy::missing_errors_doc)]
-pub fn reconcile_agent_assignment<A: AgentDispatchAdapter + ?Sized>(
-    repository: &dyn AgentDispatchRepository,
-    adapter: &A,
-    assignment: &AgentAssignment,
-) -> Result<AssignmentReconciliation, RegistrationError> {
-    reconcile_assignment(repository, adapter, assignment, false)
-}
-
-fn reconcile_assignment<A: AgentDispatchAdapter + ?Sized>(
-    repository: &dyn AgentDispatchRepository,
-    adapter: &A,
-    assignment: &AgentAssignment,
-    controlled_acceptance: bool,
-) -> Result<AssignmentReconciliation, RegistrationError> {
-    reconcile_assignment_reporting(repository, adapter, assignment, controlled_acceptance)
-        .map(|(outcome, _)| outcome)
-}
-
-/// Like `reconcile_assignment`, and also returns the redacted detail of a failed provisioning
-/// call (`Herdr <method>: <code>` or "details withheld"), which the outcome alone cannot tell
-/// apart from normal waiting for acknowledgement.
-fn reconcile_assignment_reporting<A: AgentDispatchAdapter + ?Sized>(
-    repository: &dyn AgentDispatchRepository,
-    adapter: &A,
-    assignment: &AgentAssignment,
-    controlled_acceptance: bool,
-) -> Result<(AssignmentReconciliation, Option<String>), RegistrationError> {
-    if !controlled_acceptance
-        && assignment.profile.record_type == RecordType::Task
-        && assignment.state == AgentAssignmentState::Provisioning
-    {
-        return Err(task_dispatch_unsupported());
-    }
-    let context = agent_dispatch_context(repository, assignment)?;
-    let observed = match assignment.state {
-        AgentAssignmentState::Provisioning => adapter
-            .provision(&context, repository)
-            .map(|()| AgentObservation::Working),
-        AgentAssignmentState::Working
-        | AgentAssignmentState::Idle
-        | AgentAssignmentState::Blocked
-        | AgentAssignmentState::Unknown => adapter.observe(&context),
-    };
-    let mut failure = None;
-    if let Err(error) = &observed {
-        failure = (assignment.state == AgentAssignmentState::Provisioning).then(|| {
-            safe_herdr_detail(adapter_error_message(error))
-                .unwrap_or_else(|| provisioning_holds::WITHHELD.to_owned())
-        });
-        let operation = if assignment.state == AgentAssignmentState::Provisioning {
-            "provision"
-        } else {
-            "observe"
-        };
-        log_adapter_failure(assignment, operation, error);
-    }
-    // Both Tasks and Grillings require authenticated bootstrap. Failed launches with
-    // retained intent still require conservative recovery for either kind.
-    if assignment.state == AgentAssignmentState::Provisioning
-        && (observed.is_ok() || repository.agent_launch_intent(&assignment.id)?.is_some())
-    {
-        let outcome = if repository.agent_assignment(&assignment.id)?.state
-            == AgentAssignmentState::Provisioning
-        {
-            AssignmentReconciliation::AwaitingAcknowledgement
-        } else {
-            AssignmentReconciliation::Stale
-        };
-        return Ok((outcome, failure));
-    }
-    let observation = match observed {
-        Ok(observation) => observation,
-        Err(error) => {
-            return Ok((
-                AssignmentReconciliation::Retained(retention_from_error(&error)),
-                failure,
-            ));
-        }
-    };
-    let outcome = match observation {
-        AgentObservation::Working => {
-            update_assignment_state(repository, assignment, AgentAssignmentState::Working)
-        }
-        // Herdr `done` is a finished turn ("ready for input", completion unseen), not exit.
-        AgentObservation::Idle | AgentObservation::Done => {
-            update_assignment_state(repository, assignment, AgentAssignmentState::Idle)
-        }
-        AgentObservation::Blocked => {
-            update_assignment_state(repository, assignment, AgentAssignmentState::Blocked)
-        }
-        AgentObservation::Unknown => {
-            update_assignment_state(repository, assignment, AgentAssignmentState::Unknown)
-        }
-        AgentObservation::Absent => {
-            if let Err(error) = adapter.retire(&context, repository) {
-                log_adapter_failure(assignment, "retire", &error);
-                return Ok((
-                    AssignmentReconciliation::Retained(retention_from_error(&error)),
-                    None,
-                ));
-            }
-            repository
-                .compare_and_close_agent_assignment(
-                    &assignment.id,
-                    assignment.state,
-                    AgentAssignmentClosureReason::Lost,
-                )
-                .map(|assignment| {
-                    assignment.map_or(
-                        AssignmentReconciliation::Stale,
-                        AssignmentReconciliation::Closed,
-                    )
-                })
-        }
-    }?;
-    Ok((outcome, None))
-}
-
-fn task_dispatch_unsupported() -> RegistrationError {
-    RegistrationError::new(
-        "task-dispatch-unsupported-contract",
-        "Task dispatch requires Check-bound execution support; unbound or unsupported Assignments cannot launch. Manual execution is never selected implicitly.",
-    )
-}
-
-fn update_assignment_state<R: AgentDispatchRepository + ?Sized>(
-    repository: &R,
-    assignment: &AgentAssignment,
-    next: AgentAssignmentState,
-) -> Result<AssignmentReconciliation, RegistrationError> {
-    repository
-        .compare_and_set_agent_assignment_state(&assignment.id, assignment.state, next)
-        .map(|assignment| {
-            assignment.map_or(
-                AssignmentReconciliation::Stale,
-                AssignmentReconciliation::StateUpdated,
-            )
-        })
-}
-
-/// Daemon-owned policy for one bounded reconciliation scan.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AgentDispatchReconciliationPolicy {
-    pub scan_lease_millis: u64,
-}
-
-/// Result of a daemon-owned one-shot reconciliation scan.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AgentDispatchScan {
-    pub acquired_lease: bool,
-    pub reconciled: Vec<AssignmentReconciliation>,
-}
-
-/// Reconciles all open Assignments without holding storage over adapter calls.
-///
-/// The caller supplies time so grace and retry behavior is deterministic in tests and durable
-/// across daemon restarts. This scan covers Assignments that are not Check-bound (Grillings):
-/// an uncertain provisioning failure holds the record and retains its Assignment. Check-bound
-/// Task Assignments are skipped here; their launch failure is held when the launch is
-/// attempted and their acknowledgement deadline by the Nudge pass (`nudge_idle_agents`).
-#[allow(clippy::missing_errors_doc)]
-pub fn reconcile_agent_dispatch<F: AgentDispatchAdapterFactory + ?Sized>(
-    repository: &dyn AgentDispatchRepository,
-    factory: &F,
-    daemon_id: &str,
-    now_millis: u64,
-    policy: AgentDispatchReconciliationPolicy,
-) -> Result<AgentDispatchScan, RegistrationError> {
-    if !repository.try_acquire_agent_dispatch_scan_lease(
-        daemon_id,
-        now_millis,
-        policy.scan_lease_millis,
-    )? {
-        return Ok(AgentDispatchScan {
-            acquired_lease: false,
-            reconciled: vec![],
-        });
-    }
-    let mut reconciled = Vec::new();
-    for assignment in repository.list_open_agent_assignments()? {
-        // Check-bound attempts have their own outcome/retirement boundary.
-        if repository
-            .assignment_check_attempt(&assignment.id)?
-            .is_some()
-        {
-            continue;
-        }
-        // Do not even run provisioning guards: they can mutate retry/hold state.
-        // Existing live ownership remains observable and explicitly retireable.
-        if assignment.profile.record_type == RecordType::Task
-            && assignment.state == AgentAssignmentState::Provisioning
-        {
-            tracing::warn!(assignment_id = %assignment.id,
-                code = "task-dispatch-unsupported-contract",
-                "Unbound Task Assignment cannot launch; explicitly reconcile historical ownership");
-            continue;
-        }
-        if assignment.state == AgentAssignmentState::Provisioning
-            && !repository.guard_agent_provisioning(&assignment.id, now_millis)?
-        {
-            continue;
-        }
-        if let Some(_intent) = repository.agent_launch_intent(&assignment.id)? {
-            // Acknowledgement can win while agent.start is still in flight. Until the
-            // response has retained the external identity, an absent observation is not
-            // evidence of agent death (and a lost response may never retain it).
-            if assignment.state == AgentAssignmentState::Working
-                && !repository
-                    .list_agent_assignment_resources(&assignment.id)?
-                    .iter()
-                    .any(|resource| {
-                        resource.resource_kind == "agent-name"
-                            && resource.retired_at_millis.is_none()
-                    })
-            {
-                continue;
-            }
-        }
-        if assignment.next_retry_at_millis > now_millis {
-            continue;
-        }
-        if assignment.state == AgentAssignmentState::Unknown
-            && now_millis.saturating_sub(assignment.state_changed_at_millis)
-                < assignment.profile.unknown_state_grace_millis
-        {
-            continue;
-        }
-        if assignment.state == AgentAssignmentState::Provisioning
-            && !workspace_dispatch::provisioning_available(repository, factory, &assignment)
-        {
-            continue;
-        }
-        let adapter = match factory.adapter_for(&assignment.profile) {
-            Ok(adapter) => adapter,
-            Err(error) => {
-                log_adapter_failure(&assignment, "select-adapter", &error);
-                let retry_count = assignment.retry_count.saturating_add(1);
-                let next_retry = now_millis.saturating_add(assignment.profile.retry_backoff_millis);
-                record_dispatch_failure(repository, &assignment, next_retry, retry_count)?;
-                reconciled.push(AssignmentReconciliation::Retained(retention_from_error(
-                    &error,
-                )));
-                continue;
-            }
-        };
-        let outcome = if assignment.state == AgentAssignmentState::Unknown {
-            reconcile_recovery(repository, adapter.as_ref(), &assignment)?
-        } else {
-            reconcile_agent_assignment(repository, adapter.as_ref(), &assignment)?
-        };
-        if matches!(outcome, AssignmentReconciliation::Retained(_)) {
-            let retry_count = assignment.retry_count.saturating_add(1);
-            let next_retry = now_millis.saturating_add(assignment.profile.retry_backoff_millis);
-            record_dispatch_failure(repository, &assignment, next_retry, retry_count)?;
-        }
-        reconciled.push(outcome);
-    }
-    Ok(AgentDispatchScan {
-        acquired_lease: true,
-        reconciled,
-    })
-}
-
-fn record_dispatch_failure(
-    repository: &dyn AgentDispatchRepository,
-    assignment: &AgentAssignment,
-    next_retry_at_millis: u64,
-    retry_count: u32,
-) -> Result<(), RegistrationError> {
-    if !repository.schedule_agent_assignment_retry(
-        &assignment.id,
-        assignment.state,
-        next_retry_at_millis,
-        retry_count,
-    )? || assignment.state != AgentAssignmentState::Provisioning
-    {
-        return Ok(());
-    }
-    if !repository.hold_uncertain_agent_assignment(&assignment.id)? {
-        return Ok(());
-    }
-    repository.add_record_comment(
-        assignment.record_id,
-        "Dispatch stopped after an uncertain provisioning attempt; the Assignment remains open because an Agent may still be live. A Dispatch Hold requires operator investigation.",
-        Some("agent-dispatch"),
-    )
-    .map(|_| ())
-}
-
-fn reconcile_recovery<A: AgentDispatchAdapter + ?Sized>(
-    repository: &dyn AgentDispatchRepository,
-    adapter: &A,
-    assignment: &AgentAssignment,
-) -> Result<AssignmentReconciliation, RegistrationError> {
-    let context = agent_dispatch_context(repository, assignment)?;
-    match adapter.recover(&context) {
-        Ok(AgentObservation::Working) => {
-            update_assignment_state(repository, assignment, AgentAssignmentState::Working)
-        }
-        Ok(AgentObservation::Idle | AgentObservation::Done) => {
-            update_assignment_state(repository, assignment, AgentAssignmentState::Idle)
-        }
-        Ok(AgentObservation::Blocked) => {
-            update_assignment_state(repository, assignment, AgentAssignmentState::Blocked)
-        }
-        Ok(AgentObservation::Unknown | AgentObservation::Absent) => {
-            if let Err(error) = adapter.retire(&context, repository) {
-                log_adapter_failure(assignment, "recover-retire", &error);
-                return Ok(AssignmentReconciliation::Retained(retention_from_error(
-                    &error,
-                )));
-            }
-            repository
-                .compare_and_close_agent_assignment(
-                    &assignment.id,
-                    assignment.state,
-                    AgentAssignmentClosureReason::Crashed,
-                )
-                .map(|closed| {
-                    closed.map_or(
-                        AssignmentReconciliation::Stale,
-                        AssignmentReconciliation::Closed,
-                    )
-                })
-        }
-        Err(error) => {
-            log_adapter_failure(assignment, "recover", &error);
-            Ok(AssignmentReconciliation::Retained(retention_from_error(
-                &error,
-            )))
-        }
-    }
-}
-
-fn agent_dispatch_context(
-    repository: &dyn AgentDispatchRepository,
-    assignment: &AgentAssignment,
-) -> Result<AgentDispatchContext, RegistrationError> {
-    let project = repository.project(&assignment.project_slug)?;
-    let agent_workspace = repository.assignment_execution_directory(&assignment.id)?;
-    Ok(AgentDispatchContext {
-        assignment: assignment.clone(),
-        project_root: project.project_root,
-        agent_workspace,
-        dispatch_workspace: repository.assignment_dispatch_workspace(&assignment.id)?,
-        bootstrap_prompt: None,
-        capability_delivery: None,
-        resources: repository.list_agent_assignment_resources(&assignment.id)?,
-    })
-}
-
-fn retention_from_error(error: &AgentAdapterError) -> AdapterRetention {
-    match error {
-        AgentAdapterError::Endpoint(_) => AdapterRetention::Endpoint,
-        AgentAdapterError::Transient(_) => AdapterRetention::Transient,
-        AgentAdapterError::NotFound(_) => AdapterRetention::NotFound,
-        AgentAdapterError::Conflict(_) => AdapterRetention::Conflict,
-        AgentAdapterError::InvalidRequest(_) => AdapterRetention::InvalidRequest,
-        AgentAdapterError::Cleanup(_) => AdapterRetention::Cleanup,
-    }
 }
 
 /// The caller-supplied immutable identity and provenance for an Agent Assignment.
@@ -2067,197 +1341,28 @@ pub struct AssignmentContext {
     pub directly_related_records: Vec<Record>,
 }
 
-/// The operator-selected provider workspace shared by dispatched Agents.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DispatchWorkspace {
-    pub id: String,
-}
-
-/// A durable operator-cleared block on Agent dispatch.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DispatchHold {
-    pub record_id: u64,
-    pub reason: String,
-}
-
-/// Configuration identity whose profiles and provider binding were preflighted.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DispatchPreflightSelection {
-    pub task_revision: u32,
-    pub grilling_revision: u32,
-    pub provider_generation: u64,
-    pub binding_id: String,
-}
-
 /// Durable persistence boundary for provider-neutral dispatch foundations.
 #[allow(clippy::missing_errors_doc)]
-pub trait AgentDispatchRepository: RecordRepository + WorkspaceDispatchRepository {
+pub trait AgentDispatchRepository: RecordRepository {
     /// Returns the greatest committed global Record Update identifier for read freshness.
     fn record_update_head(&self) -> Result<RecordUpdateId, RegistrationError>;
-    /// Returns the operator-cleared dispatch block, if any.
-    fn dispatch_hold(&self, record_id: u64) -> Result<Option<DispatchHold>, RegistrationError>;
-    /// Creates or replaces the durable block on dispatch.
-    fn hold_dispatch(
-        &self,
-        record_id: u64,
-        reason: &str,
-    ) -> Result<DispatchHold, RegistrationError>;
-    /// Clears a durable dispatch block.
-    fn resume_dispatch(&self, record_id: u64) -> Result<(), RegistrationError> {
-        self.resume_dispatch_with_explanation(record_id, None)
-    }
-    /// Clear the hold like `resume_dispatch`, restart the Nudge counters of the Task's open
-    /// Assignments, and store the explanation. The application never passes one.
-    /// # Errors
-    /// Returns persistence failures; nothing changes on failure.
-    fn resume_dispatch_with_explanation(
-        &self,
-        record_id: u64,
-        explanation: Option<&str>,
-    ) -> Result<(), RegistrationError>;
-    /// Record an operator-only remediation reset without clearing any safety hold or retry count.
-    /// # Errors
-    /// Rejects unsupported storage, unsafe ownership or invalid attribution.
-    fn reset_task_remediation(
-        &self,
-        _record: u64,
-        _actor: &str,
-        _message: &str,
-    ) -> Result<outcomes::WorkState, RegistrationError> {
-        Err(RegistrationError::new(
-            "unsupported-contract",
-            "remediation reset is unavailable",
-        ))
-    }
     /// Returns an immutable seeded Agent Profile revision.
     fn agent_profile(
         &self,
         record_type: RecordType,
         revision: u32,
     ) -> Result<AgentProfile, RegistrationError>;
-    /// Returns the active immutable Task profile revision.
-    fn active_task_agent_profile(&self) -> Result<AgentProfile, RegistrationError>;
-    /// Creates an immutable Task profile revision; None restores the default timeout.
-    fn configure_task_acknowledgement_timeout(
-        &self,
-        timeout_millis: Option<u64>,
-    ) -> Result<AgentProfile, RegistrationError>;
     /// Creates an Assignment with immutable profile provenance.
     fn create_agent_assignment(
         &self,
         assignment: &NewAgentAssignment,
     ) -> Result<AgentAssignment, RegistrationError>;
-    /// Atomically claims an explicitly selected Task or Grilling, or returns its open Assignment.
-    /// The boolean reports an existing Assignment; all eligibility and recovery checks are atomic.
-    fn claim_record_agent_assignment(
-        &self,
-        record_id: u64,
-        assignment_id: &str,
-    ) -> Result<(AgentAssignment, bool), RegistrationError> {
-        self.claim_record_agent_assignment_with_selection(record_id, assignment_id, None)
-    }
-    fn claim_record_agent_assignment_checked(
-        &self,
-        record_id: u64,
-        assignment_id: &str,
-        selection: &DispatchPreflightSelection,
-    ) -> Result<(AgentAssignment, bool), RegistrationError> {
-        self.claim_record_agent_assignment_with_selection(record_id, assignment_id, Some(selection))
-    }
-    fn claim_record_agent_assignment_with_selection(
-        &self,
-        record_id: u64,
-        assignment_id: &str,
-        selection: Option<&DispatchPreflightSelection>,
-    ) -> Result<(AgentAssignment, bool), RegistrationError>;
-    /// Read-only parent/plan preflight before observations or provider work.
-    /// Final claims must repeat this against authoritative transactional state.
-    /// Validate eligibility, dependencies, holds, ownership and capacity before Git preparation.
-    fn validate_task_check_preparation(&self, _record: u64) -> Result<(), RegistrationError> {
-        Err(task_dispatch_unsupported())
-    }
-    /// Atomically bind the next Check, pinned profile and input after all claim gates.
-    #[allow(clippy::too_many_arguments)]
-    fn claim_task_check_acceptance(
-        &self,
-        _record: u64,
-        _assignment: &str,
-        _selection: &DispatchPreflightSelection,
-        _evidence: &outcomes::Evidence,
-        _check: u64,
-        _profile_revision: u32,
-        _recovery: Option<&retained_work::RetainedWorkRecovery>,
-    ) -> Result<(AgentAssignment, bool), RegistrationError> {
-        Err(task_dispatch_unsupported())
-    }
-    /// Atomically revoke a successfully accepted Check Assignment and reserve retirement.
-    /// False means no accepted current pass or launch ownership is still uncertain.
-    fn begin_task_check_handoff(&self, _assignment: &str) -> Result<bool, RegistrationError> {
-        Ok(false)
-    }
-    /// Complete enrolled Dispatched work only after retirement, with current observed evidence.
-    fn complete_task_check_acceptance(
-        &self,
-        _record: u64,
-        _generation: u64,
-        _evidence: &outcomes::Evidence,
-    ) -> Result<Record, RegistrationError> {
-        Err(task_dispatch_unsupported())
-    }
     /// Immutable Task-specific binding; absent on Grilling and legacy test Assignments.
     fn assignment_check_attempt(
         &self,
         _assignment: &str,
     ) -> Result<Option<outcomes::Attempt>, RegistrationError> {
         Ok(None)
-    }
-    /// Nudge accounting for one Assignment; all zero until its first Nudge.
-    fn assignment_nudge_state(
-        &self,
-        _assignment: &str,
-    ) -> Result<nudges::NudgeState, RegistrationError> {
-        Ok(nudges::NudgeState::default())
-    }
-    /// Atomically record a prompt intent keyed by Assignment and prompt sequence. False means an
-    /// intent with that sequence already exists, so this caller must not send.
-    fn begin_assignment_nudge(
-        &self,
-        _assignment: &str,
-        _intent: &nudges::NudgeIntent,
-    ) -> Result<bool, RegistrationError> {
-        Ok(false)
-    }
-    /// The recorded prompt intent that was neither confirmed nor declared uncertain, if any.
-    fn unsettled_assignment_nudge(
-        &self,
-        _assignment: &str,
-    ) -> Result<Option<nudges::NudgeIntent>, RegistrationError> {
-        Ok(None)
-    }
-    /// Close an intent and apply its counters. An uncertain prompt still counts as spent.
-    fn settle_assignment_nudge(
-        &self,
-        _assignment: &str,
-        _sequence: u32,
-        _settlement: nudges::NudgeSettlement,
-    ) -> Result<(), RegistrationError> {
-        Ok(())
-    }
-    /// Forget an unsettled intent whose prompt was provably never sent; counters are untouched.
-    fn cancel_assignment_nudge(
-        &self,
-        _assignment: &str,
-        _sequence: u32,
-    ) -> Result<(), RegistrationError> {
-        Ok(())
-    }
-    /// Whether the Assignment's bound attempt already accepted an outcome, including a
-    /// Review Request; such an Assignment is being retired, not nudged.
-    fn assignment_attempt_outcome_accepted(
-        &self,
-        _assignment: &str,
-    ) -> Result<bool, RegistrationError> {
-        Ok(false)
     }
     /// Persists successful trusted-context bootstrap independently of source files.
     fn mark_assignment_context_read(&self, _assignment_id: &str) -> Result<(), RegistrationError> {
@@ -2293,49 +1398,6 @@ pub trait AgentDispatchRepository: RecordRepository + WorkspaceDispatchRepositor
         &self,
         record_id: u64,
     ) -> Result<Vec<AgentAssignment>, RegistrationError>;
-    /// Lists all open Assignments for one daemon reconciliation scan.
-    fn list_open_agent_assignments(&self) -> Result<Vec<AgentAssignment>, RegistrationError>;
-    /// Acquires the short-lived daemon scan lease, returning false when another scan owns it.
-    fn try_acquire_agent_dispatch_scan_lease(
-        &self,
-        owner: &str,
-        now_millis: u64,
-        duration_millis: u64,
-    ) -> Result<bool, RegistrationError>;
-    /// Atomically claims one eligible open Task for `project_slug`, respecting its capacity.
-    /// Returns `None` when no capacity or candidate is available.
-    fn claim_next_agent_assignment(
-        &self,
-        project_slug: &str,
-        assignment_id: &str,
-    ) -> Result<Option<AgentAssignment>, RegistrationError> {
-        self.claim_next_agent_assignment_with_selection(project_slug, assignment_id, None)
-    }
-    fn claim_next_agent_assignment_checked(
-        &self,
-        project_slug: &str,
-        assignment_id: &str,
-        selection: &DispatchPreflightSelection,
-    ) -> Result<Option<AgentAssignment>, RegistrationError> {
-        self.claim_next_agent_assignment_with_selection(
-            project_slug,
-            assignment_id,
-            Some(selection),
-        )
-    }
-    fn claim_next_agent_assignment_with_selection(
-        &self,
-        project_slug: &str,
-        assignment_id: &str,
-        selection: Option<&DispatchPreflightSelection>,
-    ) -> Result<Option<AgentAssignment>, RegistrationError>;
-    /// Conditionally persists a normalized observation without letting a stale observer win.
-    fn compare_and_set_agent_assignment_state(
-        &self,
-        assignment_id: &str,
-        expected: AgentAssignmentState,
-        next: AgentAssignmentState,
-    ) -> Result<Option<AgentAssignment>, RegistrationError>;
     /// Atomically acknowledges an open provisioning Assignment, including retries.
     fn acknowledge_agent_assignment(
         &self,
@@ -2347,118 +1409,15 @@ pub trait AgentDispatchRepository: RecordRepository + WorkspaceDispatchRepositor
         assignment_id: &str,
         reason: AgentAssignmentClosureReason,
     ) -> Result<AgentAssignment, RegistrationError>;
-    /// Closes only the Assignment snapshot observed by this reconciler.
-    fn compare_and_close_agent_assignment(
-        &self,
-        assignment_id: &str,
-        expected: AgentAssignmentState,
-        reason: AgentAssignmentClosureReason,
-    ) -> Result<Option<AgentAssignment>, RegistrationError>;
-    /// Durably backs off a failed adapter operation, rejecting a stale observer.
-    fn schedule_agent_assignment_retry(
-        &self,
-        assignment_id: &str,
-        expected: AgentAssignmentState,
-        next_retry_at_millis: u64,
-        retry_count: u32,
-    ) -> Result<bool, RegistrationError>;
-    /// Persists launch intent and deadline once, immediately before the launch request.
-    fn begin_agent_launch(
-        &self,
-        assignment_id: &str,
-        now_millis: u64,
-    ) -> Result<bool, RegistrationError>;
-    /// Returns durable launch intent, if one was recorded.
-    fn agent_launch_intent(
-        &self,
-        assignment_id: &str,
-    ) -> Result<Option<AgentLaunchIntent>, RegistrationError>;
-    /// Hold an open provisioning Assignment without racing an acknowledgement.
-    fn hold_uncertain_agent_assignment(
-        &self,
-        assignment_id: &str,
-    ) -> Result<bool, RegistrationError>;
-    /// Atomically holds uncertain provisioning attempts and returns whether a fresh attempt may run.
-    fn guard_agent_provisioning(
-        &self,
-        assignment_id: &str,
-        now_millis: u64,
-    ) -> Result<bool, RegistrationError>;
-    /// Atomically records intent before any potentially side-effecting provisioning call.
-    fn begin_agent_provision(&self, _assignment_id: &str) -> Result<bool, RegistrationError> {
-        Ok(false)
-    }
-    /// Retains a provider-neutral external resource fact.
-    fn add_agent_assignment_resource(
-        &self,
-        resource: &NewAgentAssignmentResource,
-    ) -> Result<AgentAssignmentResource, RegistrationError>;
-    /// Marks a retained resource as retired without deleting its recovery history.
-    fn retire_agent_assignment_resource(
-        &self,
-        assignment_id: &str,
-        resource_kind: &str,
-        resource_id: &str,
-    ) -> Result<AgentAssignmentResource, RegistrationError>;
-    /// Atomically audits an explicit operator assertion and resolves provisioning uncertainty.
-    /// Requires a closed (capability-revoked) Assignment; never retires known resources.
-    fn resolve_unknown_agent_resources(&self, assignment_id: &str)
-    -> Result<(), RegistrationError>;
-    /// Returns retained resource history for an Assignment.
-    fn list_agent_assignment_resources(
-        &self,
-        assignment_id: &str,
-    ) -> Result<Vec<AgentAssignmentResource>, RegistrationError>;
-    /// Retains and returns the Assignment's execution identity once its directory is available.
+    /// Returns the Task's active Managed Worktree or the Grilling's owning Workspace root.
+    fn agent_workspace(&self, record_id: u64) -> Result<Option<PathBuf>, RegistrationError>;
+    /// Returns the Assignment's execution directory once it is available.
     fn assignment_execution_directory(
         &self,
         assignment_id: &str,
     ) -> Result<Option<PathBuf>, RegistrationError> {
         self.agent_workspace(self.agent_assignment(assignment_id)?.record_id)
     }
-    /// Returns the Task's active Managed Worktree or the Grilling's owning Workspace root.
-    fn agent_workspace(&self, record_id: u64) -> Result<Option<PathBuf>, RegistrationError>;
-    /// Returns the immutable provider container bound when this attempt was created.
-    fn assignment_dispatch_workspace(
-        &self,
-        assignment_id: &str,
-    ) -> Result<Option<DispatchWorkspace>, RegistrationError>;
-    /// Legacy development configuration; not used by dispatch or operator routing.
-    fn dispatch_workspace(&self) -> Result<Option<DispatchWorkspace>, RegistrationError>;
-    /// Persists the shared workspace identity immediately after it is created.
-    fn retain_dispatch_workspace(
-        &self,
-        workspace: &DispatchWorkspace,
-    ) -> Result<DispatchWorkspace, RegistrationError>;
-    /// Selects a verified workspace only when changing it cannot strand assignment resources.
-    fn select_dispatch_workspace(
-        &self,
-        workspace: &DispatchWorkspace,
-    ) -> Result<DispatchWorkspace, RegistrationError> {
-        self.retain_dispatch_workspace(workspace)
-    }
-    /// Clears the selected workspace only when no unresolved resources depend on it.
-    fn unset_dispatch_workspace(&self) -> Result<(), RegistrationError>;
-    /// Sets or clears the daemon-wide absolute Herdr Unix socket path.
-    fn set_herdr_socket_path(&self, path: Option<&Path>) -> Result<(), RegistrationError>;
-    /// Returns the configured daemon-wide Herdr Unix socket path.
-    fn herdr_socket_path(&self) -> Result<Option<PathBuf>, RegistrationError>;
-    /// Sets or clears a Project Task concurrency override.
-    fn set_project_task_concurrency_limit(
-        &self,
-        project_slug: &str,
-        limit: Option<u16>,
-    ) -> Result<(), RegistrationError>;
-    /// Returns the configured Project limit or the V1 default of one.
-    fn effective_project_task_concurrency_limit(
-        &self,
-        project_slug: &str,
-    ) -> Result<u16, RegistrationError>;
-    /// Returns the explicit Project override, if one is configured.
-    fn project_task_concurrency_limit(
-        &self,
-        project_slug: &str,
-    ) -> Result<Option<u16>, RegistrationError>;
     /// Appends a redacted immutable authorization decision.
     fn add_assignment_authorization_audit(
         &self,
@@ -2670,54 +1629,7 @@ pub struct Application {
     managed_worktrees: Option<Box<dyn ManagedWorktreeRepository>>,
     worktree_adapter: Option<Box<dyn ManagedWorktreeAdapter>>,
     dispatch: Option<Box<dyn AgentDispatchRepository>>,
-    adapter_factory: Option<Box<dyn AgentDispatchAdapterFactory>>,
     inspector: std::sync::Arc<dyn RepositoryInspector>,
-    // Serialize provider verification with configuration writes. Atomic repository guards
-    // protect Assignments/resources without holding storage over provider calls.
-    provider_configuration: std::sync::Mutex<()>,
-}
-
-/// Stable operator-facing facts about one Project's dispatch capacity.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AgentDispatchProjectStatus {
-    pub project_slug: String,
-    pub capacity: u16,
-    pub configured_capacity: Option<u16>,
-}
-
-/// Stable operator-facing facts about daemon dispatch configuration.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AgentDispatchStatus {
-    pub herdr_socket_path: Option<PathBuf>,
-    pub endpoint_diagnostic: String,
-    pub project: Option<AgentDispatchProjectStatus>,
-}
-
-/// An effective Dispatcher configuration value and its origin.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DispatcherConfigEntry {
-    pub ownership: String,
-    pub key: String,
-    pub value: Option<String>,
-    pub provenance: String,
-}
-
-/// Result of requesting a single daemon-owned reconciliation pass.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AgentDispatchReconcileResult {
-    pub acquired_lease: bool,
-    pub reconciled_assignments: usize,
-}
-
-static DISPATCH_ASSIGNMENT_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-
-fn next_dispatch_assignment_id() -> String {
-    let millis = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis();
-    let sequence = DISPATCH_ASSIGNMENT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    format!("{millis:x}-{sequence:x}")
 }
 
 impl Application {
@@ -2734,8 +1646,6 @@ impl Application {
             managed_worktrees: None,
             worktree_adapter: None,
             dispatch: None,
-            adapter_factory: None,
-            provider_configuration: std::sync::Mutex::new(()),
             inspector: inspector.into(),
         }
     }
@@ -2755,18 +1665,15 @@ impl Application {
             managed_worktrees: Some(managed_worktrees),
             worktree_adapter: Some(worktree_adapter),
             dispatch: None,
-            adapter_factory: None,
-            provider_configuration: std::sync::Mutex::new(()),
             inspector: inspector.into(),
         }
     }
 
-    /// Creates an application with the durable dispatch boundary enabled.
+    /// Creates an application with the Assignment boundary enabled.
     #[must_use]
-    pub fn with_agent_dispatch(
+    pub fn with_assignments(
         records: Box<dyn RecordRepository>,
         dispatch: Box<dyn AgentDispatchRepository>,
-        adapter_factory: Box<dyn AgentDispatchAdapterFactory>,
         inspector: Box<dyn RepositoryInspector>,
     ) -> Self {
         Self {
@@ -2776,20 +1683,17 @@ impl Application {
             managed_worktrees: None,
             worktree_adapter: None,
             dispatch: Some(dispatch),
-            adapter_factory: Some(adapter_factory),
-            provider_configuration: std::sync::Mutex::new(()),
             inspector: inspector.into(),
         }
     }
 
-    /// Creates an application with both managed Worktrees and Agent Dispatch enabled.
+    /// Creates an application with managed Worktrees and the Assignment boundary enabled.
     #[must_use]
-    pub fn with_managed_worktrees_and_agent_dispatch(
+    pub fn with_managed_worktrees_and_assignments(
         records: Box<dyn RecordRepository>,
         managed_worktrees: Box<dyn ManagedWorktreeRepository>,
         worktree_adapter: Box<dyn ManagedWorktreeAdapter>,
         dispatch: Box<dyn AgentDispatchRepository>,
-        adapter_factory: Box<dyn AgentDispatchAdapterFactory>,
         inspector: Box<dyn RepositoryInspector>,
     ) -> Self {
         Self {
@@ -2799,8 +1703,6 @@ impl Application {
             managed_worktrees: Some(managed_worktrees),
             worktree_adapter: Some(worktree_adapter),
             dispatch: Some(dispatch),
-            adapter_factory: Some(adapter_factory),
-            provider_configuration: std::sync::Mutex::new(()),
             inspector: inspector.into(),
         }
     }
@@ -2819,9 +1721,7 @@ impl Application {
             managed_worktrees: None,
             worktree_adapter: None,
             dispatch: None,
-            adapter_factory: None,
             inspector: self.inspector.clone(),
-            provider_configuration: std::sync::Mutex::new(()),
         })
     }
 
@@ -2852,143 +1752,6 @@ impl Application {
         })
     }
 
-    fn adapter_factory(&self) -> Result<&dyn AgentDispatchAdapterFactory, RegistrationError> {
-        self.adapter_factory.as_deref().ok_or_else(|| {
-            RegistrationError::new(
-                "agent-dispatch-unavailable",
-                "Agent Dispatch provider is not configured for this daemon",
-            )
-        })
-    }
-
-    /// Sets or clears the absolute Herdr endpoint socket path.
-    ///
-    /// # Errors
-    ///
-    /// Returns validation, configuration, or persistence failures.
-    pub fn set_herdr_socket_path(&self, path: Option<&Path>) -> Result<(), RegistrationError> {
-        let _guard = self.provider_configuration.lock().map_err(|_| {
-            RegistrationError::new(
-                "configuration-lock",
-                "provider configuration lock is poisoned",
-            )
-        })?;
-        self.dispatch()?.set_herdr_socket_path(path)
-    }
-
-    fn dispatcher_config_project(project: Option<&str>) -> Result<&str, RegistrationError> {
-        project
-            .filter(|slug| !slug.trim().is_empty())
-            .ok_or_else(|| {
-                RegistrationError::new(
-                    "project-required",
-                    "project-limit requires explicit --project <slug> scope",
-                )
-            })
-    }
-
-    /// Dispatches a Task's next pinned Check or an interactive Grilling.
-    /// Task rollout was verified by Spec #644's deterministic and real-provider gates.
-    ///
-    /// # Errors
-    ///
-    /// Returns eligibility, recovery, provider, or persistence failures.
-    pub fn dispatch_record(
-        &self,
-        record_id: u64,
-    ) -> Result<(AgentAssignment, bool), RegistrationError> {
-        let dispatch = self.dispatch()?;
-        let record = dispatch.show_record(record_id)?;
-        if !matches!(record.record_type, RecordType::Task | RecordType::Grilling) {
-            return Err(RegistrationError::new(
-                "unsupported-record-type",
-                "explicit dispatch supports only Tasks and Grillings",
-            ));
-        }
-        if record.record_type == RecordType::Task {
-            validate_task_dispatch_mode(&record)?;
-            dispatch.validate_task_execution_plan(record_id)?;
-            if !matches!(record.status, RecordStatus::Open | RecordStatus::InProgress) {
-                return Err(RegistrationError::new(
-                    "record-not-ready",
-                    "Task must be Open or Forge-managed In Progress",
-                ));
-            }
-            if self
-                .managed_worktrees()?
-                .worktree_claim(record_id)?
-                .is_none()
-            {
-                dispatch.validate_task_check_preparation(record_id)?;
-                // No Git side effects until provider configuration and the actual Check pin
-                // are usable. The subsequent transactional claim rechecks mutable gates.
-                self.workspace_dispatch_readiness(&record.workspace_id)?
-                    .require_dispatchable()?;
-                let check = self
-                    .list_record_checks(record_id)?
-                    .into_iter()
-                    .find(|check| check.current_verdict != Some(checks::Verdict::Pass))
-                    .ok_or_else(|| {
-                        RegistrationError::new("checks-passed", "all Checks currently pass")
-                    })?;
-                let profile = check
-                    .profile_revision
-                    .ok_or_else(|| {
-                        RegistrationError::new(
-                            "invalid-check-profile",
-                            "next Check has no pinned profile",
-                        )
-                    })
-                    .and_then(|revision| dispatch.agent_profile(RecordType::Task, revision))
-                    .map_err(|e| RegistrationError::new("invalid-check-profile", e.message))?;
-                if profile.launch_policy.is_none()
-                    || self
-                        .adapter_factory()?
-                        .validate_preflight(&profile)
-                        .is_err()
-                {
-                    return Err(RegistrationError::new(
-                        "invalid-check-profile",
-                        "restore the next Check's pinned profile prerequisites",
-                    ));
-                }
-                self.prepare_dispatch_worktree(record_id)?;
-            }
-            return self.execute_task_check_acceptance(record_id);
-        }
-        if let Some(assignment) = dispatch
-            .list_agent_assignments(record_id)?
-            .into_iter()
-            .find(|a| a.closed_at_millis.is_none())
-        {
-            return Ok((assignment, true));
-        }
-        let readiness = self.workspace_dispatch_readiness(&record.workspace_id)?;
-        let selection = readiness.preflight_selection()?;
-        let (assignment, already_assigned) = dispatch.claim_record_agent_assignment_checked(
-            record_id,
-            &next_dispatch_assignment_id(),
-            &selection,
-        )?;
-        if already_assigned {
-            return Ok((assignment, true));
-        }
-        let adapter = self
-            .adapter_factory()?
-            .adapter_for(&assignment.profile)
-            .map_err(|error| {
-                RegistrationError::new("agent-dispatch-unavailable", format!("{error:?}"))
-            })?;
-        if workspace_dispatch::provisioning_available(
-            dispatch,
-            self.adapter_factory()?,
-            &assignment,
-        ) {
-            let _ = reconcile_agent_assignment(dispatch, adapter.as_ref(), &assignment)?;
-        }
-        Ok((dispatch.agent_assignment(&assignment.id)?, false))
-    }
-
     /// Acknowledges an Assignment after transport-level capability authentication.
     #[allow(clippy::missing_errors_doc)]
     pub fn acknowledge_assignment(
@@ -3004,245 +1767,6 @@ impl Application {
         )
     }
 
-    /// Reads rendered instructions after authenticated start and persisted trusted context.
-    #[allow(clippy::missing_errors_doc)]
-    pub fn assignment_instructions(
-        &self,
-        assignment_id: &str,
-        correlation_id: &str,
-    ) -> Result<String, RegistrationError> {
-        let repository = self.dispatch()?;
-        let assignment = repository.agent_assignment(assignment_id)?;
-        let task = repository.show_record(assignment.record_id)?;
-        authorize_assignment_operation(
-            repository,
-            &assignment,
-            assignment_id,
-            correlation_id,
-            AssignmentAuthorizationOperation::ReadContext,
-            task.id,
-            assignment.closed_at_millis.is_none()
-                && matches!(
-                    assignment.state,
-                    AgentAssignmentState::Working
-                        | AgentAssignmentState::Idle
-                        | AgentAssignmentState::Blocked
-                )
-                && matches!(task.record_type, RecordType::Task | RecordType::Grilling)
-                && task.status == RecordStatus::InProgress
-                && repository.assignment_context_read(assignment_id)?,
-        )?;
-        if self.is_implementation_assignment(assignment_id)? {
-            return Ok(assignment::IMPLEMENTATION_COMMAND_CONTRACT.into());
-        }
-        if let Some(policy) = assignment.profile.launch_policy {
-            Ok(policy.behavior)
-        } else {
-            Ok(assignment.profile.prompt_template)
-        }
-    }
-
-    /// Reports a bootstrap failure after transport authentication.
-    #[allow(clippy::missing_errors_doc)]
-    pub fn report_assignment_bootstrap_failure(
-        &self,
-        assignment_id: &str,
-        correlation_id: &str,
-        message: &str,
-    ) -> Result<(), RegistrationError> {
-        let repository = self.dispatch()?;
-        let assignment = repository.agent_assignment(assignment_id)?;
-        assignment_add_comment(
-            repository,
-            assignment_id,
-            assignment_id,
-            correlation_id,
-            assignment.record_id,
-            message,
-        )
-        .map(|_| ())
-    }
-
-    /// Starts a Task only after its Assignment has acknowledged.
-    #[allow(clippy::missing_errors_doc)]
-    pub fn start_acknowledged_assignment_task(
-        &self,
-        assignment_id: &str,
-        correlation_id: &str,
-        task_id: u64,
-    ) -> Result<Record, RegistrationError> {
-        let info = self.dispatch()?.agent_assignment_info(assignment_id)?;
-        if info.acknowledged_at_millis.is_none() {
-            return Err(RegistrationError::new(
-                "assignment-not-acknowledged",
-                "Assignment has not acknowledged",
-            ));
-        }
-        self.start_assignment_task(assignment_id, assignment_id, correlation_id, task_id)
-    }
-
-    /// Starts an Assignment's bound Task through its delivered capability.
-    ///
-    /// Repeating this operation returns the already In Progress Task rather than creating a
-    /// second lifecycle transition.
-    ///
-    /// # Errors
-    ///
-    /// Returns authorization or lifecycle failures.
-    pub fn start_assignment_task(
-        &self,
-        assignment_id: &str,
-        capability_id: &str,
-        correlation_id: &str,
-        task_id: u64,
-    ) -> Result<Record, RegistrationError> {
-        assignment_start_task(
-            self.dispatch()?,
-            assignment_id,
-            capability_id,
-            correlation_id,
-            task_id,
-        )
-    }
-
-    /// Reopens an unassigned In Progress Task without clearing any Dispatch Hold.
-    ///
-    /// # Errors
-    ///
-    /// Returns lifecycle, assignment, or persistence failures.
-    pub fn reopen_task(&self, task_id: u64) -> Result<Record, RegistrationError> {
-        let dispatch = self.dispatch()?;
-        let task = dispatch.show_record(task_id)?;
-        if task.record_type != RecordType::Task {
-            return Err(RegistrationError::new(
-                "not-task",
-                "only Tasks may be reopened",
-            ));
-        }
-        if dispatch
-            .list_agent_assignments(task_id)?
-            .iter()
-            .any(|assignment| assignment.closed_at_millis.is_none())
-        {
-            return Err(RegistrationError::new(
-                "task-assignment-active",
-                "retire the active Assignment before reopening this Task",
-            ));
-        }
-        dispatch.reopen_record(task_id)
-    }
-
-    /// Clears the operator-controlled Dispatch Hold for a Task. A blank explanation
-    /// counts as none.
-    ///
-    /// # Errors
-    ///
-    /// Refuses a nonblank explanation before any write, because Forge no longer delivers text to
-    /// Agents. Returns persistence failures.
-    pub fn resume_task_dispatch(
-        &self,
-        task_id: u64,
-        explanation: Option<&str>,
-    ) -> Result<(), RegistrationError> {
-        if explanation.is_some_and(|text| !text.trim().is_empty()) {
-            return Err(RegistrationError::new(
-                "resume-explanation-unsupported",
-                "Forge no longer delivers text to Agents, so nothing was changed; plain `resume` clears the hold",
-            ));
-        }
-        self.dispatch()?.resume_dispatch(task_id)
-    }
-
-    /// Inspects persisted Assignment evidence without contacting the provider or changing state.
-    ///
-    /// # Errors
-    /// Returns an error when dispatch is unavailable or the Assignment does not exist.
-    pub fn agent_assignment_info(
-        &self,
-        assignment_id: &str,
-    ) -> Result<AgentAssignmentInfo, RegistrationError> {
-        self.dispatch()?.agent_assignment_info(assignment_id)
-    }
-
-    /// Revokes an Assignment before provider cleanup, preserving all Git evidence.
-    ///
-    /// A durable retirement marker reserves capacity until cleanup succeeds, including after
-    /// a crash. Closed Assignments with unresolved resources remain retryable. A separate
-    /// Dispatch Hold requires explicit operator review before replacement.
-    ///
-    /// # Errors
-    ///
-    /// Returns adapter, storage, or lifecycle failures.
-    pub fn retire_agent_assignment(
-        &self,
-        assignment_id: &str,
-    ) -> Result<AgentAssignment, RegistrationError> {
-        let dispatch = self.dispatch()?;
-        let assignment = dispatch.agent_assignment(assignment_id)?;
-        if assignment.closed_at_millis.is_some()
-            && dispatch
-                .list_agent_assignment_resources(assignment_id)?
-                .iter()
-                .all(|resource| resource.retired_at_millis.is_some())
-        {
-            return Ok(assignment);
-        }
-        dispatch.hold_dispatch(
-            assignment.record_id,
-            "Assignment retirement requested; resume dispatch explicitly after recovery review.",
-        )?;
-        // Persist the blocker before revocation: failure or a crash at any later step must
-        // not free capacity. Closure revokes capability access atomically.
-        dispatch.add_agent_assignment_resource(&NewAgentAssignmentResource {
-            assignment_id: assignment_id.into(),
-            resource_kind: "retirement-pending".into(),
-            resource_id: "operator".into(),
-        })?;
-        let assignment = if assignment.closed_at_millis.is_none() {
-            dispatch.close_agent_assignment(assignment_id, AgentAssignmentClosureReason::Retired)?
-        } else {
-            assignment
-        };
-        let context = agent_dispatch_context(dispatch, &assignment)?;
-        let adapter = self
-            .adapter_factory()?
-            .adapter_for(&assignment.profile)
-            .map_err(|error| {
-                RegistrationError::new("agent-retirement-unavailable", format!("{error:?}"))
-            })?;
-        adapter.retire(&context, dispatch).map_err(|error| {
-            RegistrationError::new("agent-retirement-failed", format!("{error:?}"))
-        })?;
-        dispatch.retire_agent_assignment_resource(
-            assignment_id,
-            "retirement-pending",
-            "operator",
-        )?;
-        Ok(assignment)
-    }
-
-    /// Records an operator assertion that unknown resources are safe, after revocation.
-    /// This is not provider verification and does not clear known resources or the hold.
-    ///
-    /// # Errors
-    /// Returns an error for absent confirmation, an open Assignment, or storage failure.
-    pub fn resolve_unknown_agent_resources(
-        &self,
-        assignment_id: &str,
-        confirm_old_agent_cannot_act: bool,
-        confirm_unknown_resources_safe: bool,
-    ) -> Result<AgentAssignmentInfo, RegistrationError> {
-        if !confirm_old_agent_cannot_act || !confirm_unknown_resources_safe {
-            return Err(RegistrationError::new(
-                "confirmation-required",
-                "Risk of duplicate agents and external actions: explicitly confirm the old agent can no longer act AND unknown resources have been removed or otherwise made safe. Revocation cannot undo external actions.",
-            ));
-        }
-        self.dispatch()?
-            .resolve_unknown_agent_resources(assignment_id)?;
-        self.agent_assignment_info(assignment_id)
-    }
-
     /// Returns the greatest committed global Record Update cursor.
     ///
     /// # Errors
@@ -3252,171 +1776,7 @@ impl Application {
         self.dispatch()?.record_update_head()
     }
 
-    /// Sets or clears a registered Project's Task dispatch capacity override.
-    ///
-    /// # Errors
-    ///
-    /// Returns validation, configuration, or persistence failures.
-    pub fn set_project_task_concurrency_limit(
-        &self,
-        project_slug: &str,
-        limit: Option<u16>,
-    ) -> Result<(), RegistrationError> {
-        self.dispatch()?
-            .set_project_task_concurrency_limit(project_slug, limit)
-    }
-
-    /// Returns dispatch configuration and, optionally, one Project's capacity facts.
-    ///
-    /// # Errors
-    ///
-    /// Returns configuration, Project lookup, or persistence failures.
-    pub fn agent_dispatch_status(
-        &self,
-        project_slug: Option<&str>,
-    ) -> Result<AgentDispatchStatus, RegistrationError> {
-        let dispatch = self.dispatch()?;
-        let socket = dispatch.herdr_socket_path()?;
-        let project = project_slug
-            .map(|slug| {
-                Ok(AgentDispatchProjectStatus {
-                    project_slug: slug.into(),
-                    capacity: dispatch.effective_project_task_concurrency_limit(slug)?,
-                    configured_capacity: dispatch.project_task_concurrency_limit(slug)?,
-                })
-            })
-            .transpose()?;
-        Ok(AgentDispatchStatus {
-            endpoint_diagnostic: if socket.is_some() {
-                "daemon endpoint configured; see Workspace readiness for current availability"
-                    .into()
-            } else {
-                "unset".into()
-            },
-            herdr_socket_path: socket,
-            project,
-        })
-    }
-
-    /// Runs one bounded reconciliation scan. No production caller remains (ADR-0013).
-    ///
-    /// # Errors
-    ///
-    /// Returns configuration or persistence failures.
-    pub fn reconcile_agent_dispatch(
-        &self,
-        daemon_id: &str,
-        now_millis: u64,
-    ) -> Result<AgentDispatchReconcileResult, RegistrationError> {
-        let scan = reconcile_agent_dispatch(
-            self.dispatch()?,
-            self.adapter_factory()?,
-            daemon_id,
-            now_millis,
-            AgentDispatchReconciliationPolicy {
-                scan_lease_millis: 30_000,
-            },
-        )
-        .inspect_err(|error| {
-            tracing::warn!(
-                phase = "reconcile-assignments",
-                code = error.code,
-                "agent dispatch phase failed"
-            );
-        })?;
-        if scan.acquired_lease {
-            if let Err(error) = self.nudge_idle_agents(now_millis) {
-                tracing::warn!(
-                    phase = "nudge-agents",
-                    code = error.code,
-                    "agent dispatch phase failed"
-                );
-            }
-            self.continue_task_check_acceptance()?;
-            self.schedule_agent_dispatch().inspect_err(|error| {
-                tracing::warn!(
-                    phase = "schedule-tasks",
-                    code = error.code,
-                    "agent dispatch phase failed"
-                );
-            })?;
-        }
-        Ok(AgentDispatchReconcileResult {
-            acquired_lease: scan.acquired_lease,
-            reconciled_assignments: scan.reconciled.len(),
-        })
-    }
-
-    /// Starts eligible Open Tasks in durable creation order; continuation is handled separately.
-    fn schedule_agent_dispatch(&self) -> Result<(), RegistrationError> {
-        let dispatch = self.dispatch()?;
-        let mut tasks = dispatch
-            .list_records(&RecordListFilter {
-                project_slug: None,
-                status: Some(RecordStatus::Open),
-                record_type: Some(RecordType::Task),
-            })
-            .inspect_err(|error| {
-                tracing::warn!(
-                    operation = "list-open-tasks",
-                    code = error.code,
-                    "agent dispatch scheduling failed"
-                );
-            })?
-            .into_iter()
-            .filter(|record| {
-                record.project_slugs.len() == 1
-                    && record.execution_mode == ExecutionMode::Dispatched
-            })
-            .collect::<Vec<_>>();
-        tasks.sort_by_key(|task| task.id);
-        for task in tasks {
-            if let Err(error) = self.dispatch_record(task.id) {
-                tracing::warn!(
-                    record_id = task.id,
-                    code = error.code,
-                    "Task dispatch blocked; inspect prerequisites, Check pins, holds and retained resources"
-                );
-            }
-        }
-        Ok(())
-    }
-
-    /// Prepares the deterministic dispatcher-owned checkout for an eligible Task.
-    ///
-    /// The persisted Base Commit is the only permitted checkout base and the Task Branch is
-    /// derived solely from the Record identity. A failed preparation retains its Claim and
-    /// checkout evidence for operator recovery; it never removes or resets Git state.
-    ///
-    /// # Errors
-    ///
-    /// Returns a stable lifecycle, base-commit, hook, or Git failure.
-    pub fn prepare_dispatch_worktree(
-        &self,
-        record_id: u64,
-    ) -> Result<WorktreeClaim, RegistrationError> {
-        let managed = self.managed_worktrees()?;
-        validate_task_dispatch_mode(&managed.show_record(record_id)?)?;
-        self.prepare_task_stack(record_id)?;
-        let base = managed.task_base_commit(record_id)?.ok_or_else(|| {
-            let error = RegistrationError::new(
-                "task-base-commit-unavailable",
-                "Task has no persisted Base Commit for Managed Worktree preparation",
-            );
-            let _ = managed.add_record_comment(
-                record_id,
-                "Managed Worktree preparation failed: Task has no persisted Base Commit.",
-                Some("agent-dispatch"),
-            );
-            error
-        })?;
-        self.create_managed_worktree(record_id, &format!("feat/forge-{record_id}"), &base)
-    }
-
     /// Creates and activates a Managed Worktree for an eligible open Task.
-    ///
-    /// Dispatcher callers should use [`Self::prepare_dispatch_worktree`] so branch and base
-    /// evidence cannot be selected by the caller.
     ///
     /// # Errors
     ///
@@ -3527,7 +1887,7 @@ impl Application {
     /// Recover an unclaimed checkout after explicit operator confirmation.
     ///
     /// # Errors
-    /// Returns validation, assignment, or persistence errors; the dispatch hold is retained.
+    /// Returns validation, assignment, or persistence errors.
     pub fn recover_managed_worktree(
         &self,
         record_id: u64,
@@ -3540,7 +1900,6 @@ impl Application {
             ));
         }
         let managed = self.managed_worktrees()?;
-        let dispatch = self.dispatch()?;
         let record = managed.show_record(record_id)?;
         if !is_worktree_eligible(&record) {
             return Err(RegistrationError::new(
@@ -3548,10 +1907,6 @@ impl Application {
                 "Recovery requires an Open single-Project Task",
             ));
         }
-        dispatch.hold_dispatch(
-            record_id,
-            "Operator worktree recovery; resume only after verification",
-        )?;
         let project = managed.project(&record.project_slugs[0])?;
         let path = managed.worktree_path(record_id)?;
         validate_managed_worktree_placement(&path)?;
@@ -4230,84 +2585,6 @@ fn reject_legacy_prerequisite_declaration(
 mod tests {
     use super::*;
     use std::sync::Mutex;
-
-    #[test]
-    fn generated_assignment_ids_fit_herdr_agent_names() {
-        let id = next_dispatch_assignment_id();
-        assert!(format!("forge-dispatch-{id}").len() <= 32);
-        assert!(
-            id.bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-        );
-    }
-
-    #[test]
-    fn dispatch_diagnostics_only_expose_reviewed_adapter_details() {
-        assert_eq!(
-            safe_adapter_detail("Assignment has no Agent Workspace"),
-            "Assignment has no Agent Workspace"
-        );
-        assert_eq!(
-            safe_adapter_detail("assignment ID is too long for a Herdr agent name"),
-            "assignment ID is too long for a Herdr agent name"
-        );
-        assert_eq!(
-            safe_adapter_detail("Herdr tab.create: conflict"),
-            "Herdr tab.create: conflict"
-        );
-        assert_eq!(
-            safe_adapter_detail("Herdr tab.create: secret-token"),
-            "Herdr tab.create: secret-token"
-        );
-        for withheld in [
-            "Herdr tab.create: Secret-Token",
-            "Herdr tab.create: secret token",
-            "Herdr tab.create: secret/token",
-            "Herdr tab.create: conflict PRIVATE",
-            "Herdr tab.create: ",
-            "Herdr tab.create: 1secret",
-            "Herdr unknown.method: conflict",
-        ] {
-            assert_eq!(
-                safe_adapter_detail(withheld),
-                "details withheld; adapter message is not allowlisted",
-                "{withheld}"
-            );
-        }
-        assert_eq!(
-            safe_adapter_detail("Assignment has no Agent Workspace secret-token"),
-            "details withheld; adapter message is not allowlisted"
-        );
-    }
-
-    #[test]
-    fn launch_diagnostics_only_allow_exact_reviewed_start_codes() {
-        for code in [
-            "invalid_agent_name",
-            "unsupported_agent_kind",
-            "invalid_agent_argument",
-            "invalid_agent_timeout",
-            "agent_pane_not_found",
-            "agent_pane_unavailable",
-            "agent_start_input_failed",
-            "agent_not_ready",
-        ] {
-            let detail = format!("Herdr agent.start: {code}");
-            assert_eq!(safe_adapter_detail(&detail), detail);
-            for unsafe_detail in [
-                format!("{detail} PRIVATE-CAPABILITY"),
-                format!("{detail}\nPRIVATE-CAPABILITY"),
-                format!("Herdr unknown.method: {code}"),
-                format!("{detail}; PRIVATE"),
-                format!("{} ", detail.to_uppercase()),
-            ] {
-                assert_eq!(
-                    safe_adapter_detail(&unsafe_detail),
-                    "details withheld; adapter message is not allowlisted"
-                );
-            }
-        }
-    }
 
     struct Repository {
         records: Mutex<Vec<Record>>,
@@ -5017,119 +3294,6 @@ mod tests {
             }),
             Box::new(Inspector),
         )
-    }
-
-    struct TestWorktreeAdapter {
-        calls: Mutex<Vec<(String, String)>>,
-        create_fails: bool,
-    }
-
-    impl ManagedWorktreeAdapter for TestWorktreeAdapter {
-        fn create(
-            &self,
-            _: &Path,
-            _: &Path,
-            branch: &str,
-            base: &str,
-        ) -> Result<(), RegistrationError> {
-            assert_eq!(branch, "feat/forge-7");
-            assert_eq!(base, "test-base");
-            self.calls
-                .lock()
-                .unwrap()
-                .push((branch.into(), base.into()));
-            if self.create_fails {
-                Err(RegistrationError::new(
-                    "managed-worktree-invalid",
-                    "branch collision",
-                ))
-            } else {
-                Ok(())
-            }
-        }
-
-        fn remove(&self, _: &Path, _: bool) -> Result<(), RegistrationError> {
-            panic!("preparation must not remove retained checkout evidence")
-        }
-
-        fn assess(&self, _: &Path) -> WorktreeSafetyAssessment {
-            WorktreeSafetyAssessment {
-                facts: vec!["clean".into()],
-                blockers: vec![],
-                removable: true,
-            }
-        }
-
-        fn run_setup_hook(
-            &self,
-            _: &Path,
-            _: &str,
-            _: &str,
-            _: u64,
-            _: &str,
-            _: &str,
-        ) -> Result<(), RegistrationError> {
-            Ok(())
-        }
-    }
-
-    fn task_repository() -> Repository {
-        Repository {
-            records: Mutex::new(vec![Record {
-                workspace_id: "test".into(),
-                id: 7,
-                record_type: RecordType::Task,
-                execution_mode: ExecutionMode::Dispatched,
-                body: "task".into(),
-                project_slugs: vec!["alpha".into()],
-                status: RecordStatus::Open,
-                completion_resolution: None,
-                relationships: vec![],
-            }]),
-            comments: Mutex::new(vec![]),
-            claims: Mutex::new(vec![]),
-        }
-    }
-
-    #[test]
-    fn dispatcher_preparation_derives_and_retains_the_record_checkout() {
-        let adapter = TestWorktreeAdapter {
-            calls: Mutex::new(vec![]),
-            create_fails: false,
-        };
-        let app = Application::with_managed_worktrees(
-            Box::new(task_repository()),
-            Box::new(task_repository()),
-            Box::new(adapter),
-            Box::new(Inspector),
-        );
-
-        let claim = app.prepare_dispatch_worktree(7).unwrap();
-        assert_eq!(claim.state, WorktreeClaimState::Active);
-        assert_eq!(claim.path, PathBuf::from("/.forge/worktrees/alpha/7"));
-        assert_eq!(app.prepare_dispatch_worktree(7).unwrap(), claim);
-    }
-
-    #[test]
-    fn failed_dispatcher_preparation_requires_recovery_without_retrying_git() {
-        let app = Application::with_managed_worktrees(
-            Box::new(task_repository()),
-            Box::new(task_repository()),
-            Box::new(TestWorktreeAdapter {
-                calls: Mutex::new(vec![]),
-                create_fails: true,
-            }),
-            Box::new(Inspector),
-        );
-
-        assert_eq!(
-            app.prepare_dispatch_worktree(7).unwrap_err().code,
-            "managed-worktree-invalid"
-        );
-        assert_eq!(
-            app.prepare_dispatch_worktree(7).unwrap_err().code,
-            "claim-requires-recovery"
-        );
     }
 
     #[test]

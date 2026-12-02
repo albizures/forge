@@ -1,7 +1,6 @@
 use forge_app::{
-    AgentDispatchRepository, Application, ManagedWorktreeRepository, NewTypedRecord, Project,
-    ProjectRepository, RecordRepository, RecordType, RegistrationError, RepositoryInspector,
-    WorkspaceRepository,
+    Application, ManagedWorktreeRepository, Project, ProjectRepository, RegistrationError,
+    RepositoryInspector, WorkspaceRepository,
 };
 use forge_store::SqliteProjectRepository;
 use std::{
@@ -69,117 +68,6 @@ fn application(database: &Path) -> Application {
         Box::new(GitInspector),
     )
     .with_workspace_repository(Box::new(SqliteProjectRepository::open(database).unwrap()))
-}
-
-#[test]
-#[allow(clippy::too_many_lines)]
-fn same_local_slugs_do_not_share_dispatch_capacity_and_consumption_survives_reopen() {
-    let fixture = Fixture::new();
-    let one = fixture.path().join("one");
-    let two = fixture.path().join("two");
-    repository(&one);
-    repository(&two);
-    let database = fixture.path().join("store.sqlite");
-    let store = SqliteProjectRepository::open(&database).unwrap();
-    store.create_workspace("one", "One", &one).unwrap();
-    store.create_workspace("two", "Two", &two).unwrap();
-    for workspace in ["one", "two"] {
-        for kind in [RecordType::Task, RecordType::Grilling] {
-            forge_app::WorkspaceDispatchRepository::select_workspace_profile(
-                &store,
-                workspace,
-                kind,
-                Some(1),
-            )
-            .unwrap();
-        }
-        forge_app::WorkspaceDispatchRepository::retain_verified_workspace_binding(
-            &store,
-            workspace,
-            Some(&forge_app::DispatchWorkspace {
-                id: format!("provider-{workspace}"),
-            }),
-            0,
-        )
-        .unwrap();
-    }
-    let app = application(&database);
-    app.register_workspace_project("one", &one, "api").unwrap();
-    app.register_workspace_project("two", &two, "api").unwrap();
-    for reference in ["one/api", "two/api"] {
-        for _ in 0..2 {
-            store
-                .open_typed_record(&NewTypedRecord {
-                    record_type: RecordType::Task,
-                    body: "work".into(),
-                    project_slugs: vec![reference.into()],
-                    generated_by_ids: vec![],
-                })
-                .unwrap();
-        }
-    }
-    let first = store
-        .claim_next_agent_assignment("one/api", "one-first")
-        .unwrap()
-        .unwrap();
-    assert_eq!(first.project_slug, "one/api");
-    assert!(
-        store
-            .claim_next_agent_assignment("one/api", "one-blocked")
-            .unwrap()
-            .is_none()
-    );
-    let second = store
-        .claim_next_agent_assignment("two/api", "two-first")
-        .unwrap()
-        .unwrap();
-    assert_eq!(second.project_slug, "two/api");
-    assert_ne!(first.record_id, second.record_id);
-    assert!(
-        store
-            .claim_next_agent_assignment("two/api", "two-blocked")
-            .unwrap()
-            .is_none()
-    );
-    store
-        .set_project_task_concurrency_limit("two/api", Some(2))
-        .unwrap();
-    assert_eq!(
-        store
-            .claim_next_agent_assignment("two/api", "two-second")
-            .unwrap()
-            .unwrap()
-            .project_slug,
-        "two/api"
-    );
-    assert!(
-        store
-            .claim_next_agent_assignment("one/api", "still-blocked")
-            .unwrap()
-            .is_none()
-    );
-    drop(app);
-    drop(store);
-    let reopened = SqliteProjectRepository::open(&database).unwrap();
-    assert_eq!(reopened.list_open_agent_assignments().unwrap().len(), 3);
-    assert!(
-        reopened
-            .claim_next_agent_assignment("one/api", "restart-blocked")
-            .unwrap()
-            .is_none()
-    );
-    assert_eq!(
-        reopened
-            .effective_project_task_concurrency_limit("one/api")
-            .unwrap(),
-        1
-    );
-    assert_eq!(
-        reopened
-            .effective_project_task_concurrency_limit("two/api")
-            .unwrap(),
-        2
-    );
 }
 
 #[test]
@@ -305,21 +193,6 @@ fn workspace_project_references_keep_identical_local_slugs_and_configuration_ind
     assert_eq!(
         store.project_setup_hook("two/api").unwrap().as_deref(),
         Some("echo two")
-    );
-    store
-        .set_project_task_concurrency_limit("one/api", Some(2))
-        .unwrap();
-    assert_eq!(
-        store
-            .effective_project_task_concurrency_limit("one/api")
-            .unwrap(),
-        2
-    );
-    assert_eq!(
-        store
-            .effective_project_task_concurrency_limit("two/api")
-            .unwrap(),
-        1
     );
     assert_eq!(
         store.remove_workspace("one").unwrap_err().code,

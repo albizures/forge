@@ -26,7 +26,7 @@ by migrations—not just the initial `CREATE TABLE` statements.
 
 Keep this reference in sync when those schema definitions change. Domain behavior
 is documented separately in [Records](../../docs/records.md),
-[Workspaces](../../docs/workspaces.md), and [Dispatcher](../../docs/dispatch.md).
+[Workspaces](../../docs/workspaces.md), and Dispatcher.
 
 ## Storage conventions
 
@@ -108,7 +108,7 @@ stores before writes. Explicit isolated offline upgrade adds an empty table with
 no historical authorization or adoption, preserving all existing typed values.
 Same-schema transfers retain real audits. Drift reconciliation now invalidates and
 holds without adopting the unexpected observed commit; hold clearance cannot make
-unexplained work trusted input. See [Assignment recovery](../../docs/assignment-recovery.md)
+unexplained work trusted input. See Assignment recovery
 for the separate trusted operator interface.
 
 Revision **18** adds content-bound dirty/staged/untracked salvage. SQL tables are
@@ -1096,7 +1096,7 @@ only that Task's interrupted-Check retry counts; it preserves historical attempt
 remediation state and ownership/resource blockers. This uses the existing schema.
 Recorded operator remediation reset requires safe ownership, preserves
 interrupted retries and holds, and exposes its latest 20 audit entries in WorkState.
-See [bounded progress operations](../../docs/dispatch.md#bounded-progress-and-operator-intervention).
+See bounded progress operations.
 
 Revision 8 adds `task_stacks`: `record_id` is a Record primary/foreign key;
 `predecessor` is a unique nullable self-table foreign key; `source_json` stores

@@ -1,4 +1,3 @@
-mod agent_profiles;
 mod assignment_check_commands;
 mod assignment_finding_commands;
 mod check_templates;
@@ -9,26 +8,22 @@ mod project_selection;
 #[cfg(test)]
 mod stack_tests;
 mod stacks;
-mod unstick;
 mod workspaces;
 
 use clap::{Args, Parser, Subcommand};
 use forge_cli::{
-    render_agent_dispatch_status, render_human_status, render_json_status, render_managed_worktree,
-    render_managed_worktrees, render_project_here, render_project_registered, render_record,
-    render_record_comments, render_record_list, render_record_opened, render_record_updates,
-    request_add_record_comment, request_agent_dispatch_profile, request_agent_dispatch_status,
-    request_delete_record_comment, request_dispatch_record, request_edit_record,
-    request_list_records, request_managed_worktree_create, request_managed_worktree_doctor,
+    render_human_status, render_json_status, render_managed_worktree, render_managed_worktrees,
+    render_project_here, render_project_registered, render_record, render_record_comments,
+    render_record_list, render_record_opened, render_record_updates, request_add_record_comment,
+    request_delete_record_comment, request_edit_record, request_list_records,
+    request_managed_worktree_create, request_managed_worktree_doctor,
     request_managed_worktree_info, request_managed_worktree_list, request_managed_worktree_recover,
     request_managed_worktree_remove, request_open_grilling_under_wayfinder, request_open_record,
     request_open_spec, request_open_task, request_open_task_under_spec,
     request_open_task_under_wayfinder, request_open_wayfinder, request_project_setup_hook,
     request_record_comments, request_record_updates, request_register_project_selected,
-    request_relate_record, request_reopen_dispatch_task, request_resume_dispatch_task,
-    request_retire_agent_assignment, request_select_project, request_show_record,
-    request_start_record, request_status, request_unrelate_record,
-    resolve_endpoint as resolve_managed_endpoint,
+    request_relate_record, request_select_project, request_show_record, request_start_record,
+    request_status, request_unrelate_record, resolve_endpoint as resolve_managed_endpoint,
 };
 use std::io::Read;
 
@@ -36,7 +31,7 @@ use std::io::Read;
 #[command(
     name = "forge",
     about = "Client for the Forge daemon",
-    after_long_help = "Workspace selection is routing, not authentication or OS isolation. Use --workspace or canonical client cwd; there is no saved default. Qualified Project references use <workspace>/<slug>; conflicting explicit selectors fail. No Herdr plugin or upstream change is required."
+    after_long_help = "Workspace selection is routing, not authentication or OS isolation. Use --workspace or canonical client cwd; there is no saved default. Qualified Project references use <workspace>/<slug>; conflicting explicit selectors fail."
 )]
 struct Cli {
     /// Explicit Forge Workspace ID; overrides cwd inference. No saved default.
@@ -66,8 +61,6 @@ Dispositions (`verdict` / `disposition`):\n\
 enum Command {
     /// Manage Forge filesystem Workspace registrations and selection.
     Workspace(workspaces::WorkspaceArgs),
-    /// Preview or explicitly register an immutable Agent Profile document.
-    AgentProfile(agent_profiles::AgentProfileArgs),
     /// Print the daemon's shared application status.
     Status {
         #[arg(long, value_name = "URL")]
@@ -131,14 +124,6 @@ enum Command {
     Worktree {
         #[command(subcommand)]
         command: WorktreeCommand,
-    },
-    /// Configure and inspect Agent Dispatch; dispatch is unsupported and nothing runs automatically.
-    #[command(
-        after_long_help = "Dispatch requires both Task and Grilling profile selections and an exclusive existing Herdr binding. Status distinguishes configured completeness from current dispatchability. Task cwd is its bound Managed Worktree; Grilling cwd is its Forge Workspace root. Binding changes are guarded by live Assignments and retained resources in that Workspace; socket changes apply the guard daemon-wide and invalidate every Workspace's provider verification. Profile changes affect future Assignments only. Planning remains available without dispatch configuration."
-    )]
-    Dispatcher {
-        #[command(subcommand)]
-        command: AgentDispatchCommand,
     },
     /// Agent-side Assignment bootstrap and authenticated Task start.
     Assignment {
@@ -303,9 +288,6 @@ enum TaskCommand {
     UnderSpec(OpenTaskUnderSpecArgs),
     /// Open a Task beneath a Wayfinder, selecting one scoped Project.
     UnderWayfinder(OpenTaskUnderWayfinderArgs),
-    /// Plan, or with --apply perform, the Assignment recovery runbook for a stuck Task.
-    /// Never launches an Agent.
-    Unstick(unstick::UnstickArgs),
 }
 #[derive(Debug, Subcommand)]
 enum AssignmentCommand {
@@ -412,184 +394,6 @@ struct AssignmentPageArgs {
     #[arg(long)]
     json: bool,
 }
-#[derive(Debug, Subcommand)]
-enum AgentDispatchCommand {
-    /// Inspect/change Workspace dispatch selections, daemon socket and scoped Project capacity.
-    Config {
-        #[command(subcommand)]
-        command: DispatcherConfigCommand,
-    },
-    /// Inspect the Workspace-selected immutable Task or Grilling profile (read-only).
-    Profile(AgentDispatchProfileArgs),
-    /// Inspect configured completeness and probe current provider dispatchability.
-    Status(AgentDispatchStatusArgs),
-    /// Unsupported: dispatch one eligible Task or Grilling, or return its open Assignment.
-    /// The launched Agent is not watched, nudged, timed out or completed by Forge.
-    /// Readiness, capacity, Dispatch Holds, and recovery safety checks still apply.
-    Dispatch(DispatchRecordArgs),
-    /// Unsupported, for controlled acceptance only: execute one Check in a prepared Managed Worktree.
-    /// The launched Agent is not watched, nudged, timed out or completed by Forge.
-    TaskCheckAcceptance(DispatchRecordArgs),
-    /// Return an unassigned In Progress Task to Open.
-    TaskReopen(DispatchTaskArgs),
-    /// Explicitly reset only remediation limits; does not clear holds, retries or recovery blockers.
-    ResetRemediation(ResetRemediationArgs),
-    /// Authorize clean or content-bound dirty/staged/untracked salvage after verified retirement; retains holds.
-    RecoverRetainedWork(RecoverRetainedWorkArgs),
-    /// Clear a Dispatch Hold, and reset interrupted-Check retries and Nudge counters.
-    Resume(ResumeArgs),
-    /// Inspect persisted Assignment evidence without contacting the provider.
-    AssignmentInfo(AssignmentRetireArgs),
-    /// Revoke an Assignment and verify provider cleanup; retains unresolved capacity and hold.
-    AssignmentRetire(AssignmentRetireArgs),
-    /// Assert unknown resources are safe after retirement (risk of duplicate agents).
-    AssignmentResolveUnknown(AssignmentResolveUnknownArgs),
-}
-#[derive(Args, Debug)]
-struct DispatcherConfigReadArgs {
-    /// Configuration key. Omit to inspect Workspace selections, daemon socket and scoped capacity.
-    key: Option<String>,
-    #[arg(long)]
-    project: Option<String>,
-    #[arg(long, value_name = "URL")]
-    server_url: Option<String>,
-    #[arg(long)]
-    json: bool,
-}
-#[derive(Debug, Subcommand)]
-enum DispatcherConfigCommand {
-    /// Read effective values and default/override provenance.
-    Get(DispatcherConfigReadArgs),
-    /// Set an explicit override; workspace selection verifies an existing Herdr Workspace.
-    Set(DispatcherConfigSetArgs),
-    /// Remove an override when no unresolved Assignments/resources depend on it.
-    Unset(DispatcherConfigUnsetArgs),
-}
-#[derive(Args, Debug)]
-struct DispatcherConfigSetArgs {
-    /// herdr-socket (daemon), workspace/task-profile/grilling-profile (Workspace), project-limit, or acknowledgement-timeout-ms (profile revision).
-    key: String,
-    /// Required configuration value.
-    value: String,
-    #[arg(long)]
-    project: Option<String>,
-    #[arg(long, value_name = "URL")]
-    server_url: Option<String>,
-    #[arg(long)]
-    json: bool,
-}
-#[derive(Args, Debug)]
-struct DispatcherConfigUnsetArgs {
-    /// herdr-socket, workspace, task-profile, grilling-profile, project-limit, or acknowledgement-timeout-ms.
-    key: String,
-    #[arg(long)]
-    project: Option<String>,
-    #[arg(long, value_name = "URL")]
-    server_url: Option<String>,
-    #[arg(long)]
-    json: bool,
-}
-#[derive(Args, Debug)]
-struct AgentDispatchStatusArgs {
-    #[arg(long)]
-    project: Option<String>,
-    #[arg(long, value_name = "URL")]
-    server_url: Option<String>,
-    #[arg(long)]
-    json: bool,
-}
-#[derive(Args, Debug)]
-struct AgentDispatchProfileArgs {
-    /// Workspace-selected immutable profile to inspect.
-    #[arg(long, default_value = "task", value_parser = ["task", "grilling"])]
-    kind: String,
-    #[arg(long, value_name = "URL")]
-    server_url: Option<String>,
-    #[arg(long)]
-    json: bool,
-}
-#[derive(Args, Debug)]
-struct DispatchRecordArgs {
-    record_id: u64,
-    #[arg(long, value_name = "URL")]
-    server_url: Option<String>,
-    #[arg(long)]
-    json: bool,
-}
-#[derive(Args, Debug)]
-struct DispatchTaskArgs {
-    task_id: u64,
-    #[arg(long, value_name = "URL")]
-    server_url: Option<String>,
-    #[arg(long)]
-    json: bool,
-}
-#[derive(Args, Debug)]
-struct ResumeArgs {
-    task_id: u64,
-    /// Unsupported: nonblank text is refused and nothing changes, because Forge no longer delivers text to Agents.
-    #[arg(long, value_name = "TEXT")]
-    explanation: Option<String>,
-    #[arg(long, value_name = "URL")]
-    server_url: Option<String>,
-    #[arg(long)]
-    json: bool,
-}
-#[derive(Args, Debug)]
-struct RecoverRetainedWorkArgs {
-    #[command(flatten)]
-    task: DispatchTaskArgs,
-    #[arg(long)]
-    source_assignment: String,
-    #[arg(long)]
-    generation: u64,
-    #[arg(long)]
-    repository: String,
-    #[arg(long)]
-    commit: String,
-    #[arg(long)]
-    actor: String,
-    #[arg(long)]
-    message: String,
-    #[arg(long, required = true)]
-    confirm_old_agent_cannot_act: bool,
-    #[arg(long, required = true)]
-    confirm_resources_safe: bool,
-}
-#[derive(Args, Debug)]
-struct ResetRemediationArgs {
-    #[command(flatten)]
-    task: DispatchTaskArgs,
-    #[arg(long)]
-    actor: String,
-    #[arg(long)]
-    message: String,
-}
-
-#[derive(Args, Debug)]
-struct AssignmentRetireArgs {
-    assignment_id: String,
-    #[arg(long, value_name = "URL")]
-    server_url: Option<String>,
-    #[arg(long)]
-    json: bool,
-}
-
-#[derive(Args, Debug)]
-struct AssignmentResolveUnknownArgs {
-    assignment_id: String,
-    /// Confirm the old agent can no longer act, including outside Forge.
-    #[arg(long)]
-    confirm_old_agent_cannot_act: bool,
-    /// Confirm unknown resources have been removed or otherwise made safe.
-    #[arg(long)]
-    confirm_unknown_resources_safe: bool,
-    #[arg(long, value_name = "URL")]
-    server_url: Option<String>,
-    #[arg(long)]
-    json: bool,
-}
-
 #[derive(Debug, Subcommand)]
 enum RecordCommand {
     /// Retain review Findings and verification history (Tasks only).
@@ -887,7 +691,6 @@ async fn main() {
 async fn run(cli: Cli) -> i32 {
     match cli.command {
         Command::Workspace(args) => workspaces::run(args, cli.workspace).await,
-        Command::AgentProfile(args) => agent_profiles::run(args, cli.workspace).await,
         Command::Status { server_url, json } => status(server_url.as_deref(), json).await,
         Command::Add {
             command:
@@ -923,11 +726,9 @@ async fn run(cli: Cli) -> i32 {
             TaskCommand::UnderWayfinder(args) => {
                 open_task_under_wayfinder(args, cli.workspace).await
             }
-            TaskCommand::Unstick(args) => unstick::run(args, cli.workspace).await,
         },
         Command::Project { command } => project(command, cli.workspace).await,
         Command::Worktree { command } => worktree(command, cli.workspace).await,
-        Command::Dispatcher { command } => agent_dispatch(command, cli.workspace).await,
         Command::Assignment { command } => assignment(command).await,
     }
 }
@@ -1305,333 +1106,6 @@ async fn assignment(command: AssignmentCommand) -> i32 {
                 1
             }
         },
-    }
-}
-
-#[allow(clippy::too_many_lines)]
-async fn agent_dispatch(command: AgentDispatchCommand, workspace: Option<String>) -> i32 {
-    let (result, json) = match command {
-        AgentDispatchCommand::AssignmentInfo(args) => {
-            // Keep typed diagnostics separate from generic dispatch response rendering.
-            return match forge_cli::request_agent_assignment_info(
-                &resolve_endpoint(args.server_url.as_deref()).await,
-                args.assignment_id,
-            )
-            .await
-            {
-                Ok(info) => {
-                    if args.json {
-                        println!("{}", serde_json::to_string(&info).unwrap());
-                    } else {
-                        println!("{}", forge_cli::render_agent_assignment_info(&info));
-                    }
-                    0
-                }
-                Err(error) => {
-                    eprintln!("forge dispatcher assignment-info: {error}");
-                    1
-                }
-            };
-        }
-        AgentDispatchCommand::Config { command } => {
-            return dispatcher_config(command, workspace).await;
-        }
-        AgentDispatchCommand::Profile(args) => (
-            request_agent_dispatch_profile(
-                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
-                args.kind,
-            )
-            .await
-            .map(|value| serde_json::to_value(value).unwrap()),
-            args.json,
-        ),
-        AgentDispatchCommand::Status(args) => (
-            request_agent_dispatch_status(
-                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
-                args.project,
-            )
-            .await
-            .map(|value| serde_json::to_value(value).unwrap()),
-            args.json,
-        ),
-        AgentDispatchCommand::Dispatch(args) => (
-            request_dispatch_record(
-                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
-                args.record_id,
-            )
-            .await
-            .map(|value| serde_json::to_value(value).unwrap()),
-            args.json,
-        ),
-        AgentDispatchCommand::TaskCheckAcceptance(args) => (
-            forge_cli::request_task_check_acceptance(
-                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
-                args.record_id,
-            )
-            .await
-            .map(|value| serde_json::to_value(value).unwrap()),
-            args.json,
-        ),
-        AgentDispatchCommand::TaskReopen(args) => (
-            request_reopen_dispatch_task(
-                &resolve_endpoint(args.server_url.as_deref()).await,
-                args.task_id,
-            )
-            .await
-            .map(|value| serde_json::to_value(value).unwrap()),
-            args.json,
-        ),
-        AgentDispatchCommand::RecoverRetainedWork(args) => {
-            let result = forge_cli::request_recover_retained_work(
-                selected_record_endpoint(args.task.server_url.as_deref(), workspace.as_deref())
-                    .await,
-                forge_rpc::RecoverRetainedWorkRequest {
-                    record: args.task.task_id,
-                    recovery: forge_rpc::RecoveryInput {
-                        source_assignment: args.source_assignment,
-                        generation: args.generation,
-                        evidence: forge_rpc::Evidence::Repository {
-                            repository: args.repository,
-                            commit: args.commit,
-                        },
-                        actor: args.actor,
-                        message: args.message,
-                        confirm_old_agent_cannot_act: args.confirm_old_agent_cannot_act,
-                        confirm_resources_safe: args.confirm_resources_safe,
-                    },
-                },
-            )
-            .await;
-            return match result {
-                Ok(recovery) => {
-                    if args.task.json {
-                        println!(
-                            "{}",
-                            serde_json::to_string(&recovery).expect("serializable recovery")
-                        );
-                    } else {
-                        println!(
-                            "Authorized retained work for Task {}, Check {} at generation {}. No Check passed; holds and budgets retained. Inspect recovery context (including any dirty-state fingerprint) and explicitly resume separately.",
-                            recovery.record_id, recovery.check_id, recovery.generation
-                        );
-                    }
-                    0
-                }
-                Err(error) => {
-                    eprintln!("forge dispatcher recover-retained-work: {error}");
-                    1
-                }
-            };
-        }
-        AgentDispatchCommand::ResetRemediation(args) => {
-            return match forge_cli::request_reset_task_remediation(
-                &resolve_endpoint(args.task.server_url.as_deref()).await,
-                args.task.task_id,
-                &args.actor,
-                &args.message,
-            )
-            .await
-            {
-                Ok(state) => {
-                    if args.task.json {
-                        println!(
-                            "{}",
-                            serde_json::to_string(&state).expect("serializable WorkState")
-                        );
-                    } else {
-                        println!(
-                            "Remediation reset recorded. Holds, interrupted retries and ownership/resource blockers are unchanged; inspect safety state before explicit resume."
-                        );
-                    }
-                    0
-                }
-                Err(error) => {
-                    eprintln!("forge dispatcher reset-remediation: {error}");
-                    1
-                }
-            };
-        }
-        AgentDispatchCommand::Resume(args) => return dispatcher_resume(args).await,
-        AgentDispatchCommand::AssignmentResolveUnknown(args) => {
-            return dispatcher_resolve_unknown(args).await;
-        }
-        AgentDispatchCommand::AssignmentRetire(args) => return dispatcher_retire(args).await,
-    };
-    match result {
-        Ok(value) => {
-            if json {
-                println!("{value}");
-            } else if let Ok(status) =
-                serde_json::from_value::<forge_rpc::AgentDispatchStatusResponse>(value.clone())
-            {
-                println!("{}", render_agent_dispatch_status(&status));
-            } else if let Ok(dispatch) =
-                serde_json::from_value::<forge_rpc::DispatchRecordResponse>(value.clone())
-            {
-                println!("{}", dispatch.message);
-            } else {
-                println!("{value}");
-            }
-            0
-        }
-        Err(error) => {
-            eprintln!("forge dispatcher: {error}");
-            1
-        }
-    }
-}
-
-async fn dispatcher_config(command: DispatcherConfigCommand, workspace: Option<String>) -> i32 {
-    let (result, json) = match command {
-        DispatcherConfigCommand::Get(args) => (
-            forge_cli::request_dispatcher_config_get(
-                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
-                args.key,
-                args.project,
-            )
-            .await,
-            args.json,
-        ),
-        DispatcherConfigCommand::Set(args) => (
-            forge_cli::request_dispatcher_config_set(
-                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
-                args.key,
-                args.value,
-                args.project,
-            )
-            .await,
-            args.json,
-        ),
-        DispatcherConfigCommand::Unset(args) => (
-            forge_cli::request_dispatcher_config_unset(
-                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
-                args.key,
-                args.project,
-            )
-            .await,
-            args.json,
-        ),
-    };
-    match result {
-        Ok(config) => {
-            if json {
-                println!("{}", serde_json::to_string(&config).unwrap());
-            } else {
-                if let Some(applicability) = config.applicability {
-                    println!("{applicability}");
-                }
-                for entry in config.entries {
-                    println!(
-                        "{}\t{}\t{}\t{}",
-                        entry.key,
-                        entry.value.as_deref().unwrap_or("unset"),
-                        entry.provenance,
-                        entry.ownership
-                    );
-                }
-            }
-            0
-        }
-        Err(error) => {
-            eprintln!("forge dispatcher config: {error}");
-            1
-        }
-    }
-}
-
-async fn dispatcher_resume(args: ResumeArgs) -> i32 {
-    match request_resume_dispatch_task(
-        &resolve_endpoint(args.server_url.as_deref()).await,
-        args.task_id,
-        args.explanation.clone(),
-    )
-    .await
-    {
-        Ok(()) => {
-            let warning = "Clearing a Dispatch Hold does not resolve recovery blockers or prove an agent is absent. It does not resend an earlier prompt and does not authorize a replacement. Replacement requires retirement and safe resolution of all known and uncertain resources; hold clearing is separate. Use assignment-info <assignment-id> to investigate.";
-            if args.json {
-                println!(
-                    "{}",
-                    serde_json::json!({
-                        "task_id": args.task_id,
-                        "operation": "clear-dispatch-hold",
-                        "resets_interrupted_retries": true,
-                        "resolves_recovery_blockers": false,
-                        "authorizes_replacement": false,
-                        "warning": warning,
-                    })
-                );
-            } else {
-                println!(
-                    "Task {}: Dispatch Hold cleared. Interrupted-Check retries reset; remediation budget unchanged.\n{warning}",
-                    args.task_id
-                );
-            }
-            0
-        }
-        Err(error) => {
-            eprintln!("forge dispatcher resume: {error}");
-            1
-        }
-    }
-}
-
-async fn dispatcher_resolve_unknown(args: AssignmentResolveUnknownArgs) -> i32 {
-    if !args.confirm_old_agent_cannot_act || !args.confirm_unknown_resources_safe {
-        eprintln!(
-            "Risk of duplicate agents and external actions: confirm the old agent can no longer act AND unknown resources have been removed or otherwise made safe. Revocation cannot undo external actions. Investigate first, then pass both --confirm-old-agent-cannot-act and --confirm-unknown-resources-safe. Known resources still require verified retirement; Dispatch Hold clearing remains separate."
-        );
-        return 1;
-    }
-    let endpoint = resolve_endpoint(args.server_url.as_deref()).await;
-    match forge_cli::request_resolve_unknown_agent_resources(
-        &endpoint,
-        args.assignment_id,
-        args.confirm_old_agent_cannot_act,
-        args.confirm_unknown_resources_safe,
-    )
-    .await
-    {
-        Ok(info) => {
-            if args.json {
-                println!("{}", serde_json::to_string(&info).unwrap());
-            } else {
-                println!("{}", forge_cli::render_agent_assignment_info(&info));
-            }
-            0
-        }
-        Err(error) => {
-            eprintln!("forge dispatcher assignment-resolve-unknown: {error}");
-            1
-        }
-    }
-}
-
-async fn dispatcher_retire(args: AssignmentRetireArgs) -> i32 {
-    let endpoint = resolve_endpoint(args.server_url.as_deref()).await;
-    match async {
-        request_retire_agent_assignment(&endpoint, args.assignment_id.clone()).await?;
-        forge_cli::request_agent_assignment_info(&endpoint, args.assignment_id).await
-    }
-    .await
-    {
-        Ok(info) => {
-            if args.json {
-                println!("{}", serde_json::to_string(&info).unwrap());
-            } else {
-                println!("{}", forge_cli::render_agent_assignment_info(&info));
-                println!(
-                    "Assignment access revoked. External actions already performed cannot be undone. Dispatch Hold clearing remains separate."
-                );
-            }
-            0
-        }
-        Err(error) => {
-            eprintln!(
-                "forge dispatcher assignment-retire: {error}. Cleanup may be incomplete; inspect assignment-info before any replacement."
-            );
-            1
-        }
     }
 }
 
@@ -2221,37 +1695,9 @@ mod tests {
     }
 
     #[test]
-    fn dispatcher_resume_still_parses_an_explanation() {
-        let cli = Cli::try_parse_from([
-            "forge",
-            "dispatcher",
-            "resume",
-            "42",
-            "--explanation",
-            "Use the staging key",
-        ])
-        .unwrap();
-        let Command::Dispatcher { command } = cli.command else {
-            panic!("expected dispatcher command");
-        };
-        let crate::AgentDispatchCommand::Resume(args) = command else {
-            panic!("expected resume");
-        };
-        assert_eq!(args.explanation.as_deref(), Some("Use the staging key"));
-    }
-
-    #[test]
-    fn dispatcher_and_assignment_command_paths() {
+    fn assignment_command_paths_parse_and_dispatch_commands_are_gone() {
         use clap::CommandFactory;
         for args in [
-            vec!["forge", "dispatcher", "status"],
-            vec!["forge", "dispatcher", "profile"],
-            vec!["forge", "dispatcher", "resume", "42"],
-            vec!["forge", "dispatcher", "task-reopen", "42"],
-            vec!["forge", "dispatcher", "assignment-info", "a"],
-            vec!["forge", "dispatcher", "assignment-retire", "a"],
-            vec!["forge", "dispatcher", "assignment-resolve-unknown", "a"],
-            vec!["forge", "dispatcher", "task-check-acceptance", "42"],
             vec![
                 "forge",
                 "assignment",
@@ -2268,78 +1714,20 @@ mod tests {
             Cli::try_parse_from(&args).unwrap_or_else(|error| panic!("{args:?}: {error}"));
         }
         for args in [
+            vec!["forge", "dispatcher", "status"],
+            vec!["forge", "dispatcher", "dispatch", "42"],
+            vec!["forge", "dispatcher", "config", "get"],
+            vec!["forge", "agent-profile", "preview", "profile.md"],
             vec!["forge", "agent-dispatch", "status"],
-            vec!["forge", "agent-dispatch", "bootstrap"],
-            vec!["forge", "agent-dispatch", "task-start", "42"],
-            vec!["forge", "dispatcher", "bootstrap"],
-            vec!["forge", "dispatcher", "reconcile"],
-            vec!["forge", "dispatcher", "task-start", "42"],
+            vec!["forge", "task", "unstick", "42"],
             vec!["forge", "assignment", "task-start", "42"],
         ] {
             assert!(Cli::try_parse_from(&args).is_err(), "{args:?}");
         }
-        let mut command = Cli::command();
-        let help = command.render_long_help().to_string();
-        assert!(help.contains("dispatcher"));
+        let help = Cli::command().render_long_help().to_string();
         assert!(help.contains("assignment"));
-        assert!(!help.contains("agent-dispatch"));
-        let help = command
-            .find_subcommand_mut("dispatcher")
-            .unwrap()
-            .render_long_help()
-            .to_string();
-        assert!(!help.contains("bootstrap"));
-        assert!(!help.contains("task-start"));
-        for canonical in [
-            "config",
-            "dispatch",
-            "profile",
-            "status",
-            "assignment-retire",
-        ] {
-            assert!(
-                help.contains(canonical),
-                "missing {canonical} in Dispatcher help"
-            );
-        }
-        for removed in [
-            "grilling-dispatch",
-            "workspace-select",
-            "endpoint",
-            "profile-acknowledgement-timeout-set",
-        ] {
-            assert!(
-                !help.contains(removed),
-                "obsolete {removed} in Dispatcher help"
-            );
-        }
-        let config = command
-            .find_subcommand_mut("dispatcher")
-            .unwrap()
-            .find_subcommand_mut("config")
-            .unwrap();
-        let help = config.render_long_help().to_string();
-        for canonical in ["get", "set", "unset", "provenance"] {
-            assert!(help.contains(canonical));
-        }
-        let help = config
-            .find_subcommand_mut("set")
-            .unwrap()
-            .render_long_help()
-            .to_string();
-        for required in [
-            "<KEY>",
-            "<VALUE>",
-            "--project",
-            "herdr-socket",
-            "workspace",
-            "project-limit",
-            "acknowledgement-timeout-ms",
-        ] {
-            assert!(
-                help.contains(required),
-                "missing {required} in config set help"
-            );
+        for removed in ["dispatcher", "agent-profile", "agent-dispatch", "Herdr"] {
+            assert!(!help.contains(removed), "stale {removed} in help");
         }
     }
 
@@ -2387,35 +1775,6 @@ mod tests {
     }
 
     #[test]
-    fn retained_work_recovery_requires_both_explicit_confirmations() {
-        let mut args = vec![
-            "forge",
-            "dispatcher",
-            "recover-retained-work",
-            "42",
-            "--workspace",
-            "test",
-            "--source-assignment",
-            "old",
-            "--generation",
-            "2",
-            "--repository",
-            "/repo",
-            "--commit",
-            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-            "--actor",
-            "operator",
-            "--message",
-            "Inspected salvage",
-        ];
-        assert!(Cli::try_parse_from(&args).is_err());
-        args.push("--confirm-old-agent-cannot-act");
-        assert!(Cli::try_parse_from(&args).is_err());
-        args.push("--confirm-resources-safe");
-        assert!(Cli::try_parse_from(&args).is_ok());
-    }
-
-    #[test]
     fn operator_guide_commands_parse_without_execution() {
         let documents = [
             ("README.md", include_str!("../../../README.md")),
@@ -2428,18 +1787,9 @@ mod tests {
                 include_str!("../../../docs/profiles/publication.md"),
             ),
             ("worktrees.md", include_str!("../../../docs/worktrees.md")),
-            ("dispatch.md", include_str!("../../../docs/dispatch.md")),
             (
                 "assignment-context.md",
                 include_str!("../../../docs/assignment-context.md"),
-            ),
-            (
-                "agent-profile-policy.md",
-                include_str!("../../../docs/agent-profile-policy.md"),
-            ),
-            (
-                "assignment-recovery.md",
-                include_str!("../../../docs/assignment-recovery.md"),
             ),
         ];
         for (name, document) in documents {
@@ -2515,20 +1865,6 @@ mod tests {
     }
 
     #[test]
-    fn dispatcher_help_no_longer_offers_reset_continuations() {
-        use clap::CommandFactory;
-        assert!(Cli::try_parse_from(["forge", "dispatcher", "reset-continuations"]).is_err());
-        let mut command = Cli::command();
-        let help = command
-            .find_subcommand_mut("dispatcher")
-            .unwrap()
-            .render_long_help()
-            .to_string();
-        assert!(!help.contains("reset-continuations"));
-        assert!(help.contains("reset-remediation"));
-    }
-
-    #[test]
     fn workspace_contract_is_visible_in_generated_help() {
         use clap::CommandFactory;
         let mut command = Cli::command();
@@ -2546,19 +1882,6 @@ mod tests {
             .render_long_help()
             .to_string();
         for required in ["canonical", "overlapping", "immutable", "never deletes"] {
-            assert!(help.contains(required), "missing {required}: {help}");
-        }
-        let help = command
-            .find_subcommand_mut("dispatcher")
-            .unwrap()
-            .render_long_help()
-            .to_string();
-        for required in [
-            "both Task and Grilling",
-            "Grilling cwd",
-            "retained resources",
-            "invalidate",
-        ] {
             assert!(help.contains(required), "missing {required}: {help}");
         }
     }
@@ -2743,49 +2066,6 @@ mod tests {
         };
         assert_eq!(args.wayfinder, 43);
         assert_eq!(args.project.as_deref(), Some("alpha"));
-    }
-
-    #[test]
-    fn explicit_record_dispatch_uses_only_the_canonical_path() {
-        assert!(Cli::try_parse_from(["forge", "dispatcher", "dispatch", "42", "--json"]).is_ok());
-        assert!(Cli::try_parse_from(["forge", "dispatcher", "dispatch"]).is_err());
-        assert!(Cli::try_parse_from(["forge", "dispatcher", "grilling-dispatch", "42"]).is_err());
-    }
-
-    #[test]
-    fn dispatcher_provider_configuration_requires_explicit_values() {
-        for args in [
-            vec!["config", "get"],
-            vec!["config", "get", "workspace"],
-            vec!["config", "set", "workspace", "workspace-42"],
-            vec!["config", "set", "herdr-socket", "/tmp/herdr.sock"],
-            vec!["config", "unset", "workspace"],
-            vec!["config", "unset", "herdr-socket"],
-            vec!["config", "set", "project-limit", "3", "--project", "alpha"],
-            vec!["config", "get", "project-limit", "--project", "alpha"],
-            vec!["config", "unset", "project-limit", "--project", "alpha"],
-            vec!["config", "set", "acknowledgement-timeout-ms", "42000"],
-            vec!["config", "unset", "acknowledgement-timeout-ms"],
-            vec!["profile"],
-        ] {
-            assert!(Cli::try_parse_from([vec!["forge", "dispatcher"], args].concat()).is_ok());
-        }
-        for args in [
-            vec!["config", "set", "workspace"],
-            vec!["config", "set", "herdr-socket"],
-            vec!["endpoint"],
-            vec!["workspace-select"],
-            vec!["project", "--project", "alpha", "--limit", "3"],
-            vec![
-                "profile-acknowledgement-timeout-set",
-                "--timeout-millis",
-                "42000",
-            ],
-            vec!["config", "set", "project-limit", "--project", "alpha"],
-            vec!["config", "set", "acknowledgement-timeout-ms"],
-        ] {
-            assert!(Cli::try_parse_from([vec!["forge", "dispatcher"], args].concat()).is_err());
-        }
     }
 
     #[test]

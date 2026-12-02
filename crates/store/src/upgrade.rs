@@ -223,9 +223,6 @@ fn reference(schema: u32) -> Result<Connection, RegistrationError> {
         c.pragma_update(None, "user_version", 20)
             .map_err(storage_error)?;
     }
-    super::seed_agent_profiles(&c)?;
-    c.execute_batch("INSERT INTO dispatch_provider_generation VALUES (1, 0)")
-        .map_err(storage_error)?;
     Ok(c)
 }
 

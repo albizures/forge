@@ -109,37 +109,3 @@ fn forced_done_does_not_supply_parent_plan_or_stack_evidence() {
         assert_eq!(store.start_record(dependent).unwrap_err().code, code);
     }
 }
-
-#[test]
-fn normal_automatic_claim_observes_forced_done_without_completion_launch_or_pause() {
-    let store = fixture();
-    let parent = spec(&store);
-    let prerequisite = child(&store, parent);
-    let dependent = store
-        .open_typed_record(&NewTypedRecord {
-            record_type: RecordType::Task,
-            body: "Dispatch normally".into(),
-            project_slugs: vec!["alpha".into()],
-            generated_by_ids: vec![],
-        })
-        .unwrap()
-        .id;
-    store
-        .relate_records(dependent, prerequisite, RecordRelationshipKind::DependsOn)
-        .unwrap();
-    assert!(
-        store
-            .claim_next_agent_assignment("alpha", "before-force")
-            .unwrap()
-            .is_none()
-    );
-    assert_eq!(force(&store, prerequisite), vec![dependent]);
-    assert!(store.list_agent_assignments(dependent).unwrap().is_empty());
-    // Only normal reconciliation's claim operation allocates an Assignment.
-    let claim = store
-        .claim_next_agent_assignment("alpha", "after-force")
-        .unwrap()
-        .unwrap();
-    assert_eq!(claim.record_id, dependent);
-    assert_eq!(store.list_agent_assignments(dependent).unwrap().len(), 1);
-}

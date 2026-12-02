@@ -1,9 +1,6 @@
 #[path = "support/manual.rs"]
 mod manual;
-use forge_app::{
-    AgentAdapterError, AgentDispatchAdapter, AgentDispatchAdapterFactory, AgentDispatchRepository,
-    AgentProfile, Application, ManagedWorktreeRepository, RecordRepository, WorkspaceRepository,
-};
+use forge_app::{Application, ManagedWorktreeRepository, RecordRepository, WorkspaceRepository};
 use forge_server::{Daemon, GitInspector, GitWorktreeAdapter, router};
 use forge_store::SqliteProjectRepository;
 use jsonrpsee::core::client::ClientT;
@@ -13,15 +10,6 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-struct NoProvider;
-impl AgentDispatchAdapterFactory for NoProvider {
-    fn adapter_for(
-        &self,
-        _: &AgentProfile,
-    ) -> Result<Box<dyn AgentDispatchAdapter>, AgentAdapterError> {
-        panic!("worktree management must not contact a provider")
-    }
-}
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 struct Fixture(PathBuf);
 impl Fixture {
@@ -97,13 +85,24 @@ fn outside_path(root: &Path) -> String {
         .to_string_lossy()
         .into_owned()
 }
+/// Creates a Task's checkout on its default branch at its stored Base Commit.
+fn prepare(
+    app: &Application,
+    store: &SqliteProjectRepository,
+    task: u64,
+) -> Result<forge_app::WorktreeClaim, forge_app::RegistrationError> {
+    let base = store
+        .task_base_commit(task)
+        .unwrap()
+        .expect("Task has a Base Commit");
+    app.create_managed_worktree(task, &format!("feat/forge-{task}"), &base)
+}
 fn application(database: &Path) -> Application {
-    Application::with_managed_worktrees_and_agent_dispatch(
+    Application::with_managed_worktrees_and_assignments(
         Box::new(SqliteProjectRepository::open(database).unwrap()),
         Box::new(SqliteProjectRepository::open(database).unwrap()),
         Box::new(GitWorktreeAdapter),
         Box::new(SqliteProjectRepository::open(database).unwrap()),
-        Box::new(NoProvider),
         Box::new(GitInspector),
     )
     .with_workspace_repository(Box::new(SqliteProjectRepository::open(database).unwrap()))
@@ -351,7 +350,7 @@ async fn fixed_layout_selection_and_lifecycle_survive_reopen_without_dispatch_co
     store
         .set_stored_execution_mode(invalid_task.id, forge_app::ExecutionMode::Dispatched)
         .unwrap();
-    let invalid = reopened.prepare_dispatch_worktree(invalid_task.id).unwrap();
+    let invalid = prepare(&reopened, &store, invalid_task.id).unwrap();
     std::fs::remove_file(invalid.path.join(".git")).unwrap();
     let info = reopened.managed_worktree_info(invalid_task.id).unwrap();
     assert!(
@@ -362,8 +361,7 @@ async fn fixed_layout_selection_and_lifecycle_survive_reopen_without_dispatch_co
     );
     assert!(!info.safety.removable);
     assert_eq!(
-        reopened
-            .prepare_dispatch_worktree(invalid_task.id)
+        prepare(&reopened, &store, invalid_task.id)
             .unwrap_err()
             .code,
         "managed-worktree-invalid"
@@ -400,7 +398,6 @@ async fn fixed_layout_selection_and_lifecycle_survive_reopen_without_dispatch_co
         store.worktree_claim(recovery.id).unwrap().unwrap().path,
         recovery_path
     );
-    assert!(store.dispatch_hold(recovery.id).unwrap().is_some());
     reopened.remove_managed_worktree(recovery.id, true).unwrap();
     // Failed hooks retain cleanup evidence. Doctor repairs only the selected owner.
     let failed_one = reopened
@@ -421,8 +418,8 @@ async fn fixed_layout_selection_and_lifecycle_survive_reopen_without_dispatch_co
     store
         .set_project_setup_hook("two/api", Some("exit 9"))
         .unwrap();
-    assert!(reopened.prepare_dispatch_worktree(failed_one.id).is_err());
-    assert!(reopened.prepare_dispatch_worktree(failed_two.id).is_err());
+    assert!(prepare(&reopened, &store, failed_one.id).is_err());
+    assert!(prepare(&reopened, &store, failed_two.id).is_err());
     assert_eq!(
         store.worktree_claim(failed_one.id).unwrap().unwrap().state,
         forge_app::WorktreeClaimState::CleanupRequired
@@ -445,80 +442,6 @@ async fn fixed_layout_selection_and_lifecycle_survive_reopen_without_dispatch_co
     assert!(scoped.worktree_claims().unwrap().is_empty());
     reopened.repair_managed_worktree(failed_two.id).unwrap();
     server.abort();
-}
-
-#[test]
-fn assignment_and_retained_resource_guards_precede_even_forced_git_cleanup() {
-    use forge_app::{AgentAssignmentClosureReason, NewAgentAssignment, NewAgentAssignmentResource};
-    let fixture = Fixture::new();
-    let root = fixture.0.join("workspace");
-    repository(&root);
-    let database = fixture.0.join("store.sqlite");
-    let store = SqliteProjectRepository::open(&database).unwrap();
-    store.create_workspace("one", "One", &root).unwrap();
-    let app = application(&database);
-    app.register_workspace_project("one", &root, "api").unwrap();
-    let task = app
-        .open_task("retained by agent", Some("one/api".into()))
-        .unwrap();
-    let task = store
-        .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
-        .unwrap();
-    let claim = app.prepare_dispatch_worktree(task.id).unwrap();
-    store
-        .create_agent_assignment(&NewAgentAssignment {
-            id: "live".into(),
-            record_id: task.id,
-            project_slug: "one/api".into(),
-            profile_revision: 1,
-        })
-        .unwrap();
-    let info = app.managed_worktree_info(task.id).unwrap();
-    assert!(
-        info.safety
-            .blockers
-            .iter()
-            .any(|blocker| blocker == "worktree-in-use")
-    );
-    assert!(!info.safety.removable);
-    for force in [false, true] {
-        assert_eq!(
-            app.remove_managed_worktree(task.id, force)
-                .unwrap_err()
-                .code,
-            "worktree-in-use"
-        );
-        assert!(claim.path.join(".git").exists());
-    }
-    assert_eq!(
-        app.repair_managed_worktree(task.id).unwrap_err().code,
-        "worktree-in-use"
-    );
-    store
-        .add_agent_assignment_resource(&NewAgentAssignmentResource {
-            assignment_id: "live".into(),
-            resource_kind: "agent-name".into(),
-            resource_id: "original-agent".into(),
-        })
-        .unwrap();
-    store
-        .close_agent_assignment("live", AgentAssignmentClosureReason::Retired)
-        .unwrap();
-    let reopened = application(&database);
-    assert_eq!(
-        reopened
-            .remove_managed_worktree(task.id, true)
-            .unwrap_err()
-            .code,
-        "worktree-in-use"
-    );
-    assert!(claim.path.join(".git").exists());
-    store
-        .retire_agent_assignment_resource("live", "agent-name", "original-agent")
-        .unwrap();
-    reopened.remove_managed_worktree(task.id, true).unwrap();
-    assert!(!claim.path.exists());
-    assert!(store.worktree_claim(task.id).unwrap().is_none());
 }
 
 #[cfg(unix)]
@@ -579,7 +502,7 @@ fn symlink_redirection_is_rejected_before_git_effects_and_during_recovery_or_rem
     let task = store
         .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
         .unwrap();
-    let claim = app.prepare_dispatch_worktree(task.id).unwrap();
+    let claim = prepare(&app, &store, task.id).unwrap();
     let moved = outside.join("retained");
     std::fs::rename(&claim.path, &moved).unwrap();
     std::os::unix::fs::symlink(&moved, &claim.path).unwrap();

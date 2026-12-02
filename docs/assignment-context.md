@@ -1,9 +1,8 @@
 # Authenticated Assignment context and actions
 
 The application/RPC boundary and `forge assignment` CLI implement authenticated
-Assignment operations. Task and Grilling launches, including legacy revisions, use
-protected bootstrap; the flags-only runtime limitations in
-[Agent Profile policy](agent-profile-policy.md) remain.
+Assignment operations for Assignments that already exist. Forge no longer launches
+Agents, so it creates no new Assignments.
 
 ## Authority and delivery
 
@@ -38,12 +37,8 @@ names. Credential-bearing requests and behavior-bearing responses have no Debug
 implementation. Operator APIs remain the existing trusted local interface, not
 an independently authenticated operator security boundary.
 
-`agentDispatch_taskStart` now always rejects with `assignment-route-removed`.
-Retained `agentDispatch_assignmentAcknowledge`, `assignmentTaskStart`,
-`assignmentInstructions` and `assignmentBootstrapFailure` use the same actual
-application capability authentication. Caller correlation/capability strings are
-not persisted as audit authority. Bootstrap-failure reporting records a fixed
-redacted stop/review message rather than caller-supplied diagnostics.
+The `agentDispatch` RPC namespace is gone. Caller correlation/capability strings are
+not persisted as audit authority.
 
 ## Bootstrap and context
 
@@ -183,10 +178,7 @@ bootstrap timestamps (Unix milliseconds). These are observation times, not sessi
 start/end times. A different session adds an association, and the same session may
 appear on multiple Assignments.
 
-`forge dispatcher assignment-info <assignment-id>` exposes all associations in
-human output and JSON `sessions`, including `session_id`,
-`first_bootstrap_at_millis` and `last_bootstrap_at_millis`. They remain with
-Assignment history after closure; there is no independent removal operation.
+Associations remain with Assignment history after closure; there is no independent removal operation.
 Registration captures only sessions that bootstrap, not forks or other sessions
 that never bootstrap. It is provenance, not ownership, authorization, heartbeat,
 or proof of agent exit. Transcript lookup, navigation and session control are not
@@ -259,20 +251,16 @@ Commit all work first: a dirty or invalid Managed Worktree is rejected with
 observes as the Implementation Check's pass and hands the work to the review Checks. Only
 the Implementation Check's Assignment may use it (`review-request-not-implementation`
 otherwise). After requesting review, end your turn; the next Check starts only when an
-operator explicitly dispatches it. See
-[Review Requests](dispatch.md#check-attempts-and-controlled-acceptance).
+operator acts on it.
 
 Review outcomes use the actual `bound.checkAttempt` id/generation and repeat the bound
 input evidence. An `interrupted` outcome likewise repeats its bound input evidence;
 changed evidence is rejected with `interrupted-evidence-changed`, without acceptance or
 retry-budget effects, and Forge preserves the checkout. Implementation work interrupted
-by safe retirement without an outcome requires the operator's explicit
-`dispatcher recover-retained-work` authorization after verified retirement/resource
-reconciliation. Dirty salvage is content-bound and transfers inspection authority, not
-correctness. Preserve the work and ask the operator; do not reset or discard changes.
+by safe retirement without an outcome is left to the operator. Preserve the work and
+ask the operator; do not reset or discard changes.
 Exact replay of already accepted historical review outcomes remains supported and confers no
 new authority; an Implementation Assignment cannot replay an outcome through `outcome`.
-See [outcome shape and handback rules](dispatch.md#check-attempts-and-controlled-acceptance).
 Implementation cannot self-verify review Findings. Reviews cannot modify the
 checkout. Final review acceptance leaves the Task In Progress until the operator
 retires the Agent, switches the Task to manual and completes it. Exact accepted replay

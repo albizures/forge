@@ -6,7 +6,6 @@ pub struct TaskActivity {
     pub assignment: Option<AssignmentActivity>,
     /// Counts all unretired resources, including older closed attempts.
     pub retained_resources: u64,
-    pub dispatch_hold: Option<String>,
     pub stack: Option<StackInspection>,
 }
 

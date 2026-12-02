@@ -58,7 +58,6 @@ pub(super) fn state(c: &Connection, record: u64) -> Result<WorkState, Registrati
     let (generation, input, output) = row.unwrap_or((1, None, None));
     let latest_invalidation = c.query_row("SELECT generation, actor, message, created_at_millis FROM record_work_invalidations WHERE record_id = ?1 ORDER BY id DESC LIMIT 1", [record.cast_signed()], |r| Ok(WorkInvalidation { generation: r.get::<_, i64>(0)?.cast_unsigned(), actor: r.get(1)?, message: r.get(2)?, created_at_millis: r.get::<_, i64>(3)?.cast_unsigned() })).optional().map_err(storage_error)?;
     Ok(WorkState {
-        recoveries: super::retained_work::state(c, record)?,
         progress: super::task_progress::state(c, record)?,
         generation,
         latest_invalidation,
@@ -191,59 +190,6 @@ fn hold_evidence(
 }
 
 impl SqliteProjectRepository {
-    pub(super) fn reconcile_evidence(
-        &self,
-        record: u64,
-        observed: &Result<Evidence, RegistrationError>,
-    ) -> Result<(), RegistrationError> {
-        let mut c = self
-            .connection
-            .lock()
-            .map_err(|_| error("storage", "storage lock poisoned"))?;
-        let tx = c
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(storage_error)?;
-        let task = self.check_task(&tx, record)?;
-        forge_app::validate_task_dispatch_mode(&task)?;
-        // A concurrent claim may already own the Task. Its immutable input wins;
-        // do not mistake its authorized Implementation edits for external drift.
-        let active: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM agent_assignments WHERE record_id = ?1 AND closed_at_millis IS NULL)", [record.cast_signed()], |r| r.get(0)).map_err(storage_error)?;
-        if active {
-            return Ok(());
-        }
-        super::execution_modes::safe_ownership(&tx, record)?;
-        // Recheck even when every Check passes and no further claim will be made.
-        super::outcome_findings::retain_blocker_hold(&tx, record)?;
-        super::task_progress::retain_hold(&tx, record)?;
-        let held: bool = tx
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM dispatch_holds WHERE record_id = ?1)",
-                [record.cast_signed()],
-                |r| r.get(0),
-            )
-            .map_err(storage_error)?;
-        if held {
-            tx.commit().map_err(storage_error)?;
-            return Err(error(
-                "dispatch-held",
-                "investigate the Dispatch Hold and explicitly resume",
-            ));
-        }
-        let work = state(&tx, record)?;
-        let expected = work.output.as_ref().or(work.input.as_ref());
-        if !observed
-            .as_ref()
-            .is_ok_and(|e| expected.is_none_or(|expected| expected == e))
-        {
-            hold_evidence(&tx, record, observed)?;
-            tx.commit().map_err(storage_error)?;
-            return Err(error(
-                "evidence-drift",
-                "unexpected worktree evidence; investigate the durable Dispatch Hold",
-            ));
-        }
-        Ok(())
-    }
     pub(super) fn work_state(&self, record: u64) -> Result<WorkState, RegistrationError> {
         let mut c = self
             .connection

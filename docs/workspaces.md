@@ -1,16 +1,13 @@
 # Forge Workspaces
 
 A **Forge Workspace** groups Projects and Records beneath one fixed canonical
-filesystem root. It owns Task/Grilling profile selections and a binding to an
-existing Herdr Workspace. A **Herdr Workspace** is an operator-owned terminal/UI
-container, not Forge's filesystem boundary. No Herdr plugin or upstream change is
-required.
+filesystem root.
 
 ## Start with local planning
 
 Create an existing directory containing a main Git checkout at
 `/repos/personal/api`, with an `origin` remote and an initial commit. Substitute
-those paths below. These commands work before profiles or Herdr are configured:
+those paths below. Then run:
 
 ```sh
 forge workspace add personal --root /repos/personal --name 'Personal projects'
@@ -24,7 +21,7 @@ forge ready --workspace personal --planning --json
 
 Use the returned Spec ID with `forge task under-spec --spec <spec-id> --body
 'Implement the API' --workspace personal`. See [Records](records.md) for planning,
-relationships and lifecycle; dispatch configuration is not a prerequisite.
+relationships and lifecycle.
 
 ## Manage registrations and selection
 
@@ -87,50 +84,20 @@ to one Workspace. Multi-Project scope, children, dependencies, provenance and
 Initiative membership cannot cross Workspaces. Empty Project scope means
 Workspace-local planning, not daemon-wide work.
 
-## Dispatch settings and readiness
+## Project settings
 
 | Owner | Settings |
 | --- | --- |
-| Daemon/store | Herdr socket endpoint |
-| Forge Workspace | Task authoring/configuration profile selection, Grilling profile selection, existing Herdr binding |
-| Project | Check Template, concurrency limit and setup hook |
-| Immutable Task Check | Pinned Task profile revision used for every attempt/retry/remediation |
-| Immutable profile revision | Acknowledgement timeout and other supported profile configuration |
+| Project | Check Template and setup hook |
+| Immutable Task Check | Pinned Agent Profile revision, kept from earlier Forge versions |
 
-Dispatch is unsupported and nothing runs automatically; these settings serve only an
-explicit [dispatch](dispatch.md#configure-dispatch).
-`dispatcher config get` labels ownership and effective values. Both supported
-profile selections and a binding are required, even for only one dispatch type.
-`dispatcher status` distinguishes configuration completeness from current
-dispatchability: missing/invalid profiles, absent binding, unreachable provider,
-missing/unverifiable identity and stale verification have separate blockers.
-`ready` is workflow readiness, not a promise of agent provisioning. Local
-registration, Records and configuration remain usable during provider outages.
-
-The binding verifies an exact existing Herdr identity and is exclusive within
-the daemon/store. Forge never creates, adopts by label, replaces or deletes that
-container. Task launches explicitly use their bound Managed Worktree as cwd;
-Grilling launches explicitly use the Forge Workspace root and include applicable
-Project references and canonical paths in their instructions. Neither depends on
-Herdr's cwd policy, a focused pane, or equality with an alleged Herdr root. Other
-tabs and Herdr's global cwd configuration remain unchanged.
-
-Profile selection changes affect future Assignments only. Existing attempts,
-retries and recovery retain their original immutable revisions and provider
-identities. Binding changes/removal are blocked by that Workspace's live
-Assignments and unresolved resources, including closed attempts. Socket changes
-apply that guard daemon-wide and invalidate all Workspace provider verification;
-repeat `dispatcher config set workspace <bound-id>` in each Workspace for fresh
-verification. Availability and identity are checked again before provisioning.
-Follow [Assignment recovery](assignment-recovery.md), rather than changing
-configuration to bypass a hold or uncertain resource.
+Forge starts nothing by itself. `ready` is workflow readiness, not a promise that
+any work will start.
 
 ## Non-destructive removal and development stores
 
-Removal requires no Projects, Records, Assignments or retained resources; clear
-profile selections and the binding as well. Clearing configuration does not
-retire resources. Removal deletes only an empty registration, never root files,
-repositories or Herdr containers. Workspace-root relocation, Project reparenting
+Removal requires no Projects, Records, Assignments or retained resources.
+Removal deletes only an empty registration, never root files or repositories. Workspace-root relocation, Project reparenting
 and cascading deletion are unavailable.
 
 Opening an unversioned or incompatible store fails with `fresh-store-required`
@@ -140,6 +107,5 @@ Preserve existing evidence before changing stores; a fresh store is not a way to
 reconcile an uncertain old agent. Any separate operator reset first requires safe
 ownership retirement and retained-resource reconciliation.
 
-Author and register immutable profile revisions using [Agent Profile policy](agent-profile-policy.md);
-registration atomically selects the new revision for that Workspace and Record Type. For the delivered agent's
+For an existing Assignment's
 bounded bootstrap, reads and actions, see [Assignment context](assignment-context.md).

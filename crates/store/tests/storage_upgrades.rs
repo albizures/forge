@@ -1,7 +1,5 @@
 //! Explicit upgrades preserve historical evidence and convert prerequisite intent.
-use forge_app::{
-    AgentDispatchRepository, NewTypedRecord, RecordRepository, RecordType, WorkspaceRepository,
-};
+use forge_app::{NewTypedRecord, RecordRepository, RecordType, WorkspaceRepository};
 use forge_store::{SqliteProjectRepository, upgrade};
 use rusqlite::Connection;
 use std::{
@@ -484,13 +482,8 @@ fn continuation_state_is_dropped_and_history_still_decodes(schema: u32) {
     assert_eq!(result["marker"], "kept");
     drop(c);
 
-    // Dispatch continues: the migrated store opens, and resuming the exhaustion hold clears
-    // it for good because no Continuation allowance remains to re-impose it.
     let repo = SqliteProjectRepository::open(&copy).unwrap();
     let repo = repo.in_record_workspace("personal").unwrap();
-    assert!(repo.dispatch_hold(1).unwrap().is_some());
-    repo.resume_dispatch(1).unwrap();
-    assert!(repo.dispatch_hold(1).unwrap().is_none());
     assert_eq!(
         repo.record_work_state(1)
             .unwrap()
@@ -538,8 +531,7 @@ fn sixteen_upgrade_preserves_history_and_invents_no_salvage_authority() {
         0
     );
     assert_eq!(fs::read(&f.source).unwrap(), bytes);
-    let repo = SqliteProjectRepository::open(&copy).unwrap();
-    assert!(repo.record_work_state(1).unwrap().recoveries.is_empty());
+    SqliteProjectRepository::open(&copy).unwrap();
 }
 
 #[test]
@@ -582,12 +574,20 @@ fn verify_recovery_semantic_upgrade(schema: u32) {
             .filter(|t| !t.name.starts_with("check_continuation"))
             .all(|t| after.tables.contains(t))
     );
-    let store = SqliteProjectRepository::open(&copy).unwrap();
-    let recovery = &store.record_work_state(1).unwrap().recoveries[0];
-    assert_eq!(recovery.retained_state.is_some(), schema == 18);
-    if let Some(state) = &recovery.retained_state {
-        assert_eq!(state.sha256, "a".repeat(64), "never rewrite old authority");
-    }
+    SqliteProjectRepository::open(&copy).unwrap();
+    let kept: String = Connection::open(&copy)
+        .unwrap()
+        .query_row(
+            "SELECT recovery_json FROM retained_work_recoveries",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&kept).unwrap(),
+        recovery,
+        "never rewrite old authority"
+    );
     assert_eq!(fs::read(&f.source).unwrap(), bytes);
 }
 

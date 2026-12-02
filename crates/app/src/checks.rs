@@ -129,15 +129,6 @@ impl Application {
                     "revision {revision} has no registered launch policy"
                 )));
             }
-            let factory = self
-                .adapter_factory
-                .as_ref()
-                .ok_or_else(|| invalid("profile validation unavailable".into()))?;
-            factory.validate_preflight(&profile).map_err(|_| {
-                invalid(format!(
-                    "revision {revision} failed profile preflight; restore its prerequisites"
-                ))
-            })?;
         }
         Ok(())
     }

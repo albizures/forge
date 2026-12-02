@@ -31,4 +31,32 @@ impl SqliteProjectRepository {
             .map_err(storage_error)?;
         load_record(&connection, id)
     }
+
+    /// Inserts the revision 1 Agent Profiles that older Forge versions seeded on every open.
+    ///
+    /// Opening a store seeds nothing now; fixtures that model historical Assignments or
+    /// pinned Checks call this to recreate the rows those reference. Existing rows are kept.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when storage fails.
+    pub fn insert_legacy_agent_profiles(&self) -> Result<(), RegistrationError> {
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "storage lock poisoned"))?;
+        for (record_type, prompt_template) in [
+            ("spec", "agent-dispatch/spec/v1"),
+            ("task", "agent-dispatch/task/v1"),
+            ("grilling", "agent-dispatch/grilling/v1"),
+        ] {
+            connection
+                .execute(
+                    "INSERT OR IGNORE INTO agent_profiles (record_type, revision, provider, agent_kind, model, prompt_template, retry_limit, retry_backoff_millis, startup_timeout_millis, unknown_state_grace_millis) VALUES (?1, 1, 'herdr', 'pi', 'gpt-5.6-terra', ?2, 3, 1000, 30000, 60000)",
+                    params![record_type, prompt_template],
+                )
+                .map_err(storage_error)?;
+        }
+        Ok(())
+    }
 }

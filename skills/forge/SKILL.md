@@ -1,11 +1,11 @@
 ---
 name: forge
-description: "Operate Forge records, project scope, relationships, lifecycle, managed worktrees, agent dispatch, and assignment recovery through the Forge CLI."
+description: "Operate Forge records, project scope, relationships, lifecycle and managed worktrees through the Forge CLI."
 ---
 
 # Forge workflow
 
-**Dispatch is unsupported and nothing runs automatically.** Every step is an explicit command: creating, readying or switching a Record starts no Agent, and Forge neither watches, nudges, times out nor completes one. Track and complete work manually; leave `forge dispatcher dispatch` and `task-check-acceptance`, which each launch one Agent for the named Record, to an operator who asks for them.
+**Forge starts no Agent and nothing runs automatically.** Every step is an explicit command: creating, readying or switching a Record starts nothing, and Forge neither watches, nudges, times out nor completes work. Track and complete work manually.
 
 ## Select the CLI and endpoint
 
@@ -48,9 +48,9 @@ Use the Record Body for Markdown work content, including research, prototype, an
 
 Specs remain Open while planning; validated `record start` authorizes child execution only after the complete persisted plan passes validation. Structural Task/prerequisite/root-configuration edits are initially restricted after start. Upgraded In Progress Specs are revalidated, not grandfathered. Open → In Progress → Done remain the three lifecycle statuses.
 
-Normal Task show/list expose Checks, persisted Assignment activity and Dispatch Holds separately. A closed historical Working Assignment is not active; uncertain retained resources are not proof of safe absence. Inspection does not launch or resume work. For a wrong checkout or legacy inheritance rejection, inspect the expected/verified Stack evidence and Assignment recovery facts, establish agent absence and safe resources, then use supported operator recovery; it launches nothing. Clearing a hold or changing lifecycle alone does not repair lineage.
+Normal Task show/list expose Checks and persisted Assignment activity separately. A closed historical Working Assignment is not active; uncertain retained resources are not proof of safe absence. Inspection does not launch or resume work. For a wrong checkout or legacy inheritance rejection, inspect the expected/verified Stack evidence and Assignment recovery facts, establish agent absence and safe resources, then use supported operator recovery; it launches nothing. Changing lifecycle alone does not repair lineage.
 
-`record list --status open` is a Workspace-local inventory, not a readiness guarantee. `ready` checks direct prerequisites, parent-Spec execution and persisted inheritance configuration. Add `--planning`, `--include-hitl`, or `--blocked` as needed; inspect `blocked_by` separately from `execution_blockers`. Readiness is not a live hosting observation: authoritative execution operations revalidate required predecessor evidence. Workflow readiness is separate from provider dispatchability. Cross-Workspace scope, membership, dependency and provenance changes are rejected. This CLI does not expose `next` or store-management commands. If a required capability is absent, report that gap rather than inventing a command or editing persistence directly.
+`record list --status open` is a Workspace-local inventory, not a readiness guarantee. `ready` checks direct prerequisites, parent-Spec execution and persisted inheritance configuration. Add `--planning`, `--include-hitl`, or `--blocked` as needed; inspect `blocked_by` separately from `execution_blockers`. Readiness is not a live hosting observation: authoritative execution operations revalidate required predecessor evidence. Cross-Workspace scope, membership, dependency and provenance changes are rejected. This CLI does not expose `next` or store-management commands. If a required capability is absent, report that gap rather than inventing a command or editing persistence directly.
 
 ## Assigned agents
 
@@ -66,19 +66,9 @@ Work in the bound execution directory and follow the returned trusted constraint
 
 ## Operators
 
-Dispatch administration, recovery assertions, setup hooks, and destructive worktree actions are operator responsibilities. Inspect command help and persisted evidence before acting. Verify that old agents cannot act and retained resources are safe before making recovery assertions. Clearing a Dispatch Hold alone does not establish safe replacement.
+Setup hooks and destructive worktree actions are operator responsibilities. Inspect command help and persisted evidence before acting.
 
-### Agent Profiles
-
-Agent Profiles configure launch policy and role-specific behavior; Skills provide reusable workflows. Profiles select zero or more Skills explicitly, never through filesystem adjacency. Forge retains execution authority and lifecycle rules; do not create wrapper Skills merely to house profiles.
-
-Author profiles as `.md` files beneath the selected Forge Workspace's `.agents/profiles/` directory; nested folders are allowed. Preview and registration enforce canonical containment and reject symlink escapes and legacy skill-directory sources. The profiles directory and its `.agents` parent must not redirect elsewhere. Document arguments resolve from the Workspace root, while resource references resolve from the document directory and retain catalog membership rules.
-
-Inspect `forge help agent-profile --all` before authoring or registration. Preview first, then register with explicit `--workspace` and `--record-type task|grilling`. Registration creates an immutable revision and selects it for that Workspace and Record Type; use `dispatcher config set task-profile|grilling-profile` to switch to another registered revision. Inspect selections with `dispatcher profile --kind task|grilling` and provider readiness with `dispatcher status`; registration and selection do not certify dispatchability. Task execution uses Check-pinned revisions: configure the Project Check Template before opening Tasks, rather than assuming the Workspace Task selection routes existing Checks. Planning uses read-only `forge project check-template preflight <project> --json` before its first Task write and passes the observed `version` to `task under-spec --expected-template-version`; failure requests operator configuration, not automatic template/profile mutation.
-
-Existing registered revisions and Task Check pins remain usable when source files move or disappear. Changed profiles require new registration, which selects the new revision; Check Template changes affect future Tasks only. Do not rewrite existing pins or migrate live legacy sources until a Forge Revision supporting standalone profiles is installed and active.
-
-Forge owns managed local worktrees, dispatch state, and explicit Task stacks.
+Forge owns managed local worktrees and explicit Task stacks.
 Use `forge task stack --help` for stack configuration and `forge assignment stack`
 for own-Task destination reads and publication verification. Stack branches use
 `feat/forge-<record-id>`; links identify predecessors explicitly, never by ID

@@ -36,7 +36,7 @@ existing authenticated operations, reconciliation or retirement when source file
 are missing. Profile registration does not relax one-shot launch, conservative
 capacity accounting or capability-delivery decisions. Registered-policy execution
 uses authenticated bootstrap and Pi flags, not closed-runtime attestation; selected
-MCP servers are unsupported. See [Agent Profile policy](../../../docs/agent-profile-policy.md).
+MCP servers are unsupported. See Agent Profile policy.
 
 ## Consequences
 

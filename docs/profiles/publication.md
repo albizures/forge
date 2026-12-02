@@ -1,10 +1,7 @@
 # Publication profile behavior
 
-Use this behavior in a Task Agent Profile pinned by the final Check named
-`Publication`. Select a runtime/model and resources appropriate to the Workspace;
-preview and register the profile through `forge agent-profile`, then configure the
-Project Check Template before opening Tasks. Registration is immutable and does
-not update existing Task pins.
+Use this behavior for the final Check named `Publication`. Forge no longer
+registers Agent Profiles or launches Agents; existing Task pins are unchanged.
 
 ## Bootstrap and destination
 

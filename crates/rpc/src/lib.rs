@@ -1,9 +1,7 @@
 //! Shared JSON-RPC wire contract ownership boundary.
 
-mod agent_profiles;
 mod assignment;
 mod task_inspection;
-pub use agent_profiles::*;
 pub use assignment::*;
 pub use task_inspection::*;
 mod workspaces;
@@ -21,19 +19,13 @@ pub use forge_app::findings::{
 };
 pub use forge_app::outcomes::Evidence;
 pub use forge_app::outcomes::{AcceptedOutcome, Attempt, WorkState};
-pub use forge_app::retained_work::{RecoveryInput, RetainedWorkRecovery};
-pub use forge_app::unstick::{
-    UnstickConsent, UnstickFlag, UnstickReport, UnstickStep, UnstickStepKind, UnstickStepStatus,
-    UnstickVerdict,
-};
 pub use record_selection::*;
 
 pub use forge_app::ExecutionMode;
 pub use forge_app::stacks::{StackDestination, StackSource, TaskStack};
 use forge_app::{
-    AgentDispatchProjectStatus, AgentDispatchStatus, AgentProfile, ApplicationStatus,
-    ManagedWorktreeInfo, Project, Record, RecordComment, RecordRelationshipKind, RecordStatus,
-    RecordUpdate, RecordUpdateKind, RegistrationError, WorktreeClaimState,
+    ApplicationStatus, ManagedWorktreeInfo, Project, Record, RecordComment, RecordRelationshipKind,
+    RecordStatus, RecordUpdate, RecordUpdateKind, RegistrationError, WorktreeClaimState,
 };
 use jsonrpsee::{core::RpcResult, proc_macros::rpc};
 use serde::{Deserialize, Serialize};
@@ -73,16 +65,6 @@ pub const RECORD_UPDATES_METHOD: &str = "record.updates";
 pub const RECORD_COMMENT_METHOD: &str = "record.comment";
 pub const RECORD_COMMENTS_METHOD: &str = "record.comments";
 pub const RECORD_COMMENT_DELETE_METHOD: &str = "record.commentDelete";
-pub const AGENT_DISPATCH_ENDPOINT_GET_METHOD: &str = "agentDispatch.endpointGet";
-pub const AGENT_DISPATCH_ENDPOINT_SET_METHOD: &str = "agentDispatch.endpointSet";
-pub const AGENT_DISPATCH_PROFILE_METHOD: &str = "agentDispatch.profile";
-pub const AGENT_DISPATCH_PROJECT_SET_METHOD: &str = "agentDispatch.projectSet";
-pub const AGENT_DISPATCH_STATUS_METHOD: &str = "agentDispatch.status";
-pub const AGENT_DISPATCH_TASK_START_METHOD: &str = "agentDispatch.taskStart";
-pub const AGENT_DISPATCH_TASK_REOPEN_METHOD: &str = "agentDispatch.taskReopen";
-pub const AGENT_DISPATCH_RESUME_METHOD: &str = "agentDispatch.resume";
-pub const AGENT_DISPATCH_ASSIGNMENT_RETIRE_METHOD: &str = "agentDispatch.assignmentRetire";
-pub const AGENT_DISPATCH_ASSIGNMENT_INFO_METHOD: &str = "agentDispatch_assignmentInfo";
 pub const WORKTREE_SETUP_HOOK_SET_METHOD: &str = "worktree.setupHookSet";
 pub const WORKTREE_CREATE_METHOD: &str = "worktree.create";
 pub const WORKTREE_INFO_METHOD: &str = "worktree.info";
@@ -103,103 +85,6 @@ pub trait ProjectApi {
     #[method(name = "here")]
     async fn here(&self, request: ProjectHereRequest) -> RpcResult<ProjectHereResponse>;
 }
-#[rpc(client, server, namespace = "agentDispatch")]
-pub trait AgentDispatchApi {
-    #[method(name = "configGet")]
-    async fn config_get(
-        &self,
-        request: SelectedRecordRequest<DispatcherConfigGetRequest>,
-    ) -> RpcResult<DispatcherConfigResponse>;
-    #[method(name = "configSet")]
-    async fn config_set(
-        &self,
-        request: SelectedRecordRequest<DispatcherConfigSetRequest>,
-    ) -> RpcResult<DispatcherConfigResponse>;
-    #[method(name = "configUnset")]
-    async fn config_unset(
-        &self,
-        request: SelectedRecordRequest<DispatcherConfigUnsetRequest>,
-    ) -> RpcResult<DispatcherConfigResponse>;
-    #[method(name = "profile")]
-    async fn profile(
-        &self,
-        request: SelectedRecordRequest<AgentDispatchProfileRequest>,
-    ) -> RpcResult<AgentDispatchProfileResponse>;
-    #[method(name = "status")]
-    async fn dispatch_status(
-        &self,
-        request: SelectedRecordRequest<AgentDispatchStatusRequest>,
-    ) -> RpcResult<AgentDispatchStatusResponse>;
-    #[method(name = "taskCheckAcceptance")]
-    async fn task_check_acceptance(
-        &self,
-        request: SelectedRecordRequest<DispatchRecordRequest>,
-    ) -> RpcResult<DispatchRecordResponse>;
-
-    #[method(name = "dispatchRecord")]
-    async fn dispatch_record(
-        &self,
-        request: SelectedRecordRequest<DispatchRecordRequest>,
-    ) -> RpcResult<DispatchRecordResponse>;
-    #[method(name = "assignmentAcknowledge")]
-    async fn assignment_acknowledge(
-        &self,
-        request: AcknowledgeAssignmentRequest,
-    ) -> RpcResult<AgentAssignmentResponse>;
-    #[method(name = "taskStart")]
-    async fn task_start(&self, request: StartAssignmentTaskRequest) -> RpcResult<RecordResponse>;
-    #[method(name = "assignmentTaskStart")]
-    async fn assignment_task_start(
-        &self,
-        request: AuthenticatedAssignmentTaskStartRequest,
-    ) -> RpcResult<RecordResponse>;
-    #[method(name = "assignmentInstructions")]
-    async fn assignment_instructions(
-        &self,
-        request: AcknowledgeAssignmentRequest,
-    ) -> RpcResult<String>;
-    #[method(name = "assignmentBootstrapFailure")]
-    async fn assignment_bootstrap_failure(
-        &self,
-        request: AssignmentBootstrapFailureRequest,
-    ) -> RpcResult<()>;
-    #[method(name = "taskReopen")]
-    async fn task_reopen(&self, request: RecordIdRequest) -> RpcResult<RecordResponse>;
-    #[method(name = "resume")]
-    async fn resume(&self, request: ResumeRequest) -> RpcResult<()>;
-    /// Trusted operator operation, deliberately absent from the Assignment capability API.
-    #[method(name = "resetRemediation")]
-    async fn reset_remediation(
-        &self,
-        request: ResetRemediationRequest,
-    ) -> RpcResult<forge_app::outcomes::WorkState>;
-    /// Operator diagnostics on the trusted daemon interface, not a capability-authenticated agent operation.
-    #[method(name = "assignmentInfo")]
-    async fn assignment_info(
-        &self,
-        request: AssignmentInfoRequest,
-    ) -> RpcResult<AgentAssignmentInfoResponse>;
-    #[method(name = "assignmentRetire")]
-    async fn assignment_retire(&self, request: RetireAgentAssignmentRequest) -> RpcResult<()>;
-    #[method(name = "assignmentResolveUnknown")]
-    async fn assignment_resolve_unknown(
-        &self,
-        request: ResolveUnknownAgentResourcesRequest,
-    ) -> RpcResult<AgentAssignmentInfoResponse>;
-    /// Read-only one-command recovery plan for a Task; changes nothing.
-    #[method(name = "unstickPlan")]
-    async fn unstick_plan(
-        &self,
-        request: SelectedRecordRequest<UnstickRequest>,
-    ) -> RpcResult<UnstickReport>;
-    /// Applies the recovery plan through existing operations, stopping at the first gate.
-    #[method(name = "unstick")]
-    async fn unstick(
-        &self,
-        request: SelectedRecordRequest<UnstickRequest>,
-    ) -> RpcResult<UnstickReport>;
-}
-
 #[rpc(client, server, namespace = "worktree")]
 pub trait WorktreeApi {
     #[method(name = "setupHookSet")]
@@ -301,12 +186,6 @@ pub trait RecordApi {
         &self,
         request: SelectedRecordRequest<RecordFindingMutationRequest>,
     ) -> RpcResult<Finding>;
-    /// Trusted operator route; never an Assignment capability operation.
-    #[method(name = "recoverRetainedWork")]
-    async fn recover_retained_work(
-        &self,
-        request: SelectedRecordRequest<RecoverRetainedWorkRequest>,
-    ) -> RpcResult<forge_app::retained_work::RetainedWorkRecovery>;
     #[method(name = "recordWorkState")]
     async fn record_work_state(
         &self,
@@ -484,12 +363,6 @@ pub struct RecordFindingMutationRequest {
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct RecoverRetainedWorkRequest {
-    pub record: u64,
-    pub recovery: forge_app::retained_work::RecoveryInput,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct RecordWorkStateRequest {
     pub record: u64,
 }
@@ -636,358 +509,6 @@ impl SystemStatusResponse {
             management,
         }
     }
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct DispatcherConfigGetRequest {
-    pub key: Option<String>,
-    pub project: Option<String>,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct DispatcherConfigSetRequest {
-    pub key: String,
-    pub value: String,
-    pub project: Option<String>,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct DispatcherConfigUnsetRequest {
-    pub key: String,
-    pub project: Option<String>,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct DispatcherConfigEntryResponse {
-    pub ownership: String,
-    pub key: String,
-    pub value: Option<String>,
-    pub provenance: String,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct DispatcherConfigResponse {
-    pub entries: Vec<DispatcherConfigEntryResponse>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub applicability: Option<String>,
-}
-impl From<Vec<forge_app::DispatcherConfigEntry>> for DispatcherConfigResponse {
-    fn from(entries: Vec<forge_app::DispatcherConfigEntry>) -> Self {
-        Self {
-            applicability: None,
-            entries: entries
-                .into_iter()
-                .map(|entry| DispatcherConfigEntryResponse {
-                    ownership: entry.ownership,
-                    key: entry.key,
-                    value: entry.value,
-                    provenance: entry.provenance,
-                })
-                .collect(),
-        }
-    }
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AgentDispatchStatusRequest {
-    pub project_slug: Option<String>,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AgentDispatchProjectStatusResponse {
-    pub project_slug: String,
-    pub capacity: u16,
-    pub configured_capacity: Option<u16>,
-}
-impl From<AgentDispatchProjectStatus> for AgentDispatchProjectStatusResponse {
-    fn from(value: AgentDispatchProjectStatus) -> Self {
-        Self {
-            project_slug: value.project_slug,
-            capacity: value.capacity,
-            configured_capacity: value.configured_capacity,
-        }
-    }
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct DispatchBlockerResponse {
-    pub code: String,
-    pub message: String,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AgentDispatchStatusResponse {
-    pub workspace_id: String,
-    pub configured: bool,
-    pub dispatchable: bool,
-    pub blockers: Vec<DispatchBlockerResponse>,
-    pub herdr_socket_path: Option<String>,
-    pub endpoint_diagnostic: String,
-    pub project: Option<AgentDispatchProjectStatusResponse>,
-}
-impl From<(AgentDispatchStatus, forge_app::WorkspaceDispatchReadiness)>
-    for AgentDispatchStatusResponse
-{
-    fn from(
-        (value, readiness): (AgentDispatchStatus, forge_app::WorkspaceDispatchReadiness),
-    ) -> Self {
-        Self {
-            workspace_id: readiness.configuration.workspace_id,
-            configured: readiness.configured,
-            dispatchable: readiness.dispatchable,
-            blockers: readiness
-                .blockers
-                .into_iter()
-                .map(|b| DispatchBlockerResponse {
-                    code: b.code,
-                    message: b.message,
-                })
-                .collect(),
-            herdr_socket_path: value
-                .herdr_socket_path
-                .map(|path| path.to_string_lossy().into_owned()),
-            endpoint_diagnostic: value.endpoint_diagnostic,
-            project: value.project.map(Into::into),
-        }
-    }
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AgentDispatchProfileRequest {
-    pub kind: String,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AgentDispatchProfileResponse {
-    pub record_type: String,
-    pub revision: u32,
-    pub provider: String,
-    pub agent_kind: String,
-    pub model: String,
-    pub prompt_template: String,
-    pub startup_timeout_millis: u64,
-    pub acknowledgement_timeout_millis: u64,
-}
-impl From<AgentProfile> for AgentDispatchProfileResponse {
-    fn from(value: AgentProfile) -> Self {
-        Self {
-            record_type: record_type_name(value.record_type),
-            revision: value.revision,
-            provider: value.provider,
-            agent_kind: value.agent_kind,
-            model: value.model,
-            prompt_template: value.prompt_template,
-            startup_timeout_millis: value.startup_timeout_millis,
-            acknowledgement_timeout_millis: value.acknowledgement_timeout_millis,
-        }
-    }
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct DispatchRecordRequest {
-    pub record_id: u64,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct DispatchRecordResponse {
-    pub assignment: AgentAssignmentResponse,
-    pub already_assigned: bool,
-    pub message: String,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AgentAssignmentResponse {
-    pub id: String,
-    pub record_id: u64,
-    pub state: String,
-}
-impl From<forge_app::AgentAssignment> for AgentAssignmentResponse {
-    fn from(value: forge_app::AgentAssignment) -> Self {
-        Self {
-            id: value.id,
-            record_id: value.record_id,
-            state: format!("{:?}", value.state).to_lowercase(),
-        }
-    }
-}
-
-/// Explicit allowlist of diagnostic fields; never serialize an Agent Profile or Task body.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AgentAssignmentInfoResponse {
-    pub id: String,
-    pub record_id: u64,
-    pub project_slug: String,
-    pub task_status: String,
-    pub state: String,
-    pub provider: String,
-    pub attempt_number: u32,
-    pub claimed_at_millis: u64,
-    pub state_changed_at_millis: u64,
-    pub closed_at_millis: Option<u64>,
-    pub closure_reason: Option<String>,
-    pub launch_started_at_millis: Option<u64>,
-    pub acknowledgement_deadline_millis: Option<u64>,
-    pub acknowledged_at_millis: Option<u64>,
-    pub dispatch_hold: Option<String>,
-    pub resources: Vec<AgentAssignmentResourceResponse>,
-    #[serde(default)]
-    pub sessions: Vec<AssignmentSessionResponse>,
-    pub recovery_blockers: Vec<String>,
-    pub capacity_reserved: bool,
-    pub operations: Vec<String>,
-    #[serde(default)]
-    pub unknown_resource_resolution: Option<UnknownResourceResolutionResponse>,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct UnknownResourceResolutionResponse {
-    pub confirmed_at_millis: u64,
-    pub authority: String,
-    pub confirmation: String,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AgentAssignmentResourceResponse {
-    pub resource_kind: String,
-    pub resource_id: String,
-    pub created_at_millis: u64,
-    pub retired_at_millis: Option<u64>,
-}
-
-/// Successful bootstrap observations, not session start/end or liveness.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AssignmentSessionResponse {
-    pub session_id: String,
-    pub first_bootstrap_at_millis: u64,
-    pub last_bootstrap_at_millis: u64,
-}
-
-impl From<forge_app::AgentAssignmentInfo> for AgentAssignmentInfoResponse {
-    fn from(value: forge_app::AgentAssignmentInfo) -> Self {
-        let capacity_reserved = value.capacity_reserved();
-        let recovery_blockers = value.recovery_blockers();
-        let assignment = value.assignment;
-        let operations = vec![
-            format!("forge dispatcher assignment-info {}", assignment.id),
-            format!("forge worktree info {}", assignment.record_id),
-            format!("forge dispatcher assignment-retire {}", assignment.id),
-            format!(
-                "forge dispatcher assignment-resolve-unknown {} --confirm-old-agent-cannot-act --confirm-unknown-resources-safe",
-                assignment.id
-            ),
-            format!("forge dispatcher resume {}", assignment.record_id),
-        ];
-        Self {
-            id: assignment.id,
-            record_id: assignment.record_id,
-            project_slug: assignment.project_slug,
-            task_status: record_status_name(value.task_status),
-            state: format!("{:?}", assignment.state).to_lowercase(),
-            provider: assignment.profile.provider,
-            attempt_number: assignment.attempt_number,
-            claimed_at_millis: assignment.claimed_at_millis,
-            state_changed_at_millis: assignment.state_changed_at_millis,
-            closed_at_millis: assignment.closed_at_millis,
-            closure_reason: assignment
-                .closure_reason
-                .map(|reason| format!("{reason:?}").to_lowercase()),
-            launch_started_at_millis: value
-                .launch_intent
-                .as_ref()
-                .map(|intent| intent.started_at_millis),
-            acknowledgement_deadline_millis: value
-                .launch_intent
-                .map(|intent| intent.acknowledgement_deadline_millis),
-            acknowledged_at_millis: value.acknowledged_at_millis,
-            dispatch_hold: value.dispatch_hold.map(|hold| hold.reason),
-            resources: value
-                .resources
-                .into_iter()
-                .map(|resource| AgentAssignmentResourceResponse {
-                    resource_kind: resource.resource_kind,
-                    resource_id: resource.resource_id,
-                    created_at_millis: resource.created_at_millis,
-                    retired_at_millis: resource.retired_at_millis,
-                })
-                .collect(),
-            sessions: value
-                .sessions
-                .into_iter()
-                .map(|session| AssignmentSessionResponse {
-                    session_id: session.session_id,
-                    first_bootstrap_at_millis: session.first_bootstrap_at_millis,
-                    last_bootstrap_at_millis: session.last_bootstrap_at_millis,
-                })
-                .collect(),
-            recovery_blockers,
-            capacity_reserved,
-            operations,
-            unknown_resource_resolution: value.unknown_resource_resolution.map(|resolution| {
-                UnknownResourceResolutionResponse {
-                    confirmed_at_millis: resolution.confirmed_at_millis,
-                    authority: resolution.authority,
-                    confirmation: resolution.confirmation,
-                }
-            }),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct ResetRemediationRequest {
-    pub id: u64,
-    pub actor: String,
-    pub message: String,
-}
-/// Selects a Task and the explicit operator assertions for one-command recovery.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct UnstickRequest {
-    pub record_id: u64,
-    #[serde(default)]
-    pub consent: UnstickConsent,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct AssignmentInfoRequest {
-    pub assignment_id: String,
-}
-
-#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AcknowledgeAssignmentRequest {
-    pub assignment_id: String,
-    pub secret: String,
-    pub correlation_id: String,
-}
-
-#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AssignmentBootstrapFailureRequest {
-    pub assignment_id: String,
-    pub secret: String,
-    pub correlation_id: String,
-    pub message: String,
-}
-
-#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AuthenticatedAssignmentTaskStartRequest {
-    pub assignment_id: String,
-    pub secret: String,
-    pub correlation_id: String,
-    pub task_id: u64,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct StartAssignmentTaskRequest {
-    pub assignment_id: String,
-    pub capability_id: String,
-    pub correlation_id: String,
-    pub task_id: u64,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct RetireAgentAssignmentRequest {
-    pub assignment_id: String,
-}
-
-/// Trusted operator operation, never an Assignment Capability operation.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct ResolveUnknownAgentResourcesRequest {
-    pub assignment_id: String,
-    #[serde(default)]
-    pub confirm_old_agent_cannot_act: bool,
-    #[serde(default)]
-    pub confirm_unknown_resources_safe: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1158,14 +679,6 @@ pub struct ProjectScopeRequest {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct RecordIdRequest {
     pub id: u64,
-}
-/// Operator resume of a Task's dispatch. A nonblank explanation is refused with
-/// `resume-explanation-unsupported`.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(default)]
-pub struct ResumeRequest {
-    pub id: u64,
-    pub explanation: Option<String>,
 }
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]

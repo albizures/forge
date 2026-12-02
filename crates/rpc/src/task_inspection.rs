@@ -12,7 +12,6 @@ pub struct TaskActivityResponse {
     pub closed_at_millis: Option<u64>,
     pub acknowledged_at_millis: Option<u64>,
     pub retained_resources: u64,
-    pub dispatch_hold: Option<String>,
 }
 
 impl From<TaskActivity> for TaskActivityResponse {
@@ -31,7 +30,6 @@ impl From<TaskActivity> for TaskActivityResponse {
                 .as_ref()
                 .and_then(|a| a.acknowledged_at_millis),
             retained_resources: value.retained_resources,
-            dispatch_hold: value.dispatch_hold,
         }
     }
 }

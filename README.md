@@ -6,8 +6,7 @@ SQLite; the `forge` CLI operates on that shared state.
 
 - **Plan work:** register a Forge Workspace and its Git Projects, then create Specs and Tasks.
 - **Isolate implementation:** give Tasks their own managed worktrees and branches.
-- **Stay in control:** Forge never starts work by itself. Agent dispatch is
-  [unsupported](docs/dispatch.md); explicit recovery controls remain for earlier work.
+- **Stay in control:** Forge never starts work by itself and cannot launch an Agent.
 
 The daemon serves a read-only [Records dashboard](docs/development.md#browser-and-rpc)
 at `/records`, with Workspace selection, type/status filters, date sorting,
@@ -83,7 +82,7 @@ npx skills add mattpocock/skills --skill grill-me writing-for-agents improve-cod
 
 | Skill | Description |
 | --- | --- |
-| [forge](skills/forge/SKILL.md) | Manage Forge records, worktrees, and assignment recovery; agent dispatch is unsupported. |
+| [forge](skills/forge/SKILL.md) | Manage Forge records and worktrees. |
 | [spec](skills/spec/SKILL.md) | Publish a Spec. Planning its Tasks into Forge returns with Reduce, the planned later change that removes dispatch, Assignments, Agent Profiles, Stacks and blocking Checks. Requires the `forge` skill. |
 | [grilling](skills/grilling/SKILL.md) | Stress-test a plan or idea through structured questions and explicit decisions. |
 | [broker](skills/broker/SKILL.md) | Exchange Messages with other running coding agents and spawn new ones. Requires an installed [broker](docs/broker.md). |
@@ -110,8 +109,6 @@ uses installed CLI help; no Forge source checkout or online manual is required.
 | [Records](docs/records.md) | Scope, lifecycle, hierarchy, and provenance |
 | [Task stacks](docs/stacks.md) | Linear branch inheritance and verified non-draft PR publication |
 | [Managed worktrees](docs/worktrees.md) | Manual checkout creation, safety checks, and repair |
-| [Dispatcher](docs/dispatch.md) | Unsupported explicit Record dispatch: configuration, launch, and ownership boundaries |
-| [Assignment recovery](docs/assignment-recovery.md) | Investigation, retirement, unknown resources, and holds |
 | [Forgeup operations](crates/docs/forgeup.md) | Revision registration, selection, daemon lifecycle, and recovery |
 | [Revision State upgrades](docs/state-upgrades.md) | Explicit database copy-and-upgrade, activation, rollback, and crash recovery |
 | [Broker](docs/broker.md) | Messages between coding agents, independent of Forge: installation, upgrades, backups, rollback, and accepted limits |
@@ -128,7 +125,6 @@ private network, not public exposure. Assignment capabilities restrict agent
 operations but do not authenticate operator clients.
 
 Workspace selection is routing, not authentication or OS/process isolation.
-Forge and Herdr Workspaces are distinct; no Herdr plugin or upstream change is required.
 
 Authentication, TLS termination, browser mutations, CSRF handling, and CORS access
 are not provided by this foundation.

@@ -11,17 +11,14 @@ pub use record_selection::RecordEndpoint;
 use record_selection::record_client;
 
 use forge_rpc::{
-    AddRecordCommentRequest, AgentDispatchApiClient, AgentDispatchProfileResponse,
-    AgentDispatchStatusRequest, AgentDispatchStatusResponse, DeleteRecordCommentRequest,
-    DispatchRecordRequest, DispatchRecordResponse, DoneRecordRequest, EditRecordRequest,
+    AddRecordCommentRequest, DeleteRecordCommentRequest, DoneRecordRequest, EditRecordRequest,
     ListManagedWorktreesResponse, ListRecordCommentsResponse, ListRecordUpdatesResponse,
     ListRecordsRequest, ListRecordsResponse, ManagedWorktreeResponse,
     OpenGrillingUnderWayfinderRequest, OpenRecordRequest, OpenSpecRequest, OpenTaskRequest,
     OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest, OpenWayfinderRequest,
     ProjectApiClient, ProjectHereRequest, ProjectHereResponse, ProjectScopeRequest,
     RecordIdRequest, RecordResponse, RegisterProjectRequest, RegisterProjectResponse,
-    RelateRecordRequest, RetireAgentAssignmentRequest, StartAssignmentTaskRequest, SystemApiClient,
-    SystemStatusResponse,
+    RelateRecordRequest, SystemApiClient, SystemStatusResponse,
 };
 use jsonrpsee::http_client::HttpClientBuilder;
 use sha2::{Digest, Sha256};
@@ -371,116 +368,6 @@ pub async fn request_register_project_selected(
         .await
         .map_err(|error| format!("could not register Project through Forge daemon: {error}"))
 }
-/// Reads effective Dispatcher configuration through the daemon.
-///
-/// # Errors
-/// Returns endpoint, key validation, or daemon failures.
-pub async fn request_dispatcher_config_get(
-    endpoint: impl Into<RecordEndpoint>,
-    key: Option<String>,
-    project: Option<String>,
-) -> Result<forge_rpc::DispatcherConfigResponse, String> {
-    record_client(endpoint)?
-        .config_get(forge_rpc::DispatcherConfigGetRequest { key, project })
-        .await
-        .map_err(|error| format!("could not read Dispatcher configuration: {error}"))
-}
-
-/// Sets an explicit Dispatcher configuration value through the daemon.
-///
-/// # Errors
-/// Returns endpoint, validation, provider verification, or resource-safety failures.
-pub async fn request_dispatcher_config_set(
-    endpoint: impl Into<RecordEndpoint>,
-    key: String,
-    value: String,
-    project: Option<String>,
-) -> Result<forge_rpc::DispatcherConfigResponse, String> {
-    record_client(endpoint)?
-        .config_set(forge_rpc::DispatcherConfigSetRequest {
-            key,
-            value,
-            project,
-        })
-        .await
-        .map_err(|error| format!("could not set Dispatcher configuration: {error}"))
-}
-
-/// Explicitly unsets a Dispatcher override through the daemon.
-///
-/// # Errors
-/// Returns endpoint, validation, or resource-safety failures.
-pub async fn request_dispatcher_config_unset(
-    endpoint: impl Into<RecordEndpoint>,
-    key: String,
-    project: Option<String>,
-) -> Result<forge_rpc::DispatcherConfigResponse, String> {
-    record_client(endpoint)?
-        .config_unset(forge_rpc::DispatcherConfigUnsetRequest { key, project })
-        .await
-        .map_err(|error| format!("could not unset Dispatcher configuration: {error}"))
-}
-
-/// Requests the Workspace-selected immutable Task or Grilling profile.
-///
-/// # Errors
-///
-/// Returns endpoint or daemon failures.
-pub async fn request_agent_dispatch_profile(
-    endpoint: impl Into<RecordEndpoint>,
-    kind: String,
-) -> Result<AgentDispatchProfileResponse, String> {
-    record_client(endpoint)?
-        .profile(forge_rpc::AgentDispatchProfileRequest { kind })
-        .await
-        .map_err(|error| {
-            format!("could not inspect Agent Dispatch profile through Forge daemon: {error}")
-        })
-}
-
-/// Requests Workspace configuration completeness and live provider diagnostics.
-///
-/// # Errors
-///
-/// Returns endpoint or daemon failures.
-pub async fn request_agent_dispatch_status(
-    endpoint: impl Into<RecordEndpoint>,
-    project_slug: Option<String>,
-) -> Result<AgentDispatchStatusResponse, String> {
-    record_client(endpoint)?
-        .dispatch_status(AgentDispatchStatusRequest { project_slug })
-        .await
-        .map_err(|error| {
-            format!("could not inspect Agent Dispatch status through Forge daemon: {error}")
-        })
-}
-
-/// Explicitly dispatches a Task or interactive Grilling Assignment.
-///
-/// # Errors
-/// Returns endpoint, eligibility, or daemon provisioning failures.
-pub async fn request_dispatch_record(
-    endpoint: impl Into<RecordEndpoint>,
-    record_id: u64,
-) -> Result<DispatchRecordResponse, String> {
-    record_client(endpoint)?
-        .dispatch_record(DispatchRecordRequest { record_id })
-        .await
-        .map_err(|error| format!("could not dispatch Record through Forge daemon: {error}"))
-}
-
-/// Controlled acceptance only; normal Task dispatch remains gated.
-/// # Errors
-/// Returns eligibility, pinned-profile, ownership or provider failures.
-pub async fn request_task_check_acceptance(
-    endpoint: impl Into<RecordEndpoint>,
-    record_id: u64,
-) -> Result<DispatchRecordResponse, String> {
-    record_client(endpoint)?
-        .task_check_acceptance(DispatchRecordRequest { record_id })
-        .await
-        .map_err(|error| format!("controlled Task Check acceptance failed: {error}"))
-}
 
 /// Operate an explicitly selected Task stack.
 /// # Errors
@@ -549,7 +436,7 @@ pub async fn assignment_outcome(input: serde_json::Value) -> Result<serde_json::
                 None
             };
             if category.as_deref() == Some("interrupted-evidence-changed") {
-                return "Assignment outcome rejected: interrupted-evidence-changed; interruption must repeat bound input evidence. Genuinely interrupted retained work requires the operator's explicit recover-retained-work authorization after safe retirement. Preserve the checkout and ask the operator; do not reset, discard changes, or report completion merely to hand off work.".into();
+                return "Assignment outcome rejected: interrupted-evidence-changed; interruption must repeat bound input evidence. Preserve the checkout and ask the operator; do not reset, discard changes, or report completion merely to hand off work.".into();
             }
             let category = category.as_deref().filter(|code| {
                 matches!(
@@ -633,263 +520,6 @@ pub async fn assignment_request_review() -> Result<serde_json::Value, String> {
             }
         })?;
     serde_json::to_value(result).map_err(|_| "invalid Review Request response".into())
-}
-
-/// Starts the Task bound to an Assignment Capability.
-///
-/// # Errors
-/// Returns endpoint, authorization, or Task-start failures from the daemon.
-pub async fn request_start_assignment_task(
-    url: &str,
-    assignment_id: String,
-    capability_id: String,
-    correlation_id: String,
-    task_id: u64,
-) -> Result<RecordResponse, String> {
-    client(url)?
-        .task_start(StartAssignmentTaskRequest {
-            assignment_id,
-            capability_id,
-            correlation_id,
-            task_id,
-        })
-        .await
-        .map_err(|error| format!("could not start Assignment Task through Forge daemon: {error}"))
-}
-
-/// Returns an unassigned Task to Open.
-///
-/// # Errors
-/// Returns endpoint or daemon Task-reopen failures.
-pub async fn request_reopen_dispatch_task(
-    url: &str,
-    task_id: u64,
-) -> Result<RecordResponse, String> {
-    client(url)?
-        .task_reopen(RecordIdRequest { id: task_id })
-        .await
-        .map_err(|error| format!("could not reopen Task through Forge daemon: {error}"))
-}
-
-/// Explicitly reset remediation policy, retaining all other safety state.
-/// # Errors
-/// Returns endpoint or daemon reset failures.
-pub async fn request_reset_task_remediation(
-    url: &str,
-    task_id: u64,
-    actor: &str,
-    message: &str,
-) -> Result<forge_rpc::WorkState, String> {
-    client(url)?
-        .reset_remediation(forge_rpc::ResetRemediationRequest {
-            id: task_id,
-            actor: actor.into(),
-            message: message.into(),
-        })
-        .await
-        .map_err(|error| format!("could not reset Task remediation through Forge daemon: {error}"))
-}
-
-/// Authorize retained work through the trusted operator interface.
-/// # Errors
-/// Returns routing, authorization or daemon failures.
-pub async fn request_recover_retained_work(
-    endpoint: impl Into<RecordEndpoint>,
-    request: forge_rpc::RecoverRetainedWorkRequest,
-) -> Result<forge_rpc::RetainedWorkRecovery, String> {
-    record_client(endpoint)?
-        .recover_retained_work(request)
-        .await
-        .map_err(|error| error.to_string())
-}
-
-/// Clear only the operator-controlled Dispatch Hold.
-/// # Errors
-/// Returns endpoint or daemon hold-clearing failures, including the daemon's refusal of a
-/// nonblank explanation.
-pub async fn request_resume_dispatch_task(
-    url: &str,
-    task_id: u64,
-    explanation: Option<String>,
-) -> Result<(), String> {
-    client(url)?
-        .resume(forge_rpc::ResumeRequest {
-            id: task_id,
-            explanation,
-        })
-        .await
-        .map_err(|error| format!("could not resume Task dispatch through Forge daemon: {error}"))
-}
-
-/// Plans, or with `apply` performs, one-command Task recovery through the operator interface.
-/// # Errors
-/// Returns routing or daemon failures; recovery stops are reported in the returned plan.
-pub async fn request_unstick(
-    endpoint: impl Into<RecordEndpoint>,
-    request: forge_rpc::UnstickRequest,
-    apply: bool,
-) -> Result<forge_rpc::UnstickReport, String> {
-    let client = record_client(endpoint)?;
-    if apply {
-        client.unstick(request).await
-    } else {
-        client.unstick_plan(request).await
-    }
-    .map_err(|error| error.to_string())
-}
-
-/// Inspects retained Assignment evidence through the operator daemon interface.
-///
-/// # Errors
-/// Returns a user-facing error when the daemon is unreachable or inspection fails.
-pub async fn request_agent_assignment_info(
-    url: &str,
-    assignment_id: String,
-) -> Result<forge_rpc::AgentAssignmentInfoResponse, String> {
-    client(url)?
-        .assignment_info(forge_rpc::AssignmentInfoRequest { assignment_id })
-        .await
-        .map_err(|error| {
-            format!("could not inspect Agent Assignment through Forge daemon: {error}")
-        })
-}
-
-/// Renders persisted facts without claiming provider liveness or safe cleanup.
-#[must_use]
-pub fn render_agent_assignment_info(info: &forge_rpc::AgentAssignmentInfoResponse) -> String {
-    use std::fmt::Write;
-    let timestamp =
-        |value: Option<u64>| value.map_or_else(|| "not recorded".into(), |time| time.to_string());
-    let acknowledged = info.acknowledged_at_millis.map_or_else(
-        || "not acknowledged".into(),
-        |time| format!("acknowledged at {time}"),
-    );
-    let mut output = format!(
-        "Assignment {} ({})\nTask {} ({}) — Project {}\nProvider: {} — Attempt {}\nClaimed: {} — State changed: {}\nClosed: {} — Closure reason: {}\nLaunch started: {}\nAcknowledgement: {}\nAcknowledgement deadline: {}\nDispatch Hold: {}\nCapacity reserved: {}\nRecovery blockers: {}\nResources (persisted evidence, not live provider verification):",
-        info.id,
-        info.state,
-        info.record_id,
-        info.task_status,
-        info.project_slug,
-        info.provider,
-        info.attempt_number,
-        info.claimed_at_millis,
-        info.state_changed_at_millis,
-        timestamp(info.closed_at_millis),
-        info.closure_reason.as_deref().unwrap_or("none"),
-        timestamp(info.launch_started_at_millis),
-        acknowledged,
-        timestamp(info.acknowledgement_deadline_millis),
-        info.dispatch_hold.as_deref().unwrap_or("none"),
-        info.capacity_reserved,
-        if info.recovery_blockers.is_empty() {
-            "none".into()
-        } else {
-            info.recovery_blockers.join(", ")
-        },
-    );
-    if info.resources.is_empty() {
-        output.push_str("\n  none recorded (not proof that no agent exists)");
-    }
-    for resource in &info.resources {
-        let retirement = resource
-            .retired_at_millis
-            .map_or_else(|| "unretired".into(), |time| format!("retired at {time}"));
-        write!(
-            output,
-            "\n  {} {} — created at {} — {}",
-            resource.resource_kind, resource.resource_id, resource.created_at_millis, retirement
-        )
-        .unwrap();
-    }
-    output.push_str("\nSessions (successful bootstraps only; not authority or liveness evidence):");
-    if info.sessions.is_empty() {
-        output.push_str("\n  none recorded");
-    }
-    for session in &info.sessions {
-        write!(
-            output,
-            "\n  {} — first bootstrap at {} — last bootstrap at {}",
-            session.session_id, session.first_bootstrap_at_millis, session.last_bootstrap_at_millis
-        )
-        .unwrap();
-    }
-    if let Some(resolution) = &info.unknown_resource_resolution {
-        write!(
-            output,
-            "\nUnknown-resource resolution at {} ({}): {}",
-            resolution.confirmed_at_millis, resolution.authority, resolution.confirmation
-        )
-        .unwrap();
-    }
-    output.push_str("\nTimestamps are Unix milliseconds.\nOperations:\n");
-    output.push_str(&info.operations.join("\n"));
-    output.push_str("\nClearing a Dispatch Hold does not resolve recovery blockers or establish that an agent is absent. Investigate resources before retirement; hold clearing is separate.");
-    output
-}
-
-/// Retires an Assignment and its provider resources.
-///
-/// # Errors
-/// Returns endpoint or daemon retirement failures, including unsafe cleanup.
-pub async fn request_retire_agent_assignment(
-    url: &str,
-    assignment_id: String,
-) -> Result<(), String> {
-    client(url)?
-        .assignment_retire(RetireAgentAssignmentRequest { assignment_id })
-        .await
-        .map_err(|error| format!("could not retire Agent Assignment through Forge daemon: {error}"))
-}
-
-/// Sends the operator's two explicit safety assertions (never an agent credential).
-///
-/// # Errors
-/// Returns transport, confirmation, revocation, or persistence errors.
-pub async fn request_resolve_unknown_agent_resources(
-    url: &str,
-    assignment_id: String,
-    confirm_old_agent_cannot_act: bool,
-    confirm_unknown_resources_safe: bool,
-) -> Result<forge_rpc::AgentAssignmentInfoResponse, String> {
-    client(url)?
-        .assignment_resolve_unknown(forge_rpc::ResolveUnknownAgentResourcesRequest {
-            assignment_id,
-            confirm_old_agent_cannot_act,
-            confirm_unknown_resources_safe,
-        })
-        .await
-        .map_err(|error| {
-            format!("could not resolve unknown resources through Forge daemon: {error}")
-        })
-}
-
-#[must_use]
-pub fn render_agent_dispatch_status(status: &AgentDispatchStatusResponse) -> String {
-    let endpoint = status.herdr_socket_path.as_deref().unwrap_or("unset");
-    let capacity = status.project.as_ref().map_or(String::new(), |project| {
-        format!(
-            "\nProject `{}` capacity: {} ({})",
-            project.project_slug,
-            project.capacity,
-            project
-                .configured_capacity
-                .map_or("default".into(), |limit| format!("configured: {limit}"))
-        )
-    });
-    let blockers = status
-        .blockers
-        .iter()
-        .fold(String::new(), |mut text, blocker| {
-            use std::fmt::Write;
-            write!(text, "\n- {}: {}", blocker.code, blocker.message)
-                .expect("writing a String cannot fail");
-            text
-        });
-    format!(
-        "Workspace: {}\nConfigured: {}\nDispatchable now: {}\nHerdr socket (daemon): {endpoint}\nEndpoint: {}{capacity}{blockers}",
-        status.workspace_id, status.configured, status.dispatchable, status.endpoint_diagnostic
-    )
 }
 
 #[must_use]
@@ -1740,10 +1370,7 @@ pub fn render_record(record: &RecordResponse) -> String {
         };
         let _ = write!(text, "\nAssignment activity: {state}");
         if let Some(id) = &activity.assignment_id {
-            let _ = write!(
-                text,
-                "\nAssignment: {id} (inspect: forge dispatcher assignment-info {id})"
-            );
+            let _ = write!(text, "\nAssignment: {id}");
         }
         let _ = write!(
             text,
@@ -1764,12 +1391,6 @@ pub fn render_record(record: &RecordResponse) -> String {
             if let Some(problem) = &stack.problem {
                 let _ = write!(text, "\nStack evidence: {problem}");
             }
-        }
-        if let Some(reason) = &activity.dispatch_hold {
-            let _ = write!(
-                text,
-                "\nDispatch Hold: {reason}\nIntervention required; inspect evidence before resuming"
-            );
         }
     }
     if let Some(checks) = &record.checks {

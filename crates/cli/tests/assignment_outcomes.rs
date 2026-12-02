@@ -106,13 +106,10 @@ async fn check_outcome_rejection(category: &'static str) {
     assert!(stderr.contains(category), "{stderr}");
     assert!(output.stdout.is_empty());
     if category == "interrupted-evidence-changed" {
-        for guidance in [
-            "operator's explicit",
-            "Preserve the checkout",
-            "recover-retained-work",
-        ] {
+        for guidance in ["Preserve the checkout", "ask the operator"] {
             assert!(stderr.contains(guidance), "{stderr}");
         }
+        assert!(!stderr.contains("recover-retained-work"), "{stderr}");
     }
     assert!(!String::from_utf8_lossy(&output.stderr).contains("sentinel-secret"));
     assert!(!String::from_utf8_lossy(&output.stdout).contains("sentinel-secret"));

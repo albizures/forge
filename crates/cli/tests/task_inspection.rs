@@ -11,27 +11,27 @@ fn record() -> RecordResponse {
             "current_verdict": null, "project": "api"}],
         "activity": {"state": "closed", "assignment_id": "retired-attempt",
             "historical_assignment_state": "working", "closed_at_millis": 42,
-            "acknowledged_at_millis": 1, "retained_resources": 0,
-            "dispatch_hold": "Human input required", "stack": null}
+            "acknowledged_at_millis": 1, "retained_resources": 0, "stack": null}
     }))
     .unwrap()
 }
 
 #[test]
-fn task_inspection_closed_worker_hold_and_pending_checks_render_together() {
+fn task_inspection_closed_worker_and_pending_checks_render_together() {
     let record = record();
     let text = render_record(&record);
     for expected in [
         "in_progress",
         "no active assignment",
-        "Human input required",
         "Checks remaining: 1/1",
         "Review [pending]",
-        "assignment-info retired-attempt",
+        "Assignment: retired-attempt",
     ] {
         assert!(text.contains(expected), "missing {expected}: {text}");
     }
-    assert!(!text.contains("working (persisted)"));
+    for removed in ["working (persisted)", "Dispatch Hold", "dispatcher"] {
+        assert!(!text.contains(removed), "stale {removed}: {text}");
+    }
     let json = serde_json::to_value(&record).unwrap();
     assert_eq!(json["activity"]["state"], "closed");
     assert_eq!(json["activity"]["historical_assignment_state"], "working");

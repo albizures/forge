@@ -79,7 +79,6 @@ pub struct BoundIdentity {
     /// Present only for a Check-bound Task Assignment; immutable across context refreshes.
     pub check_attempt: Option<crate::outcomes::Attempt>,
     pub execution_directory: std::path::PathBuf,
-    pub provider_workspace: Option<String>,
 }
 
 /// Versioned trusted envelope; Record prose cannot override trusted constraints.
@@ -126,9 +125,6 @@ pub struct ImplementationBootstrap {
     pub execution_directory: std::path::PathBuf,
     pub task_body: String,
     pub findings: Vec<ImplementationFinding>,
-    /// Present only when the operator authorized retained-work recovery for this attempt.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub retained_work_recovery: Option<serde_json::Value>,
     pub command_contract: String,
 }
 
@@ -653,10 +649,6 @@ impl AuthenticatedAssignment<'_> {
             execution_directory: bootstrap.context.bound.execution_directory.clone(),
             task_body: attempt.body.clone(),
             findings,
-            retained_work_recovery: attempt
-                .recovery
-                .as_ref()
-                .and_then(|r| serde_json::to_value(r).ok()),
             command_contract: IMPLEMENTATION_COMMAND_CONTRACT.into(),
         }))
     }
@@ -744,9 +736,6 @@ impl AuthenticatedAssignment<'_> {
             attempt_number: assignment.attempt_number,
             check_attempt: repository.assignment_check_attempt(self.id)?,
             execution_directory,
-            provider_workspace: repository
-                .assignment_dispatch_workspace(self.id)?
-                .map(|w| w.id),
         };
         let trusted_constraints = trusted_constraints(assignment.profile.record_type);
         let context = Context {

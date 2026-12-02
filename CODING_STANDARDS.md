@@ -80,8 +80,7 @@ changes to safety policy require separate, explicit approval before implementati
   boundaries before cleanup. Missing evidence does not grant permission. Preserve
   resources for explicit repair when ownership or removal safety is uncertain.
 
-When changing dispatch or cleanup, consult [Dispatcher](docs/dispatch.md),
-[Assignment recovery](docs/assignment-recovery.md), and
+When changing cleanup, consult
 [Managed worktrees](docs/worktrees.md) for the applicable product rules.
 
 ## Security

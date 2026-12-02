@@ -25,9 +25,8 @@ independently certified by Forge.
    Profiles may be omitted for Manual work. Optional `profile_revision` values
    pin immutable Task Agent Profile revisions; changing templates or Workspace
    selections later cannot repair or rebind existing Checks. Switching to
-   Dispatched requires every pinned profile and its prerequisites to be valid,
-   and launches nothing: only an explicit, unsupported
-   [`forge dispatcher dispatch`](dispatch.md) can.
+   Dispatched requires every pinned profile to have a launch policy, and
+   launches nothing: Forge can no longer launch an Agent.
 3. Open the Task, inspect its Check IDs, then start it:
 
    ```sh

@@ -133,7 +133,7 @@ fn implementation_bootstrap_carries_only_worktree_task_findings_and_contract() {
 }
 
 #[test]
-fn implementation_bootstrap_without_findings_or_recovery_omits_those_sections() {
+fn implementation_bootstrap_omits_empty_findings_and_never_renders_salvage() {
     let text = render_assignment_bootstrap(&implementation_json(
         &serde_json::json!([]),
         &serde_json::Value::Null,
@@ -145,7 +145,7 @@ fn implementation_bootstrap_without_findings_or_recovery_omits_those_sections() 
         &serde_json::json!({"note": "RECOVERED"}),
     ))
     .unwrap();
-    assert!(text.contains("Authorized retained-work recovery") && text.contains("RECOVERED"));
+    assert!(!text.contains("retained-work") && !text.contains("RECOVERED"));
 }
 
 #[test]

@@ -25,9 +25,8 @@ forge worktree info <task-id> --workspace personal
 forge worktree list --all --workspace personal
 ```
 
-All worktree commands accept `--json`. Explicit creation chooses branch and base;
-explicit dispatch uses the Task's persisted Base Commit and deterministic Task
-Branch `feat/forge-<record-id>`. Explicit [Task stacks](stacks.md) resolve their
+All worktree commands accept `--json`. Explicit creation chooses branch and base.
+Explicit [Task stacks](stacks.md) resolve their
 Base Commit at preparation from the selected root branch or completed predecessor;
 stacked worktrees require that pinned commit and deterministic branch even for
 explicit creation. Repeating creation returns the active claim,
@@ -84,11 +83,4 @@ forge worktree recover <task-id> --confirm-no-active-agent
 Recovery adopts only an unclaimed checkout at the fixed path with the expected
 Repository, deterministic Task Branch, and persisted Base Commit ancestry.
 Confirmation is an operator assertion, not agent-exit evidence. Recovery requires
-no open Assignment and retains a Dispatch Hold until explicitly resumed.
-This Open-Task claim recovery does not authorize salvage of unreported commits on
-an In Progress Task. Use the separate operator `dispatcher recover-retained-work`
-workflow after safe retirement. It supports clean commits and content-bound dirty,
-staged and untracked salvage without cleanup. Dirty-state fingerprints are separate
-from clean checkpoint evidence; changed or unknown observations block replacement.
-See [dispatch operations](dispatch.md) and [Assignment recovery](assignment-recovery.md)
-for dispatch and provider-resource procedures.
+no open Assignment.

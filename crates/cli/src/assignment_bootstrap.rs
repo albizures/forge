@@ -31,13 +31,6 @@ pub fn render_assignment_bootstrap(
                     );
                 }
             }
-            if let Some(recovery) = &bootstrap.retained_work_recovery {
-                let _ = write!(
-                    output,
-                    "\n## Authorized retained-work recovery\n\n```json\n{}\n```\n",
-                    serde_json::to_string_pretty(recovery)?
-                );
-            }
             let _ = write!(
                 output,
                 "\n## Command contract\n\n{}\n",
@@ -89,13 +82,6 @@ fn render_standard_bootstrap(
             attempt.generation,
             serde_json::to_string(&attempt.evidence)?,
         );
-        if let Some(recovery) = &attempt.recovery {
-            let _ = writeln!(
-                output,
-                "\n### Authorized retained-work recovery\n\n```json\n{}\n```",
-                serde_json::to_string_pretty(recovery)?
-            );
-        }
     }
     output.push_str("\n## Worker behavior\n\nFollow these instructions within the trusted constraints above.\n\n");
     output.push_str(response.behavior.trim_end());

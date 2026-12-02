@@ -132,7 +132,7 @@ Manual Tasks reject explicit dispatch with `manual-dispatch-forbidden`. Nothing 
 scheduled automatically in either mode. A Dispatched Projectless Task is ineligible
 with `dispatch-requires-project`; Dispatched metadata cannot supply a Project.
 Each explicit dispatch of an eligible Task launches its next ordered Check with the
-pinned profile; dispatch is unsupported. See [dispatch operations](dispatch.md)
+pinned profile; dispatch is unsupported. See dispatch operations
 for prerequisites, bounded progress and how to finish dispatched work by hand.
 It never silently falls back to Manual.
 
@@ -220,7 +220,7 @@ required inheritance reports Task/prerequisite identities with `invalid-spec-pla
 Configured Stack execution also rechecks the pinned Base Commit and verified
 predecessor lineage; an initial attempt must bind the exact Stack input commit.
 Standalone Tasks and Wayfinder children have no Spec-parent gate. Planning and
-read-only operations remain available. See [safe recovery](assignment-recovery.md#spec-parent-and-inheritance-rejections)
+read-only operations remain available. See safe recovery
 for retained legacy checkouts; changing lifecycle alone does not repair a plan.
 
 A Spec or Wayfinder may belong to one Initiative. Membership is non-hierarchical,
@@ -232,13 +232,13 @@ must be Done before starting, and children must be Done before completing their
 parent. Done bodies and completion resolutions are immutable. Records remain
 retained rather than deleted. Comments are immutable; `record updates` is the
 Forge-authored Update Log. Assignment recovery retains its separate, conservative
-[reopen and retirement rules](assignment-recovery.md).
+reopen and retirement rules.
 
 ### Explicit operator-forced completion
 
 Establish safety first: inspect Assignment/recovery evidence and close or invalidate
 open Manual attempts through existing supported operations. Resolve uncertain
-ownership and unsafe retained resources using [Assignment recovery](assignment-recovery.md)
+ownership and unsafe retained resources using Assignment recovery
 and [Managed Worktrees](worktrees.md), not force. Missing heartbeats are not proof
 of retirement; a clean retained historical checkout is not a cleanup target merely
 because its Record is obsolete.
@@ -396,7 +396,7 @@ at generation 1. No Managed Worktree, Agent Profile or provider launch is needed
 Explicit Manual Execution Mode and confirmed safe ownership/resource state are required
 for Manual attempts and completion. These commands do not retire ownership, reconcile
 resources or clear holds.
-Dispatched Tasks instead use [Check-bound Assignment outcomes](dispatch.md#check-attempts-and-controlled-acceptance), not Manual attempts.
+Dispatched Tasks instead use Check-bound Assignment outcomes, not Manual attempts.
 
 `attempt.json` (use the actual Check ID and observed generation):
 
@@ -743,7 +743,7 @@ a Check, rewrites a binding or launches an agent. Restore prerequisites or use
 Manual work; an existing Task cannot repair a binding by rebinding. Template
 snapshots may retain unavailable positive revisions, making such configuration
 inspectable without preventing profile-less Manual work. Normal Task dispatch
-requires usable pins and all [dispatch safety gates](dispatch.md); Workspace
+requires usable pins and all dispatch safety gates; Workspace
 selection is never a replacement for a missing Check pin.
 
 For sequential cumulative planning, run read-only `check-template preflight` before
@@ -819,7 +819,7 @@ exposes those facts separately.
 
 Workflow eligibility is distinct from provider dispatchability. Registration, records,
 planning and inspection work without dispatch profiles or a provider binding.
-[Dispatch readiness](dispatch.md#configure-dispatch) additionally requires both
+Dispatch readiness additionally requires both
 profiles, a verified provider binding and present availability; workflow readiness
 does not promise an Agent can be provisioned. See [Workspaces](workspaces.md) for
 the ownership contract and [Managed Worktrees](worktrees.md) for checkout placement.
