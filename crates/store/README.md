@@ -7,10 +7,12 @@ by migrations—not just the initial `CREATE TABLE` statements.
 ## Source of truth
 
 - [`src/lib.rs`](src/lib.rs): `SqliteProjectRepository::from_connection`,
-  `migrate_*` functions, profile seeds, and repository operations.
+  `migrate_*` functions, and repository operations.
 - [`src/workspaces.rs`](src/workspaces.rs): Workspace ownership and Project identity.
-- [`src/upgrade.rs`](src/upgrade.rs): explicit offline schema 7 → 8 → 9 → 10 → 11 → 12 → 13 → 14 → 15 → 16 → 17 → 18 → 19 → 20 conversion,
-  frozen contract validation, consistent snapshots, and preservation inventories.
+- [`src/upgrade.rs`](src/upgrade.rs): the explicit offline upgrade: frozen schema 20
+  contract validation, consistent snapshots and the one step, 20 → 21
+  ([`src/upgrade/v020_to_v021.rs`](src/upgrade/v020_to_v021.rs)). See
+  [Upgrading from schema 20](#upgrading-from-schema-20).
   See [Revision State upgrades](../../docs/state-upgrades.md) for orchestration.
 - [`src/record_workspaces.rs`](src/record_workspaces.rs): Record ownership,
   cross-Workspace guards, and update-history migration.
@@ -21,8 +23,8 @@ by migrations—not just the initial `CREATE TABLE` statements.
   atomic ownership/resource gates, mode-change history and start authorization.
 - [`src/check_templates.rs`](src/check_templates.rs): Project Check Templates,
   replacement history, and Task provisioning.
-- [`src/workspace_dispatch.rs`](src/workspace_dispatch.rs): Workspace dispatch
-  configuration, provider generations, and Assignment binding.
+- [`src/workspace_dispatch.rs`](src/workspace_dispatch.rs): the Workspace dispatch
+  binding that the Assignment binding trigger still reads.
 
 Keep this reference in sync when those schema definitions change. Domain behavior
 is documented separately in [Records](../../docs/records.md),
@@ -45,113 +47,43 @@ is documented separately in [Records](../../docs/records.md),
   Most references do **not** cascade.
 - Ordinary repository opening accepts only the current marked schema revision.
   Triggers and repository validation also enforce invariants. Explicit managed
-  copy-and-upgrade targets revision 20 from revisions 7 through 20; unsupported
-  stores are rejected without automatic conversion or reset.
+  copy-and-upgrade targets revision 21 from revision 20 (or 21, as a same-schema
+  transfer); unsupported stores are rejected without automatic conversion or reset.
 
-## Nudge counters and prompt intents (revision 20)
+## Upgrading from schema 20
 
-Forge no longer sends Nudges, so nothing adds prompt intents; operator resume still resets
-the counters. The tables retain earlier history.
+Schema 21 is the current revision. Schema 20 is the only older source, frozen as one
+SQL contract in [`src/upgrade/schema20.sql`](src/upgrade/schema20.sql). A store at
+schema 19 or older is refused with a pointer to Forge's Stop revision (`56cd147`),
+which upgrades it to schema 20 first. A schema 21 source transfers as it is.
 
-`assignment_nudges` holds one row per Assignment that has settled a Nudge:
-`assignment_id` (PK, FK to `agent_assignments`), `last_completion_seq` (Herdr finished-turn
-sequence last nudged), `total` (Nudges attempted, counting uncertain ones),
-`consecutive_no_commit` and `last_head` (HEAD observed at the last Nudge), and
-`pending_explanation` (legacy text queued by an earlier `resume` and never delivered now;
-`resume` refuses new text and clears this column). Operator resume zeroes `total` and `consecutive_no_commit` of the Task's
-open Assignments in the hold-clearing transaction. A missing row
-means all zeros. `assignment_prompt_intents` is keyed by (`assignment_id`, `sequence`) and
-is written before any prompt is sent: `completion_seq`, the planned `consecutive_no_commit`
-and `head`, `created_at_millis`, and `settled_at_millis` plus `settlement`
-(`confirmed` or `uncertain`), both null while unsettled. An unsettled intent found after a
-restart is settled as uncertain and never resent. Settling applies the intent's values to
-`assignment_nudges` in the same transaction; cancelling deletes an unsettled intent whose
-prompt was provably never sent. The primary key makes an intent exclusive per sequence; the next sequence is the greatest
-recorded one plus one, independent of the resettable counters.
+The step runs on a staging copy, never on the source, in one exclusive transaction.
 
-Revision 20 is a breaking storage expansion: ordinary opening rejects revision 19 and
-earlier before writes. Explicit offline upgrade adds the two **empty** tables; no Nudge
-history is invented.
+- **Refusals** (schema 20 sources only, each naming its rows): an open Assignment
+  (`agent_assignments.closed_at_millis IS NULL`), an unretired Assignment resource
+  (`agent_assignment_resources.retired_at_millis IS NULL`) and a live dispatch scan
+  lease (`agent_dispatch_configuration.scan_lease_until_millis` in the future).
+  Worktree Claims in any state, open attempts, Dispatch Holds and unfinished Tasks
+  do not refuse.
+- **Dropped**, with their rows: `agent_dispatch_configuration`,
+  `dispatch_provider_generation`, `project_agent_dispatch_configuration`,
+  `workspace_profile_preflight_blockers`, `retained_work_recoveries`,
+  `assignment_execution_bindings`, `assignment_context_bootstrap`,
+  `assignment_authorization_audits`, `assignment_sessions`, `assignment_nudges` and
+  `assignment_prompt_intents`.
+- **Kept row for row, with their IDs:** every other table. This includes the
+  tables later steps of the same upgrade will reshape, convert or drop.
+- **Checks in the transaction**, in order: `PRAGMA integrity_check`,
+  `PRAGMA foreign_key_check`, exact equality of every kept table (definition and
+  rows), then the result must match schema 21 exactly and every Record must decode
+  with this version (the error names the Record). Any failure rolls back the step.
 
-The same revision removes the retired Check-scoped agent handoff state. The upgrade drops
-the `check_continuations` and `check_continuation_resets` tables (counters, latest
-checkpoints and reset audit rows) instead of retaining them read-only: no Update Log,
-Record history or work-inspection surface reads them. It also rewrites the retired shapes
-in `record_attempts` so historical rows still decode: the `continuation` key is removed
-from `attempt_json` and from `result_json.attempt`, and a closed attempt whose
-`outcome_json.disposition` was the retired handoff variant is recorded as `interrupted`.
-Every attempt row, its identity and every other column survive. Stores carrying the old
-tables are validated against the frozen revision 15 to 19 contracts before the upgrade.
+The target advertises no Waits-For decisions (`waits_for_decisions: false`) and
+refuses a decisions file. `tests/compare_schema_20_to_21.py OLD NEW` compares the
+two files independently of the migration; `cargo test --workspace` runs it on the
+synthetic store in `tests/fixtures/schema20_synthetic.sql`.
 
-## Retained-work salvage authorization (revision 17)
-
-`retained_work_recoveries` stores `source_assignment` (PK, FK to
-`agent_assignments.id`), `record_id` (FK to `records.id`) and `recovery_json`.
-Update/delete triggers retain immutable authorization. JSON includes selected
-Repository evidence, source Assignment, expected generation, actor, explanation,
-both explicit safety assertions, canonical worktree path, Check identity, resulting
-generation and timestamp. One source Assignment permits one authorization; exact
-retries return its original result and conflicts reject atomically.
-
-An immediate transaction revalidates Task/Check/scope, latest source, explicit
-retirement and all resources, active canonical claim/Repository and freshness.
-Authorization, freshness invalidation, selected work input and retained hold commit
-together. No Check passes, budget resets, or Stack pins
-change. Historical outcomes, Assessments and Findings remain. External Git identity
-and retained-state observations run outside the transaction. The next matching
-Implementation attempt captures `recovery` context; work inspection returns the
-durable `recoveries` audit. Added JSON fields default null/empty when absent from
-historical accepted results, which are never rewritten.
-
-Revision 17 is a breaking safety/storage expansion. Ordinary opening rejects older
-stores before writes. Explicit isolated offline upgrade adds an empty table with
-no historical authorization or adoption, preserving all existing typed values.
-Same-schema transfers retain real audits. Drift reconciliation now invalidates and
-holds without adopting the unexpected observed commit; hold clearance cannot make
-unexplained work trusted input. See Assignment recovery
-for the separate trusted operator interface.
-
-Revision **18** adds content-bound dirty/staged/untracked salvage. SQL tables are
-unchanged, but this is a breaking semantic safety contract: older dispatchers must
-not ignore dirty-state identity. `recovery_json.retained_state` defaults null for
-historical clean authorizations; dirty authorization stores `{sha256}` binding
-HEAD, index entries/stages/flags, paths, modes and working bytes. It is not ordinary
-clean commit evidence. The application revalidates this identity before the first
-successor claim; the exclusive durable Assignment reservation consumes this input
-exception and prevents duplicate launches after restart. Output observation remains
-strictly clean. Upgrade 17 → 18 only advances the marker in an explicit transaction,
-preserving all JSON/history/counters exactly without inventing fingerprints or
-recovery events. Ordinary opening rejects older markers before writes.
-
-Revision **19** fences corrected checkpoint/salvage identity validation and the
-`forge-retained-state-v2` fingerprint, which includes extended Git index flags
-(such as intent-to-add) but excludes mutable stat-cache fields. Clean and dirty
-salvage both revalidate canonical Repository, branch and Base Commit before the
-first successor. Clean outcome observations use the same identity checks;
-untracked-file configuration cannot hide work, and index trust flags conservatively
-require dirty salvage. SQL and JSON shapes are unchanged. Explicit 18 → 19 upgrade
-preserves every stored value and advances only the marker. Historical v1 dirty
-fingerprints are not rewritten or reauthorized; they fail closed at dispatch.
-Exact retries still return their original audit, so an unconsumed old dirty
-recovery has no automatic reauthorization path. Preserve it for separately approved
-operator recovery design rather than editing storage or discarding evidence.
-
-## Assignment session provenance (revision 14)
-
-`assignment_sessions` retains successful bootstrap observations. Its composite
-primary key is `(assignment_id, session_id)`; `assignment_id` references
-`agent_assignments.id`. First and latest observation timestamps are Unix
-milliseconds, not session start/end or liveness evidence. Registration atomically
-requires an open, acknowledged Assignment, an In Progress Record and trusted
-context evidence. Retries update only the latest timestamp; associations remain
-with closed Assignment history.
-
-Revision 14 expands the storage contract. Ordinary opening rejects older schemas
-before writes. The explicit offline staging upgrade adds an empty table without
-inventing session history or modifying existing facts. Same-schema upgrade retains
-all existing session associations.
-
-## Canonical Builds-On topology (revision 12)
+## Canonical Builds-On topology
 
 `builds_on_dependencies` designates the code-consuming kind of a shared prerequisite
 row. It is the single authoritative immediate predecessor for canonical chains:
@@ -174,53 +106,9 @@ and `{}` source JSON: it carries no mutable topology or competing root destinati
 Reads derive the predecessor and inherited destination from the relationship.
 Only roots retain repository/remote/selected branch configuration. Legacy Stack
 predecessor declarations are rejected with `record relate --kind builds-on`
-replacement guidance. Historical row decoding remains for explicit offline upgrade
-inspection; conversion removes independent topology before target activation.
+replacement guidance.
 
-Revision 12 is a breaking storage-contract expansion. Ordinary opening rejects
-revision 11 before writes. Explicit offline expansion adds an empty designation
-table without inferring historical intent or rewriting pins, history, or Checks.
-This historical expansion alone did not convert intent.
-
-### Validated prerequisite intent (revision 13)
-
-Revision 13 is a **semantic** storage-contract break with the same frozen DDL as
-revision 12. Ordinary opens reject 12 and earlier before writes. Only the explicit
-staging upgrade may stamp 13, in the same transaction as conversion and validation.
-
-- Legacy `task_stacks.predecessor` pairs become `builds_on_dependencies` rows;
-  the successor's predecessor becomes NULL and source JSON becomes `{}`. The
-  associated prerequisite row is retained, not duplicated. Every decoded Stack
-  before/after conversion must be identical, including destination, prepared pin,
-  publication and unchanged results.
-- Existing ordering-only designations remain Waits-For. Indirect Stack-ancestor
-  prerequisites and other permitted ordinary prerequisites gain Waits-For
-  designations, preserving every direct completion constraint.
-- Other same-Spec ordinary Task prerequisites are unresolved. Diagnostics name
-  each blocked/prerequisite pair. `forgeup upgrade prepare --waits-for-decisions`
-  accepts explicit completion-only decisions for Open, unprepared Tasks under an
-  Open Spec. It cannot replace known intent or bypass lifecycle restrictions.
-  Code-inheritance decisions must first be declared through the source revision's
-  public Stack workflow; migration never prepares work, creates branches, or
-  invents result evidence.
-
-Conversion checks shared cycles, endpoint/scope eligibility, linear topology,
-canonical designation exclusivity, decoded Stack equivalence, prepared commit
-pins and persisted predecessor/result authorization. SQLite integrity and frozen
-schema checks remain mandatory. Every other pre-existing table's complete typed
-inventory is unchanged, including prerequisite rows, historical Updates and
-Comments, immutable Checks, attempts, work results, forced completions, ownership,
-retry counters and Dispatch Holds. Failure rolls back the entire staging chain;
-Forgeup never publishes or activates an unvalidated copy. External hosting is not
-queried offline: normal authorization still re-observes it before execution.
-Incomplete Open Builds-On lineage without preparation or result evidence may
-retain missing root/successor configuration through conversion and same-schema
-transfer. Offline inspection validates topology and stored source configuration,
-not execution completeness for such plans. It never supplies missing execution
-configuration or relaxes ordinary execution authorization; started or evidenced
-lineage still requires complete configuration and retained-evidence validation.
-
-## Forced completion evidence (revision 11)
+## Forced completion evidence
 
 `src/completion.rs` adds `forced_completions` without rewriting historical Records:
 
@@ -236,11 +124,8 @@ The row's presence is the explicit forced marker. The linked Update supplies its
 immutable timestamp and original status transition. Status, resolution, Update,
 and evidence insert commit together under an immediate writer transaction.
 Ordinary/historical completions have no row; already-Done force creates none.
-Revision 11 adds this table through explicit copy-and-upgrade, preserving every
-old table and frozen schema contract without backfilling completion evidence.
-Ordinary opening rejects older stores before initialization writes.
 
-## Waits-For compatibility representation (introduced in revision 9)
+## Waits-For compatibility representation
 
 Canonical `waits-for` uses the existing `depends-on` row plus its explicit
 `ordering_only_dependencies` designation. Application reads expose `WaitsFor`;
@@ -268,10 +153,9 @@ means no explicit exception, not code inheritance. Creation validates normal
 dependency scope and lifecycle, rejects Stack Predecessor contradictions, and
 records Relationship updates plus designation comments atomically. Changing
 intent uses supported dependency removal and recreation while Open; a Stack
-Predecessor dependency cannot be removed independently. Upgrades add an empty
-table and preserve all old tables and pins without inventing designations.
+Predecessor dependency cannot be removed independently.
 
-## Unchanged publication results (revision 10)
+## Unchanged publication results
 
 `task_unchanged_results` adds an alternative to PR-shaped `task_stacks.publication_json`:
 
@@ -287,8 +171,7 @@ The application independently observes a clean checkout before recording unchang
 evidence and again at completion. Verification does not itself pass a Check: the
 ordinary evidence-bound Publication outcome is still required. Invalidation makes
 old evidence unusable; re-verification in a later generation replaces current
-publication evidence while retaining audit history. Upgrade adds an empty table,
-without inventing results or rewriting existing PR evidence, Checks, or pins.
+publication evidence while retaining audit history.
 
 ## Entity Relationship Diagrams
 
@@ -429,56 +312,25 @@ erDiagram
         INTEGER created_at_millis
         INTEGER retired_at_millis "NULL"
     }
-    assignment_execution_bindings {
-        TEXT assignment_id PK,FK
-        TEXT directory
-    }
-    assignment_sessions {
-        TEXT assignment_id PK,FK
-        TEXT session_id PK
-        INTEGER first_bootstrap_at_millis
-        INTEGER last_bootstrap_at_millis
-    }
-    assignment_context_bootstrap {
-        TEXT assignment_id PK,FK
-    }
     assignment_unknown_resource_resolutions {
         TEXT assignment_id PK,FK
         INTEGER confirmed_at_millis
         TEXT authority
         TEXT confirmation
     }
-    assignment_authorization_audits {
-        INTEGER id PK
-        TEXT assignment_id FK
-        TEXT capability_id
-        INTEGER created_at_millis
-        TEXT operation
-        INTEGER target_record_id FK
-        TEXT outcome
-        TEXT reason
-        TEXT correlation_id
-    }
 
     workspaces o|--o{ agent_assignments : workspace_id
     projects ||--o{ agent_assignments : project_slug
     records ||--o{ agent_assignments : record_id
-    records ||--o{ assignment_authorization_audits : target_record_id
     agent_assignments ||--o{ agent_assignment_resources : assignment_id
-    agent_assignments ||--o| assignment_execution_bindings : assignment_id
-    agent_assignments ||--o| assignment_context_bootstrap : assignment_id
-    agent_assignments ||--o{ assignment_sessions : assignment_id
     agent_assignments ||--o| assignment_unknown_resource_resolutions : assignment_id
-    agent_assignments ||--o{ assignment_authorization_audits : assignment_id
 ```
 
 ### 3. Dispatch configuration and worktrees
 
 `workspaces`, `projects`, and `records` refer to view 1; `agent_profiles` refers
 to view 2. Profile-selection edges each represent a **composite** FK.
-`agent_dispatch_configuration` and `dispatch_provider_generation` are standalone
-singletons coordinated by triggers, not a foreign key. Generation verification
-and provider identities also have no FK edges.
+Generation verification and provider identities have no FK edges.
 
 ```mermaid
 erDiagram
@@ -492,10 +344,6 @@ erDiagram
         TEXT path UK
         TEXT state
     }
-    project_agent_dispatch_configuration {
-        TEXT project_slug PK,FK
-        INTEGER task_concurrency_limit
-    }
     dispatch_holds {
         INTEGER record_id PK,FK
         TEXT reason
@@ -503,14 +351,6 @@ erDiagram
     task_base_commits {
         INTEGER record_id PK,FK
         TEXT base_commit
-    }
-    agent_dispatch_configuration {
-        INTEGER singleton PK
-        TEXT herdr_socket_path "NULL"
-        TEXT dispatch_workspace_id "NULL; legacy; no FK"
-        TEXT dispatch_workspace_root "NULL; legacy"
-        TEXT scan_lease_owner "NULL"
-        INTEGER scan_lease_until_millis "NULL"
     }
     workspace_dispatch_configuration {
         TEXT workspace_id PK,FK
@@ -521,24 +361,13 @@ erDiagram
         TEXT herdr_workspace_id UK "NULL; provider identity"
         INTEGER verified_generation "NULL; logical generation reference; no FK"
     }
-    dispatch_provider_generation {
-        INTEGER singleton PK
-        INTEGER generation
-    }
-    workspace_profile_preflight_blockers {
-        TEXT workspace_id PK,FK
-        TEXT record_type PK
-        INTEGER profile_revision "No FK"
-    }
 
     projects ||--o| project_managed_worktree_configuration : project_slug
-    projects ||--o| project_agent_dispatch_configuration : project_slug
     projects ||--o{ worktree_claims : project_slug
     records ||--o| worktree_claims : record_id
     records ||--o| dispatch_holds : record_id
     records ||--o| task_base_commits : record_id
     workspaces ||--o| workspace_dispatch_configuration : workspace_id
-    workspaces ||--o{ workspace_profile_preflight_blockers : workspace_id
     agent_profiles o|--o{ workspace_dispatch_configuration : task_profile
     agent_profiles o|--o{ workspace_dispatch_configuration : grilling_profile
 ```
@@ -924,21 +753,7 @@ There is no composite FK to `agent_profiles`.
 | Table | Columns and keys | Purpose |
 | --- | --- | --- |
 | `agent_assignment_resources` | `assignment_id TEXT` FK → `agent_assignments.id`, `resource_kind TEXT`, `resource_id TEXT`, `created_at_millis INTEGER`, `retired_at_millis INTEGER?`; PK `(assignment_id, resource_kind, resource_id)` | Tracks resources and retained cleanup evidence |
-| `assignment_execution_bindings` | `assignment_id TEXT` PK/FK → `agent_assignments.id`, `directory TEXT` | Execution directory binding |
-| `assignment_context_bootstrap` | `assignment_id TEXT` PK/FK → `agent_assignments.id` | Presence marks context bootstrap |
-| `assignment_sessions` | (`assignment_id TEXT` FK → `agent_assignments.id`, `session_id TEXT`) PK; `first_bootstrap_at_millis INTEGER`, `last_bootstrap_at_millis INTEGER` | Successful bootstrap provenance, retained after closure |
 | `assignment_unknown_resource_resolutions` | `assignment_id TEXT` PK/FK → `agent_assignments.id`, `confirmed_at_millis INTEGER`, `authority TEXT`, `confirmation TEXT` | Explicit resolution evidence for unknown resources |
-
-### `assignment_authorization_audits`
-
-- `id INTEGER`, PK.
-- `assignment_id TEXT`, FK → `agent_assignments.id`.
-- `capability_id TEXT`, `created_at_millis INTEGER`.
-- `operation TEXT`: `read-context`, `add-comment`, `complete-task`, `start-task`,
-  or `acknowledge`.
-- `target_record_id INTEGER`, FK → `records.id`.
-- `outcome TEXT`: `allowed` or `denied`.
-- `reason TEXT`, `correlation_id TEXT`.
 
 ## Managed worktrees and dispatch controls
 
@@ -946,26 +761,12 @@ There is no composite FK to `agent_profiles`.
 | --- | --- |
 | `project_managed_worktree_configuration` | `project_slug TEXT` PK/FK → `projects.slug`, `setup_hook TEXT` |
 | `worktree_claims` | `record_id INTEGER` PK/FK → `records.id`, `project_slug TEXT` FK → `projects.slug`, `path TEXT UNIQUE`, `state TEXT` in `reserving`, `active`, `cleanup-required` |
-| `project_agent_dispatch_configuration` | `project_slug TEXT` PK/FK → `projects.slug`, `task_concurrency_limit INTEGER` between 1 and 1024 |
 | `dispatch_holds` | `record_id INTEGER` PK/FK → `records.id`, `reason TEXT` with nonblank trimmed value |
 | `task_base_commits` | `record_id INTEGER` PK/FK → `records.id`, `base_commit TEXT` with nonblank trimmed value |
 
 `worktree_claims_requiring_cleanup` indexes `state` only where
 `state = 'cleanup-required'`. Single-Project Task eligibility, worktree retention,
 and Task Base Commit immutability are repository/application rules.
-
-### `agent_dispatch_configuration`
-
-A global singleton row (`singleton INTEGER PRIMARY KEY CHECK (singleton = 1)`).
-All other columns are nullable:
-
-- `herdr_socket_path TEXT?`.
-- `dispatch_workspace_id TEXT?`, `dispatch_workspace_root TEXT?`.
-- `scan_lease_owner TEXT?`, `scan_lease_until_millis INTEGER?`.
-
-The Workspace selection columns are retained legacy storage; current per-Workspace
-profile selections and provider bindings live in the next table. The scan lease
-coordinated the removed automatic dispatch scans.
 
 ### `workspace_dispatch_configuration`
 
@@ -984,24 +785,6 @@ Composite FKs `(task_profile_type, task_profile_revision)` and
 `agent_profiles(record_type, revision)`. Null revisions allow incomplete setup.
 The unique provider Workspace identity prevents two Forge Workspaces from sharing
 one binding in the same store.
-
-### `dispatch_provider_generation`
-
-- `singleton INTEGER`, PK, constrained to `1`.
-- `generation INTEGER`, nonnegative.
-
-Initialization seeds `(1, 0)`. Triggers increment the generation when a global
-configuration row with a socket path is inserted, or its socket path changes.
-Comparing it with `verified_generation` invalidates stale Workspace verification.
-
-### `workspace_profile_preflight_blockers`
-
-- `workspace_id TEXT`, FK → `workspaces.id`, ON DELETE CASCADE.
-- `record_type TEXT`: `task` or `grilling`.
-- `profile_revision INTEGER`, greater than zero; no FK to profiles.
-- Composite PK: `(workspace_id, record_type)`.
-
-Records profile preflight blockers per Workspace and dispatchable type.
 
 ## Manual attempt, evidence and freshness storage
 
@@ -1071,44 +854,11 @@ Records, history, Assignments, resources, and safety state.
 The initialization helpers still build the current schema in this order:
 base tables → Check, Manual outcome, Finding, and Template tables → Record/relationship/update
 initialization → Assignment, profile, audit, and worktree initialization →
-profile seeds → Workspace ownership → Record ownership → Workspace dispatch
+Workspace ownership → Record ownership → Workspace dispatch
 configuration and binding triggers. They are not an upgrade path for incompatible
 stores. Every subsequent breaking storage-contract change must advance the
-schema revision in `src/schema_compatibility.rs`. Revision 2 is the breaking
-Record-oriented Check/Finding contract, without Task classification metadata.
-Revision 3 adds immutable `record_checks.profile_revision` snapshots and full ordered
-Project templates beginning with Implementation. Revision 4 adds Manual attempts,
-evidence, freshness and durable atomic-outcome replay. Revision 5 adds Check-owned
-Finding verification and atomic handback outcomes. Revision-2, revision-3 and
-revision-4 stores are incompatible; no bindings or outcomes are inferred/backfilled.
-Revision 6 adds Record `execution_mode` and attributed `execution-mode-changed`
-updates. Revision-5 stores are incompatible; modes are not inferred from old
-lifecycle or Assignments. Mode changes preserve runtime history/resources and
-never clear holds or counters. A safely owned Dispatched Task's switch to Manual
-closes its leftover open `record_attempts` row through work invalidation.
-Revision 7 adds durable `task_retry_counts`, `task_progress` cycle baselines,
-verified-resolution accounting and append-only `task_progress_resets`. Revision-6
-stores are incompatible: historical attempts cannot safely receive empty budgets.
-Outcome acceptance, budget/hold effects and exact-replay persistence commit together;
-claims and evidence reconciliation reestablish exhausted remediation/no-progress holds
-after hold clearance. Explicit operator resume atomically clears the hold and resets
-only that Task's interrupted-Check retry counts; it preserves historical attempts,
-remediation state and ownership/resource blockers. This uses the existing schema.
-Recorded operator remediation reset requires safe ownership, preserves
-interrupted retries and holds, and exposes its latest 20 audit entries in WorkState.
-See bounded progress operations.
-
-Revision 8 adds `task_stacks`: `record_id` is a Record primary/foreign key;
-`predecessor` is a unique nullable self-table foreign key; `source_json` stores
-an explicit root destination or predecessor; `base_commit` is nullable until
-preparation; `publication_json` stores verified repository, URL, head branch/commit,
-base branch and evidence generation. Configuration and implied dependencies commit
-atomically. Preparation pins both this row and `task_base_commits`; publication and
-required history commit together. Final Check outcome acceptance and completion
-recheck publication against current output/generation. Mutable configuration is
-rejected once any affected Task is prepared. Revision-7 stores are incompatible:
-older writers cannot enforce stack publication gates. No migration is performed.
-See [Task stacks](../../docs/stacks.md).
+schema revision in `src/schema_compatibility.rs` and extend the offline upgrade
+(see [Upgrading from schema 20](#upgrading-from-schema-20)).
 
 Select a fresh store rather than inventing ownership or rewriting version markers.
 Any local reset is a separate operator action: first safely retire ownership and

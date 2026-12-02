@@ -171,6 +171,10 @@ cargo test --workspace
 git diff --check
 ```
 
+`cargo test --workspace` needs `python3`: the store's upgrade tests run the
+independent comparison script `tests/compare_schema_20_to_21.py` on a synthetic
+schema 20 store and its schema 21 upgrade.
+
 Historical runs have encountered ownership-lock/listener failures under
 parallel tests (`WouldBlock` / `AddrInUse`) and Forgeup executable registration
 failures (`Text file busy`). These are not blanket waivers: the Manual release

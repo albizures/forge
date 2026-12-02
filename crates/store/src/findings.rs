@@ -33,8 +33,8 @@ fn page_args(after: Option<u64>, limit: u32) -> Result<(), RegistrationError> {
     }
     Ok(())
 }
-const ACTIVITY_COLUMNS: &str = "id, finding_id, action, actor, assignment_id, message, revision, dirty, created_at_millis, response, amendment";
-fn activity(row: &rusqlite::Row<'_>) -> rusqlite::Result<FindingActivity> {
+pub(super) const ACTIVITY_COLUMNS: &str = "id, finding_id, action, actor, assignment_id, message, revision, dirty, created_at_millis, response, amendment";
+pub(super) fn activity(row: &rusqlite::Row<'_>) -> rusqlite::Result<FindingActivity> {
     Ok(FindingActivity {
         id: row.get::<_, i64>(0)?.cast_unsigned(),
         finding_id: row.get::<_, i64>(1)?.cast_unsigned(),

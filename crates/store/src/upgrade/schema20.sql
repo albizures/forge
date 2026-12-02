@@ -1,4 +1,4 @@
--- Frozen schema 8 DDL. No user data or seed values.
+-- Frozen schema 20 DDL. No user data or seed values.
 CREATE TABLE agent_assignment_resources (
                 assignment_id TEXT NOT NULL REFERENCES agent_assignments(id),
                 resource_kind TEXT NOT NULL,
@@ -65,12 +65,46 @@ CREATE TABLE assignment_execution_bindings (
                 assignment_id TEXT PRIMARY KEY NOT NULL REFERENCES agent_assignments(id),
                 directory TEXT NOT NULL
             );
+CREATE TABLE assignment_nudges (
+    assignment_id TEXT PRIMARY KEY NOT NULL REFERENCES agent_assignments(id),
+    last_completion_seq INTEGER NOT NULL CHECK (last_completion_seq >= 0),
+    total INTEGER NOT NULL CHECK (total >= 0),
+    consecutive_no_commit INTEGER NOT NULL CHECK (consecutive_no_commit >= 0),
+    last_head TEXT,
+    pending_explanation TEXT
+);
+CREATE TABLE assignment_prompt_intents (
+    assignment_id TEXT NOT NULL REFERENCES agent_assignments(id),
+    sequence INTEGER NOT NULL CHECK (sequence >= 1),
+    completion_seq INTEGER NOT NULL CHECK (completion_seq >= 0),
+    consecutive_no_commit INTEGER NOT NULL CHECK (consecutive_no_commit >= 0),
+    head TEXT NOT NULL,
+    created_at_millis INTEGER NOT NULL,
+    settled_at_millis INTEGER,
+    settlement TEXT CHECK (settlement IN ('confirmed', 'uncertain')),
+    PRIMARY KEY (assignment_id, sequence),
+    CHECK ((settled_at_millis IS NULL) = (settlement IS NULL))
+);
+CREATE TABLE assignment_sessions (
+    assignment_id TEXT NOT NULL REFERENCES agent_assignments(id),
+    session_id TEXT NOT NULL,
+    first_bootstrap_at_millis INTEGER NOT NULL,
+    last_bootstrap_at_millis INTEGER NOT NULL,
+    PRIMARY KEY (assignment_id, session_id)
+);
 CREATE TABLE assignment_unknown_resource_resolutions (
                 assignment_id TEXT PRIMARY KEY NOT NULL REFERENCES agent_assignments(id),
                 confirmed_at_millis INTEGER NOT NULL,
                 authority TEXT NOT NULL,
                 confirmation TEXT NOT NULL
             );
+CREATE TABLE builds_on_dependencies (
+    from_id INTEGER PRIMARY KEY,
+    to_id INTEGER NOT NULL UNIQUE,
+    kind TEXT NOT NULL DEFAULT 'depends-on' CHECK(kind = 'depends-on'),
+    FOREIGN KEY(from_id, to_id, kind) REFERENCES record_relationships(from_id, to_id, kind) ON DELETE CASCADE,
+    CHECK(from_id != to_id)
+);
 CREATE TABLE check_activities (
         id INTEGER PRIMARY KEY NOT NULL, check_id INTEGER NOT NULL REFERENCES record_checks(id),
         assessment_id INTEGER NOT NULL REFERENCES check_assessments(id),
@@ -96,6 +130,19 @@ CREATE TABLE finding_activities (
         action TEXT NOT NULL CHECK(action IN ('raise','resolve','respond','dismiss','reopen','amend','note','assign-verification')), actor TEXT NOT NULL, assignment_id TEXT,
         response TEXT CHECK(response IN ('fixed','rejected')), amendment TEXT,
         message TEXT NOT NULL, revision TEXT, dirty INTEGER, created_at_millis INTEGER NOT NULL);
+CREATE TABLE forced_completions (
+        record_id INTEGER PRIMARY KEY NOT NULL REFERENCES records(id),
+        update_id INTEGER NOT NULL UNIQUE REFERENCES record_updates(id),
+        actor TEXT NOT NULL CHECK(length(trim(actor)) > 0),
+        resolution TEXT NOT NULL CHECK(length(trim(resolution)) > 0),
+        bypassed_gates_json TEXT NOT NULL);
+CREATE TABLE ordering_only_dependencies (
+    from_id INTEGER NOT NULL,
+    to_id INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind = 'depends-on'),
+    PRIMARY KEY (from_id, to_id),
+    FOREIGN KEY (from_id, to_id, kind) REFERENCES record_relationships(from_id, to_id, kind) ON DELETE CASCADE
+);
 CREATE TABLE project_agent_dispatch_configuration (
                 project_slug TEXT PRIMARY KEY NOT NULL REFERENCES projects(slug),
                 task_concurrency_limit INTEGER NOT NULL CHECK (task_concurrency_limit BETWEEN 1 AND 1024)
@@ -184,6 +231,11 @@ CREATE TABLE records (
                 completion_resolution TEXT,
                 execution_mode TEXT NOT NULL DEFAULT 'manual' CHECK(execution_mode IN ('manual', 'dispatched'))
             );
+CREATE TABLE retained_work_recoveries (
+    source_assignment TEXT PRIMARY KEY REFERENCES agent_assignments(id),
+    record_id INTEGER NOT NULL REFERENCES records(id),
+    recovery_json TEXT NOT NULL
+);
 CREATE TABLE task_base_commits (
                 record_id INTEGER PRIMARY KEY NOT NULL REFERENCES records(id),
                 base_commit TEXT NOT NULL CHECK (length(trim(base_commit)) > 0)
@@ -205,6 +257,10 @@ CREATE TABLE task_stacks (
         publication_json TEXT,
         CHECK(predecessor IS NULL OR predecessor != record_id)
     );
+CREATE TABLE task_unchanged_results (
+    record_id INTEGER PRIMARY KEY REFERENCES task_stacks(record_id),
+    evidence_json TEXT NOT NULL
+);
 CREATE TABLE workspace_dispatch_configuration (
             workspace_id TEXT PRIMARY KEY NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
             task_profile_type TEXT NOT NULL DEFAULT 'task' CHECK(task_profile_type = 'task'),
@@ -256,6 +312,10 @@ CREATE INDEX findings_by_record ON record_findings(record_id, id);
 CREATE TRIGGER immutable_assignment_check_attempt
         BEFORE UPDATE ON assignment_check_attempts
         BEGIN SELECT RAISE(ABORT, 'Assignment Check binding is immutable'); END;
+CREATE TRIGGER immutable_retained_work_recovery_delete BEFORE DELETE ON retained_work_recoveries
+BEGIN SELECT RAISE(ABORT, 'retained work recovery is immutable'); END;
+CREATE TRIGGER immutable_retained_work_recovery_update BEFORE UPDATE ON retained_work_recoveries
+BEGIN SELECT RAISE(ABORT, 'retained work recovery is immutable'); END;
 CREATE UNIQUE INDEX one_open_agent_assignment_per_record
                 ON agent_assignments(record_id) WHERE closed_at_millis IS NULL;
 CREATE UNIQUE INDEX one_open_record_attempt ON record_attempts(record_id) WHERE closed = 0;
@@ -289,6 +349,7 @@ CREATE TRIGGER record_relationship_workspace
 CREATE TRIGGER record_workspace_immutable
          BEFORE UPDATE OF workspace_id ON records
          BEGIN SELECT RAISE(ABORT, 'Record Workspace is immutable'); END;
+CREATE INDEX retained_work_by_record ON retained_work_recoveries(record_id);
 CREATE INDEX template_changes_by_project ON project_check_template_changes(project_slug, id);
 CREATE INDEX work_invalidations_by_record ON record_work_invalidations(record_id, id);
 CREATE TRIGGER workspace_identity_immutable

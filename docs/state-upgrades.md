@@ -5,74 +5,15 @@ another. It preserves the source database and upgrades a consistent copy. Ordina
 repository opening still rejects incompatible schemas before initialization writes;
 it never migrates, resets, or rewrites an older store's marker.
 
-Supported transfers target schema **20** from schemas **7** through **20**.
-The 19 → 20 step adds the empty `assignment_nudges` and `assignment_prompt_intents`
-tables for Nudge counters and
-durable prompt intents. No Nudge or prompt intent is invented for existing Assignments;
-ordinary schema-19 opening rejects before writes. The `pending_explanation` column
-(resume text from earlier revisions) belongs to this same unreleased revision rather than a 21st step;
-stores created from an earlier revision-20 development build must be recreated.
-The same step removes the retired agent-submitted handoff state (formerly
-"Continuations"). It **drops** the `check_continuations` and `check_continuation_resets`
-tables rather than keeping them read-only, because no read surface (Update Log, Record
-history, work inspection) depends on them; their counters, latest checkpoints and reset
-audit rows are not preserved. It also rewrites retired shapes inside `record_attempts`
-so historical rows keep decoding: `continuation` is removed from `attempt_json` and
-`result_json.attempt`, and a closed attempt whose disposition was the retired handoff is
-recorded as `interrupted`. Every attempt row is kept. All other earlier tables are
-preserved byte-for-byte. The change is folded into revision 20 rather than a 21st
-revision because revision 20 has not been released; main is at revision 19, so a real
-revision-19 store with handoff rows takes one 19 → 20 step. The unreleased-development
-rule above still applies to revision-20 builds that predate this change.
-The 18 → 19 step fences corrected Repository/branch/Base Commit revalidation for
-clean checkpoints and salvage, configuration-independent cleanliness checks, and
-v2 dirty fingerprints including extended index flags (not mutable stat-cache data).
-SQL and wire shapes do not change. Explicit isolated upgrade preserves all stored
-values and advances only the marker; ordinary schema-18 opening rejects before writes.
-No fingerprint or recovery authority is rewritten. Existing v1 dirty authorizations
-remain historical and fail closed at dispatch; exact retries return the original
-audit, not refreshed authority. There is no supported in-place reauthorization of
-an unconsumed old dirty recovery: preserve it for separately approved operator
-recovery design. Do not edit persistence, clear safety checks or discard work.
-The 17 → 18 step is a semantic safety-contract upgrade: dirty salvage now requires
-a content-bound retained-state fingerprint and one-use successor input validation.
-Tables do not change. Existing recovery JSON, history and counters remain byte-exact;
-no fingerprints or authorization are invented. Older binaries must not open schema
-18 and ignore this binding. Ordinary opening of schema 17 rejects before writes;
-only explicit isolated upgrade advances the marker transactionally.
-The 16 → 17 step adds empty retained-work recovery authority/audit. It never
-adopts unreported commits or invents historical authorization. Existing counters,
-checkpoints, outcomes, Findings, immutable pins and ownership evidence are retained.
-Revision 17 also stops ordinary drift reconciliation from selecting unexplained
-commits as trusted successor input; explicit operator authorization is required.
-The 15 → 16 step preserves continuation accounting/checkpoint bytes, permits zero
-counts after explicit operator reset, and adds empty Check reset audit history.
-It invents no resets and renews no existing allowance.
-The 13 → 14 step adds empty Assignment session provenance; 14 → 15 adds empty
-Check-scoped continuation accounting/checkpoints. Neither step invents historical
-events or rewrites accepted outcomes. Existing continuation budgets/context and
-replay data are retained exactly during same-schema transfer. All steps require
-explicit isolated staging conversion, never an ordinary-open upgrade.
-The 7 → 8 step adds an empty `task_stacks` table; the 8 → 9 step adds an empty
-`ordering_only_dependencies` table; the 9 → 10 step adds an empty
-`task_unchanged_results` table; the 10 → 11 step adds an empty
-`forced_completions` table; 11 → 12 adds `builds_on_dependencies`.
-The semantic 12 → 13 step applies these explicit rules:
-
-- Legacy Stack predecessor links become `builds-on`, absorbing their associated
-  dependency rather than creating two kinds on the same pair.
-- Explicit ordering-only dependencies become `waits-for`.
-- Ordinary dependencies on indirect Stack ancestors become `waits-for`, retaining
-  the direct completion constraint as well as the chain's transitive inheritance.
-- Same-Spec ordinary Task dependencies without required ancestry are unresolved
-  intent, not inferred waiting or code consumption.
-- Other permitted ordinary prerequisites become `waits-for`, including standalone,
-  cross-Project, Projectless, Spec and eligible Task-to-Grilling cases.
-
-Upgrades invent no execution evidence, unchanged results, forced completions,
-branches, or Check pins. Existing publication evidence and commit pins are preserved. Earlier, newer,
-foreign, corrupt, and structurally inconsistent stores are rejected. A same-schema
-application update still needs state transfer because Revision State is isolated.
+Supported transfers target schema **21** from schema **20**, plus same-schema
+transfers of schema 21. A store at schema 19 or older is refused with a pointer to
+Forge's Stop revision (`56cd147`): upgrade it to schema 20 there first. The 20 → 21
+step drops the tables nothing reads any more and keeps every other table row for
+row; it refuses only open Assignments, unretired Assignment resources and a live
+dispatch scan lease. The [store README](../crates/store/README.md#upgrading-from-schema-20)
+lists the tables and the checks. Newer, foreign, corrupt and structurally
+inconsistent stores are rejected. A same-schema application update still needs
+state transfer because Revision State is isolated.
 
 ## Preconditions
 
@@ -171,45 +112,14 @@ This never merges that work. `discard` accepts only an unchanged, unactivated
 publication, archives it as `prepared.db`, and resets the destination to empty. It
 refuses changed/user-written destinations and activated upgrades.
 
-## Explicit legacy intent decisions
+## Waits-For decisions
 
-An unresolved conversion fails before publication and reports every affected
-`blocked -> prerequisite` Record pair. Source state stays untouched; the target
-remains unactivated. Plan reports structural compatibility and ownership blockers;
-intent validation runs inside the staging conversion, not by mutating the source.
-
-For an intentional completion-only prerequisite, create a JSON file:
-
-```json
-[{"from_id": 123, "to_id": 122}]
-```
-
-Then use the public workflow (archive a failed attempt before changing its input):
-
-```sh
-forgeup upgrade recover --to new
-forgeup upgrade prepare --from old --to new --confirm-agents-stopped \
-  --waits-for-decisions decisions.json
-```
-
-Only unresolved dependencies may receive decisions. When both endpoint Records
-are Done, an explicit completion-only decision may classify the legacy edge,
-including under a started or completed Spec. It does not change completion,
-history, execution configuration, or retained evidence; all preservation and
-validation gates still apply. Otherwise, duplicate, extraneous, started/completed,
-prepared, or started-Spec decisions fail closed. For code
-inheritance, use the source revision's public Stack configuration workflow before
-preparing a new snapshot; its normal lifecycle restrictions still apply. There is
-no hand-edited storage repair, migration-created branch, or fabricated Check result.
-
-The parsed decisions are retained in the receipt and copied to a unique private
-per-attempt adapter input. Exact preparation retries must supply the same decisions;
-editing the operator file cannot change an existing attempt. Changed decisions
-require recovery/abandonment and a new preparation. Offline interface 2 advertises
-`waits_for_decisions` and accepts an optional migrate input; interface-1 targets
-default to no decision capability and never receive that input. This interface
-revision is separate from storage schema 13 and the unchanged daemon Management
-Protocol revision 1.
+Offline interface 2 lets a target advertise `waits_for_decisions` and accept an
+optional decisions file (`forgeup upgrade prepare --waits-for-decisions FILE`).
+The current target advertises `waits_for_decisions: false`: Forgeup refuses a
+non-empty decisions file before migrating, and the target refuses one too. This
+interface revision is separate from the storage schema and the unchanged daemon
+Management Protocol revision 1.
 
 ## Recovery and retries
 
@@ -290,7 +200,7 @@ binaries; unit tests do not certify every historical version.
 - Shared offline contracts live in `forge-app::storage_upgrade`; this dependency
   keeps manager/target types consistent without duplicating application SQL.
 - Storage conversion and validation live in `crates/store/src/upgrade.rs`, with
-  frozen schema contracts and version-specific migrations under `src/upgrade/`.
+  the frozen schema 20 contract and the 20 → 21 step under `src/upgrade/`.
 - The target adapter is `forge-server --state-upgrade ...`; it never binds a
   listener. It is an internal manager interface, not a supported standalone manual
   database upgrade command. Callers must enforce daemon ownership separately.
@@ -317,16 +227,13 @@ python3 -m unittest discover -s tests -p 'test_state_upgrades.py'
 ```
 
 The subprocess test defaults to `target/release` (`FORGE_TEST_BIN_DIR` overrides it).
-It waits for real persisted dispatch leases to expire rather than resetting them.
 Debug binaries can exceed its command timeout due to hashing large unoptimized
-artifacts. Tests cover each source schema 7 through 13, same-schema transfer, real
-Record/Comment/Update preservation, public unresolved-intent diagnostics and
-explicit decision retries, non-activation, managed startup rejection, and rollback
-acknowledgement. Store fixtures cover direct/indirect ancestry, explicit waits,
-standalone/cross-Project/Projectless waits, retained completed publication and
-unchanged results, prepared successors, and forced-completion evidence. Rust tests
-add transaction failure injection, WAL snapshots, structural incompatibility,
-concurrent ownership, interrupted journal phases, stale source acceptance,
-non-pristine destinations, changed publication, symlink boundaries, and retries.
+artifacts. It covers a same-schema transfer with real Record/Comment/Update
+preservation, managed startup rejection and rollback acknowledgement, and a
+schema 20 → 21 upgrade of the synthetic store followed by the comparison script.
+Rust tests in `crates/store` cover each refusal, the forced failure of each
+in-transaction check, an undecodable Record, WAL snapshots and structural
+incompatibility; `crates/forgeup` covers plan, prepare and activate with the real
+binaries.
 These local tests are not production migration sign-off or cross-platform crash/
 power-loss certification. Apply the deployment owner's backup and recovery policy.

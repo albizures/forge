@@ -1,9 +1,11 @@
+//! Forced failures of each in-transaction check of the 20 to 21 step. A source
+//! Record this version cannot decode is covered through the public entry point in
+//! `tests/storage_upgrades.rs`.
 use super::*;
 use crate::SqliteProjectRepository;
-use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 
 #[test]
-fn frozen_contracts_and_advertised_target_match_ordinary_initialization() {
+fn a_fresh_store_is_the_pristine_target_schema() {
     let repo = SqliteProjectRepository::in_memory().unwrap();
     let c = repo.connection.lock().unwrap();
     let actual = inspection(&c).unwrap();
@@ -11,293 +13,58 @@ fn frozen_contracts_and_advertised_target_match_ordinary_initialization() {
     assert!(actual.pristine);
 }
 
-#[test]
-fn failed_schema_stamp_rolls_back_ddl_and_all_existing_data() {
-    let repo = SqliteProjectRepository::in_memory().unwrap();
-    let mut c = repo.connection.lock().unwrap();
-    c.execute_batch(
-        "DROP TABLE assignment_prompt_intents; DROP TABLE assignment_nudges; DROP TABLE retained_work_recoveries; DROP TABLE assignment_sessions; DROP TABLE builds_on_dependencies; DROP TABLE forced_completions; DROP TABLE task_unchanged_results; DROP TABLE ordering_only_dependencies; DROP TABLE task_stacks; PRAGMA user_version=7",
-    )
-    .unwrap();
-    let before = inspection(&c).unwrap();
-    c.authorizer(Some(|context: AuthContext<'_>| match context.action {
-        AuthAction::Pragma {
-            pragma_name: "user_version",
-            pragma_value: Some("8"),
-        } => Authorization::Deny,
-        _ => Authorization::Allow,
-    }))
-    .unwrap();
-    assert!(migrate_connection(&mut c).is_err());
-    c.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
+fn synthetic_twenty() -> Connection {
+    let c = Connection::open_in_memory().unwrap();
+    c.execute_batch(include_str!("upgrade/schema20.sql"))
         .unwrap();
+    c.execute_batch(include_str!("../tests/fixtures/schema20_synthetic.sql"))
+        .unwrap();
+    c
+}
+
+/// Forces one in-transaction check to fail and proves the whole step rolled back.
+fn assert_rolled_back(fault: &str, expected: &str) {
+    let mut c = synthetic_twenty();
+    let before = inspection(&c).unwrap();
+
+    let refused = migrate_connection(&mut c, |tx| tx.execute_batch(fault).map_err(storage_error))
+        .unwrap_err();
+
+    assert!(refused.message.contains(expected), "{}", refused.message);
     assert_eq!(inspection(&c).unwrap(), before);
-    assert!(
-        !c.prepare("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='task_stacks')")
-            .unwrap()
-            .query_row([], |r| r.get::<_, bool>(0))
-            .unwrap()
+}
+
+#[test]
+fn a_failed_integrity_check_rolls_back_the_step() {
+    assert_rolled_back(
+        "PRAGMA ignore_check_constraints = ON;
+         UPDATE records SET status = 'lost' WHERE id = 4;
+         PRAGMA ignore_check_constraints = OFF;",
+        "SQLite integrity check failed",
     );
 }
 
 #[test]
-fn failed_nine_stamp_rolls_back_designation_schema_without_rewriting_old_tables() {
-    let mut c = reference(8).unwrap();
-    c.execute_batch("PRAGMA application_id=1179603527; PRAGMA user_version=8;")
-        .unwrap();
-    let before = inspection(&c).unwrap();
-    c.authorizer(Some(|context: AuthContext<'_>| match context.action {
-        AuthAction::Pragma {
-            pragma_name: "user_version",
-            pragma_value: Some("9"),
-        } => Authorization::Deny,
-        _ => Authorization::Allow,
-    }))
-    .unwrap();
-    assert!(migrate_connection(&mut c).is_err());
-    c.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
-        .unwrap();
-    assert_eq!(inspection(&c).unwrap(), before);
-}
-
-#[test]
-fn failed_ten_stamp_rolls_back_unchanged_schema_without_rewriting_history() {
-    let mut c = reference(9).unwrap();
-    c.pragma_update(None, "application_id", APPLICATION_ID)
-        .unwrap();
-    let before = inspection(&c).unwrap();
-    c.authorizer(Some(|context: AuthContext<'_>| match context.action {
-        AuthAction::Pragma {
-            pragma_name: "user_version",
-            pragma_value: Some("10"),
-        } => Authorization::Deny,
-        _ => Authorization::Allow,
-    }))
-    .unwrap();
-    assert!(migrate_connection(&mut c).is_err());
-    c.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
-        .unwrap();
-    assert_eq!(inspection(&c).unwrap(), before);
-}
-
-#[test]
-fn failed_twelve_stamp_rolls_back_topology_schema_without_inventing_intent() {
-    let mut c = reference(11).unwrap();
-    c.pragma_update(None, "application_id", APPLICATION_ID)
-        .unwrap();
-    let before = inspection(&c).unwrap();
-    c.authorizer(Some(|context: AuthContext<'_>| match context.action {
-        AuthAction::Pragma {
-            pragma_name: "user_version",
-            pragma_value: Some("12"),
-        } => Authorization::Deny,
-        _ => Authorization::Allow,
-    }))
-    .unwrap();
-    assert!(migrate_connection(&mut c).is_err());
-    c.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
-        .unwrap();
-    assert_eq!(inspection(&c).unwrap(), before);
-}
-
-#[test]
-fn failed_eleven_stamp_rolls_back_override_schema_without_rewriting_history() {
-    let mut c = reference(10).unwrap();
-    c.pragma_update(None, "application_id", APPLICATION_ID)
-        .unwrap();
-    let before = inspection(&c).unwrap();
-    c.authorizer(Some(|context: AuthContext<'_>| match context.action {
-        AuthAction::Pragma {
-            pragma_name: "user_version",
-            pragma_value: Some("11"),
-        } => Authorization::Deny,
-        _ => Authorization::Allow,
-    }))
-    .unwrap();
-    assert!(migrate_connection(&mut c).is_err());
-    c.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
-        .unwrap();
-    assert_eq!(inspection(&c).unwrap(), before);
-}
-
-#[test]
-fn session_schema_expansion_preserves_history_and_stamp_failure_rolls_back() {
-    let mut c = reference(13).unwrap();
-    c.pragma_update(None, "application_id", APPLICATION_ID)
-        .unwrap();
-    let before = inspection(&c).unwrap();
-    c.authorizer(Some(|context: AuthContext<'_>| match context.action {
-        AuthAction::Pragma {
-            pragma_name: "user_version",
-            pragma_value: Some("14"),
-        } => Authorization::Deny,
-        _ => Authorization::Allow,
-    }))
-    .unwrap();
-    assert!(migrate_connection(&mut c).is_err());
-    c.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
-        .unwrap();
-    assert_eq!(inspection(&c).unwrap(), before);
-    let after = migrate_connection(&mut c).unwrap();
-    assert_eq!(after.schema, Some(20));
-    for table in before
-        .tables
-        .into_iter()
-        .filter(|t| !t.name.starts_with("check_continuation"))
-    {
-        assert!(after.tables.contains(&table));
-    }
-    assert_eq!(
-        after
-            .tables
-            .iter()
-            .find(|t| t.name == "assignment_sessions")
-            .unwrap()
-            .rows,
-        0
-    );
-    assert_eq!(migrate_connection(&mut c).unwrap(), after);
-}
-
-#[test]
-fn continuation_reset_schema_stamp_failure_rolls_back_rebuild_and_audit_table() {
-    let mut c = reference(15).unwrap();
-    c.pragma_update(None, "application_id", APPLICATION_ID)
-        .unwrap();
-    let before = inspection(&c).unwrap();
-    c.authorizer(Some(|context: AuthContext<'_>| match context.action {
-        AuthAction::Pragma {
-            pragma_name: "user_version",
-            pragma_value: Some("16"),
-        } => Authorization::Deny,
-        _ => Authorization::Allow,
-    }))
-    .unwrap();
-    assert!(migrate_connection(&mut c).is_err());
-    c.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
-        .unwrap();
-    assert_eq!(inspection(&c).unwrap(), before);
-    assert_eq!(migrate_connection(&mut c).unwrap().schema, Some(20));
-}
-
-#[test]
-fn continuation_expansion_is_empty_and_stamp_failure_rolls_back() {
-    let mut c = reference(14).unwrap();
-    c.pragma_update(None, "application_id", APPLICATION_ID)
-        .unwrap();
-    let before = inspection(&c).unwrap();
-    c.authorizer(Some(|context: AuthContext<'_>| match context.action {
-        AuthAction::Pragma {
-            pragma_name: "user_version",
-            pragma_value: Some("15"),
-        } => Authorization::Deny,
-        _ => Authorization::Allow,
-    }))
-    .unwrap();
-    assert!(migrate_connection(&mut c).is_err());
-    c.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
-        .unwrap();
-    assert_eq!(inspection(&c).unwrap(), before);
-    let after = migrate_connection(&mut c).unwrap();
-    assert_eq!(after.schema, Some(20));
-    for table in before
-        .tables
-        .into_iter()
-        .filter(|t| !t.name.starts_with("check_continuation"))
-    {
-        assert!(after.tables.contains(&table));
-    }
-    assert!(
-        after
-            .tables
-            .iter()
-            .all(|t| !t.name.starts_with("check_continuation"))
-    );
-    assert_eq!(migrate_connection(&mut c).unwrap(), after);
-}
-
-#[test]
-fn dirty_recovery_semantic_stamp_failure_preserves_all_old_facts() {
-    verify_semantic_stamp_rollback(17, "18");
-}
-
-#[test]
-fn extended_index_flags_semantic_stamp_failure_preserves_all_old_facts() {
-    verify_semantic_stamp_rollback(18, "19");
-}
-
-fn verify_semantic_stamp_rollback(source: u32, denied: &'static str) {
-    let mut c = reference(source).unwrap();
-    c.pragma_update(None, "application_id", APPLICATION_ID)
-        .unwrap();
-    let before = inspection(&c).unwrap();
-    c.authorizer(Some(move |context: AuthContext<'_>| match context.action {
-        AuthAction::Pragma {
-            pragma_name: "user_version",
-            pragma_value: Some(value),
-        } if value == denied => Authorization::Deny,
-        _ => Authorization::Allow,
-    }))
-    .unwrap();
-    assert!(migrate_connection(&mut c).is_err());
-    c.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
-        .unwrap();
-    assert_eq!(inspection(&c).unwrap(), before);
-    let after = migrate_connection(&mut c).unwrap();
-    assert_eq!(after.schema, Some(20));
-    // Only the empty Nudge tables are new; every earlier table is byte-exact.
-    assert!(
-        before
-            .tables
-            .iter()
-            .filter(|t| !t.name.starts_with("check_continuation"))
-            .all(|t| after.tables.contains(t))
+fn a_failed_foreign_key_check_rolls_back_the_step() {
+    assert_rolled_back(
+        "PRAGMA defer_foreign_keys = ON;
+         INSERT INTO record_comments VALUES (99, 999, 1, NULL, 'Orphan');",
+        "foreign key validation failed: record_comments row 99 has no records",
     );
 }
 
 #[test]
-fn retained_work_schema_stamp_failure_rolls_back_all_authority_ddl() {
-    let mut c = reference(16).unwrap();
-    c.pragma_update(None, "application_id", APPLICATION_ID)
-        .unwrap();
-    let before = inspection(&c).unwrap();
-    c.authorizer(Some(|context: AuthContext<'_>| match context.action {
-        AuthAction::Pragma {
-            pragma_name: "user_version",
-            pragma_value: Some("17"),
-        } => Authorization::Deny,
-        _ => Authorization::Allow,
-    }))
-    .unwrap();
-    assert!(migrate_connection(&mut c).is_err());
-    c.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)
-        .unwrap();
-    assert_eq!(inspection(&c).unwrap(), before);
-    let after = migrate_connection(&mut c).unwrap();
-    assert_eq!(after.schema, Some(20));
-    assert_eq!(
-        after
-            .tables
-            .iter()
-            .find(|t| t.name == "retained_work_recoveries")
-            .unwrap()
-            .rows,
-        0
+fn a_changed_kept_row_rolls_back_the_step() {
+    assert_rolled_back(
+        "UPDATE worktree_claims SET state = 'active' WHERE record_id = 10",
+        "the step changed kept table worktree_claims",
     );
 }
 
 #[test]
-fn unresolved_execution_resources_block_snapshot_and_migration() {
-    let repo = SqliteProjectRepository::in_memory().unwrap();
-    let mut c = repo.connection.lock().unwrap();
-    // Active leases are retained, not reset as an incidental migration effect.
-    c.execute_batch("DROP TABLE assignment_prompt_intents; DROP TABLE assignment_nudges; DROP TABLE retained_work_recoveries; DROP TABLE assignment_sessions; DROP TABLE builds_on_dependencies; DROP TABLE forced_completions; DROP TABLE task_unchanged_results; DROP TABLE ordering_only_dependencies; DROP TABLE task_stacks; PRAGMA user_version=7; INSERT INTO agent_dispatch_configuration(singleton, scan_lease_owner, scan_lease_until_millis) VALUES(1,'old-daemon',9223372036854775807)").unwrap();
-    let before = inspection(&c).unwrap();
-    assert!(
-        before
-            .blockers
-            .contains(&"active dispatch scan lease".into())
+fn a_dropped_table_left_behind_rolls_back_the_step() {
+    assert_rolled_back(
+        "CREATE TABLE assignment_nudges (assignment_id TEXT)",
+        "the step kept dropped table assignment_nudges",
     );
-    assert!(migrate_connection(&mut c).is_err());
-    assert_eq!(inspection(&c).unwrap(), before);
 }

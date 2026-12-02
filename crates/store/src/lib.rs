@@ -20,7 +20,6 @@ mod checks;
 mod completion;
 mod execution_modes;
 mod findings;
-mod nudges;
 mod ordering_dependencies;
 mod outcome_findings;
 mod outcomes;
@@ -182,29 +181,11 @@ impl SqliteProjectRepository {
                 retired_at_millis INTEGER,
                 PRIMARY KEY (assignment_id, resource_kind, resource_id)
             );
-            CREATE TABLE IF NOT EXISTS assignment_execution_bindings (
-                assignment_id TEXT PRIMARY KEY NOT NULL REFERENCES agent_assignments(id),
-                directory TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS assignment_context_bootstrap (
-                assignment_id TEXT PRIMARY KEY NOT NULL REFERENCES agent_assignments(id)
-            );
             CREATE TABLE IF NOT EXISTS assignment_unknown_resource_resolutions (
                 assignment_id TEXT PRIMARY KEY NOT NULL REFERENCES agent_assignments(id),
                 confirmed_at_millis INTEGER NOT NULL,
                 authority TEXT NOT NULL,
                 confirmation TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS assignment_authorization_audits (
-                id INTEGER PRIMARY KEY NOT NULL,
-                assignment_id TEXT NOT NULL REFERENCES agent_assignments(id),
-                capability_id TEXT NOT NULL,
-                created_at_millis INTEGER NOT NULL,
-                operation TEXT NOT NULL CHECK (operation IN ('read-context', 'add-comment', 'complete-task', 'start-task', 'acknowledge')),
-                target_record_id INTEGER NOT NULL REFERENCES records(id),
-                outcome TEXT NOT NULL CHECK (outcome IN ('allowed', 'denied')),
-                reason TEXT NOT NULL,
-                correlation_id TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS project_managed_worktree_configuration (
                 project_slug TEXT PRIMARY KEY NOT NULL REFERENCES projects(slug),
@@ -218,18 +199,6 @@ impl SqliteProjectRepository {
             );
             CREATE INDEX IF NOT EXISTS worktree_claims_requiring_cleanup
                 ON worktree_claims(state) WHERE state = 'cleanup-required';
-            CREATE TABLE IF NOT EXISTS agent_dispatch_configuration (
-                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-                herdr_socket_path TEXT,
-                dispatch_workspace_id TEXT,
-                dispatch_workspace_root TEXT,
-                scan_lease_owner TEXT,
-                scan_lease_until_millis INTEGER
-            );
-            CREATE TABLE IF NOT EXISTS project_agent_dispatch_configuration (
-                project_slug TEXT PRIMARY KEY NOT NULL REFERENCES projects(slug),
-                task_concurrency_limit INTEGER NOT NULL CHECK (task_concurrency_limit BETWEEN 1 AND 1024)
-            );
             CREATE TABLE IF NOT EXISTS dispatch_holds (
                 record_id INTEGER PRIMARY KEY NOT NULL REFERENCES records(id),
                 reason TEXT NOT NULL CHECK (length(trim(reason)) > 0)
@@ -240,16 +209,9 @@ impl SqliteProjectRepository {
             );",
             )
             .map_err(storage_error)?;
-        connection
-            .execute_batch(include_str!("upgrade/assignment_sessions.sql"))
-            .map_err(storage_error)?;
         completion::schema(connection)?;
         checks::schema(connection)?;
         outcomes::schema(connection)?;
-        nudges::schema(connection)?;
-        if !connection.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'retained_work_recoveries')", [], |r| r.get::<_, bool>(0)).map_err(storage_error)? {
-            connection.execute_batch(include_str!("upgrade/retained_work.sql")).map_err(storage_error)?;
-        }
         task_progress::schema(connection)?;
         findings::schema(connection)?;
         check_templates::schema(connection)?;
@@ -258,7 +220,6 @@ impl SqliteProjectRepository {
         migrate_record_updates_schema(connection)?;
         migrate_agent_assignment_schema(connection)?;
         migrate_agent_profile_schema(connection)?;
-        migrate_assignment_authorization_audit_schema(connection)?;
         migrate_managed_worktree_schema(connection)?;
         workspaces::initialize(connection)?;
         record_workspaces::initialize(connection)?;
@@ -1803,61 +1764,8 @@ fn migrate_agent_assignment_schema(connection: &Connection) -> Result<(), Regist
             )
             .map_err(storage_error)?;
     }
-    for column in [
-        "scan_lease_owner TEXT",
-        "scan_lease_until_millis INTEGER",
-        "dispatch_workspace_id TEXT",
-        "dispatch_workspace_root TEXT",
-    ] {
-        connection
-            .execute_batch(&format!(
-                "ALTER TABLE agent_dispatch_configuration ADD COLUMN {column};"
-            ))
-            .or_else(|error| {
-                if error.to_string().contains("duplicate column name") {
-                    Ok(())
-                } else {
-                    Err(error)
-                }
-            })
-            .map_err(storage_error)?;
-    }
     connection.execute_batch("CREATE TABLE IF NOT EXISTS dispatch_holds (record_id INTEGER PRIMARY KEY NOT NULL REFERENCES records(id), reason TEXT NOT NULL CHECK (length(trim(reason)) > 0)); CREATE TABLE IF NOT EXISTS task_base_commits (record_id INTEGER PRIMARY KEY NOT NULL REFERENCES records(id), base_commit TEXT NOT NULL CHECK (length(trim(base_commit)) > 0));").map_err(storage_error)?;
     Ok(())
-}
-
-fn migrate_assignment_authorization_audit_schema(
-    connection: &Connection,
-) -> Result<(), RegistrationError> {
-    let schema: String = connection
-        .query_row(
-            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'assignment_authorization_audits'",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(storage_error)?;
-    if schema.contains("acknowledge") && !schema.contains("subscription") {
-        return Ok(());
-    }
-    let transaction = connection.unchecked_transaction().map_err(storage_error)?;
-    transaction.execute_batch(
-        "ALTER TABLE assignment_authorization_audits RENAME TO assignment_authorization_audits_old;
-        CREATE TABLE assignment_authorization_audits (
-            id INTEGER PRIMARY KEY NOT NULL,
-            assignment_id TEXT NOT NULL REFERENCES agent_assignments(id),
-            capability_id TEXT NOT NULL,
-            created_at_millis INTEGER NOT NULL,
-            operation TEXT NOT NULL CHECK (operation IN ('read-context', 'add-comment', 'complete-task', 'start-task', 'acknowledge')),
-            target_record_id INTEGER NOT NULL REFERENCES records(id),
-            outcome TEXT NOT NULL CHECK (outcome IN ('allowed', 'denied')),
-            reason TEXT NOT NULL,
-            correlation_id TEXT NOT NULL
-        );
-        INSERT INTO assignment_authorization_audits SELECT * FROM assignment_authorization_audits_old
-            WHERE operation NOT IN ('create-subscription', 'renew-subscription', 'delete-subscription');
-        DROP TABLE assignment_authorization_audits_old;",
-    ).map_err(storage_error)?;
-    transaction.commit().map_err(storage_error)
 }
 
 fn migrate_agent_profile_schema(connection: &Connection) -> Result<(), RegistrationError> {

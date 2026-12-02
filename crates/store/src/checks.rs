@@ -32,7 +32,7 @@ pub(super) fn schema(connection: &Connection) -> Result<(), RegistrationError> {
         .map_err(storage_error)
 }
 
-fn assessment(row: &rusqlite::Row<'_>) -> rusqlite::Result<Assessment> {
+pub(super) fn assessment(row: &rusqlite::Row<'_>) -> rusqlite::Result<Assessment> {
     Ok(Assessment {
         id: row.get::<_, i64>(0)?.cast_unsigned(),
         check_id: row.get::<_, i64>(1)?.cast_unsigned(),
@@ -55,7 +55,7 @@ fn assessment(row: &rusqlite::Row<'_>) -> rusqlite::Result<Assessment> {
         comparison: RevisionComparison::Unknown,
     })
 }
-const ASSESSMENT_COLUMNS: &str = "id, check_id, verdict, actor, message, created_at_millis, revision, dirty, assignment_id, attempt_id, generation, evidence_json";
+pub(super) const ASSESSMENT_COLUMNS: &str = "id, check_id, verdict, actor, message, created_at_millis, revision, dirty, assignment_id, attempt_id, generation, evidence_json";
 
 fn invalidation(
     connection: &Connection,

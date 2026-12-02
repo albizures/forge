@@ -8,9 +8,9 @@ use super::{
 };
 
 pub(super) fn schema(c: &Connection) -> Result<(), RegistrationError> {
-    c.execute_batch(include_str!("upgrade/ordering_dependencies.sql"))
+    c.execute_batch(include_str!("schema/ordering_dependencies.sql"))
         .map_err(storage_error)?;
-    c.execute_batch(include_str!("upgrade/builds_on_dependencies.sql"))
+    c.execute_batch(include_str!("schema/builds_on_dependencies.sql"))
         .map_err(storage_error)
 }
 

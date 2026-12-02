@@ -5,7 +5,7 @@ use forge_app::{Record, RecordStatus, RecordType, RecordUpdateKind, Registration
 use rusqlite::{Connection, OptionalExtension, params};
 
 pub(super) fn schema(c: &Connection) -> Result<(), RegistrationError> {
-    c.execute_batch(include_str!("upgrade/forced_completions.sql"))
+    c.execute_batch(include_str!("schema/forced_completions.sql"))
         .map_err(storage_error)
 }
 

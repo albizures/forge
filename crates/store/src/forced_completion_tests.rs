@@ -243,7 +243,7 @@ fn closure_and_override_evidence_roll_back_together_on_insert_failure() {
 }
 
 #[test]
-fn persisted_force_survives_reload_and_old_normal_snapshots_have_no_override() {
+fn persisted_force_survives_reload() {
     let path = std::env::temp_dir().join(format!(
         "forge-force-{}-{}.sqlite",
         std::process::id(),
@@ -253,21 +253,6 @@ fn persisted_force_survives_reload_and_old_normal_snapshots_have_no_override() {
             .as_nanos()
     ));
     let store = SqliteProjectRepository::open(&path).unwrap();
-    let normal = open(&store, RecordType::Generic);
-    store.start_record(normal.id).unwrap();
-    store.done_record(normal.id, None).unwrap();
-    // An old snapshot needs explicit upgrade; historical Record evidence is preserved.
-    store
-        .connection
-        .lock()
-        .unwrap()
-        .execute_batch("DROP TABLE assignment_prompt_intents; DROP TABLE assignment_nudges; DROP TABLE retained_work_recoveries; DROP TABLE assignment_sessions; DROP TABLE builds_on_dependencies; DROP TABLE forced_completions; PRAGMA user_version=10")
-        .unwrap();
-    drop(store);
-    assert!(SqliteProjectRepository::open(&path).is_err());
-    crate::upgrade::migrate(&path).unwrap();
-    let store = SqliteProjectRepository::open(&path).unwrap();
-    assert!(store.forced_completion(normal.id).unwrap().is_none());
     let forced = open(&store, RecordType::Generic);
     store
         .force_done_record(forced.id, Some("Superseded"), "operator")

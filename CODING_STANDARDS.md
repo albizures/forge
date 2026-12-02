@@ -146,6 +146,10 @@ For listener exposure, consult [Security](README.md#security).
   git diff --check
   ```
 
+  `cargo test --workspace` needs `python3`: it also runs the independent schema
+  20 → 21 comparison script (`tests/compare_schema_20_to_21.py`) on the synthetic
+  store, from `crates/store/tests/storage_upgrades.rs`.
+
   For shipped skill changes, also run:
 
   ```sh

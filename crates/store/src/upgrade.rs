@@ -1,8 +1,9 @@
 //! Explicit offline upgrades. Ordinary repository opening never migrates a store.
+//!
+//! Schema 20 is the oldest source and is frozen in `upgrade/schema20.sql`. The one
+//! step, 20 to 21, lives in `upgrade/v020_to_v021.rs`; a schema 21 source transfers
+//! as it is.
 
-#[cfg(test)]
-#[path = "upgrade/intent_tests.rs"]
-mod intent_tests;
 #[cfg(test)]
 #[path = "upgrade_tests.rs"]
 mod tests;
@@ -14,18 +15,17 @@ use forge_app::{
         StoreInspection, TableInventory, UPGRADE_INTERFACE_VERSION, UpgradeCapabilities,
     },
 };
-use rusqlite::{Connection, OpenFlags, TransactionBehavior, types::ValueRef};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, types::ValueRef};
 use sha2::{Digest, Sha256};
 
-#[cfg(test)]
-use super::stacks;
 use super::storage_error;
 
-mod incomplete_plans;
-mod prerequisite_intent;
-mod v007_to_v008;
+mod v020_to_v021;
 
 const APPLICATION_ID: i64 = 0x464f_5247;
+const TARGET_SCHEMA: u32 = 21;
+/// The retained revision that upgrades stores older than schema 20.
+const STOP_REVISION: &str = "56cd147";
 
 fn error(message: impl Into<String>) -> RegistrationError {
     RegistrationError::new("state-upgrade-blocked", message)
@@ -35,9 +35,9 @@ fn error(message: impl Into<String>) -> RegistrationError {
 pub fn capabilities() -> UpgradeCapabilities {
     UpgradeCapabilities {
         interface_version: UPGRADE_INTERFACE_VERSION,
-        target_schema: 20,
-        supported_sources: vec![7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
-        waits_for_decisions: true,
+        target_schema: TARGET_SCHEMA,
+        supported_sources: vec![20, TARGET_SCHEMA],
+        waits_for_decisions: false,
     }
 }
 
@@ -133,97 +133,124 @@ fn check_integrity(c: &Connection) -> Result<(), RegistrationError> {
         .query_row("PRAGMA integrity_check", [], |r| r.get(0))
         .map_err(storage_error)?;
     if integrity != "ok" {
-        return Err(error("SQLite integrity check failed"));
-    }
-    if c.prepare("PRAGMA foreign_key_check")
-        .map_err(storage_error)?
-        .exists([])
-        .map_err(storage_error)?
-    {
-        return Err(error("foreign key validation failed"));
+        return Err(error(format!("SQLite integrity check failed: {integrity}")));
     }
     Ok(())
 }
 
+fn check_foreign_keys(c: &Connection) -> Result<(), RegistrationError> {
+    let broken: Option<(String, i64, String)> = c
+        .query_row("PRAGMA foreign_key_check", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .optional()
+        .map_err(storage_error)?;
+    if let Some((table, row, parent)) = broken {
+        return Err(error(format!(
+            "foreign key validation failed: {table} row {row} has no {parent}"
+        )));
+    }
+    Ok(())
+}
+
+/// The frozen schema 20 contract, or schema 21 as the step leaves it.
 fn reference(schema: u32) -> Result<Connection, RegistrationError> {
     let c = Connection::open_in_memory().map_err(storage_error)?;
-    let ddl = match schema {
-        7 => include_str!("upgrade/schema7.sql"),
-        8..=20 => include_str!("upgrade/schema8.sql"),
+    c.execute_batch(include_str!("upgrade/schema20.sql"))
+        .map_err(storage_error)?;
+    match schema {
+        20 => {}
+        TARGET_SCHEMA => c.execute_batch(v020_to_v021::SQL).map_err(storage_error)?,
         _ => return Err(error("missing frozen schema contract")),
-    };
-    c.execute_batch(ddl).map_err(storage_error)?;
-    if schema >= 9 {
-        c.execute_batch(include_str!("upgrade/ordering_dependencies.sql"))
-            .map_err(storage_error)?;
-        c.pragma_update(None, "user_version", 9)
-            .map_err(storage_error)?;
     }
-    if schema >= 10 {
-        c.execute_batch(include_str!("upgrade/unchanged_results.sql"))
-            .map_err(storage_error)?;
-        c.pragma_update(None, "user_version", 10)
-            .map_err(storage_error)?;
-    }
-    if schema >= 11 {
-        c.execute_batch(include_str!("upgrade/forced_completions.sql"))
-            .map_err(storage_error)?;
-        c.pragma_update(None, "user_version", 11)
-            .map_err(storage_error)?;
-    }
-    if schema >= 12 {
-        c.execute_batch(include_str!("upgrade/builds_on_dependencies.sql"))
-            .map_err(storage_error)?;
-        c.pragma_update(None, "user_version", 12)
-            .map_err(storage_error)?;
-    }
-    if schema >= 13 {
-        c.pragma_update(None, "user_version", 13)
-            .map_err(storage_error)?;
-    }
-    if schema >= 14 {
-        c.execute_batch(include_str!("upgrade/assignment_sessions.sql"))
-            .map_err(storage_error)?;
-        c.pragma_update(None, "user_version", 14)
-            .map_err(storage_error)?;
-    }
-    if schema >= 15 {
-        c.execute_batch(include_str!("upgrade/continuations.sql"))
-            .map_err(storage_error)?;
-        c.pragma_update(None, "user_version", 15)
-            .map_err(storage_error)?;
-    }
-    if schema >= 16 {
-        c.execute_batch(include_str!("upgrade/resettable_continuations.sql"))
-            .map_err(storage_error)?;
-        c.execute_batch(include_str!("upgrade/continuation_resets.sql"))
-            .map_err(storage_error)?;
-        c.pragma_update(None, "user_version", 16)
-            .map_err(storage_error)?;
-    }
-    if schema >= 17 {
-        c.execute_batch(include_str!("upgrade/retained_work.sql"))
-            .map_err(storage_error)?;
-        c.pragma_update(None, "user_version", 17)
-            .map_err(storage_error)?;
-    }
-    if schema >= 18 {
-        c.pragma_update(None, "user_version", 18)
-            .map_err(storage_error)?;
-    }
-    if schema >= 19 {
-        c.pragma_update(None, "user_version", 19)
-            .map_err(storage_error)?;
-    }
-    if schema >= 20 {
-        c.execute_batch(include_str!("upgrade/assignment_nudges.sql"))
-            .map_err(storage_error)?;
-        c.execute_batch(include_str!("upgrade/remove_continuations.sql"))
-            .map_err(storage_error)?;
-        c.pragma_update(None, "user_version", 20)
-            .map_err(storage_error)?;
-    }
+    c.pragma_update(None, "user_version", schema)
+        .map_err(storage_error)?;
     Ok(c)
+}
+
+/// Every Record, and the Updates, Checks and Findings read with it, must decode with
+/// this version. The error names the row.
+fn decode_records(c: &Connection) -> Result<(), RegistrationError> {
+    let named = |row: String| {
+        move |e: RegistrationError| {
+            error(format!(
+                "{row} cannot be read by this version: {}",
+                e.message
+            ))
+        }
+    };
+    for id in ids(c, "SELECT id FROM records ORDER BY id", [])? {
+        let record = format!("Record {id}");
+        // Stacks decode with the Record while they exist (ticket 05 removes them).
+        super::load_record(c, id)
+            .and_then(|_| super::stacks::load(c, id))
+            .map_err(named(record.clone()))?;
+        for update in ids(
+            c,
+            "SELECT id FROM record_updates WHERE record_id = ?1 ORDER BY id",
+            [id.cast_signed()],
+        )? {
+            c.query_row(
+                "SELECT id, created_at_millis, kind, from_status, to_status, related_record_id, comment_id, relationship_kind, assessment_id, finding_activity_id, from_mode, to_mode, mode_actor, mode_message FROM record_updates WHERE id = ?1",
+                [update.cast_signed()],
+                super::update_from_row,
+            )
+            .map_err(storage_error)
+            .map_err(named(format!("{record} Update {update}")))?;
+        }
+        for check in ids(
+            c,
+            "SELECT id FROM record_checks WHERE record_id = ?1 ORDER BY id",
+            [id.cast_signed()],
+        )? {
+            let row = format!("{record} Check {check}");
+            super::checks::load(c, id, check).map_err(named(row.clone()))?;
+            c.prepare(&format!(
+                "SELECT {} FROM check_assessments WHERE check_id = ?1 ORDER BY id",
+                super::checks::ASSESSMENT_COLUMNS
+            ))
+            .and_then(|mut assessments| {
+                assessments
+                    .query_map([check.cast_signed()], super::checks::assessment)?
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .map_err(storage_error)
+            .map_err(named(row))?;
+        }
+        for finding in ids(
+            c,
+            "SELECT id FROM record_findings WHERE record_id = ?1 ORDER BY id",
+            [id.cast_signed()],
+        )? {
+            let row = format!("{record} Finding {finding}");
+            super::findings::load(c, id, finding, None).map_err(named(row.clone()))?;
+            c.prepare(&format!(
+                "SELECT {} FROM finding_activities WHERE finding_id = ?1 ORDER BY id",
+                super::findings::ACTIVITY_COLUMNS
+            ))
+            .and_then(|mut activities| {
+                activities
+                    .query_map([finding.cast_signed()], super::findings::activity)?
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .map_err(storage_error)
+            .map_err(named(row))?;
+        }
+    }
+    Ok(())
+}
+
+fn ids(
+    c: &Connection,
+    sql: &str,
+    params: impl rusqlite::Params,
+) -> Result<Vec<u64>, RegistrationError> {
+    c.prepare(sql)
+        .map_err(storage_error)?
+        .query_map(params, |r| r.get::<_, i64>(0))
+        .map_err(storage_error)?
+        .map(|id| id.map(i64::cast_unsigned).map_err(storage_error))
+        .collect()
 }
 
 fn inspection(c: &Connection) -> Result<StoreInspection, RegistrationError> {
@@ -233,12 +260,18 @@ fn inspection(c: &Connection) -> Result<StoreInspection, RegistrationError> {
     let schema: u32 = c
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .map_err(storage_error)?;
+    if application == APPLICATION_ID && schema < 20 {
+        return Err(error(format!(
+            "schema {schema} is older than schema 20, the oldest source this version upgrades; upgrade it to schema 20 with Forge's Stop revision ({STOP_REVISION}) first"
+        )));
+    }
     if application != APPLICATION_ID || !capabilities().supported_sources.contains(&schema) {
         return Err(error(
-            "unsupported application or schema; supported source schemas: 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20",
+            "unsupported application or schema; supported source schemas: 20, 21",
         ));
     }
     check_integrity(c)?;
+    check_foreign_keys(c)?;
     let tables = inventory(c)?;
     let expected = reference(schema)?;
     let reference = inventory(&expected)?;
@@ -258,49 +291,12 @@ fn inspection(c: &Connection) -> Result<StoreInspection, RegistrationError> {
     if objects(c)? != objects(&expected)? {
         return Err(error("unexpected indexes, views, or triggers"));
     }
-    let mut ids = c
-        .prepare("SELECT id FROM records ORDER BY id")
-        .map_err(storage_error)?;
-    for id in ids
-        .query_map([], |r| r.get::<_, i64>(0))
-        .map_err(storage_error)?
-    {
-        let id = id.map_err(storage_error)?.cast_unsigned();
-        super::load_record(c, id)?;
-        if schema >= 8 {
-            incomplete_plans::load(c, id)?;
-        }
-    }
-    validate_workspace_ownership(c)?;
-    if schema >= 13 {
-        prerequisite_intent::validate(c)?;
-    }
-    let mut blockers = Vec::new();
-    for (sql, message) in [
-        (
-            "SELECT EXISTS(SELECT 1 FROM agent_assignments WHERE closed_at_millis IS NULL)",
-            "unresolved assignments",
-        ),
-        (
-            "SELECT EXISTS(SELECT 1 FROM agent_assignment_resources WHERE retired_at_millis IS NULL)",
-            "unretired assignment resources",
-        ),
-        (
-            "SELECT EXISTS(SELECT 1 FROM worktree_claims WHERE state != 'active')",
-            "unresolved worktree claims",
-        ),
-    ] {
-        if c.query_row(sql, [], |r| r.get::<_, bool>(0))
-            .map_err(storage_error)?
-        {
-            blockers.push(message.into());
-        }
-    }
-    let now = super::now_millis()?;
-    let scan: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM agent_dispatch_configuration WHERE scan_lease_until_millis > ?1)", [now], |r| r.get(0)).map_err(storage_error)?;
-    if scan {
-        blockers.push("active dispatch scan lease".into());
-    }
+    let blockers = if schema == 20 {
+        v020_to_v021::blockers(c, super::now_millis()?)?
+    } else {
+        decode_records(c)?;
+        vec![]
+    };
     let mut hash = Sha256::new();
     hash.update(schema.to_le_bytes());
     for t in &tables {
@@ -318,28 +314,6 @@ fn inspection(c: &Connection) -> Result<StoreInspection, RegistrationError> {
     })
 }
 
-fn validate_workspace_ownership(c: &Connection) -> Result<(), RegistrationError> {
-    let unowned: bool = c
-        .query_row(
-            "SELECT EXISTS(SELECT 1 FROM records WHERE workspace_id IS NULL)",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(storage_error)?;
-    if unowned {
-        return Err(error("records without Workspace ownership"));
-    }
-    let cross_workspace: bool = c.query_row(
-        "SELECT EXISTS(SELECT 1 FROM record_projects rp JOIN records r ON r.id=rp.record_id JOIN projects p ON p.slug=rp.project_slug WHERE r.workspace_id != p.workspace_id)
-         OR EXISTS(SELECT 1 FROM record_relationships rel JOIN records a ON a.id=rel.from_id JOIN records b ON b.id=rel.to_id WHERE a.workspace_id != b.workspace_id)",
-        [], |r| r.get(0),
-    ).map_err(storage_error)?;
-    if cross_workspace {
-        return Err(error("cross-Workspace scope or relationship"));
-    }
-    Ok(())
-}
-
 fn objects(c: &Connection) -> Result<Vec<(String, String)>, RegistrationError> {
     c.prepare("SELECT name, sql FROM sqlite_schema WHERE type != 'table' AND sql IS NOT NULL ORDER BY name").map_err(storage_error)?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(storage_error)?
@@ -355,7 +329,7 @@ pub fn snapshot(source: &Path, output: &Path) -> Result<StoreInspection, Registr
     let c = read_only(source)?;
     let before = inspection(&c)?;
     if !before.blockers.is_empty() {
-        return Err(error(before.blockers.join(", ")));
+        return Err(error(before.blockers.join("; ")));
     }
     let file = fs::OpenOptions::new()
         .write(true)
@@ -399,36 +373,36 @@ pub fn snapshot(source: &Path, output: &Path) -> Result<StoreInspection, Registr
 /// Upgrade only an explicit staging copy; never called during ordinary opening.
 ///
 /// # Errors
-/// Rolls back the entire chain on validation, preservation, or SQL failure.
+/// Rolls back the whole step on a refusal, a failed check or an SQL failure.
 pub fn migrate(path: &Path) -> Result<StoreInspection, RegistrationError> {
     migrate_with_decisions(path, &[])
 }
 
-/// Upgrade a staging copy with explicit completion-only intent decisions.
+/// Kept for the management interface. This target takes no decisions.
 ///
 /// # Errors
-/// Rejects unresolved, stale, duplicate, or lifecycle-incompatible decisions.
+/// Refuses any decision, then behaves like [`migrate`].
 pub fn migrate_with_decisions(
     path: &Path,
     decisions: &[forge_app::storage_upgrade::WaitsForDecision],
 ) -> Result<StoreInspection, RegistrationError> {
+    if !decisions.is_empty() {
+        return Err(error(format!(
+            "schema {TARGET_SCHEMA} takes no Waits-For decisions"
+        )));
+    }
     let mut c = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
         .map_err(storage_error)?;
     c.pragma_update(None, "journal_mode", "DELETE")
         .map_err(storage_error)?;
-    migrate_decisions(&mut c, decisions)
+    migrate_connection(&mut c, |_| Ok(()))
 }
 
-#[cfg(test)]
-fn migrate_connection(c: &mut Connection) -> Result<StoreInspection, RegistrationError> {
-    migrate_decisions(c, &[])
-}
-
-// Keep the ordered schema steps and their preservation checks in one explicit transaction.
-#[allow(clippy::too_many_lines)]
-fn migrate_decisions(
+/// The step in one exclusive transaction. `after_apply` runs between the step and
+/// its checks; tests use it to force each check to fail.
+fn migrate_connection(
     c: &mut Connection,
-    decisions: &[forge_app::storage_upgrade::WaitsForDecision],
+    after_apply: impl FnOnce(&Connection) -> Result<(), RegistrationError>,
 ) -> Result<StoreInspection, RegistrationError> {
     c.pragma_update(None, "foreign_keys", true)
         .map_err(storage_error)?;
@@ -437,137 +411,19 @@ fn migrate_decisions(
         .map_err(storage_error)?;
     let before = inspection(&tx)?;
     if !before.blockers.is_empty() {
-        return Err(error(before.blockers.join(", ")));
+        return Err(error(before.blockers.join("; ")));
     }
     match before.schema {
-        Some(7) => v007_to_v008::apply(&tx)?,
-        Some(8..=20) => {}
+        Some(20) => {
+            v020_to_v021::apply(&tx)?;
+            after_apply(&tx)?;
+            v020_to_v021::verify(&tx, &before.tables)?;
+        }
+        Some(TARGET_SCHEMA) => {}
         _ => return Err(error("unsupported migration source")),
     }
-    if before.schema.is_some_and(|s| s < 9) {
-        tx.execute_batch(include_str!("upgrade/ordering_dependencies.sql"))
-            .map_err(storage_error)?;
-        tx.pragma_update(None, "user_version", 9)
-            .map_err(storage_error)?;
-    }
-    if before.schema.is_some_and(|s| s < 10) {
-        tx.execute_batch(include_str!("upgrade/unchanged_results.sql"))
-            .map_err(storage_error)?;
-        tx.pragma_update(None, "user_version", 10)
-            .map_err(storage_error)?;
-    }
-    if before.schema.is_some_and(|s| s < 11) {
-        tx.execute_batch(include_str!("upgrade/forced_completions.sql"))
-            .map_err(storage_error)?;
-        tx.pragma_update(None, "user_version", 11)
-            .map_err(storage_error)?;
-    }
-    if before.schema.is_some_and(|s| s < 12) {
-        tx.execute_batch(include_str!("upgrade/builds_on_dependencies.sql"))
-            .map_err(storage_error)?;
-        tx.pragma_update(None, "user_version", 12)
-            .map_err(storage_error)?;
-    }
-    if before.schema.is_some_and(|s| s < 13) {
-        prerequisite_intent::apply(&tx, decisions)?;
-        tx.pragma_update(None, "user_version", 13)
-            .map_err(storage_error)?;
-    } else if !decisions.is_empty() {
-        return Err(error("intent decisions require a legacy source schema"));
-    }
-    if before.schema.is_some_and(|s| s < 14) {
-        tx.execute_batch(include_str!("upgrade/assignment_sessions.sql"))
-            .map_err(storage_error)?;
-        tx.pragma_update(None, "user_version", 14)
-            .map_err(storage_error)?;
-    }
-    if before.schema.is_some_and(|s| s < 15) {
-        tx.execute_batch(include_str!("upgrade/continuations.sql"))
-            .map_err(storage_error)?;
-        tx.pragma_update(None, "user_version", 15)
-            .map_err(storage_error)?;
-    }
-    if before.schema.is_some_and(|s| s < 16) {
-        tx.execute_batch(include_str!("upgrade/resettable_continuations.sql"))
-            .map_err(storage_error)?;
-        tx.execute_batch(include_str!("upgrade/continuation_resets.sql"))
-            .map_err(storage_error)?;
-        tx.pragma_update(None, "user_version", 16)
-            .map_err(storage_error)?;
-    }
-    if before.schema.is_some_and(|s| s < 17) {
-        tx.execute_batch(include_str!("upgrade/retained_work.sql"))
-            .map_err(storage_error)?;
-        tx.pragma_update(None, "user_version", 17)
-            .map_err(storage_error)?;
-    }
-    // Semantic contract revision only: preserve existing JSON byte-for-byte.
-    if before.schema.is_some_and(|s| s < 18) {
-        tx.pragma_update(None, "user_version", 18)
-            .map_err(storage_error)?;
-    }
-    if before.schema.is_some_and(|s| s < 19) {
-        // No historical fingerprint rewrite or renewed recovery authorization.
-        tx.pragma_update(None, "user_version", 19)
-            .map_err(storage_error)?;
-    }
-    if before.schema.is_some_and(|s| s < 20) {
-        // Empty tables: no Nudges or prompt intents are invented for existing Assignments.
-        tx.execute_batch(include_str!("upgrade/assignment_nudges.sql"))
-            .map_err(storage_error)?;
-        // Continuation state is dropped, not retained: nothing reads it any more.
-        tx.execute_batch(include_str!("upgrade/remove_continuations.sql"))
-            .map_err(storage_error)?;
-        tx.pragma_update(None, "user_version", 20)
-            .map_err(storage_error)?;
-    }
+    // Inspecting as schema 21 proves the schema matches and every Record decodes.
     let after = inspection(&tx)?;
-    for table in &before.tables {
-        // These three tables have migration-specific semantic assertions in
-        // prerequisite_intent; every other stored value remains byte-exact.
-        if matches!(
-            table.name.as_str(),
-            "task_stacks" | "ordering_only_dependencies" | "builds_on_dependencies"
-        ) {
-            continue;
-        }
-        // Revision 20 drops Continuation state and rewrites retired JSON shapes in
-        // record_attempts; the attempts themselves must all survive.
-        if matches!(
-            table.name.as_str(),
-            "check_continuations" | "check_continuation_resets"
-        ) {
-            if after.tables.iter().any(|t| t.name == table.name) {
-                return Err(error("migration kept Continuation state"));
-            }
-            continue;
-        }
-        if table.name == "record_attempts" {
-            if !after
-                .tables
-                .iter()
-                .any(|t| t.name == table.name && t.rows == table.rows)
-            {
-                return Err(error("migration changed attempt history"));
-            }
-            continue;
-        }
-        if !after.tables.contains(table) {
-            return Err(error(format!(
-                "migration changed preserved table {}",
-                table.name
-            )));
-        }
-    }
-    if before.schema == Some(7)
-        && after
-            .tables
-            .iter()
-            .find(|t| t.name == "task_stacks")
-            .is_none_or(|t| t.rows != 0)
-    {
-        return Err(error("migration invented Task stack membership"));
-    }
     tx.commit().map_err(storage_error)?;
     Ok(after)
 }
