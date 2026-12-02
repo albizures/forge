@@ -47,6 +47,7 @@ async fn start_is_refused_only_for_a_started_record_an_unfinished_prerequisite_o
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[allow(clippy::too_many_lines)] // One story through the real CLI.
 async fn done_needs_a_resolution_from_open_and_is_refused_only_by_unfinished_children() {
     let world = World::new().await;
 
@@ -64,8 +65,8 @@ async fn done_needs_a_resolution_from_open_and_is_refused_only_by_unfinished_chi
     assert_eq!(done["status"], "done");
     assert_eq!(done["completion_resolution"], "Shipped in #12");
 
-    // From In Progress the resolution is optional; prerequisites, pending Checks and a
-    // blocking Finding are never read.
+    // From In Progress the resolution is optional; prerequisites, a failing Check and an
+    // open Finding are never read.
     let prerequisite = world.task("Unfinished prerequisite").await;
     let worked = world.task("Worked").await;
     world.relate(&worked, &prerequisite).await;
@@ -82,12 +83,24 @@ async fn done_needs_a_resolution_from_open_and_is_refused_only_by_unfinished_chi
             "finding",
             "raise",
             &worked,
-            "--severity",
-            "critical",
-            "--actor",
+            "--author",
             "reviewer",
             "--message",
             "Broken",
+        ])
+        .await;
+    world
+        .json(&[
+            "record",
+            "check",
+            "add",
+            &worked,
+            "--name",
+            "Review",
+            "--verdict",
+            "fail",
+            "--message",
+            "Not yet",
         ])
         .await;
     let done = world.json(&["record", "done", &worked]).await;

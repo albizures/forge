@@ -48,7 +48,13 @@ Use the Record Body for Markdown work content, including research, prototype, an
 
 Specs remain Open while planning; validated `record start` authorizes child execution only after the complete persisted plan passes validation. Structural Task/prerequisite/root-configuration edits are initially restricted after start. Upgraded In Progress Specs are revalidated, not grandfathered. Open → In Progress → Done remain the three lifecycle statuses.
 
-Normal Task show/list expose Checks. Inspection does not launch or resume work.
+`record show` gives the open Finding count and the current verdict per Check name. Checks and Findings are optional notes on any Record; they never refuse a move. Record a review as one Check per review and one Finding per problem:
+
+```sh
+forge record check add 44 --name 'Review Implementation' --verdict fail --message 'Two problems; see Findings' --author reviewer
+forge record finding raise 44 --message 'Empty input panics' --author reviewer
+forge record finding resolve 3 --message 'Fixed in 1a2b3c4'
+```
 
 `record list --status open` is a Workspace-local inventory, not a readiness guarantee. `ready` lists exactly the Open Records `start` would accept: every direct prerequisite is Done and the parent Spec is not Open. Add `--planning`, `--include-hitl`, or `--blocked` as needed; with `--json`, `blocked_by` lists unfinished prerequisites and `open_parent_spec` names an Open parent Spec. Cross-Workspace scope, membership, dependency and provenance changes are rejected. This CLI does not expose `next` or store-management commands. If a required capability is absent, report that gap rather than inventing a command or editing persistence directly.
 

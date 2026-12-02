@@ -7,21 +7,17 @@ use std::{
 };
 
 use forge_app::{
-    AgentProfile, ManagedWorktreeRepository, NewRecord, NewTypedRecord, Project, ProjectRepository,
-    Record, RecordComment, RecordCommentId, RecordListFilter, RecordRelationship,
-    RecordRelationshipKind, RecordRepository, RecordStatus, RecordType, RecordUpdate,
-    RecordUpdateId, RecordUpdateKind, RegistrationError, WorktreeClaim, WorktreeClaimState,
-    is_worktree_eligible, managed_worktree_path,
+    ManagedWorktreeRepository, NewRecord, NewTypedRecord, Project, ProjectRepository, Record,
+    RecordComment, RecordCommentId, RecordListFilter, RecordRelationship, RecordRelationshipKind,
+    RecordRepository, RecordStatus, RecordType, RecordUpdate, RecordUpdateId, RecordUpdateKind,
+    RegistrationError, WorktreeClaim, WorktreeClaimState, is_worktree_eligible,
+    managed_worktree_path,
 };
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 
-mod check_templates;
 mod checks;
 mod completion;
-mod findings;
 mod lifecycle;
-mod outcome_findings;
-mod outcomes;
 mod record_browsing;
 mod record_workspaces;
 mod schema_compatibility;
@@ -111,7 +107,7 @@ impl SqliteProjectRepository {
                 id INTEGER PRIMARY KEY NOT NULL,
                 record_id INTEGER NOT NULL REFERENCES records(id),
                 created_at_millis INTEGER NOT NULL,
-                kind TEXT NOT NULL CHECK (kind IN ('created', 'body-edited', 'status-transition', 'relationship-added', 'relationship-removed', 'comment-added', 'comment-deleted', 'check-assessed', 'check-invalidated', 'finding-activity', 'execution-mode-changed', 'reopened')),
+                kind TEXT NOT NULL CHECK (kind IN ('created', 'body-edited', 'status-transition', 'relationship-added', 'relationship-removed', 'comment-added', 'comment-deleted', 'check-assessed', 'check-invalidated', 'finding-activity', 'execution-mode-changed', 'reopened', 'check-added', 'check-deleted', 'finding-raised', 'finding-resolved', 'finding-reopened')),
                 from_mode TEXT,
                 to_mode TEXT,
                 mode_actor TEXT,
@@ -124,7 +120,9 @@ impl SqliteProjectRepository {
                 comment_id INTEGER,
                 relationship_kind TEXT CHECK (relationship_kind IN ('parent-child', 'depends-on', 'waits-for', 'generated-by', 'initiative')),
                 message TEXT,
-                previous_resolution TEXT
+                previous_resolution TEXT,
+                check_id INTEGER,
+                finding_id INTEGER
             );
             CREATE TABLE IF NOT EXISTS record_comments (
                 id INTEGER PRIMARY KEY NOT NULL,
@@ -193,18 +191,11 @@ impl SqliteProjectRepository {
                 state TEXT NOT NULL CHECK (state IN ('reserving', 'active', 'cleanup-required'))
             );
             CREATE INDEX IF NOT EXISTS worktree_claims_requiring_cleanup
-                ON worktree_claims(state) WHERE state = 'cleanup-required';
-            CREATE TABLE IF NOT EXISTS dispatch_holds (
-                record_id INTEGER PRIMARY KEY NOT NULL REFERENCES records(id),
-                reason TEXT NOT NULL CHECK (length(trim(reason)) > 0)
-            );",
+                ON worktree_claims(state) WHERE state = 'cleanup-required';",
             )
             .map_err(storage_error)?;
         completion::schema(connection)?;
         checks::schema(connection)?;
-        outcomes::schema(connection)?;
-        findings::schema(connection)?;
-        check_templates::schema(connection)?;
         migrate_record_status_schema(connection)?;
         migrate_record_updates_schema(connection)?;
         migrate_agent_assignment_schema(connection)?;
@@ -645,91 +636,39 @@ impl RecordRepository for SqliteProjectRepository {
         lifecycle::readiness(&connection, record)
     }
 
-    fn show_check_template(
+    fn add_check(
         &self,
-        project: &str,
-        after: Option<u64>,
-        limit: u32,
-    ) -> Result<forge_app::check_templates::TemplatePage, RegistrationError> {
-        self.template_page(project, after, limit)
+        record: u64,
+        input: &forge_app::checks::NewCheck,
+    ) -> Result<forge_app::checks::Check, RegistrationError> {
+        SqliteProjectRepository::add_check(self, record, input)
     }
-    fn replace_check_template(
-        &self,
-        project: &str,
-        input: &forge_app::check_templates::TemplateReplacement,
-    ) -> Result<forge_app::check_templates::CheckTemplate, RegistrationError> {
-        self.replace_template(project, input)
+    fn delete_check(&self, check: u64) -> Result<forge_app::checks::Check, RegistrationError> {
+        SqliteProjectRepository::delete_check(self, check)
     }
-    fn invalidate_record_check(
-        &self,
-        task: u64,
-        check: u64,
-        input: &forge_app::checks::InvalidationInput,
-    ) -> Result<forge_app::checks::RecordCheck, RegistrationError> {
-        self.invalidate_check(task, check, input)
+    fn list_checks(&self, record: u64) -> Result<Vec<forge_app::checks::Check>, RegistrationError> {
+        SqliteProjectRepository::list_checks(self, record)
     }
-    fn raise_record_finding(
+    fn raise_finding(
         &self,
-        task: u64,
-        input: &forge_app::findings::FindingRaiseInput,
+        record: u64,
+        input: &forge_app::findings::FindingNote,
     ) -> Result<forge_app::findings::Finding, RegistrationError> {
-        self.raise_finding(task, input)
+        SqliteProjectRepository::raise_finding(self, record, input)
     }
-    fn resolve_record_finding(
+    fn change_finding(
         &self,
-        task: u64,
         finding: u64,
-        input: &forge_app::findings::FindingResolveInput,
+        to: forge_app::findings::FindingState,
+        input: &forge_app::findings::FindingNote,
     ) -> Result<forge_app::findings::Finding, RegistrationError> {
-        self.resolve_finding(task, finding, input)
+        SqliteProjectRepository::change_finding(self, finding, to, input)
     }
-    fn mutate_record_finding(
+    fn list_findings(
         &self,
-        task: u64,
-        finding: u64,
-        input: &forge_app::findings::FindingMutationInput,
-    ) -> Result<forge_app::findings::Finding, RegistrationError> {
-        self.mutate_finding(task, finding, input)
-    }
-    fn list_record_findings(
-        &self,
-        task: u64,
-        after: Option<u64>,
-        limit: u32,
-    ) -> Result<forge_app::findings::FindingList, RegistrationError> {
-        self.list_findings(task, after, limit)
-    }
-    fn show_record_finding(
-        &self,
-        task: u64,
-        finding: u64,
-        after: Option<u64>,
-        limit: u32,
-    ) -> Result<forge_app::findings::FindingPage, RegistrationError> {
-        self.show_finding(task, finding, after, limit)
-    }
-    fn list_record_checks(
-        &self,
-        task: u64,
-    ) -> Result<Vec<forge_app::checks::RecordCheck>, RegistrationError> {
-        self.list_checks(task)
-    }
-    fn show_record_check(
-        &self,
-        task: u64,
-        check: u64,
-        after: Option<u64>,
-        limit: u32,
-    ) -> Result<forge_app::checks::CheckPage, RegistrationError> {
-        self.show_check(task, check, after, limit)
-    }
-    fn assess_record_check(
-        &self,
-        task: u64,
-        check: u64,
-        input: &forge_app::checks::AssessmentInput,
-    ) -> Result<forge_app::checks::RecordCheck, RegistrationError> {
-        self.assess_check(task, check, input)
+        record: u64,
+    ) -> Result<Vec<forge_app::findings::Finding>, RegistrationError> {
+        SqliteProjectRepository::list_findings(self, record)
     }
     fn records_in_workspace(
         &self,
@@ -793,13 +732,6 @@ impl RecordRepository for SqliteProjectRepository {
             )
             .map_err(storage_error)?;
         let id = transaction.last_insert_rowid().cast_unsigned();
-        if record.record_type == RecordType::Task {
-            check_templates::provision(
-                &transaction,
-                id,
-                record.project_slugs.first().map(String::as_str),
-            )?;
-        }
         for slug in &record.project_slugs {
             transaction
                 .execute(
@@ -815,12 +747,11 @@ impl RecordRepository for SqliteProjectRepository {
         Ok(opened)
     }
 
-    fn open_task_under_spec_at_template(
+    fn open_task_under_spec(
         &self,
         body: &str,
         spec_id: u64,
         generated_by_ids: Vec<u64>,
-        expected_template_version: Option<u64>,
     ) -> Result<Record, RegistrationError> {
         let mut connection = self
             .connection
@@ -844,13 +775,6 @@ impl RecordRepository for SqliteProjectRepository {
                 format!("Spec {spec_id} is Done; a finished plan takes no new Tasks"),
             ));
         }
-        if let Some(expected) = expected_template_version {
-            check_templates::require_stack_ready(
-                &transaction,
-                spec.project_slugs.first().map(String::as_str),
-                expected,
-            )?;
-        }
         transaction
             .execute(
                 "INSERT INTO records (record_type, body, status, workspace_id) VALUES ('task', ?1, 'open', ?2)",
@@ -858,11 +782,6 @@ impl RecordRepository for SqliteProjectRepository {
             )
             .map_err(storage_error)?;
         let task_id = transaction.last_insert_rowid().cast_unsigned();
-        check_templates::provision(
-            &transaction,
-            task_id,
-            spec.project_slugs.first().map(String::as_str),
-        )?;
         transaction
             .execute(
                 "INSERT INTO record_projects (record_id, project_slug) SELECT ?1, project_slug FROM record_projects WHERE record_id = ?2",
@@ -945,11 +864,6 @@ impl RecordRepository for SqliteProjectRepository {
             )
             .map_err(storage_error)?;
         let task_id = transaction.last_insert_rowid().cast_unsigned();
-        check_templates::provision(
-            &transaction,
-            task_id,
-            project_slugs.first().map(String::as_str),
-        )?;
         for project_slug in project_slugs {
             transaction
                 .execute(
@@ -1125,34 +1039,6 @@ impl RecordRepository for SqliteProjectRepository {
         load_record(&connection, id)
     }
 
-    fn record_work_state(
-        &self,
-        record: u64,
-    ) -> Result<forge_app::outcomes::WorkState, RegistrationError> {
-        self.work_state(record)
-    }
-    fn begin_record_attempt(
-        &self,
-        record: u64,
-        input: &forge_app::outcomes::AttemptInput,
-    ) -> Result<forge_app::outcomes::Attempt, RegistrationError> {
-        self.begin_attempt(record, input)
-    }
-
-    fn submit_record_outcome(
-        &self,
-        record: u64,
-        input: &forge_app::outcomes::OutcomeInput,
-    ) -> Result<forge_app::outcomes::AcceptedOutcome, RegistrationError> {
-        self.submit_outcome(record, input)
-    }
-    fn invalidate_record_work(
-        &self,
-        record: u64,
-        input: &forge_app::outcomes::WorkInvalidationInput,
-    ) -> Result<forge_app::outcomes::WorkState, RegistrationError> {
-        self.invalidate_work(record, input)
-    }
     fn edit_record(&self, id: u64, body: &str) -> Result<Record, RegistrationError> {
         self.record_workspace(id)?;
         let mut connection = self
@@ -1553,7 +1439,6 @@ fn migrate_agent_assignment_schema(connection: &Connection) -> Result<(), Regist
             )
             .map_err(storage_error)?;
     }
-    connection.execute_batch("CREATE TABLE IF NOT EXISTS dispatch_holds (record_id INTEGER PRIMARY KEY NOT NULL REFERENCES records(id), reason TEXT NOT NULL CHECK (length(trim(reason)) > 0));").map_err(storage_error)?;
     Ok(())
 }
 
@@ -1616,32 +1501,6 @@ fn migrate_agent_profile_schema(connection: &Connection) -> Result<(), Registrat
             .map_err(storage_error)?;
     }
     Ok(())
-}
-
-fn load_agent_profile(
-    connection: &Connection,
-    profile_record_type: RecordType,
-    revision: u32,
-) -> Result<AgentProfile, RegistrationError> {
-    connection.query_row(
-        "SELECT record_type, revision, provider, agent_kind, model, prompt_template, retry_limit, retry_backoff_millis, startup_timeout_millis, unknown_state_grace_millis, acknowledgement_timeout_millis, acknowledgement_timeout_overridden, launch_policy_json FROM agent_profiles WHERE record_type = ?1 AND revision = ?2",
-        params![record_type_name(profile_record_type), revision],
-        |row| Ok(AgentProfile {
-            record_type: match row.get::<_, String>(0)?.as_str() {
-                "spec" => RecordType::Spec,
-                "task" => RecordType::Task,
-                "grilling" => RecordType::Grilling,
-                _ => return Err(rusqlite::Error::InvalidQuery),
-            },
-            revision: row.get::<_, i64>(1)?.cast_unsigned().try_into().expect("profile revision fits u32"),
-            provider: row.get(2)?, agent_kind: row.get(3)?, model: row.get(4)?, prompt_template: row.get(5)?,
-            retry_limit: row.get::<_, i64>(6)?.cast_unsigned().try_into().expect("retry limit fits u32"), retry_backoff_millis: row.get::<_, i64>(7)?.cast_unsigned(),
-            startup_timeout_millis: row.get::<_, i64>(8)?.cast_unsigned(), unknown_state_grace_millis: row.get::<_, i64>(9)?.cast_unsigned(),
-            acknowledgement_timeout_millis: row.get::<_, i64>(10)?.cast_unsigned(),
-            acknowledgement_timeout_overridden: row.get(11)?,
-            launch_policy: row.get::<_, Option<String>>(12)?.map(|json| serde_json::from_str(&json).map_err(|error| rusqlite::Error::FromSqlConversionFailure(12, rusqlite::types::Type::Text, Box::new(error)))).transpose()?,
-        }),
-    ).map_err(|error| match error { rusqlite::Error::QueryReturnedNoRows => RegistrationError::new("agent-profile-not-found", "Agent Profile revision does not exist"), error => storage_error(error) })
 }
 
 fn relationship_kind_name(kind: RecordRelationshipKind) -> &'static str {
@@ -1760,6 +1619,35 @@ fn insert_relationship(
     Ok(())
 }
 
+/// A Check or Finding write's Update: only the note's ID.
+fn insert_note_update(
+    connection: &Connection,
+    record_id: u64,
+    kind: &RecordUpdateKind,
+) -> Result<(), RegistrationError> {
+    let (kind, column, id) = match *kind {
+        RecordUpdateKind::CheckAdded { check_id } => ("check-added", "check_id", check_id),
+        RecordUpdateKind::CheckDeleted { check_id } => ("check-deleted", "check_id", check_id),
+        RecordUpdateKind::FindingRaised { finding_id } => {
+            ("finding-raised", "finding_id", finding_id)
+        }
+        RecordUpdateKind::FindingResolved { finding_id } => {
+            ("finding-resolved", "finding_id", finding_id)
+        }
+        RecordUpdateKind::FindingReopened { finding_id } => {
+            ("finding-reopened", "finding_id", finding_id)
+        }
+        _ => return Err(RegistrationError::new("storage", "not a note Update")),
+    };
+    connection
+        .execute(
+            &format!("INSERT INTO record_updates (record_id, created_at_millis, kind, {column}) VALUES (?1, ?2, ?3, ?4)"),
+            params![record_id.cast_signed(), now_millis()?, kind, id.cast_signed()],
+        )
+        .map_err(storage_error)?;
+    Ok(())
+}
+
 #[allow(clippy::needless_pass_by_value)]
 fn insert_update(
     connection: &Connection,
@@ -1785,17 +1673,20 @@ fn insert_update(
                 connection.execute("INSERT INTO record_updates (record_id, created_at_millis, kind, from_status, to_status, message, previous_resolution) VALUES (?1, ?2, 'reopened', ?3, 'open', ?4, ?5)", params![record_id.cast_signed(), now_millis()?, status_name(from), message, previous_resolution]).map_err(storage_error)?;
                 return Ok(());
             }
-            RecordUpdateKind::FindingActivity { activity_id } => {
-                connection.execute("INSERT INTO record_updates (record_id, created_at_millis, kind, finding_activity_id) VALUES (?1, ?2, 'finding-activity', ?3)", params![record_id.cast_signed(), now_millis()?, activity_id.cast_signed()]).map_err(storage_error)?;
-                return Ok(());
+            RecordUpdateKind::CheckAssessed { .. }
+            | RecordUpdateKind::CheckInvalidated { .. }
+            | RecordUpdateKind::FindingActivity { .. } => {
+                return Err(RegistrationError::new(
+                    "storage",
+                    "historical Update kinds are never written",
+                ));
             }
-            RecordUpdateKind::CheckInvalidated { assessment_id } => {
-                connection.execute("INSERT INTO record_updates (record_id, created_at_millis, kind, assessment_id) VALUES (?1, ?2, 'check-invalidated', ?3)", params![record_id.cast_signed(), now_millis()?, assessment_id.cast_signed()]).map_err(storage_error)?;
-                return Ok(());
-            }
-            RecordUpdateKind::CheckAssessed { assessment_id } => {
-                connection.execute("INSERT INTO record_updates (record_id, created_at_millis, kind, assessment_id) VALUES (?1, ?2, 'check-assessed', ?3)", params![record_id.cast_signed(), now_millis()?, assessment_id.cast_signed()]).map_err(storage_error)?;
-                return Ok(());
+            RecordUpdateKind::CheckAdded { .. }
+            | RecordUpdateKind::CheckDeleted { .. }
+            | RecordUpdateKind::FindingRaised { .. }
+            | RecordUpdateKind::FindingResolved { .. }
+            | RecordUpdateKind::FindingReopened { .. } => {
+                return insert_note_update(connection, record_id, &kind);
             }
             RecordUpdateKind::Created => ("created", None, None, None, None, None),
             RecordUpdateKind::BodyEdited => ("body-edited", None, None, None, None, None),
@@ -1857,7 +1748,7 @@ fn insert_update(
 }
 
 /// The `record_updates` columns `update_from_row` reads, in its order.
-pub(crate) const UPDATE_COLUMNS: &str = "id, created_at_millis, kind, from_status, to_status, related_record_id, comment_id, relationship_kind, assessment_id, finding_activity_id, from_mode, to_mode, mode_actor, mode_message, message, previous_resolution";
+pub(crate) const UPDATE_COLUMNS: &str = "id, created_at_millis, kind, from_status, to_status, related_record_id, comment_id, relationship_kind, assessment_id, finding_activity_id, from_mode, to_mode, mode_actor, mode_message, message, previous_resolution, check_id, finding_id";
 
 fn update_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RecordUpdate> {
     update_from_row_at(row, 0, 1)
@@ -1900,6 +1791,21 @@ fn update_from_row_at(
         },
         "check-assessed" => RecordUpdateKind::CheckAssessed {
             assessment_id: row.get::<_, i64>(created_at_index + 7)?.cast_unsigned(),
+        },
+        "check-added" => RecordUpdateKind::CheckAdded {
+            check_id: row.get::<_, i64>(created_at_index + 15)?.cast_unsigned(),
+        },
+        "check-deleted" => RecordUpdateKind::CheckDeleted {
+            check_id: row.get::<_, i64>(created_at_index + 15)?.cast_unsigned(),
+        },
+        "finding-raised" => RecordUpdateKind::FindingRaised {
+            finding_id: row.get::<_, i64>(created_at_index + 16)?.cast_unsigned(),
+        },
+        "finding-resolved" => RecordUpdateKind::FindingResolved {
+            finding_id: row.get::<_, i64>(created_at_index + 16)?.cast_unsigned(),
+        },
+        "finding-reopened" => RecordUpdateKind::FindingReopened {
+            finding_id: row.get::<_, i64>(created_at_index + 16)?.cast_unsigned(),
         },
         "created" => RecordUpdateKind::Created,
         "body-edited" => RecordUpdateKind::BodyEdited,
@@ -2258,21 +2164,6 @@ fn storage_error(error: rusqlite::Error) -> RegistrationError {
 
 #[cfg(test)]
 mod tests {
-    mod finding_tests {
-        include!("finding_tests.rs");
-    }
-    mod check_tests {
-        include!("check_tests.rs");
-    }
-    mod check_template_tests {
-        include!("check_template_tests.rs");
-    }
-    mod review_outcome_tests {
-        include!("review_outcome_tests.rs");
-    }
-    mod check_invalidation_tests {
-        include!("check_invalidation_tests.rs");
-    }
     include!("subscription_removal_tests.rs");
     use super::SqliteProjectRepository as Repository;
     use forge_app::{RegistrationError, WorkspaceRepository};
@@ -2482,7 +2373,6 @@ mod tests {
             "relationship-cycle"
         );
         store.start_record(prerequisite.id).unwrap();
-        check_tests::assess(&store, prerequisite.id, forge_app::checks::Verdict::Pass);
         store.done_record(prerequisite.id, None).unwrap();
         store.start_record(blocked.id).unwrap();
         assert_eq!(
@@ -2536,14 +2426,12 @@ mod tests {
             )
         );
         store.start_record(first.id).unwrap();
-        check_tests::assess(&store, first.id, forge_app::checks::Verdict::Pass);
         store.done_record(first.id, None).unwrap();
         assert_eq!(
             store.start_record(blocked.id).unwrap_err().code,
             "dependencies-not-done"
         );
         store.start_record(second.id).unwrap();
-        check_tests::assess(&store, second.id, forge_app::checks::Verdict::Pass);
         store.done_record(second.id, None).unwrap();
         assert_eq!(
             store.start_record(blocked.id).unwrap().status,
@@ -3192,7 +3080,6 @@ mod tests {
             vec![cleanup.clone()]
         );
         store.start_record(task.id).unwrap();
-        check_tests::assess(&store, task.id, forge_app::checks::Verdict::Pass);
         store.done_record(task.id, None).unwrap();
         assert_eq!(
             store.worktree_claim(task.id).unwrap(),

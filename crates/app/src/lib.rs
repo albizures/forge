@@ -2,12 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-pub mod agent_profiles;
-pub mod check_templates;
 pub mod checks;
 pub mod completion;
 pub mod findings;
-pub mod outcomes;
 pub mod prerequisites;
 pub mod storage_upgrade;
 mod workspaces;
@@ -181,14 +178,33 @@ pub enum RecordUpdateKind {
         message: String,
         previous_resolution: Option<String>,
     },
+    /// Historical: an Assessment of a schema 20 Check, now the Check with that ID.
     CheckAssessed {
         assessment_id: u64,
     },
+    /// Historical: an invalidated Assessment.
     CheckInvalidated {
         assessment_id: u64,
     },
+    /// Historical: a schema 20 Finding activity.
     FindingActivity {
         activity_id: u64,
+    },
+    CheckAdded {
+        check_id: u64,
+    },
+    /// Content-free: the Check is gone.
+    CheckDeleted {
+        check_id: u64,
+    },
+    FindingRaised {
+        finding_id: u64,
+    },
+    FindingResolved {
+        finding_id: u64,
+    },
+    FindingReopened {
+        finding_id: u64,
     },
     StatusTransition {
         from: RecordStatus,
@@ -453,209 +469,72 @@ pub trait RecordRepository: ProjectRepository {
         ))
     }
 
-    /// Read current Project criteria and bounded attributed replacement history.
-    ///
+    /// Add a Check note to a Record and log a `check-added` Update.
     /// # Errors
-    /// Returns scope, pagination, storage or unsupported-operation errors.
-    fn show_check_template(
+    /// Returns scope, storage or unsupported-operation errors.
+    fn add_check(
         &self,
-        _project: &str,
-        _after: Option<u64>,
-        _limit: u32,
-    ) -> Result<check_templates::TemplatePage, RegistrationError> {
+        _record: u64,
+        _input: &checks::NewCheck,
+    ) -> Result<checks::Check, RegistrationError> {
         Err(RegistrationError::new(
             "unsupported",
-            "Check Templates are not supported",
+            "Checks are not supported",
         ))
     }
-    /// Atomically replace the whole Project template at the observed version.
-    ///
+    /// Delete a new Check and log a content-free `check-deleted` Update.
     /// # Errors
-    /// Returns validation, scope, stale-version, storage or unsupported-operation errors.
-    fn replace_check_template(
-        &self,
-        _project: &str,
-        _input: &check_templates::TemplateReplacement,
-    ) -> Result<check_templates::CheckTemplate, RegistrationError> {
+    /// Returns `check-not-found`, `migrated-note`, scope or storage errors.
+    fn delete_check(&self, _check: u64) -> Result<checks::Check, RegistrationError> {
         Err(RegistrationError::new(
             "unsupported",
-            "Check Templates are not supported",
+            "Checks are not supported",
         ))
     }
-    /// Raise a Finding and its immutable origin activity atomically.
+    /// A Record's Checks, newest first.
     /// # Errors
-    /// Returns validation, scope, origin, frozen-state or storage errors.
-    fn raise_record_finding(
+    /// Returns scope, storage or unsupported-operation errors.
+    fn list_checks(&self, _record: u64) -> Result<Vec<checks::Check>, RegistrationError> {
+        Err(RegistrationError::new(
+            "unsupported",
+            "Checks are not supported",
+        ))
+    }
+    /// Raise a Finding with its first activity and a `finding-raised` Update.
+    /// # Errors
+    /// Returns scope, storage or unsupported-operation errors.
+    fn raise_finding(
         &self,
-        _task: u64,
-        _input: &findings::FindingRaiseInput,
+        _record: u64,
+        _input: &findings::FindingNote,
     ) -> Result<findings::Finding, RegistrationError> {
         Err(RegistrationError::new(
             "unsupported",
             "Findings are not supported",
         ))
     }
-    /// Resolve an unresolved Finding at the observed version.
+    /// Resolve or reopen a Finding with an activity and an Update.
     /// # Errors
-    /// Returns validation, scope, stale-version, transition or storage errors.
-    fn resolve_record_finding(
+    /// Returns `finding-not-found`, `finding-open`, `finding-resolved`, `migrated-note`,
+    /// scope or storage errors.
+    fn change_finding(
         &self,
-        _task: u64,
         _finding: u64,
-        _input: &findings::FindingResolveInput,
+        _to: findings::FindingState,
+        _input: &findings::FindingNote,
     ) -> Result<findings::Finding, RegistrationError> {
         Err(RegistrationError::new(
             "unsupported",
             "Findings are not supported",
         ))
     }
-    /// Append a version-checked Finding review action atomically.
+    /// A Record's Findings, newest first, each with its activities newest first.
     /// # Errors
-    /// Returns validation, scope, stale-version, transition, frozen-state or storage errors.
-    fn mutate_record_finding(
-        &self,
-        _task: u64,
-        _finding: u64,
-        _input: &findings::FindingMutationInput,
-    ) -> Result<findings::Finding, RegistrationError> {
+    /// Returns scope, storage or unsupported-operation errors.
+    fn list_findings(&self, _record: u64) -> Result<Vec<findings::Finding>, RegistrationError> {
         Err(RegistrationError::new(
             "unsupported",
             "Findings are not supported",
-        ))
-    }
-    /// List a bounded page ordered by Finding ID.
-    /// # Errors
-    /// Returns scope, type, pagination or storage errors.
-    fn list_record_findings(
-        &self,
-        _task: u64,
-        _after: Option<u64>,
-        _limit: u32,
-    ) -> Result<findings::FindingList, RegistrationError> {
-        Err(RegistrationError::new(
-            "unsupported",
-            "Findings are not supported",
-        ))
-    }
-    /// Inspect a Finding and bounded activity history.
-    /// # Errors
-    /// Returns scope, type, ownership, pagination or storage errors.
-    fn show_record_finding(
-        &self,
-        _task: u64,
-        _finding: u64,
-        _after: Option<u64>,
-        _limit: u32,
-    ) -> Result<findings::FindingPage, RegistrationError> {
-        Err(RegistrationError::new(
-            "unsupported",
-            "Findings are not supported",
-        ))
-    }
-    /// Inspect a Task's current work evidence and freshness.
-    /// # Errors
-    /// Returns unsupported, scope or storage errors.
-    fn record_work_state(&self, _record: u64) -> Result<outcomes::WorkState, RegistrationError> {
-        Err(RegistrationError::new(
-            "unsupported",
-            "Manual outcomes unavailable",
-        ))
-    }
-    /// Begin an evidence-bound Manual attempt.
-    /// # Errors
-    /// Returns validation, ordering, ownership or storage errors.
-    fn begin_record_attempt(
-        &self,
-        _record: u64,
-        _input: &outcomes::AttemptInput,
-    ) -> Result<outcomes::Attempt, RegistrationError> {
-        Err(RegistrationError::new(
-            "unsupported",
-            "Manual outcomes unavailable",
-        ))
-    }
-    /// Atomically submit an attempt's outcome, with durable exact replay.
-    /// # Errors
-    /// Returns validation, freshness, ownership or storage errors.
-    fn submit_record_outcome(
-        &self,
-        _record: u64,
-        _input: &outcomes::OutcomeInput,
-    ) -> Result<outcomes::AcceptedOutcome, RegistrationError> {
-        Err(RegistrationError::new(
-            "unsupported",
-            "Manual outcomes unavailable",
-        ))
-    }
-    /// Invalidate current work, retaining all immutable history.
-    /// # Errors
-    /// Returns validation, freshness, ownership or storage errors.
-    fn invalidate_record_work(
-        &self,
-        _record: u64,
-        _input: &outcomes::WorkInvalidationInput,
-    ) -> Result<outcomes::WorkState, RegistrationError> {
-        Err(RegistrationError::new(
-            "unsupported",
-            "Manual outcomes unavailable",
-        ))
-    }
-    /// Inspect immutable completion criteria for a Task.
-    /// # Errors
-    /// Returns scope, Record type or storage errors.
-    fn list_record_checks(
-        &self,
-        _task: u64,
-    ) -> Result<Vec<checks::RecordCheck>, RegistrationError> {
-        Err(RegistrationError::new(
-            "checks-unavailable",
-            "Task Checks are unavailable",
-        ))
-    }
-    /// Inspect one Check and an ascending, bounded Assessment history page.
-    ///
-    /// # Errors
-    /// Returns scope, Check ownership, pagination, or storage errors.
-    fn show_record_check(
-        &self,
-        _task: u64,
-        _check: u64,
-        _after: Option<u64>,
-        _limit: u32,
-    ) -> Result<checks::CheckPage, RegistrationError> {
-        Err(RegistrationError::new(
-            "checks-unavailable",
-            "Task Checks are unavailable",
-        ))
-    }
-    /// Reject an unbound Assessment; accepted Assessments require the outcome boundary.
-    ///
-    /// # Errors
-    /// Returns `attempt-required` or normal validation/scope/version errors.
-    fn assess_record_check(
-        &self,
-        _task: u64,
-        _check: u64,
-        _input: &checks::AssessmentInput,
-    ) -> Result<checks::RecordCheck, RegistrationError> {
-        Err(RegistrationError::new(
-            "checks-unavailable",
-            "Task Checks are unavailable",
-        ))
-    }
-    /// Invalidate the latest active Assessment atomically with its Record Update.
-    ///
-    /// # Errors
-    /// Returns validation, scope, stale version, transition or storage errors.
-    fn invalidate_record_check(
-        &self,
-        _task: u64,
-        _check: u64,
-        _input: &checks::InvalidationInput,
-    ) -> Result<checks::RecordCheck, RegistrationError> {
-        Err(RegistrationError::new(
-            "checks-unavailable",
-            "Check invalidation is unavailable",
         ))
     }
     /// Returns a request-local repository confined to an existing Workspace.
@@ -694,24 +573,6 @@ pub trait RecordRepository: ProjectRepository {
         body: &str,
         spec_id: u64,
         generated_by_ids: Vec<u64>,
-    ) -> Result<Record, RegistrationError> {
-        self.open_task_under_spec_at_template(body, spec_id, generated_by_ids, None)
-    }
-    /// Opens a Task beneath a Spec; with `expected_template_version`, the same
-    /// write transaction that snapshots Checks requires that Project Check
-    /// Template version and an empty Stack preflight blocker list.
-    ///
-    /// # Errors
-    ///
-    /// Returns `stale-version`, `check-template-blocked` or
-    /// `check-template-unavailable` for a failed guard, a user-facing error when
-    /// the parent is not a Spec, or a storage error.
-    fn open_task_under_spec_at_template(
-        &self,
-        body: &str,
-        spec_id: u64,
-        generated_by_ids: Vec<u64>,
-        expected_template_version: Option<u64>,
     ) -> Result<Record, RegistrationError>;
     /// Opens a Task beneath a Wayfinder, selecting one Project from its scope.
     ///
@@ -853,26 +714,6 @@ pub trait RecordRepository: ProjectRepository {
         id: u64,
         comment_id: RecordCommentId,
     ) -> Result<(), RegistrationError>;
-}
-
-/// An immutable provider-neutral Agent provisioning policy.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct AgentProfile {
-    pub record_type: RecordType,
-    pub revision: u32,
-    pub provider: String,
-    pub agent_kind: String,
-    pub model: String,
-    pub prompt_template: String,
-    pub retry_limit: u32,
-    pub retry_backoff_millis: u64,
-    pub startup_timeout_millis: u64,
-    pub acknowledgement_timeout_millis: u64,
-    /// Whether this revision has an explicit acknowledgement timeout override.
-    pub acknowledgement_timeout_overridden: bool,
-    pub unknown_state_grace_millis: u64,
-    /// Frozen registered policy. None denotes a preserved legacy revision.
-    pub launch_policy: Option<agent_profiles::ResolvedLaunchPolicy>,
 }
 
 /// The application boundary for operations shared by all transports.
@@ -1361,30 +1202,9 @@ impl Application {
         spec_id: u64,
         generated_by_ids: Vec<u64>,
     ) -> Result<Record, RegistrationError> {
-        self.open_task_under_spec_at_template(body, spec_id, generated_by_ids, None)
-    }
-
-    /// Opens a Task under `spec_id`, optionally guarded by the Project Check
-    /// Template version a planner observed in a successful preflight.
-    ///
-    /// # Errors
-    ///
-    /// Returns a user-facing error for a blank body, invalid parent, failed
-    /// template guard, or storage failure.
-    pub fn open_task_under_spec_at_template(
-        &self,
-        body: &str,
-        spec_id: u64,
-        generated_by_ids: Vec<u64>,
-        expected_template_version: Option<u64>,
-    ) -> Result<Record, RegistrationError> {
         Self::require_body(body)?;
-        self.records.open_task_under_spec_at_template(
-            body,
-            spec_id,
-            generated_by_ids,
-            expected_template_version,
-        )
+        self.records
+            .open_task_under_spec(body, spec_id, generated_by_ids)
     }
 
     /// Opens a Task under a Wayfinder, selecting one Project from its scope.
@@ -1741,12 +1561,11 @@ mod tests {
             records.push(record.clone());
             Ok(record)
         }
-        fn open_task_under_spec_at_template(
+        fn open_task_under_spec(
             &self,
             body: &str,
             spec_id: u64,
             _generated_by_ids: Vec<u64>,
-            _expected_template_version: Option<u64>,
         ) -> Result<Record, RegistrationError> {
             let spec = self.show_record(spec_id)?;
             if spec.record_type != RecordType::Spec {

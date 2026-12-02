@@ -79,21 +79,13 @@ worktree_requests! {
     worktree_doctor => doctor(forge_rpc::DoctorManagedWorktreesRequest) -> forge_rpc::ListManagedWorktreesResponse;
 }
 requests! {
-    project_check_template_show(forge_rpc::CheckTemplateShowRequest) -> forge_rpc::TemplatePage;
-    project_check_template_set(forge_rpc::CheckTemplateSetRequest) -> forge_rpc::CheckTemplate;
-    record_finding_list(forge_rpc::RecordFindingListRequest) -> forge_rpc::FindingList;
-    record_finding_show(forge_rpc::RecordFindingShowRequest) -> forge_rpc::FindingPage;
-    record_finding_raise(forge_rpc::RecordFindingRaiseRequest) -> forge_rpc::Finding;
-    record_finding_resolve(forge_rpc::RecordFindingResolveRequest) -> forge_rpc::Finding;
-    record_finding_mutate(forge_rpc::RecordFindingMutationRequest) -> forge_rpc::Finding;
-    record_check_list(forge_rpc::RecordCheckListRequest) -> Vec<forge_rpc::RecordCheck>;
-    record_check_invalidate(forge_rpc::RecordCheckInvalidateRequest) -> forge_rpc::RecordCheck;
-    record_check_show(forge_rpc::RecordCheckShowRequest) -> forge_rpc::CheckPage;
-    record_check_assess(forge_rpc::RecordCheckAssessRequest) -> forge_rpc::RecordCheck;
-    record_work_state(forge_rpc::RecordWorkStateRequest) -> forge_rpc::WorkState;
-    record_attempt_begin(forge_rpc::RecordAttemptBeginRequest) -> forge_rpc::Attempt;
-    record_outcome_submit(forge_rpc::RecordOutcomeSubmitRequest) -> forge_rpc::AcceptedOutcome;
-    record_work_invalidate(forge_rpc::RecordWorkInvalidateRequest) -> forge_rpc::WorkState;
+    check_add(forge_rpc::CheckAddRequest) -> forge_rpc::Check;
+    check_delete(forge_rpc::NoteIdRequest) -> forge_rpc::Check;
+    check_list(forge_rpc::CheckListRequest) -> Vec<forge_rpc::Check>;
+    finding_raise(forge_rpc::FindingRaiseRequest) -> forge_rpc::Finding;
+    finding_resolve(forge_rpc::FindingChangeRequest) -> forge_rpc::Finding;
+    finding_reopen(forge_rpc::FindingChangeRequest) -> forge_rpc::Finding;
+    finding_list(forge_rpc::FindingListRequest) -> Vec<forge_rpc::Finding>;
 
     open_initiative(OpenRecordRequest) -> RecordResponse;
     ready(ReadyRecordsRequest) -> ReadyRecordsResponse;

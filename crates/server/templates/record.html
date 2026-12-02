@@ -27,7 +27,11 @@
       <dt>Project Scope</dt><dd>{{ card.scope }}</dd>
       <dt>Created (UTC)</dt><dd>{{ created }}</dd>
       <dt>Last updated (UTC)</dt><dd>{{ updated }}</dd>
+      <dt>Open Findings</dt><dd>{{ open_findings }}</dd>
     </dl>
+    {% if !checks.is_empty() %}
+    <section aria-label="Current Checks"><h2>Current Checks</h2><ul>{% for check in checks %}<li>{{ check }}</li>{% endfor %}</ul></section>
+    {% endif %}
     <section class="body" aria-label="Record Body">{{ body|safe }}</section>
     {% if let Some(text) = resolution %}
     <section aria-label="Completion Resolution"><h2>Completion Resolution</h2><p class="resolution">{{ text }}</p></section>

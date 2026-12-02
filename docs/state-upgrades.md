@@ -9,9 +9,10 @@ Supported transfers target schema **21** from schema **20**, plus same-schema
 transfers of schema 21. A store at schema 19 or older is refused with a pointer to
 Forge's Stop revision (`56cd147`): upgrade it to schema 20 there first. The 20 → 21
 step drops the tables nothing reads any more, reshapes `records` (no Execution
-Mode), `record_updates` (the reopen kind) and `record_relationships` (every
+Mode), `record_updates` (the reopen and note kinds) and `record_relationships` (every
 prerequisite link, Builds-On, legacy or ordering-only, becomes Waits-For) keeping
-every row and field, and
+every row and field, converts past Assessments and Findings into Check and
+Finding notes under their IDs, and
 keeps every other table row for row; it refuses only open Assignments, unretired Assignment resources and a live
 dispatch scan lease. The [store README](../crates/store/README.md#upgrading-from-schema-20)
 lists the tables and the checks. Newer, foreign, corrupt and structurally

@@ -1,7 +1,5 @@
-mod check_templates;
-mod checks;
-mod findings;
 mod help;
+mod notes;
 mod project_selection;
 mod workspaces;
 
@@ -107,10 +105,6 @@ enum Command {
 }
 #[derive(Debug, Subcommand)]
 enum ProjectCommand {
-    CheckTemplate {
-        #[command(subcommand)]
-        command: check_templates::CheckTemplateCommand,
-    },
     SetupHook {
         #[command(subcommand)]
         command: ProjectSetupHookCommand,
@@ -263,15 +257,15 @@ enum TaskCommand {
 }
 #[derive(Debug, Subcommand)]
 enum RecordCommand {
-    /// Retain review Findings and verification history (Tasks only).
+    /// Optional Finding notes on any Record: problems, Open or Resolved. They refuse nothing.
     Finding {
         #[command(subcommand)]
-        command: findings::FindingCommand,
+        command: notes::FindingCommand,
     },
-    /// Inspect and assess immutable completion criteria (Tasks only).
+    /// Optional Check notes on any Record: named pass or fail judgements. They refuse nothing.
     Check {
         #[command(subcommand)]
-        command: checks::CheckCommand,
+        command: notes::CheckCommand,
     },
     /// Open a Record with an explicit Project Scope. Use --no-projects for an empty scope.
     Open(OpenRecordArgs),
@@ -459,10 +453,6 @@ struct OpenTaskUnderSpecArgs {
     /// Record that generated this Record. Repeat for multiple generators.
     #[arg(long = "generated-by", value_name = "ID")]
     generated_by_ids: Vec<u64>,
-    /// Open only while the Project Check Template is at this version and has no
-    /// Stack preflight blockers, checked atomically with the Check snapshot.
-    #[arg(long, value_name = "VERSION")]
-    expected_template_version: Option<u64>,
     #[arg(long, value_name = "URL")]
     server_url: Option<String>,
     #[arg(long)]
@@ -593,8 +583,8 @@ async fn run(cli: Cli) -> i32 {
 }
 async fn run_record(command: RecordCommand, workspace: Option<String>) -> i32 {
     match command {
-        RecordCommand::Finding { command } => findings::run(command, workspace).await,
-        RecordCommand::Check { command } => checks::run(command, workspace).await,
+        RecordCommand::Finding { command } => notes::run_finding(command, workspace).await,
+        RecordCommand::Check { command } => notes::run_check(command, workspace).await,
         RecordCommand::Open(args) => open_record(args, workspace).await,
         RecordCommand::List(args) => list_records(args, workspace).await,
         RecordCommand::Show(args) => record_result(
@@ -625,16 +615,23 @@ async fn run_record(command: RecordCommand, workspace: Option<String>) -> i32 {
             )
             .await,
         ),
-        RecordCommand::Done(args) => record_result(
-            "done",
-            args.json,
-            forge_cli::request_done_record(
+        RecordCommand::Done(args) => {
+            let result = forge_cli::request_done_record(
                 selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
                 args.id,
                 args.message,
             )
-            .await,
-        ),
+            .await;
+            let notice = result.as_ref().ok().and_then(forge_cli::completion_notice);
+            let code = record_result("done", args.json, result);
+            // One line about open Findings or failing Checks; stderr keeps JSON parseable.
+            match notice {
+                Some(line) if args.json => eprintln!("{line}"),
+                Some(line) => println!("{line}"),
+                None => {}
+            }
+            code
+        }
         RecordCommand::Reopen(args) => record_result(
             "reopen",
             args.json,
@@ -675,12 +672,7 @@ async fn run_record(command: RecordCommand, workspace: Option<String>) -> i32 {
 }
 
 async fn project(command: ProjectCommand, workspace: Option<String>) -> i32 {
-    let command = match command {
-        ProjectCommand::CheckTemplate { command } => {
-            return check_templates::run(command, workspace).await;
-        }
-        ProjectCommand::SetupHook { command } => command,
-    };
+    let ProjectCommand::SetupHook { command } = command;
     let (project, hook, server_url, json) = match command {
         ProjectSetupHookCommand::Set(args) => {
             (args.project, Some(args.hook), args.server_url, args.json)
@@ -1253,7 +1245,6 @@ async fn open_task_under_spec(args: OpenTaskUnderSpecArgs, workspace: Option<Str
             &body,
             args.spec,
             args.generated_by_ids,
-            args.expected_template_version,
         )
         .await,
     )

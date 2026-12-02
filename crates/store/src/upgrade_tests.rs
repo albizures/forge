@@ -89,7 +89,47 @@ fn a_changed_kept_update_field_rolls_back_the_step() {
 fn reopen_fields_on_an_old_update_roll_back_the_step() {
     assert_rolled_back(
         "UPDATE record_updates SET message = 'Invented' WHERE id = 5",
-        "the step wrote reopen fields into 1 old record_updates rows",
+        "the step wrote new fields into 1 old record_updates rows",
+    );
+}
+
+#[test]
+fn a_note_reference_on_an_old_update_rolls_back_the_step() {
+    assert_rolled_back(
+        "UPDATE record_updates SET check_id = 1 WHERE id = 6",
+        "the step wrote new fields into 1 old record_updates rows",
+    );
+}
+
+#[test]
+fn a_lost_assessment_rolls_back_the_step() {
+    assert_rolled_back(
+        "DELETE FROM checks WHERE id = 1",
+        "the step did not keep one Check per Assessment under its ID",
+    );
+}
+
+#[test]
+fn a_dropped_invalidation_rolls_back_the_step() {
+    assert_rolled_back(
+        "UPDATE checks SET invalidated = 0 WHERE id = 2",
+        "the step did not keep an invalidated Check per invalidation under its ID",
+    );
+}
+
+#[test]
+fn a_moved_finding_rolls_back_the_step() {
+    assert_rolled_back(
+        "UPDATE findings SET record_id = 10 WHERE id = 2",
+        "the step did not keep every Finding under its ID",
+    );
+}
+
+#[test]
+fn a_lost_finding_activity_rolls_back_the_step() {
+    assert_rolled_back(
+        "DELETE FROM finding_activities WHERE id = 12",
+        "the step did not keep every Finding activity under its ID",
     );
 }
 

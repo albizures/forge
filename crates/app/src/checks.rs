@@ -1,9 +1,7 @@
-//! Immutable Task criteria and attributed, versioned Assessments.
+//! Checks: optional, immutable notes recording one named pass or fail judgement on a
+//! Record. They never refuse or change any operation.
 use crate::{Application, RegistrationError};
 use serde::{Deserialize, Serialize};
-
-pub const IMPLEMENTATION_CRITERION: &str =
-    "The work and deliverables described by this Task are complete.";
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -12,259 +10,118 @@ pub enum Verdict {
     Fail,
 }
 
+/// A plain name and value kept from history, such as a migrated Check's commit.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct Assessment {
-    /// Stored provenance from former Assignment mutations; None denotes operator attribution.
-    pub assignment_id: Option<String>,
-    pub attempt_id: String,
-    pub generation: u64,
-    pub evidence: crate::outcomes::Evidence,
-    pub id: u64,
-    pub check_id: u64,
-    pub verdict: Verdict,
-    pub actor: String,
-    pub message: String,
-    pub created_at_millis: u64,
-    pub revision: Option<String>,
-    pub dirty: Option<bool>,
-    pub invalidation: Option<Invalidation>,
-    pub comparison: RevisionComparison,
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum RevisionComparison {
-    Matching,
-    Mismatching,
-    #[default]
-    Unknown,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct Invalidation {
-    pub assignment_id: Option<String>,
-    pub id: u64,
-    pub assessment_id: u64,
-    pub actor: String,
-    pub message: String,
-    pub created_at_millis: u64,
-    pub revision: Option<String>,
-    pub dirty: Option<bool>,
-    pub comparison: RevisionComparison,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct InvalidationInput {
-    pub expected_version: u64,
-    pub assessment_id: u64,
-    pub actor: String,
-    pub message: String,
-    pub revision: Option<String>,
-    pub dirty: Option<bool>,
-}
-impl InvalidationInput {
-    /// Validate attribution, explanation and caller-reported evidence.
-    ///
-    /// # Errors
-    /// Rejects blank attribution/explanation and malformed revisions.
-    pub fn validate(&self) -> Result<(), RegistrationError> {
-        validate_input(&self.actor, &self.message, self.revision.as_deref())
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct CheckActivity {
-    pub id: u64,
-    pub assessment_id: u64,
-    pub invalidation: Option<Invalidation>,
+#[serde(deny_unknown_fields)]
+pub struct Label {
+    pub name: String,
+    pub value: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct RecordCheck {
+pub struct Check {
     pub id: u64,
     pub record_id: u64,
     pub name: String,
-    pub description: String,
-    pub position: u64,
-    /// Pinned Task Agent Profile revision, never resolved from Workspace selection.
-    pub profile_revision: Option<u32>,
-    pub version: u64,
-    pub latest_assessment: Option<Assessment>,
-    /// Null means pending, including an invalidated latest Assessment.
-    pub current_verdict: Option<Verdict>,
-    pub project: Option<String>,
-}
-impl RecordCheck {
-    #[must_use]
-    pub fn verdict(&self) -> Option<Verdict> {
-        self.latest_assessment
-            .as_ref()
-            .filter(|a| a.invalidation.is_none())
-            .map(|a| a.verdict)
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AssessmentInput {
-    pub expected_version: u64,
     pub verdict: Verdict,
-    pub actor: String,
     pub message: String,
-    pub revision: Option<String>,
-    pub dirty: Option<bool>,
+    pub author: Option<String>,
+    pub created_at_millis: u64,
+    /// Plain labels kept by the upgrade; empty for new Checks.
+    pub labels: Vec<Label>,
+    /// A migrated Check whose verdict a past invalidation cancelled.
+    pub invalidated: bool,
+    /// Migrated Checks cannot be deleted.
+    pub migrated: bool,
 }
-impl AssessmentInput {
-    /// Validate caller-supplied attribution and evidence without executing Git.
-    ///
-    /// # Errors
-    /// Rejects blank attribution/explanation or a malformed full commit SHA.
-    pub fn validate(&self) -> Result<(), RegistrationError> {
-        validate_input(&self.actor, &self.message, self.revision.as_deref())
-    }
+
+/// The current verdict of one Check name: the newest Check of that name, compared
+/// trimmed and ignoring case. `verdict` is absent when that Check was invalidated.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CurrentVerdict {
+    pub name: String,
+    pub verdict: Option<Verdict>,
+    pub check_id: u64,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct CheckPage {
-    pub check: RecordCheck,
-    pub assessments: Vec<Assessment>,
-    pub next_cursor: Option<u64>,
-    pub activities: Vec<CheckActivity>,
+#[serde(deny_unknown_fields)]
+pub struct NewCheck {
+    pub name: String,
+    pub verdict: Verdict,
+    pub message: String,
+    #[serde(default)]
+    pub author: Option<String>,
 }
 
-fn validate_input(
-    actor: &str,
-    message: &str,
-    revision: Option<&str>,
-) -> Result<(), RegistrationError> {
-    if actor.trim().is_empty() || message.trim().is_empty() {
-        return Err(RegistrationError::new(
-            "invalid-assessment",
-            "actor and explanation must be nonblank",
-        ));
+impl NewCheck {
+    /// # Errors
+    /// Rejects a blank name, text or author.
+    pub fn validate(&self) -> Result<(), RegistrationError> {
+        if self.name.trim().is_empty()
+            || self.message.trim().is_empty()
+            || self.author.as_deref().is_some_and(|a| a.trim().is_empty())
+        {
+            return Err(RegistrationError::new(
+                "invalid-check",
+                "a Check needs a nonblank name and text, and an author, if given, must be nonblank",
+            ));
+        }
+        Ok(())
     }
-    validate_revision(revision)
 }
 
-/// Validate a full caller-reported commit SHA without consulting Git.
-///
-/// # Errors
-/// Rejects malformed revisions.
-pub fn validate_revision(revision: Option<&str>) -> Result<(), RegistrationError> {
-    if revision.is_some_and(|sha| sha.len() != 40 || !sha.bytes().all(|b| b.is_ascii_hexdigit())) {
-        return Err(RegistrationError::new(
-            "invalid-revision",
-            "revision must be a full commit SHA",
-        ));
-    }
-    Ok(())
+/// The key under which Check names are compared.
+#[must_use]
+pub fn name_key(name: &str) -> String {
+    name.trim().to_lowercase()
 }
 
-fn compare(evidence: Option<&str>, revision: Option<&str>, context: bool) -> RevisionComparison {
-    match (evidence, revision, context) {
-        (Some(a), Some(b), true) if a.eq_ignore_ascii_case(b) => RevisionComparison::Matching,
-        (Some(_), Some(_), true) => RevisionComparison::Mismatching,
-        _ => RevisionComparison::Unknown,
+/// The current verdict per name, in name order, from a Record's Checks in any order.
+#[must_use]
+pub fn current_verdicts(checks: &[Check]) -> Vec<CurrentVerdict> {
+    let mut newest = std::collections::BTreeMap::<String, &Check>::new();
+    for check in checks {
+        let entry = newest.entry(name_key(&check.name)).or_insert(check);
+        if check.id > entry.id {
+            *entry = check;
+        }
     }
-}
-fn compare_assessment(a: &mut Assessment, revision: Option<&str>, context: bool) {
-    a.comparison = compare(a.revision.as_deref(), revision, context);
-    if let Some(i) = &mut a.invalidation {
-        i.comparison = compare(i.revision.as_deref(), revision, context);
-    }
+    newest
+        .into_values()
+        .map(|check| CurrentVerdict {
+            name: check.name.trim().to_owned(),
+            verdict: (!check.invalidated).then_some(check.verdict),
+            check_id: check.id,
+        })
+        .collect()
 }
 
 impl Application {
-    /// Invalidate only the latest active Assessment at the observed Check version.
+    /// Add a Check to any Record, at any status.
     ///
     /// # Errors
-    /// Rejects invalid input, stale versions, invalid transitions and frozen Tasks.
-    pub fn invalidate_record_check(
-        &self,
-        task: u64,
-        check: u64,
-        input: &InvalidationInput,
-    ) -> Result<RecordCheck, RegistrationError> {
+    /// Rejects invalid input, a Record outside the Workspace or storage failures.
+    pub fn add_check(&self, record: u64, input: &NewCheck) -> Result<Check, RegistrationError> {
         input.validate()?;
-        self.records.invalidate_record_check(task, check, input)
+        self.records.add_check(record, input)
     }
-    /// List criteria and compare reported evidence within the Task Project.
+
+    /// Delete a Check added by mistake, leaving a content-free Update.
     ///
     /// # Errors
-    /// Returns validation, scope, type or storage errors.
-    pub fn compare_record_checks(
-        &self,
-        task: u64,
-        revision: Option<&str>,
-    ) -> Result<Vec<RecordCheck>, RegistrationError> {
-        validate_revision(revision)?;
-        let mut checks = self.list_record_checks(task)?;
-        for check in &mut checks {
-            if let Some(a) = &mut check.latest_assessment {
-                compare_assessment(a, revision, check.project.is_some());
-            }
-        }
-        Ok(checks)
+    /// Rejects a missing or migrated Check, or storage failures.
+    pub fn delete_check(&self, check: u64) -> Result<Check, RegistrationError> {
+        self.records.delete_check(check)
     }
-    /// Inspect a bounded activity page and compare its caller-reported evidence.
+
+    /// A Record's Checks, newest first.
     ///
     /// # Errors
-    /// Returns validation, scope, pagination or storage errors.
-    pub fn compare_record_check(
-        &self,
-        task: u64,
-        check: u64,
-        after: Option<u64>,
-        limit: u32,
-        revision: Option<&str>,
-    ) -> Result<CheckPage, RegistrationError> {
-        validate_revision(revision)?;
-        let mut page = self.show_record_check(task, check, after, limit)?;
-        let context = page.check.project.is_some();
-        if let Some(a) = &mut page.check.latest_assessment {
-            compare_assessment(a, revision, context);
-        }
-        for a in &mut page.assessments {
-            compare_assessment(a, revision, context);
-        }
-        for activity in &mut page.activities {
-            if let Some(i) = &mut activity.invalidation {
-                i.comparison = compare(i.revision.as_deref(), revision, context);
-            }
-        }
-        Ok(page)
-    }
-    /// List a Task's immutable required criteria.
-    ///
-    /// # Errors
-    /// Returns scope, Record type, or storage errors.
-    pub fn list_record_checks(&self, task: u64) -> Result<Vec<RecordCheck>, RegistrationError> {
-        self.records.list_record_checks(task)
-    }
-    /// Inspect one Check and a bounded Assessment history page.
-    ///
-    /// # Errors
-    /// Returns scope, Check ownership, pagination, or storage errors.
-    pub fn show_record_check(
-        &self,
-        task: u64,
-        check: u64,
-        after: Option<u64>,
-        limit: u32,
-    ) -> Result<CheckPage, RegistrationError> {
-        self.records.show_record_check(task, check, after, limit)
-    }
-    /// Reject unbound Assessments; use an evidence-bound Manual attempt/outcome instead.
-    ///
-    /// # Errors
-    /// Returns `attempt-required` after normal input, ownership and version validation.
-    pub fn assess_record_check(
-        &self,
-        task: u64,
-        check: u64,
-        input: &AssessmentInput,
-    ) -> Result<RecordCheck, RegistrationError> {
-        input.validate()?;
-        self.records.assess_record_check(task, check, input)
+    /// Rejects a Record outside the Workspace or storage failures.
+    pub fn list_checks(&self, record: u64) -> Result<Vec<Check>, RegistrationError> {
+        self.records.list_checks(record)
     }
 }

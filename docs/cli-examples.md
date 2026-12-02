@@ -85,6 +85,23 @@ the cleared resolution in its Update. See the [lifecycle](records.md#lifecycle).
 forge record done 45 --message 'Finished in another repository' --json
 ```
 
+### Checks and Findings
+
+Optional notes on any Record, at any status. They never refuse a lifecycle move;
+`done` only prints one line when Findings are open or a current Check fails.
+The newest Check of a name (trimmed, case ignored) is current. See
+[Checks and Findings](records.md#checks-and-findings).
+
+```sh
+forge record check add 44 --name Review --verdict pass --message 'Read the diff; tests cover it' --author reviewer
+forge record check list 44 --json
+forge record check delete 7
+forge record finding raise 44 --message 'Empty input panics' --author reviewer
+forge record finding resolve 3 --message 'Fixed in 1a2b3c4'
+forge record finding reopen 3 --message 'Still panics on whitespace'
+forge record finding list 44 --open --json
+```
+
 ## Workflow readiness and planning
 
 ```sh

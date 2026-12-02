@@ -3,18 +3,10 @@
 mod workspaces;
 pub use workspaces::*;
 mod record_selection;
-pub use forge_app::check_templates::{
-    CheckCriterion, CheckTemplate, TemplateChange, TemplatePage, TemplateReplacement,
-};
-pub use forge_app::checks::{
-    Assessment, AssessmentInput, CheckPage, InvalidationInput, RecordCheck, Verdict,
-};
+pub use forge_app::checks::{Check, CurrentVerdict, Label, NewCheck, Verdict};
 pub use forge_app::findings::{
-    Finding, FindingActivity, FindingAmendment, FindingList, FindingMutation, FindingMutationInput,
-    FindingPage, FindingRaiseInput, FindingResolveInput, FindingResponse, FindingState, Severity,
+    Finding, FindingAction, FindingActivity, FindingNote, FindingState, RecordNotes,
 };
-pub use forge_app::outcomes::Evidence;
-pub use forge_app::outcomes::{AcceptedOutcome, Attempt, WorkState};
 pub use record_selection::*;
 
 use forge_app::{
@@ -120,81 +112,36 @@ pub trait RecordApi {
         &self,
         request: SelectedRecordRequest<OpenSpecRequest>,
     ) -> RpcResult<RecordResponse>;
-    #[method(name = "projectCheckTemplateShow")]
-    async fn project_check_template_show(
+    #[method(name = "checkAdd")]
+    async fn check_add(&self, request: SelectedRecordRequest<CheckAddRequest>) -> RpcResult<Check>;
+    #[method(name = "checkDelete")]
+    async fn check_delete(&self, request: SelectedRecordRequest<NoteIdRequest>)
+    -> RpcResult<Check>;
+    #[method(name = "checkList")]
+    async fn check_list(
         &self,
-        request: SelectedRecordRequest<CheckTemplateShowRequest>,
-    ) -> RpcResult<TemplatePage>;
-    #[method(name = "projectCheckTemplateSet")]
-    async fn project_check_template_set(
+        request: SelectedRecordRequest<CheckListRequest>,
+    ) -> RpcResult<Vec<Check>>;
+    #[method(name = "findingRaise")]
+    async fn finding_raise(
         &self,
-        request: SelectedRecordRequest<CheckTemplateSetRequest>,
-    ) -> RpcResult<CheckTemplate>;
-    #[method(name = "recordFindingList")]
-    async fn record_finding_list(
-        &self,
-        request: SelectedRecordRequest<RecordFindingListRequest>,
-    ) -> RpcResult<FindingList>;
-    #[method(name = "recordFindingShow")]
-    async fn record_finding_show(
-        &self,
-        request: SelectedRecordRequest<RecordFindingShowRequest>,
-    ) -> RpcResult<FindingPage>;
-    #[method(name = "recordFindingRaise")]
-    async fn record_finding_raise(
-        &self,
-        request: SelectedRecordRequest<RecordFindingRaiseRequest>,
+        request: SelectedRecordRequest<FindingRaiseRequest>,
     ) -> RpcResult<Finding>;
-    #[method(name = "recordFindingResolve")]
-    async fn record_finding_resolve(
+    #[method(name = "findingResolve")]
+    async fn finding_resolve(
         &self,
-        request: SelectedRecordRequest<RecordFindingResolveRequest>,
+        request: SelectedRecordRequest<FindingChangeRequest>,
     ) -> RpcResult<Finding>;
-    #[method(name = "recordFindingMutate")]
-    async fn record_finding_mutate(
+    #[method(name = "findingReopen")]
+    async fn finding_reopen(
         &self,
-        request: SelectedRecordRequest<RecordFindingMutationRequest>,
+        request: SelectedRecordRequest<FindingChangeRequest>,
     ) -> RpcResult<Finding>;
-    #[method(name = "recordWorkState")]
-    async fn record_work_state(
+    #[method(name = "findingList")]
+    async fn finding_list(
         &self,
-        request: SelectedRecordRequest<RecordWorkStateRequest>,
-    ) -> RpcResult<forge_app::outcomes::WorkState>;
-    #[method(name = "recordAttemptBegin")]
-    async fn record_attempt_begin(
-        &self,
-        request: SelectedRecordRequest<RecordAttemptBeginRequest>,
-    ) -> RpcResult<forge_app::outcomes::Attempt>;
-    #[method(name = "recordOutcomeSubmit")]
-    async fn record_outcome_submit(
-        &self,
-        request: SelectedRecordRequest<RecordOutcomeSubmitRequest>,
-    ) -> RpcResult<forge_app::outcomes::AcceptedOutcome>;
-    #[method(name = "recordWorkInvalidate")]
-    async fn record_work_invalidate(
-        &self,
-        request: SelectedRecordRequest<RecordWorkInvalidateRequest>,
-    ) -> RpcResult<forge_app::outcomes::WorkState>;
-    #[method(name = "recordCheckList")]
-    async fn record_check_list(
-        &self,
-        request: SelectedRecordRequest<RecordCheckListRequest>,
-    ) -> RpcResult<Vec<forge_app::checks::RecordCheck>>;
-    #[method(name = "recordCheckShow")]
-    async fn record_check_show(
-        &self,
-        request: SelectedRecordRequest<RecordCheckShowRequest>,
-    ) -> RpcResult<forge_app::checks::CheckPage>;
-    #[method(name = "recordCheckAssess")]
-    async fn record_check_assess(
-        &self,
-        request: SelectedRecordRequest<RecordCheckAssessRequest>,
-    ) -> RpcResult<forge_app::checks::RecordCheck>;
-    #[method(name = "recordCheckInvalidate")]
-    async fn record_check_invalidate(
-        &self,
-        request: SelectedRecordRequest<RecordCheckInvalidateRequest>,
-    ) -> RpcResult<RecordCheck>;
+        request: SelectedRecordRequest<FindingListRequest>,
+    ) -> RpcResult<Vec<Finding>>;
     #[method(name = "openTask")]
     async fn open_task(
         &self,
@@ -282,105 +229,46 @@ pub trait RecordApi {
     ) -> RpcResult<()>;
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct CheckTemplateShowRequest {
-    pub project: String,
-    pub after: Option<u64>,
-    pub limit: u32,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct CheckTemplateSetRequest {
-    pub project: String,
-    pub replacement: TemplateReplacement,
-}
+/// Adds a Check to any Record.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct RecordFindingListRequest {
+pub struct CheckAddRequest {
     pub record: u64,
-    pub after: Option<u64>,
-    pub limit: u32,
-    pub compare_revision: Option<String>,
+    pub check: NewCheck,
 }
+/// Names one Check by its ID.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct RecordFindingShowRequest {
-    pub record: u64,
-    pub finding: u64,
-    pub after: Option<u64>,
-    pub limit: u32,
-    pub compare_revision: Option<String>,
+pub struct NoteIdRequest {
+    pub id: u64,
 }
+/// Lists a Record's Checks, newest first.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct RecordFindingRaiseRequest {
-    pub record: u64,
-    pub finding: FindingRaiseInput,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct RecordFindingResolveRequest {
-    pub record: u64,
-    pub finding: u64,
-    pub resolution: FindingResolveInput,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct RecordFindingMutationRequest {
-    pub record: u64,
-    pub finding: u64,
-    pub mutation: FindingMutationInput,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct RecordWorkStateRequest {
+pub struct CheckListRequest {
     pub record: u64,
 }
+/// Raises a Finding on any Record.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct RecordAttemptBeginRequest {
+pub struct FindingRaiseRequest {
     pub record: u64,
-    pub attempt: forge_app::outcomes::AttemptInput,
+    pub note: FindingNote,
 }
+/// Resolves or reopens one Finding, with an explanation.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct RecordOutcomeSubmitRequest {
-    pub record: u64,
-    pub outcome: forge_app::outcomes::OutcomeInput,
+pub struct FindingChangeRequest {
+    pub id: u64,
+    pub note: FindingNote,
 }
+/// Lists a Record's Findings, newest first, optionally only Open ones.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct RecordWorkInvalidateRequest {
+pub struct FindingListRequest {
     pub record: u64,
-    pub invalidation: forge_app::outcomes::WorkInvalidationInput,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct RecordCheckListRequest {
-    pub record: u64,
-    pub compare_revision: Option<String>,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct RecordCheckInvalidateRequest {
-    pub record: u64,
-    pub check: u64,
-    pub invalidation: InvalidationInput,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct RecordCheckShowRequest {
-    pub compare_revision: Option<String>,
-    pub record: u64,
-    pub check: u64,
-    pub after: Option<u64>,
-    pub limit: u32,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct RecordCheckAssessRequest {
-    pub record: u64,
-    pub check: u64,
-    pub assessment: forge_app::checks::AssessmentInput,
+    #[serde(default)]
+    pub open: bool,
 }
 
 /// Immutable daemon build facts reported through the management protocol.
@@ -617,11 +505,6 @@ pub struct OpenTaskUnderSpecRequest {
     pub body: String,
     pub spec_id: u64,
     pub generated_by_ids: Vec<u64>,
-    /// Planner guard: open only while the Project Check Template is at this
-    /// version and Stack-ready. Omitted when absent so older servers stay
-    /// compatible with unguarded requests; guarded requests fail closed there.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expected_template_version: Option<u64>,
 }
 /// Opens a Task under a Wayfinder with an optional selected Project.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -741,6 +624,10 @@ pub struct RecordUpdateResponse {
     pub comment_id: Option<u64>,
     pub assessment_id: Option<u64>,
     pub finding_activity_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finding_id: Option<u64>,
 }
 impl From<RecordUpdate> for RecordUpdateResponse {
     fn from(update: RecordUpdate) -> Self {
@@ -761,7 +648,10 @@ impl From<RecordUpdate> for RecordUpdateResponse {
             comment_id: None,
             assessment_id: None,
             finding_activity_id: None,
+            check_id: None,
+            finding_id: None,
         };
+        (response.check_id, response.finding_id) = note_ids(&update.kind);
         let kind = match update.kind {
             RecordUpdateKind::ExecutionModeChanged {
                 from,
@@ -798,6 +688,11 @@ impl From<RecordUpdate> for RecordUpdateResponse {
                 response.assessment_id = Some(assessment_id);
                 "check-assessed"
             }
+            RecordUpdateKind::CheckAdded { .. } => "check-added",
+            RecordUpdateKind::CheckDeleted { .. } => "check-deleted",
+            RecordUpdateKind::FindingRaised { .. } => "finding-raised",
+            RecordUpdateKind::FindingResolved { .. } => "finding-resolved",
+            RecordUpdateKind::FindingReopened { .. } => "finding-reopened",
             RecordUpdateKind::Created => "created",
             RecordUpdateKind::BodyEdited => "body-edited",
             RecordUpdateKind::StatusTransition { from, to } => {
@@ -832,6 +727,18 @@ impl From<RecordUpdate> for RecordUpdateResponse {
         };
         response.kind = kind.into();
         response
+    }
+}
+/// The Check or Finding an Update names, if it is a note write.
+fn note_ids(kind: &RecordUpdateKind) -> (Option<u64>, Option<u64>) {
+    match *kind {
+        RecordUpdateKind::CheckAdded { check_id } | RecordUpdateKind::CheckDeleted { check_id } => {
+            (Some(check_id), None)
+        }
+        RecordUpdateKind::FindingRaised { finding_id }
+        | RecordUpdateKind::FindingResolved { finding_id }
+        | RecordUpdateKind::FindingReopened { finding_id } => (None, Some(finding_id)),
+        _ => (None, None),
     }
 }
 fn record_relationship_kind_name(kind: RecordRelationshipKind) -> String {
@@ -906,8 +813,12 @@ pub struct RecordResponse {
     /// A past forced completion, kept as history; absent for ordinary completions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forced_completion: Option<forge_app::completion::ForcedCompletion>,
-    /// Current Check summaries on Task inspection; no history is embedded.
-    pub checks: Option<Vec<RecordCheck>>,
+    /// The current verdict per Check name; present on `show` and `done`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks: Option<Vec<CurrentVerdict>>,
+    /// How many Findings are Open; present on `show` and `done`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_findings: Option<u64>,
     pub workspace_id: String,
     pub id: u64,
     pub record_type: String,
@@ -922,6 +833,7 @@ impl From<Record> for RecordResponse {
         Self {
             forced_completion: None,
             checks: None,
+            open_findings: None,
             workspace_id: record.workspace_id,
             id: record.id,
             record_type: record_type_name(record.record_type),

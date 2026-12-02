@@ -692,161 +692,68 @@ impl WorktreeApiServer for Daemon {
 
 #[async_trait]
 impl RecordApiServer for Daemon {
-    async fn project_check_template_show(
+    async fn check_add(
         &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::CheckTemplateShowRequest>,
-    ) -> RpcResult<forge_rpc::TemplatePage> {
-        let mut r = request.record;
-        let application =
-            self.record_application(&request.selection, std::slice::from_mut(&mut r.project))?;
-        application
-            .show_check_template(&r.project, r.after, r.limit)
+        request: forge_rpc::SelectedRecordRequest<forge_rpc::CheckAddRequest>,
+    ) -> RpcResult<forge_rpc::Check> {
+        self.record_application(&request.selection, &mut [])?
+            .add_check(request.record.record, &request.record.check)
             .map_err(rpc_error)
     }
-    async fn project_check_template_set(
+    async fn check_delete(
         &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::CheckTemplateSetRequest>,
-    ) -> RpcResult<forge_rpc::CheckTemplate> {
-        let mut r = request.record;
-        let application =
-            self.record_application(&request.selection, std::slice::from_mut(&mut r.project))?;
-        application
-            .replace_check_template(&r.project, &r.replacement)
+        request: forge_rpc::SelectedRecordRequest<forge_rpc::NoteIdRequest>,
+    ) -> RpcResult<forge_rpc::Check> {
+        self.record_application(&request.selection, &mut [])?
+            .delete_check(request.record.id)
             .map_err(rpc_error)
     }
-    async fn record_finding_list(
+    async fn check_list(
         &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordFindingListRequest>,
-    ) -> RpcResult<forge_rpc::FindingList> {
-        let application = self.record_application(&request.selection, &mut [])?;
-        let r = request.record;
-        application
-            .list_record_findings(r.record, r.after, r.limit, r.compare_revision.as_deref())
+        request: forge_rpc::SelectedRecordRequest<forge_rpc::CheckListRequest>,
+    ) -> RpcResult<Vec<forge_rpc::Check>> {
+        self.record_application(&request.selection, &mut [])?
+            .list_checks(request.record.record)
             .map_err(rpc_error)
     }
-    async fn record_finding_show(
+    async fn finding_raise(
         &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordFindingShowRequest>,
-    ) -> RpcResult<forge_rpc::FindingPage> {
-        let application = self.record_application(&request.selection, &mut [])?;
-        let r = request.record;
-        application
-            .show_record_finding(
-                r.record,
-                r.finding,
-                r.after,
-                r.limit,
-                r.compare_revision.as_deref(),
+        request: forge_rpc::SelectedRecordRequest<forge_rpc::FindingRaiseRequest>,
+    ) -> RpcResult<forge_rpc::Finding> {
+        self.record_application(&request.selection, &mut [])?
+            .raise_finding(request.record.record, &request.record.note)
+            .map_err(rpc_error)
+    }
+    async fn finding_resolve(
+        &self,
+        request: forge_rpc::SelectedRecordRequest<forge_rpc::FindingChangeRequest>,
+    ) -> RpcResult<forge_rpc::Finding> {
+        self.record_application(&request.selection, &mut [])?
+            .change_finding(
+                request.record.id,
+                forge_rpc::FindingState::Resolved,
+                &request.record.note,
             )
             .map_err(rpc_error)
     }
-    async fn record_finding_raise(
+    async fn finding_reopen(
         &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordFindingRaiseRequest>,
+        request: forge_rpc::SelectedRecordRequest<forge_rpc::FindingChangeRequest>,
     ) -> RpcResult<forge_rpc::Finding> {
-        let application = self.record_application(&request.selection, &mut [])?;
-        let r = request.record;
-        application
-            .raise_record_finding(r.record, &r.finding)
-            .map_err(rpc_error)
-    }
-    async fn record_finding_resolve(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordFindingResolveRequest>,
-    ) -> RpcResult<forge_rpc::Finding> {
-        let application = self.record_application(&request.selection, &mut [])?;
-        let r = request.record;
-        application
-            .resolve_record_finding(r.record, r.finding, &r.resolution)
-            .map_err(rpc_error)
-    }
-    async fn record_finding_mutate(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordFindingMutationRequest>,
-    ) -> RpcResult<forge_rpc::Finding> {
-        let application = self.record_application(&request.selection, &mut [])?;
-        let r = request.record;
-        application
-            .mutate_record_finding(r.record, r.finding, &r.mutation)
-            .map_err(rpc_error)
-    }
-    async fn record_work_state(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordWorkStateRequest>,
-    ) -> RpcResult<forge_app::outcomes::WorkState> {
         self.record_application(&request.selection, &mut [])?
-            .record_work_state(request.record.record)
-            .map_err(rpc_error)
-    }
-    async fn record_attempt_begin(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordAttemptBeginRequest>,
-    ) -> RpcResult<forge_app::outcomes::Attempt> {
-        self.record_application(&request.selection, &mut [])?
-            .begin_record_attempt(request.record.record, &request.record.attempt)
-            .map_err(rpc_error)
-    }
-    async fn record_outcome_submit(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordOutcomeSubmitRequest>,
-    ) -> RpcResult<forge_app::outcomes::AcceptedOutcome> {
-        self.record_application(&request.selection, &mut [])?
-            .submit_record_outcome(request.record.record, &request.record.outcome)
-            .map_err(rpc_error)
-    }
-    async fn record_work_invalidate(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordWorkInvalidateRequest>,
-    ) -> RpcResult<forge_app::outcomes::WorkState> {
-        self.record_application(&request.selection, &mut [])?
-            .invalidate_record_work(request.record.record, &request.record.invalidation)
-            .map_err(rpc_error)
-    }
-    async fn record_check_list(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordCheckListRequest>,
-    ) -> RpcResult<Vec<forge_app::checks::RecordCheck>> {
-        self.record_application(&request.selection, &mut [])?
-            .compare_record_checks(
-                request.record.record,
-                request.record.compare_revision.as_deref(),
+            .change_finding(
+                request.record.id,
+                forge_rpc::FindingState::Open,
+                &request.record.note,
             )
             .map_err(rpc_error)
     }
-    async fn record_check_show(
+    async fn finding_list(
         &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordCheckShowRequest>,
-    ) -> RpcResult<forge_app::checks::CheckPage> {
-        let application = self.record_application(&request.selection, &mut [])?;
-        let r = request.record;
-        application
-            .compare_record_check(
-                r.record,
-                r.check,
-                r.after,
-                r.limit,
-                r.compare_revision.as_deref(),
-            )
-            .map_err(rpc_error)
-    }
-    async fn record_check_invalidate(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordCheckInvalidateRequest>,
-    ) -> RpcResult<forge_app::checks::RecordCheck> {
-        let application = self.record_application(&request.selection, &mut [])?;
-        let r = request.record;
-        application
-            .invalidate_record_check(r.record, r.check, &r.invalidation)
-            .map_err(rpc_error)
-    }
-    async fn record_check_assess(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordCheckAssessRequest>,
-    ) -> RpcResult<forge_app::checks::RecordCheck> {
-        let application = self.record_application(&request.selection, &mut [])?;
-        let r = request.record;
-        application
-            .assess_record_check(r.record, r.check, &r.assessment)
+        request: forge_rpc::SelectedRecordRequest<forge_rpc::FindingListRequest>,
+    ) -> RpcResult<Vec<forge_rpc::Finding>> {
+        self.record_application(&request.selection, &mut [])?
+            .list_findings(request.record.record, request.record.open)
             .map_err(rpc_error)
     }
     async fn open_initiative(
@@ -986,12 +893,7 @@ impl RecordApiServer for Daemon {
         } = request;
         let application = self.record_application(&selection, &mut [])?;
         application
-            .open_task_under_spec_at_template(
-                &request.body,
-                request.spec_id,
-                request.generated_by_ids,
-                request.expected_template_version,
-            )
+            .open_task_under_spec(&request.body, request.spec_id, request.generated_by_ids)
             .map(Into::into)
             .map_err(rpc_error)
     }
@@ -1055,14 +957,7 @@ impl RecordApiServer for Daemon {
         response.forced_completion = application
             .forced_completion(request.id)
             .map_err(rpc_error)?;
-        if response.record_type == "task" {
-            response.checks = Some(
-                application
-                    .list_record_checks(request.id)
-                    .map_err(rpc_error)?,
-            );
-        }
-        Ok(response)
+        with_notes(&application, response)
     }
 
     async fn list(
@@ -1091,13 +986,6 @@ impl RecordApiServer for Daemon {
                 response.forced_completion = application
                     .forced_completion(response.id)
                     .map_err(rpc_error)?;
-                if response.record_type == "task" {
-                    response.checks = Some(
-                        application
-                            .list_record_checks(response.id)
-                            .map_err(rpc_error)?,
-                    );
-                }
                 Ok(response)
             })
             .collect::<RpcResult<Vec<_>>>()?;
@@ -1140,10 +1028,11 @@ impl RecordApiServer for Daemon {
             selection,
             record: request,
         } = request;
-        self.record_application(&selection, &mut [])?
+        let application = self.record_application(&selection, &mut [])?;
+        let record = application
             .done_record(request.id, request.completion_resolution.as_deref())
-            .map(Into::into)
-            .map_err(rpc_error)
+            .map_err(rpc_error)?;
+        with_notes(&application, record.into())
     }
 
     async fn reopen(
@@ -1401,6 +1290,17 @@ impl ProjectApiServer for Daemon {
             .map(Into::into)
             .map_err(rpc_error)
     }
+}
+
+/// Adds the open Finding count and the current verdict per Check name.
+fn with_notes(
+    application: &forge_app::Application,
+    mut response: RecordResponse,
+) -> RpcResult<RecordResponse> {
+    let notes = application.record_notes(response.id).map_err(rpc_error)?;
+    response.open_findings = Some(notes.open_findings);
+    response.checks = Some(notes.checks);
+    Ok(response)
 }
 
 fn rpc_error(error: RegistrationError) -> jsonrpsee::types::ErrorObjectOwned {
@@ -1697,30 +1597,6 @@ async fn shutdown_signal() {
 
 #[cfg(test)]
 mod tests {
-    mod check_tests {
-        include!("check_tests.rs");
-    }
-    /// Posts one raw JSON-RPC call; `.` in the method name becomes the wire separator.
-    async fn rpc_call(
-        daemon: Daemon,
-        method: &str,
-        params: serde_json::Value,
-    ) -> serde_json::Value {
-        let request = axum::http::Request::builder()
-            .method("POST")
-            .uri("/rpc")
-            .header("content-type", "application/json")
-            .body(axum::body::Body::from(
-                serde_json::json!({"jsonrpc":"2.0", "id":1, "method":method.replace('.', "_"), "params":[params]})
-                    .to_string(),
-            ))
-            .unwrap();
-        let response = router(daemon).oneshot(request).await.unwrap();
-        let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
-            .await
-            .unwrap();
-        serde_json::from_slice(&body).unwrap()
-    }
     use std::{
         net::{IpAddr, Ipv4Addr, SocketAddr},
         path::{Path, PathBuf},
@@ -2239,7 +2115,6 @@ mod tests {
                 body: "A daemon-backed Task".into(),
                 spec_id: spec.id,
                 generated_by_ids: vec![],
-                expected_template_version: None,
             }))
             .await
             .unwrap();
@@ -2320,7 +2195,6 @@ mod tests {
                     body: "Invalid child".into(),
                     spec_id: record.id,
                     generated_by_ids: vec![],
-                    expected_template_version: None,
                 }))
                 .await
                 .is_err()

@@ -1,5 +1,3 @@
-#[path = "support/manual.rs"]
-mod manual;
 use forge_app::{Application, ManagedWorktreeRepository, RecordRepository, WorkspaceRepository};
 use forge_server::{Daemon, GitInspector, GitWorktreeAdapter, router};
 use forge_store::SqliteProjectRepository;
@@ -323,9 +321,6 @@ async fn fixed_layout_selection_and_lifecycle_survive_reopen_without_dispatch_co
     assert!(!nested_path.exists());
     // Completion retains the Claim, and a new application can inspect/remove it.
     store.start_record(task.id).unwrap();
-    for check in store.list_record_checks(task.id).unwrap() {
-        manual::pass(&store, task.id, check.id);
-    }
     store.done_record(task.id, None).unwrap();
     let reopened = application(&database);
     assert_eq!(

@@ -1,5 +1,3 @@
-#[path = "support/manual_cli.rs"]
-mod manual_cli;
 use forge_app::{Application, Project, ProjectRepository, RecordRepository, WorkspaceRepository};
 use forge_rpc::{RecordApiClient, RecordIdRequest, RecordSelection, SelectedRecordRequest};
 use forge_server::{Daemon, GitInspector, router};
@@ -505,46 +503,58 @@ async fn record_commands_and_rpc_are_confined_by_explicit_or_client_cwd_selectio
         &one,
     ));
     json(run(&["record", "start", &task_id, "--json"], &one));
-    let checks = json(run(&["record", "check", "list", &task_id, "--json"], &one));
-    rejected(run(&["record", "check", "list", &task_id, "--json"], &two));
-    for check in checks.as_array().unwrap() {
-        rejected(run(
-            &[
-                "record",
-                "check",
-                "show",
-                &task_id,
-                &check["id"].to_string(),
-                "--json",
-            ],
-            &two,
-        ));
-        rejected(run(
-            &[
-                "record",
-                "check",
-                "assess",
-                &task_id,
-                &check["id"].to_string(),
-                "--expected-version",
-                &check["version"].to_string(),
-                "--verdict",
-                "pass",
-                "--actor",
-                "foreign operator",
-                "--message",
-                "Forbidden",
-                "--json",
-            ],
-            &two,
-        ));
-        manual_cli::pass(
-            |args| run(args, &one),
+    // Notes stay inside the Record's Workspace.
+    let check = json(run(
+        &[
+            "record",
+            "check",
+            "add",
             &task_id,
-            check["id"].as_u64().unwrap(),
-            &one,
-        );
-    }
+            "--name",
+            "Review",
+            "--verdict",
+            "pass",
+            "--message",
+            "Read it",
+            "--json",
+        ],
+        &one,
+    ))["id"]
+        .to_string();
+    rejected(run(&["record", "check", "list", &task_id, "--json"], &two));
+    rejected(run(&["record", "check", "delete", &check, "--json"], &two));
+    rejected(run(
+        &[
+            "record",
+            "check",
+            "add",
+            &task_id,
+            "--name",
+            "Review",
+            "--verdict",
+            "fail",
+            "--message",
+            "Forbidden",
+            "--json",
+        ],
+        &two,
+    ));
+    rejected(run(
+        &[
+            "record",
+            "finding",
+            "raise",
+            &task_id,
+            "--message",
+            "Forbidden",
+            "--json",
+        ],
+        &two,
+    ));
+    rejected(run(
+        &["record", "finding", "list", &task_id, "--json"],
+        &two,
+    ));
     json(run(
         &[
             "record",

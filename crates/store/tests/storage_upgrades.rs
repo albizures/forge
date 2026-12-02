@@ -14,18 +14,26 @@ const SCHEMA_20: &str = include_str!("../src/upgrade/schema20.sql");
 const SYNTHETIC: &str = include_str!("fixtures/schema20_synthetic.sql");
 
 /// Tables the 20 to 21 step drops so far.
-const DROPPED: [&str; 19] = [
+const DROPPED: [&str; 27] = [
     "agent_dispatch_configuration",
     "assignment_authorization_audits",
+    "assignment_check_attempts",
     "assignment_context_bootstrap",
     "assignment_execution_bindings",
     "assignment_nudges",
     "assignment_prompt_intents",
     "assignment_sessions",
     "builds_on_dependencies",
+    "check_activities",
+    "dispatch_holds",
     "dispatch_provider_generation",
     "ordering_only_dependencies",
     "project_agent_dispatch_configuration",
+    "project_check_template_changes",
+    "project_check_templates",
+    "record_attempts",
+    "record_work",
+    "record_work_invalidations",
     "retained_work_recoveries",
     "task_base_commits",
     "task_progress",
@@ -38,6 +46,16 @@ const DROPPED: [&str; 19] = [
 
 /// Tables the step reshapes; the comparison script checks what they keep.
 const RESHAPED: [&str; 3] = ["record_relationships", "record_updates", "records"];
+
+/// Tables the step converts into notes, and the note tables it creates.
+const CONVERTED: [&str; 5] = [
+    "check_assessments",
+    "check_invalidations",
+    "finding_activities",
+    "record_checks",
+    "record_findings",
+];
+const NOTES: [&str; 3] = ["checks", "findings", "finding_activities"];
 
 fn columns(path: &Path, table: &str) -> Vec<String> {
     Connection::open(path)
@@ -111,6 +129,7 @@ fn compare(old: &Path, new: &Path) -> std::process::Output {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // One fixture, every rule of the step.
 fn a_synthetic_schema_20_store_upgrades_to_21_and_keeps_everything_else() {
     let f = Fixture::new("");
     let source_bytes = fs::read(&f.source).unwrap();
@@ -127,10 +146,16 @@ fn a_synthetic_schema_20_store_upgrades_to_21_and_keeps_everything_else() {
     for dropped in DROPPED {
         assert!(!remaining.contains(&dropped.to_string()), "{dropped} kept");
     }
+    for converted in CONVERTED.iter().filter(|t| !NOTES.contains(t)) {
+        assert!(
+            !remaining.contains(&converted.to_string()),
+            "{converted} kept"
+        );
+    }
     for table in after
         .tables
         .iter()
-        .filter(|t| !RESHAPED.contains(&t.name.as_str()))
+        .filter(|t| !RESHAPED.contains(&t.name.as_str()) && !NOTES.contains(&t.name.as_str()))
     {
         assert!(
             before.tables.contains(table),
@@ -138,12 +163,17 @@ fn a_synthetic_schema_20_store_upgrades_to_21_and_keeps_everything_else() {
             table.name
         );
     }
-    assert_eq!(after.tables.len(), before.tables.len() - DROPPED.len());
-    assert!(!columns(&copy, "records").contains(&"execution_mode".to_string()));
-    assert!(
-        columns(&copy, "record_updates")
-            .ends_with(&["message".to_string(), "previous_resolution".to_string()])
+    assert_eq!(
+        after.tables.len(),
+        before.tables.len() - DROPPED.len() - CONVERTED.len() + NOTES.len()
     );
+    assert!(!columns(&copy, "records").contains(&"execution_mode".to_string()));
+    assert!(columns(&copy, "record_updates").ends_with(&[
+        "message".to_string(),
+        "previous_resolution".to_string(),
+        "check_id".to_string(),
+        "finding_id".to_string()
+    ]));
 
     let store = SqliteProjectRepository::open(&copy)
         .unwrap()
@@ -194,6 +224,7 @@ fn a_synthetic_schema_20_store_upgrades_to_21_and_keeps_everything_else() {
     );
     assert_eq!(store.readiness(4).unwrap().blocked_by, [2]);
     assert!(store.readiness(5).unwrap().may_start());
+
     drop(store);
 
     let compared = compare(&f.source, &copy);
@@ -221,6 +252,132 @@ fn a_synthetic_schema_20_store_upgrades_to_21_and_keeps_everything_else() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // One fixture, every rule of the step.
+fn past_checks_and_findings_become_notes_under_their_ids() {
+    use forge_app::findings::FindingState::{Open, Resolved};
+    let f = Fixture::new("");
+    let copy = f.copy("copy.db");
+    upgrade::migrate(&copy).unwrap();
+    let store = SqliteProjectRepository::open(&copy)
+        .unwrap()
+        .in_record_workspace("main")
+        .unwrap();
+    // Each Assessment is a Check under its ID; the invalidated newest one is marked and
+    // the never-assessed Checks are gone.
+    let checks = store.list_checks(2).unwrap();
+    assert_eq!(
+        checks
+            .iter()
+            .map(|c| (c.id, c.name.as_str(), c.author.as_deref(), c.invalidated))
+            .collect::<Vec<_>>(),
+        [
+            (2, "Implementation", Some("operator"), true),
+            (1, "Implementation", Some("agent"), false),
+        ]
+    );
+    assert!(checks.iter().all(|c| c.migrated));
+    assert_eq!(
+        checks[0]
+            .labels
+            .iter()
+            .map(|l| (l.name.as_str(), l.value.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("commit", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+            ("invalidated-by", "operator"),
+            ("invalidation", "Wrong commit"),
+            ("invalidated-at", "140"),
+        ]
+    );
+    assert!(store.list_checks(10).unwrap().is_empty());
+    // Every Finding state maps to Open or Resolved, with the old details as labels.
+    let findings = store.list_findings(2).unwrap();
+    let summary = |f: &forge_app::findings::Finding| {
+        (
+            f.id,
+            f.state,
+            f.labels
+                .iter()
+                .map(|l| format!("{}={}", l.name, l.value))
+                .collect::<Vec<_>>()
+                .join(" "),
+        )
+    };
+    assert_eq!(
+        findings.iter().map(summary).collect::<Vec<_>>(),
+        [
+            (
+                5,
+                Open,
+                "severity=major blocking=false state=awaiting-review".into()
+            ),
+            (
+                3,
+                Resolved,
+                "severity=critical blocking=true state=dismissed".into()
+            ),
+            (
+                2,
+                Resolved,
+                "severity=minor blocking=false state=resolved".into()
+            ),
+            (1, Open, "severity=major blocking=true state=open".into()),
+        ]
+    );
+    assert_eq!(
+        summary(&store.list_findings(10).unwrap()[0]),
+        (4, Open, "severity=minor blocking=false state=open".into())
+    );
+    let activities = &findings[0].activities;
+    assert_eq!(
+        activities
+            .iter()
+            .map(|a| (a.id, a.action, a.author.as_deref(), a.labels.len()))
+            .collect::<Vec<_>>(),
+        [
+            (
+                12,
+                forge_app::findings::FindingAction::Note,
+                Some("operator"),
+                0
+            ),
+            (
+                11,
+                forge_app::findings::FindingAction::Note,
+                Some("operator"),
+                2
+            ),
+            (
+                10,
+                forge_app::findings::FindingAction::Note,
+                Some("agent"),
+                4
+            ),
+            (
+                9,
+                forge_app::findings::FindingAction::Raise,
+                Some("operator"),
+                0
+            ),
+        ]
+    );
+    assert_eq!(
+        activities[2]
+            .labels
+            .iter()
+            .map(|l| (l.name.as_str(), l.value.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("action", "respond"),
+            ("response", "fixed"),
+            ("commit", "fed789"),
+            ("assignment", "asg-2"),
+        ]
+    );
+    assert_eq!(findings[0].message, "To respond");
+}
+
+#[test]
 fn the_comparison_script_names_a_kept_row_the_step_changed() {
     let f = Fixture::new("");
     let copy = f.copy("copy.db");
@@ -240,6 +397,39 @@ fn the_comparison_script_names_a_kept_row_the_step_changed() {
         String::from_utf8_lossy(&compared.stdout),
         "record_comments rows differ: 1 lost, 1 added\n"
     );
+}
+
+#[test]
+fn the_comparison_script_names_a_converted_note_the_step_got_wrong() {
+    for (sql, named) in [
+        (
+            "UPDATE checks SET author = 'someone' WHERE id = 1",
+            "checks row 1 is",
+        ),
+        (
+            "UPDATE findings SET state = 'open' WHERE id = 3",
+            "findings row 3 is",
+        ),
+        (
+            "DELETE FROM finding_activities WHERE id = 12",
+            "finding_activities IDs differ: missing [12]",
+        ),
+        (
+            "CREATE TABLE record_work (id INTEGER)",
+            "record_work should be dropped",
+        ),
+    ] {
+        let f = Fixture::new("");
+        let copy = f.copy("copy.db");
+        upgrade::migrate(&copy).unwrap();
+        Connection::open(&copy).unwrap().execute_batch(sql).unwrap();
+
+        let compared = compare(&f.source, &copy);
+
+        assert_eq!(compared.status.code(), Some(1), "{sql}");
+        let stdout = String::from_utf8_lossy(&compared.stdout);
+        assert!(stdout.starts_with(named), "{sql}: {stdout}");
+    }
 }
 
 #[test]
@@ -422,12 +612,8 @@ fn only_an_empty_or_fresh_destination_is_pristine() {
 fn an_undecodable_finding_check_or_update_refuses_the_step_naming_it() {
     let cases = [
         (
-            "UPDATE finding_activities SET amendment = 'not json' WHERE id = 11",
-            "Record 2 Finding 5 cannot be read by this version",
-        ),
-        (
-            "UPDATE check_assessments SET evidence_json = 'not json' WHERE id = 1",
-            "Record 2 Check 1 cannot be read by this version",
+            "DELETE FROM finding_activities WHERE finding_id = 2",
+            "Record 2 Finding 2 cannot be read by this version",
         ),
         (
             "UPDATE forced_completions SET bypassed_gates_json = '[\"Implementation\"]'",
@@ -448,4 +634,60 @@ fn an_undecodable_finding_check_or_update_refuses_the_step_naming_it() {
         assert!(refused.message.starts_with(named), "{}", refused.message);
         assert_eq!(fs::read(&copy).unwrap(), bytes);
     }
+}
+
+#[test]
+fn an_undecodable_note_in_a_schema_21_source_refuses_the_transfer_naming_it() {
+    for (sql, named) in [
+        (
+            "UPDATE checks SET labels = 'not json' WHERE id = 1",
+            "Record 2 Check 1 cannot be read by this version",
+        ),
+        (
+            "UPDATE finding_activities SET labels = '{}' WHERE id = 11",
+            "Record 2 Finding 5 cannot be read by this version",
+        ),
+    ] {
+        let f = Fixture::new("");
+        let first = f.copy("first.db");
+        upgrade::migrate(&first).unwrap();
+        Connection::open(&first)
+            .unwrap()
+            .execute_batch(sql)
+            .unwrap();
+        let bytes = fs::read(&first).unwrap();
+
+        let refused = upgrade::migrate(&first).unwrap_err();
+
+        assert!(refused.message.starts_with(named), "{}", refused.message);
+        assert_eq!(fs::read(&first).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn check_ids_are_never_reused_after_the_step() {
+    use forge_app::checks::{NewCheck, Verdict};
+    let f = Fixture::new("");
+    let copy = f.copy("copy.db");
+    upgrade::migrate(&copy).unwrap();
+    let store = SqliteProjectRepository::open(&copy)
+        .unwrap()
+        .in_record_workspace("main")
+        .unwrap();
+    let check = NewCheck {
+        name: "Review".into(),
+        verdict: Verdict::Pass,
+        message: "Read it".into(),
+        author: None,
+    };
+    let added = store.add_check(7, &check).unwrap();
+    assert_eq!(added.id, 3, "numbered after the highest Assessment");
+    store.delete_check(added.id).unwrap();
+    drop(store);
+    let store = SqliteProjectRepository::open(&copy)
+        .unwrap()
+        .in_record_workspace("main")
+        .unwrap();
+    assert_eq!(store.add_check(7, &check).unwrap().id, 4);
+    assert_eq!(store.delete_check(1).unwrap_err().code, "migrated-note");
 }

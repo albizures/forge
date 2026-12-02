@@ -47,19 +47,6 @@ pub async fn qualify(command: &mut Command, workspace: Option<&str>) -> Result<(
             args.server_url.as_deref(),
         ),
         Command::Project {
-            command: ProjectCommand::CheckTemplate { command },
-        } => match command {
-            super::check_templates::CheckTemplateCommand::Show(args) => {
-                (vec![&mut args.project], args.server_url.as_deref())
-            }
-            super::check_templates::CheckTemplateCommand::Preflight(args) => {
-                (vec![&mut args.project], args.server_url.as_deref())
-            }
-            super::check_templates::CheckTemplateCommand::Set(args) => {
-                (vec![&mut args.project], args.server_url.as_deref())
-            }
-        },
-        Command::Project {
             command: ProjectCommand::SetupHook { command },
         } => match command {
             ProjectSetupHookCommand::Set(args) => {

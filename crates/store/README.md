@@ -16,13 +16,10 @@ by migrations—not just the initial `CREATE TABLE` statements.
   See [Revision State upgrades](../../docs/state-upgrades.md) for orchestration.
 - [`src/record_workspaces.rs`](src/record_workspaces.rs): Record ownership,
   cross-Workspace guards, and update-history migration.
-- [`src/checks.rs`](src/checks.rs): Task Checks, Assessments, Invalidations,
-  activity history, and completion gating.
-- [`src/findings.rs`](src/findings.rs): Task Findings and retained review cycles.
+- [`src/checks.rs`](src/checks.rs): Check and Finding notes on any Record, with
+  their DDL in [`src/schema/notes.sql`](src/schema/notes.sql).
 - [`src/lifecycle.rs`](src/lifecycle.rs): `start`, `done` and `reopen`, each in
   one writer transaction that reads only what may refuse the move.
-- [`src/check_templates.rs`](src/check_templates.rs): Project Check Templates,
-  replacement history, and Task provisioning.
 - [`src/workspace_dispatch.rs`](src/workspace_dispatch.rs): the Workspace dispatch
   binding that the Assignment binding trigger still reads.
 
@@ -40,8 +37,9 @@ is documented separately in [Records](../../docs/records.md),
 - Below, `?` means nullable; otherwise columns are `NOT NULL`, except the SQLite
   integer primary keys named `singleton` (which have no explicit `NOT NULL`).
   `PK`, `FK`, and `UNIQUE` describe database constraints.
-- Integer `id` primary keys use SQLite rowid allocation; there is no
-  `AUTOINCREMENT` declaration. Record IDs are global within the database, not
+- Integer `id` primary keys use SQLite rowid allocation. Only `checks`,
+  `findings` and `finding_activities` declare `AUTOINCREMENT`, so a deleted
+  newest Check's ID is never reused. Record IDs are global within the database, not
   numbered separately per Workspace.
 - Foreign keys use SQLite's default delete behavior unless stated otherwise.
   Most references do **not** cascade.
@@ -72,10 +70,22 @@ The step runs on a staging copy, never on the source, in one exclusive transacti
   `assignment_authorization_audits`, `assignment_sessions`, `assignment_nudges`,
   `assignment_prompt_intents`, `task_progress`, `task_progress_resets`,
   `task_retry_counts`, `task_unchanged_results`, `task_stacks`,
-  `task_base_commits`, `builds_on_dependencies` and `ordering_only_dependencies`.
+  `task_base_commits`, `builds_on_dependencies`, `ordering_only_dependencies`,
+  `record_attempts`, `record_work`, `record_work_invalidations`,
+  `check_activities`, `assignment_check_attempts`, `dispatch_holds`,
+  `project_check_templates` and `project_check_template_changes`.
+- **Converted into notes:** `check_assessments` (with names from `record_checks`
+  and invalidations from `check_invalidations`) become `checks`, one per
+  Assessment under its ID; never-assessed Checks are dropped. `record_findings`
+  and `finding_activities` become `findings` and a new `finding_activities`, with
+  their IDs. Old details become labels. The rules are in
+  [Records](../../docs/records.md#notes-from-schema-20). A Finding with no
+  state-giving activity is refused by name.
 - **Reshaped, every row kept with its ID:** `records` loses `execution_mode`;
-  `record_updates` takes the `reopened` kind and its new `message` and
-  `previous_resolution` columns, empty on every old row. Old Updates keep their
+  `record_updates` takes the `reopened`, `check-added`, `check-deleted`,
+  `finding-raised`, `finding-resolved` and `finding-reopened` kinds and the new
+  `message`, `previous_resolution`, `check_id` and `finding_id` columns, empty on
+  every old row. Old Updates keep their
   wording, including `execution-mode-changed`. `forced_completions` references
   `record_updates`, so its rows step aside while the table is rebuilt and come
   back unchanged as read-only history. `record_relationships` turns every
@@ -87,8 +97,10 @@ The step runs on a staging copy, never on the source, in one exclusive transacti
 - **Checks in the transaction**, in order: `PRAGMA integrity_check`,
   `PRAGMA foreign_key_check`, exact equality of every kept table (definition and
   rows), field-by-field equality of what each reshaped table keeps (same rows, IDs
-  and values, no reopen fields on old Updates, every relationship row kept with only
-  `depends-on` turned into `waits-for`), then the result must match schema
+  and values, no new fields on old Updates, every relationship row kept with only
+  `depends-on` turned into `waits-for`), exact counts and IDs of the converted
+  notes (one Check per Assessment, invalidated exactly where an invalidation was,
+  every Finding and Finding activity under its ID and owner), then the result must match schema
   21 exactly and every Record must decode with this version, its Updates, Checks,
   Findings and forced completion included (the error names the row). Any failure
   rolls back the step.
@@ -182,6 +194,8 @@ erDiagram
         INTEGER finding_activity_id "NULL; no FK"
         TEXT message "NULL; reopen explanation"
         TEXT previous_resolution "NULL; cleared by reopen"
+        INTEGER check_id "NULL; no FK; survives Check deletion"
+        INTEGER finding_id "NULL; no FK"
     }
     record_comments {
         INTEGER id PK
@@ -287,10 +301,6 @@ erDiagram
         TEXT path UK
         TEXT state
     }
-    dispatch_holds {
-        INTEGER record_id PK,FK
-        TEXT reason
-    }
     workspace_dispatch_configuration {
         TEXT workspace_id PK,FK
         TEXT task_profile_type FK "Composite FK with task_profile_revision"
@@ -304,103 +314,49 @@ erDiagram
     projects ||--o| project_managed_worktree_configuration : project_slug
     projects ||--o{ worktree_claims : project_slug
     records ||--o| worktree_claims : record_id
-    records ||--o| dispatch_holds : record_id
     workspaces ||--o| workspace_dispatch_configuration : workspace_id
     agent_profiles o|--o{ workspace_dispatch_configuration : task_profile
     agent_profiles o|--o{ workspace_dispatch_configuration : grilling_profile
 ```
 
-### 4. Checks, Assessments, Findings, and Templates
+### 4. Checks and Findings
 
-`records` and `projects` refer to view 1. Attribution through `assignment_id`
-is retained text, not an FK to `agent_assignments`. Record update pointers to
-Assessments and Finding activities also have no FKs.
+`records` refers to view 1.
 
 ```mermaid
 erDiagram
-    record_checks {
-        INTEGER id PK
-        INTEGER record_id FK "Unique with position; unique with name"
-        TEXT name
-        TEXT description
-        INTEGER position
-        INTEGER version
-    }
-    check_assessments {
-        INTEGER id PK
-        INTEGER check_id FK
-        TEXT verdict
-        TEXT actor
-        TEXT message
-        INTEGER created_at_millis
-        TEXT revision "NULL"
-        INTEGER dirty "NULL"
-        TEXT assignment_id "NULL; no FK"
-    }
-    check_invalidations {
-        INTEGER id PK
-        INTEGER assessment_id FK,UK
-        TEXT actor
-        TEXT message
-        INTEGER created_at_millis
-        TEXT revision "NULL"
-        INTEGER dirty "NULL"
-        TEXT assignment_id "NULL; no FK"
-    }
-    check_activities {
-        INTEGER id PK
-        INTEGER check_id FK
-        INTEGER assessment_id FK
-        INTEGER invalidation_id FK "NULL"
-    }
-    record_findings {
-        INTEGER id PK
+    checks {
+        INTEGER id PK "AUTOINCREMENT"
         INTEGER record_id FK
-        TEXT severity
-        INTEGER blocking
-        INTEGER check_id FK "NULL"
-        INTEGER assessment_id FK "NULL"
+        TEXT name
+        TEXT verdict
+        TEXT message
+        TEXT author "NULL"
+        INTEGER created_at_millis
+        TEXT labels "JSON"
+        INTEGER invalidated
+        INTEGER migrated
+    }
+    findings {
+        INTEGER id PK "AUTOINCREMENT"
+        INTEGER record_id FK
+        TEXT state
+        TEXT labels "JSON"
+        INTEGER migrated
     }
     finding_activities {
-        INTEGER id PK
+        INTEGER id PK "AUTOINCREMENT"
         INTEGER finding_id FK
         TEXT action
-        TEXT actor
-        TEXT assignment_id "NULL; no FK"
-        TEXT response "NULL"
-        TEXT amendment "NULL; JSON"
         TEXT message
-        TEXT revision "NULL"
-        INTEGER dirty "NULL"
+        TEXT author "NULL"
         INTEGER created_at_millis
-    }
-    project_check_templates {
-        TEXT project_slug PK,FK
-        INTEGER version
-        TEXT criteria_json
-    }
-    project_check_template_changes {
-        INTEGER id PK
-        TEXT project_slug FK "Unique with version"
-        INTEGER version
-        TEXT criteria_json
-        TEXT actor
-        TEXT message
-        INTEGER created_at_millis
+        TEXT labels "JSON"
     }
 
-    records ||--o{ record_checks : record_id
-    records ||--o{ record_findings : record_id
-    record_checks ||--o{ check_assessments : check_id
-    check_assessments ||--o| check_invalidations : assessment_id
-    record_checks ||--o{ check_activities : check_id
-    check_assessments ||--o{ check_activities : assessment_id
-    check_invalidations o|--o{ check_activities : invalidation_id
-    record_checks o|--o{ record_findings : check_id
-    check_assessments o|--o{ record_findings : assessment_id
-    record_findings ||--o{ finding_activities : finding_id
-    projects ||--o| project_check_templates : project_slug
-    projects ||--o{ project_check_template_changes : project_slug
+    records ||--o{ checks : record_id
+    records ||--o{ findings : record_id
+    findings ||--o{ finding_activities : finding_id
 ```
 
 ## Workspaces and Projects
@@ -490,21 +446,22 @@ repository/application rules rather than SQL checks.
 | `id` | INTEGER, PK |
 | `record_id` | INTEGER, FK → `records.id` |
 | `created_at_millis` | INTEGER |
-| `kind` | TEXT: `created`, `body-edited`, `status-transition`, `relationship-added`, `relationship-removed`, `comment-added`, `comment-deleted`, `check-assessed`, `check-invalidated`, `finding-activity`, `execution-mode-changed` (history only), `reopened` |
+| `kind` | TEXT: `created`, `body-edited`, `status-transition`, `relationship-added`, `relationship-removed`, `comment-added`, `comment-deleted`, `check-assessed`, `check-invalidated`, `finding-activity` and `execution-mode-changed` (history only), `reopened`, `check-added`, `check-deleted`, `finding-raised`, `finding-resolved`, `finding-reopened` |
 | `from_mode`, `to_mode` | TEXT?, historical mode-change old/new values |
 | `mode_actor`, `mode_message` | TEXT?, historical attributed mode-change explanation |
 | `from_status`, `to_status` | TEXT? |
 | `related_record_id` | INTEGER?, FK → `records.id` |
 | `comment_id` | INTEGER?, deliberately no FK |
 | `relationship_kind` | TEXT?: `parent-child`, `depends-on` (older entries only), `waits-for`, `generated-by`, `initiative` |
-| `assessment_id` | INTEGER?, deliberately no FK; used by `check-assessed` and `check-invalidated` |
-| `finding_activity_id` | INTEGER?, deliberately no FK; used by `finding-activity` |
+| `assessment_id` | INTEGER?, deliberately no FK; used by the historical `check-assessed` and `check-invalidated`; equal to the migrated Check's ID |
+| `finding_activity_id` | INTEGER?, deliberately no FK; used by the historical `finding-activity` |
 | `message` | TEXT?; the explanation of a `reopened` Update |
 | `previous_resolution` | TEXT?; the Completion Resolution a `reopened` Update cleared |
+| `check_id` | INTEGER?, deliberately no FK; used by `check-added` and `check-deleted` |
+| `finding_id` | INTEGER?, deliberately no FK; used by the `finding-*` kinds |
 
-Stores durable update history. Check invalidation updates point to the Assessment,
-not the Invalidation. Check/Finding mutations and their update entries are written
-in the same transaction. A comment reference can survive deletion of the
+Stores durable update history. Each Check and Finding write and its Update are
+written in the same transaction; a `check-deleted` Update keeps only the ID. A comment reference can survive deletion of the
 comment itself. Status fields have no SQL enum check.
 
 ### `record_comments`
@@ -515,126 +472,23 @@ comment itself. Status fields have no SQL enum check.
 - `author TEXT?`.
 - `body TEXT`.
 
-## Checks, Assessments, Findings, and Templates
+## Checks and Findings
 
-These are Task-owned persistence objects, not Record types. Their IDs use
-independent table-local SQLite rowid sequences. Task ownership, linked evidence
-belonging to the same Task, and mutation permissions are repository/application
-rules, not composite foreign keys or SQL type checks.
-
-### `record_checks`
-
-| Column | Type / constraint |
-| --- | --- |
-| `id` | INTEGER, PK |
-| `record_id` | INTEGER, FK → `records.id` |
-| `name`, `description` | TEXT |
-| `position` | INTEGER |
-| `version` | INTEGER, default `1` |
-
-Both `(record_id, position)` and `(record_id, name)` are UNIQUE. Task creation
-provisions the built-in `Implementation` Check at position 0, then copies any
-selected Project Template criteria at positions 1 onward in the same transaction.
-Checks retain their copied criteria; later Template replacement is not retroactive.
-
-### `check_assessments`
-
-| Column | Type / constraint |
-| --- | --- |
-| `id` | INTEGER, PK |
-| `check_id` | INTEGER, FK → `record_checks.id` |
-| `verdict` | TEXT: `pass`, `fail` |
-| `actor`, `message` | TEXT |
-| `created_at_millis` | INTEGER |
-| `revision` | TEXT? |
-| `dirty` | INTEGER?, boolean evidence |
-| `assignment_id` | TEXT?, attribution only; no FK |
-
-`assessments_by_check` indexes `(check_id, id)`. The latest Assessment by ID
-supplies the Check's verdict; no Assessment means pending. Revision/dirty fields
-are captured evidence, not a stored freshness verdict.
-
-### `check_invalidations`
-
-| Column | Type / constraint |
-| --- | --- |
-| `id` | INTEGER, PK |
-| `assessment_id` | INTEGER, UNIQUE, FK → `check_assessments.id` |
-| `actor`, `message` | TEXT |
-| `created_at_millis` | INTEGER |
-| `revision` | TEXT? |
-| `dirty` | INTEGER?, boolean evidence |
-| `assignment_id` | TEXT?, attribution only; no FK |
-
-Invalidation preserves the original Assessment. An invalidated latest Assessment
-makes the Check pending; it does not restore an older passing Assessment.
-
-### `check_activities`
-
-- `id INTEGER`, PK.
-- `check_id INTEGER`, FK → `record_checks.id`.
-- `assessment_id INTEGER`, FK → `check_assessments.id`.
-- `invalidation_id INTEGER?`, FK → `check_invalidations.id`.
-
-`activities_by_check` indexes `(check_id, id)`. This supplies one ordered,
-cursor-paginated history for Assessments and Invalidations.
-
-### `record_findings`
-
-| Column | Type / constraint |
-| --- | --- |
-| `id` | INTEGER, PK |
-| `record_id` | INTEGER, FK → `records.id` |
-| `severity` | TEXT: `minor`, `major`, `critical` |
-| `blocking` | INTEGER, boolean flag |
-| `check_id` | INTEGER?, FK → `record_checks.id` |
-| `assessment_id` | INTEGER?, FK → `check_assessments.id` |
-| `verification_check_id` | INTEGER?, FK → `record_checks.id` |
-
-`findings_by_record` indexes `(record_id, id)`. Optional Check/Assessment links are
-supporting evidence. Current severity, blocking flag, and links live here; review
-state and version are derived from activity history rather than stored columns.
-
-### `finding_activities`
-
-| Column | Type / constraint |
-| --- | --- |
-| `id` | INTEGER, PK |
-| `finding_id` | INTEGER, FK → `record_findings.id` |
-| `action` | TEXT: `raise`, `resolve`, `respond`, `dismiss`, `reopen`, `amend`, `note`, `assign-verification` |
-| `actor` | TEXT |
-| `assignment_id` | TEXT?, attribution only; no FK |
-| `response` | TEXT?: `fixed`, `rejected` |
-| `amendment` | TEXT?, serialized amendment JSON |
-| `message` | TEXT |
-| `revision` | TEXT? |
-| `dirty` | INTEGER?, boolean evidence |
-| `created_at_millis` | INTEGER |
-
-`activities_by_finding` indexes `(finding_id, id)`. History retains repeated
-review cycles. The latest action excluding `note`/`amend`/`assign-verification` determines disposition:
-`raise`/`reopen` → open, `respond` → awaiting review, `resolve` → resolved,
-`dismiss` → dismissed. Version is the activity count, used for optimistic
-concurrency. Notes and amendments do not change disposition.
-
-Task completion requires every Check's latest, noninvalidated Assessment to pass
-and no blocking Finding to remain open or awaiting review. Missing Checks are
-not a bypass. Repository transactions enforce these gates alongside completion.
-Repository rules reject raising Findings on Done Tasks, amending their Findings,
-or reopening their blocking Findings.
-
-### Project Check Templates
+Optional notes on any Record. DDL: [`src/schema/notes.sql`](src/schema/notes.sql),
+shared by fresh stores and the 20 → 21 step.
 
 | Table | Columns and keys |
 | --- | --- |
-| `project_check_templates` | `project_slug TEXT` PK/FK → `projects.slug`, `version INTEGER`, `criteria_json TEXT` |
-| `project_check_template_changes` | `id INTEGER` PK, `project_slug TEXT` FK → `projects.slug`, `version INTEGER`, `criteria_json TEXT`, `actor TEXT`, `message TEXT`, `created_at_millis INTEGER`; UNIQUE `(project_slug, version)` |
+| `checks` | `id INTEGER` PK AUTOINCREMENT, `record_id INTEGER` FK → `records.id`, `name TEXT`, `verdict TEXT` in `pass`, `fail`, `message TEXT`, `author TEXT?`, `created_at_millis INTEGER`, `labels TEXT` (JSON array of `{name, value}`, default `[]`), `invalidated INTEGER` 0/1, `migrated INTEGER` 0/1 |
+| `findings` | `id INTEGER` PK AUTOINCREMENT, `record_id INTEGER` FK → `records.id`, `state TEXT` in `open`, `resolved`, `labels TEXT`, `migrated INTEGER` 0/1 |
+| `finding_activities` | `id INTEGER` PK AUTOINCREMENT, `finding_id INTEGER` FK → `findings.id`, `action TEXT` in `raise`, `resolve`, `reopen`, `note` (migrated only), `message TEXT`, `author TEXT?`, `created_at_millis INTEGER`, `labels TEXT` |
 
-`template_changes_by_project` indexes `(project_slug, id)`. Criteria JSON is an
-ordered array of name/description objects. No current row means version 0 and
-an empty Template. Replacement checks the expected version, increments it, and
-writes current state plus retained history atomically. Criterion validation and
-version rules are application-enforced, not SQL CHECK constraints.
+`checks_of_record`, `findings_of_record` and `activities_of_finding` index
+`(owner, id)`. A Check row is deleted on `check delete`, except a migrated one.
+A Finding's text, author and time are those of its first activity; its `state`
+changes only by `resolve` and `reopen`. The current verdict per name (trimmed,
+case ignored) is the newest Check's, absent if that Check is `invalidated`;
+it is computed on read.
 
 ## Agent profiles and Assignments
 
@@ -700,11 +554,10 @@ There is no composite FK to `agent_profiles`.
 | --- | --- |
 | `project_managed_worktree_configuration` | `project_slug TEXT` PK/FK → `projects.slug`, `setup_hook TEXT` |
 | `worktree_claims` | `record_id INTEGER` PK/FK → `records.id`, `project_slug TEXT` FK → `projects.slug`, `path TEXT UNIQUE`, `state TEXT` in `reserving`, `active`, `cleanup-required` |
-| `dispatch_holds` | `record_id INTEGER` PK/FK → `records.id`, `reason TEXT` with nonblank trimmed value |
 
 `worktree_claims_requiring_cleanup` indexes `state` only where
-`state = 'cleanup-required'`. Single-Project Task eligibility, worktree retention,
-and Task Base Commit immutability are repository/application rules.
+`state = 'cleanup-required'`. Single-Project Task eligibility, and worktree retention
+are repository/application rules.
 
 ### `workspace_dispatch_configuration`
 
@@ -724,58 +577,6 @@ Composite FKs `(task_profile_type, task_profile_revision)` and
 The unique provider Workspace identity prevents two Forge Workspaces from sharing
 one binding in the same store.
 
-## Manual attempt, evidence and freshness storage
-
-Schema revision 4 adds these fresh-store-only tables (no migration/backfill):
-
-- `record_work`: PK/FK `record_id` → `records.id`, positive `generation`
-  (default 1), nullable `input_json` and `output_json` immutable evidence identities.
-- `record_attempts`: TEXT PK `id`, FK `record_id` → `records.id`, FK `check_id`
-  → `record_checks.id`, `attempt_json` (immutable binding including Task body),
-  `closed` (default 0), nullable `outcome_json` and `result_json`.
-  `one_open_record_attempt` uniquely indexes `record_id` where `closed = 0`.
-- `record_work_invalidations`: INTEGER PK `id`, FK `record_id` → `records.id`,
-  `generation`, `actor`, `message`, `created_at_millis`. Invalidation audit is retained
-  even when there were no Assessments; the current work view exposes the latest entry.
-- `check_assessments` gains required unique `attempt_id` (FK → `record_attempts.id`),
-  positive `generation`, and `evidence_json`. Supported writes require all three through the
-  atomic outcome boundary; unbound operator/Assignment Assessment writes reject.
-
-JSON evidence is either a repository identity plus full commit SHA or an artifact URI
-plus full SHA-256. Forge validates identity syntax without Git or artifact fetches.
-Repository validation enforces Task ownership, same-owner attempt/Check linkage,
-operator Workspace scope, fixed Check order and current freshness before effects.
-
-Outcome acceptance uses an immediate transaction to insert the Assessment/activity,
-advance the Check version, bind Implementation output, append the Record Update, and
-close the attempt with its original serialized request/result. Exact retries return
-that result before closed-Task/freshness checks; different requests reject. Scope is
-always checked first. Invalidations advance generation, clear
-output, close outstanding attempts and invalidate all current Assessments in the
-same transaction. They never delete Findings, old evidence, accepted results,
-Assignments, holds or retained resources.
-
-Revision 5 adds `record_findings.verification_check_id` (nullable FK to
-`record_checks.id`) and the `assign-verification` Finding activity. Linked Findings
-pin their origin Check as verification owner. An operator may explicitly assign a
-same-Task review Check to an unlinked Finding once, retaining origin and disposition.
-Standalone dispositions or removal of blocking cannot bypass that owner. Ownership,
-version and Workspace validation occur within the outcome's transaction.
-
-Accepted outcomes now include Finding/verification effects, post-outcome work state
-and residual blocking Finding IDs. Substantive failed-review handback retains the
-failed Assessment, invalidates all current Assessments and advances freshness in the
-same transaction; remediation input is the reviewed evidence. Interrupted review
-attempts close without an Assessment or substantive effects. Passing reviews cannot
-leave their own blocking Findings unresolved. In Dispatched mode, owned blocking
-Findings let remediation and review proceed; unlinked blockers or blockers
-remaining when all Checks pass retain a durable Dispatch Hold. Claim-time validation
-recreates an unlinked-blocker hold even after explicit clearance, until an operator
-assigns a review verification owner. Manual outcomes retain a hold for any residual
-blocker. Holds use `INSERT OR IGNORE`, preserving prior safety diagnostics; resolution
-never implicitly clears them. The serialized accepted result remains unchanged on
-replay, even when the live Findings or freshness later change.
-
 ## Initialization and compatibility
 
 Opening a repository first checks SQLite's `application_id` and `user_version`
@@ -790,7 +591,7 @@ opens serialize through SQLite's write lock. Ordinary restart retains existing
 Records, history, Assignments, resources, and safety state.
 
 The initialization helpers still build the current schema in this order:
-base tables → Check, Manual outcome, Finding, and Template tables → Record/relationship/update
+base tables → Check and Finding note tables → Record/relationship/update
 initialization → Assignment, profile, audit, and worktree initialization →
 Workspace ownership → Record ownership → Workspace dispatch
 configuration and binding triggers. They are not an upgrade path for incompatible

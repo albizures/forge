@@ -202,41 +202,27 @@ fn decode_records(c: &Connection) -> Result<(), RegistrationError> {
         }
         for check in ids(
             c,
-            "SELECT id FROM record_checks WHERE record_id = ?1 ORDER BY id",
+            "SELECT id FROM checks WHERE record_id = ?1 ORDER BY id",
             [id.cast_signed()],
         )? {
-            let row = format!("{record} Check {check}");
-            super::checks::load(c, id, check).map_err(named(row.clone()))?;
-            c.prepare(&format!(
-                "SELECT {} FROM check_assessments WHERE check_id = ?1 ORDER BY id",
-                super::checks::ASSESSMENT_COLUMNS
-            ))
-            .and_then(|mut assessments| {
-                assessments
-                    .query_map([check.cast_signed()], super::checks::assessment)?
-                    .collect::<Result<Vec<_>, _>>()
-            })
+            c.query_row(
+                &format!(
+                    "SELECT {} FROM checks WHERE id = ?1",
+                    super::checks::CHECK_COLUMNS
+                ),
+                [check.cast_signed()],
+                super::checks::check,
+            )
             .map_err(storage_error)
-            .map_err(named(row))?;
+            .map_err(named(format!("{record} Check {check}")))?;
         }
         for finding in ids(
             c,
-            "SELECT id FROM record_findings WHERE record_id = ?1 ORDER BY id",
+            "SELECT id FROM findings WHERE record_id = ?1 ORDER BY id",
             [id.cast_signed()],
         )? {
-            let row = format!("{record} Finding {finding}");
-            super::findings::load(c, id, finding, None).map_err(named(row.clone()))?;
-            c.prepare(&format!(
-                "SELECT {} FROM finding_activities WHERE finding_id = ?1 ORDER BY id",
-                super::findings::ACTIVITY_COLUMNS
-            ))
-            .and_then(|mut activities| {
-                activities
-                    .query_map([finding.cast_signed()], super::findings::activity)?
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .map_err(storage_error)
-            .map_err(named(row))?;
+            super::checks::load_finding(c, finding)
+                .map_err(named(format!("{record} Finding {finding}")))?;
         }
     }
     Ok(())

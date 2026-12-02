@@ -31,7 +31,7 @@ CREATE TABLE record_updates_next (
                 id INTEGER PRIMARY KEY NOT NULL,
                 record_id INTEGER NOT NULL REFERENCES records(id),
                 created_at_millis INTEGER NOT NULL,
-                kind TEXT NOT NULL CHECK (kind IN ('created', 'body-edited', 'status-transition', 'relationship-added', 'relationship-removed', 'comment-added', 'comment-deleted', 'check-assessed', 'check-invalidated', 'finding-activity', 'execution-mode-changed', 'reopened')),
+                kind TEXT NOT NULL CHECK (kind IN ('created', 'body-edited', 'status-transition', 'relationship-added', 'relationship-removed', 'comment-added', 'comment-deleted', 'check-assessed', 'check-invalidated', 'finding-activity', 'execution-mode-changed', 'reopened', 'check-added', 'check-deleted', 'finding-raised', 'finding-resolved', 'finding-reopened')),
                 from_mode TEXT,
                 to_mode TEXT,
                 mode_actor TEXT,
@@ -44,7 +44,9 @@ CREATE TABLE record_updates_next (
                 comment_id INTEGER,
                 relationship_kind TEXT CHECK (relationship_kind IN ('parent-child', 'depends-on', 'waits-for', 'generated-by', 'initiative')),
                 message TEXT,
-                previous_resolution TEXT
+                previous_resolution TEXT,
+                check_id INTEGER,
+                finding_id INTEGER
             );
 INSERT INTO record_updates_next (id, record_id, created_at_millis, kind, from_mode, to_mode, mode_actor, mode_message, assessment_id, finding_activity_id, from_status, to_status, related_record_id, comment_id, relationship_kind)
   SELECT id, record_id, created_at_millis, kind, from_mode, to_mode, mode_actor, mode_message, assessment_id, finding_activity_id, from_status, to_status, related_record_id, comment_id, relationship_kind FROM record_updates;
@@ -77,3 +79,12 @@ CREATE TRIGGER record_relationship_workspace
 CREATE TRIGGER record_relationship_endpoints_immutable
          BEFORE UPDATE ON record_relationships
          BEGIN SELECT RAISE(ABORT, 'Record relationship endpoints are immutable'); END;
+
+-- Checks and Findings become notes. Every Assessment becomes one Check with the
+-- Assessment's ID, the old Check's name, its text, actor as author, time and, as
+-- labels, its commit and an Assignment ID that differs from the actor. An
+-- invalidation marks the Check it cancelled. Never-assessed Checks are dropped.
+-- Findings keep their IDs and activities; their old details become labels.
+-- The new tables come from the same DDL as a fresh store (schema/notes.sql), run
+-- here after the old finding_activities steps aside.
+ALTER TABLE finding_activities RENAME TO finding_activities_old;

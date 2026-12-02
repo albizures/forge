@@ -431,21 +431,18 @@ pub async fn request_open_task(
 ///
 /// # Errors
 ///
-/// Returns an endpoint or daemon validation error, including a failed
-/// `expected_template_version` guard.
+/// Returns an endpoint or daemon validation error.
 pub async fn request_open_task_under_spec(
     url: impl Into<RecordEndpoint>,
     body: &str,
     spec_id: u64,
     generated_by_ids: Vec<u64>,
-    expected_template_version: Option<u64>,
 ) -> Result<RecordResponse, String> {
     record_client(url)?
         .open_task_under_spec(OpenTaskUnderSpecRequest {
             body: body.into(),
             spec_id,
             generated_by_ids,
-            expected_template_version,
         })
         .await
         .map_err(record_error("open Task under Spec"))
@@ -519,207 +516,97 @@ pub async fn request_list_records(
         .map_err(record_error("list"))
 }
 
-/// Read a Project Check Template and a bounded replacement-history page.
+/// Adds a Check to any Record.
 ///
 /// # Errors
-/// Returns endpoint, Workspace selection, scope or pagination errors.
-pub async fn request_project_check_template_show(
-    url: impl Into<RecordEndpoint>,
-    request: forge_rpc::CheckTemplateShowRequest,
-) -> Result<forge_rpc::TemplatePage, String> {
-    record_client(url)?
-        .project_check_template_show(request)
-        .await
-        .map_err(record_error("project check-template show"))
-}
-/// Replace a Project Check Template at the observed version.
-///
-/// # Errors
-/// Returns endpoint, scope, validation or stale-version errors.
-pub async fn request_project_check_template_set(
-    url: impl Into<RecordEndpoint>,
-    request: forge_rpc::CheckTemplateSetRequest,
-) -> Result<forge_rpc::CheckTemplate, String> {
-    record_client(url)?
-        .project_check_template_set(request)
-        .await
-        .map_err(record_error("project check-template set"))
-}
-
-/// Read immutable Task criteria through a Workspace-selected operator request.
-///
-/// # Errors
-/// Returns endpoint, Workspace selection, or daemon validation errors.
-pub async fn request_record_check_list(
+/// Returns endpoint, Workspace selection or validation errors.
+pub async fn request_check_add(
     url: impl Into<RecordEndpoint>,
     record: u64,
-) -> Result<Vec<forge_rpc::RecordCheck>, String> {
-    request_record_check_list_compared(url, record, None).await
+    check: forge_rpc::NewCheck,
+) -> Result<forge_rpc::Check, String> {
+    record_client(url)?
+        .check_add(forge_rpc::CheckAddRequest { record, check })
+        .await
+        .map_err(record_error("add a Check to"))
 }
-/// List Checks with an optional caller-reported comparison revision.
+/// Deletes a Check added by mistake.
 ///
 /// # Errors
-/// Returns endpoint, scope or revision validation errors.
-pub async fn request_record_check_list_compared(
+/// Returns endpoint, missing or migrated Check errors.
+pub async fn request_check_delete(
+    url: impl Into<RecordEndpoint>,
+    id: u64,
+) -> Result<forge_rpc::Check, String> {
+    record_client(url)?
+        .check_delete(forge_rpc::NoteIdRequest { id })
+        .await
+        .map_err(record_error("delete a Check of"))
+}
+/// Lists a Record's Checks, newest first.
+///
+/// # Errors
+/// Returns endpoint or Workspace selection errors.
+pub async fn request_check_list(
     url: impl Into<RecordEndpoint>,
     record: u64,
-    compare_revision: Option<String>,
-) -> Result<Vec<forge_rpc::RecordCheck>, String> {
+) -> Result<Vec<forge_rpc::Check>, String> {
     record_client(url)?
-        .record_check_list(forge_rpc::RecordCheckListRequest {
-            record,
-            compare_revision,
-        })
+        .check_list(forge_rpc::CheckListRequest { record })
         .await
-        .map_err(record_error("record check list"))
+        .map_err(record_error("list the Checks of"))
 }
-/// List a bounded page of Task-owned Findings.
+/// Raises a Finding on any Record.
 ///
 /// # Errors
-/// Returns endpoint, scope, Record type or pagination errors.
-pub async fn request_record_finding_list(
-    url: impl Into<RecordEndpoint>,
-    request: forge_rpc::RecordFindingListRequest,
-) -> Result<forge_rpc::FindingList, String> {
-    record_client(url)?
-        .record_finding_list(request)
-        .await
-        .map_err(record_error("record finding list"))
-}
-/// Inspect a Finding and bounded activity page.
-/// # Errors
-/// Returns endpoint, scope, ownership or pagination errors.
-pub async fn request_record_finding_show(
-    url: impl Into<RecordEndpoint>,
-    request: forge_rpc::RecordFindingShowRequest,
-) -> Result<forge_rpc::FindingPage, String> {
-    record_client(url)?
-        .record_finding_show(request)
-        .await
-        .map_err(record_error("record finding show"))
-}
-/// Raise an attributed Finding.
-/// # Errors
-/// Returns endpoint, scope, validation, origin or frozen-state errors.
-pub async fn request_record_finding_raise(
-    url: impl Into<RecordEndpoint>,
-    request: forge_rpc::RecordFindingRaiseRequest,
-) -> Result<forge_rpc::Finding, String> {
-    record_client(url)?
-        .record_finding_raise(request)
-        .await
-        .map_err(record_error("record finding raise"))
-}
-/// Resolve a Finding at its observed version.
-/// # Errors
-/// Returns endpoint, validation, ownership, stale-version or transition errors.
-pub async fn request_record_finding_resolve(
-    url: impl Into<RecordEndpoint>,
-    request: forge_rpc::RecordFindingResolveRequest,
-) -> Result<forge_rpc::Finding, String> {
-    record_client(url)?
-        .record_finding_resolve(request)
-        .await
-        .map_err(record_error("record finding resolve"))
-}
-/// Append a version-checked Finding review action.
-/// # Errors
-/// Returns endpoint, scope, validation, stale-version, transition or frozen-state errors.
-pub async fn request_record_finding_mutate(
-    url: impl Into<RecordEndpoint>,
-    request: forge_rpc::RecordFindingMutationRequest,
-) -> Result<forge_rpc::Finding, String> {
-    record_client(url)?
-        .record_finding_mutate(request)
-        .await
-        .map_err(record_error("record finding mutate"))
-}
-/// Inspect a Check and bounded Assessment history.
-/// # Errors
-/// Returns endpoint, scope, ownership or pagination errors.
-pub async fn request_record_check_show(
-    url: impl Into<RecordEndpoint>,
-    request: forge_rpc::RecordCheckShowRequest,
-) -> Result<forge_rpc::CheckPage, String> {
-    record_client(url)?
-        .record_check_show(request)
-        .await
-        .map_err(record_error("record check show"))
-}
-/// Inspect work freshness and evidence.
-/// # Errors
-/// Returns endpoint, scope or storage errors.
-pub async fn request_record_work_state(
+/// Returns endpoint, Workspace selection or validation errors.
+pub async fn request_finding_raise(
     url: impl Into<RecordEndpoint>,
     record: u64,
-) -> Result<forge_rpc::WorkState, String> {
+    note: forge_rpc::FindingNote,
+) -> Result<forge_rpc::Finding, String> {
     record_client(url)?
-        .record_work_state(forge_rpc::RecordWorkStateRequest { record })
+        .finding_raise(forge_rpc::FindingRaiseRequest { record, note })
         .await
-        .map_err(record_error("record check work"))
+        .map_err(record_error("raise a Finding on"))
 }
-/// Begin a Manual attempt without provider launch.
-/// # Errors
-/// Returns endpoint, scope, ordering or freshness errors.
-pub async fn request_record_attempt_begin(
-    url: impl Into<RecordEndpoint>,
-    request: forge_rpc::RecordAttemptBeginRequest,
-) -> Result<forge_rpc::Attempt, String> {
-    record_client(url)?
-        .record_attempt_begin(request)
-        .await
-        .map_err(record_error("record check begin"))
-}
-/// Submit one atomic evidence-bound outcome.
-/// # Errors
-/// Returns endpoint, scope, attempt or freshness errors.
-pub async fn request_record_outcome_submit(
-    url: impl Into<RecordEndpoint>,
-    request: forge_rpc::RecordOutcomeSubmitRequest,
-) -> Result<forge_rpc::AcceptedOutcome, String> {
-    record_client(url)?
-        .record_outcome_submit(request)
-        .await
-        .map_err(record_error("record check outcome"))
-}
-/// Invalidate current work and advance freshness.
-/// # Errors
-/// Returns endpoint, scope, transition or freshness errors.
-pub async fn request_record_work_invalidate(
-    url: impl Into<RecordEndpoint>,
-    request: forge_rpc::RecordWorkInvalidateRequest,
-) -> Result<forge_rpc::WorkState, String> {
-    record_client(url)?
-        .record_work_invalidate(request)
-        .await
-        .map_err(record_error("record check invalidate-work"))
-}
-/// Request the rejecting diagnostic for unsupported unbound Assessments.
+/// Resolves an Open Finding (`resolve`) or reopens a Resolved one.
 ///
 /// # Errors
-/// Returns `attempt-required` or endpoint, validation, version, lifecycle or scope errors.
-pub async fn request_record_check_assess(
+/// Returns endpoint, validation or state errors.
+pub async fn request_finding_change(
     url: impl Into<RecordEndpoint>,
-    request: forge_rpc::RecordCheckAssessRequest,
-) -> Result<forge_rpc::RecordCheck, String> {
-    record_client(url)?
-        .record_check_assess(request)
-        .await
-        .map_err(record_error("record check assess"))
+    id: u64,
+    resolve: bool,
+    note: forge_rpc::FindingNote,
+) -> Result<forge_rpc::Finding, String> {
+    let client = record_client(url)?;
+    let request = forge_rpc::FindingChangeRequest { id, note };
+    if resolve {
+        client
+            .finding_resolve(request)
+            .await
+            .map_err(record_error("resolve a Finding of"))
+    } else {
+        client
+            .finding_reopen(request)
+            .await
+            .map_err(record_error("reopen a Finding of"))
+    }
 }
-
-/// Invalidate the latest active Assessment at an observed version.
+/// Lists a Record's Findings with their activities, newest first.
 ///
 /// # Errors
-/// Returns endpoint, validation, scope, transition or stale version errors.
-pub async fn request_record_check_invalidate(
+/// Returns endpoint or Workspace selection errors.
+pub async fn request_finding_list(
     url: impl Into<RecordEndpoint>,
-    request: forge_rpc::RecordCheckInvalidateRequest,
-) -> Result<forge_rpc::RecordCheck, String> {
+    record: u64,
+    open: bool,
+) -> Result<Vec<forge_rpc::Finding>, String> {
     record_client(url)?
-        .record_check_invalidate(request)
+        .finding_list(forge_rpc::FindingListRequest { record, open })
         .await
-        .map_err(record_error("record check invalidate"))
+        .map_err(record_error("list the Findings of"))
 }
 
 /// Requests a Record lifecycle operation through the daemon.
@@ -910,6 +797,125 @@ fn render_completion(record: &RecordResponse, text: &mut String) {
     }
 }
 
+fn verdict_name(verdict: Option<forge_rpc::Verdict>) -> &'static str {
+    match verdict {
+        Some(forge_rpc::Verdict::Pass) => "pass",
+        Some(forge_rpc::Verdict::Fail) => "fail",
+        None => "no current verdict",
+    }
+}
+
+/// The one line `done` prints when the Record has open Findings or failing current
+/// Checks; `None` when it has neither.
+#[must_use]
+pub fn completion_notice(record: &RecordResponse) -> Option<String> {
+    let open = record.open_findings.unwrap_or(0);
+    let failing = record
+        .checks
+        .iter()
+        .flatten()
+        .filter(|check| check.verdict == Some(forge_rpc::Verdict::Fail))
+        .count();
+    let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
+    let open = usize::try_from(open).unwrap_or(usize::MAX);
+    match (open, failing) {
+        (0, 0) => None,
+        (open, 0) => Some(format!("Done with {}.", plural(open, "open Finding"))),
+        (0, failing) => Some(format!("Done with {}.", plural(failing, "failing Check"))),
+        (open, failing) => Some(format!(
+            "Done with {} and {}.",
+            plural(open, "open Finding"),
+            plural(failing, "failing Check")
+        )),
+    }
+}
+
+/// One line per Check: ID, name, verdict, author and text, then any labels.
+#[must_use]
+pub fn render_checks(checks: &[forge_rpc::Check]) -> String {
+    checks
+        .iter()
+        .map(|check| {
+            let verdict = match check.verdict {
+                forge_rpc::Verdict::Pass => "pass",
+                forge_rpc::Verdict::Fail => "fail",
+            };
+            format!(
+                "Check {} {} [{verdict}{}]{}: {}{}",
+                check.id,
+                check.name,
+                if check.invalidated {
+                    ", invalidated"
+                } else {
+                    ""
+                },
+                check
+                    .author
+                    .as_deref()
+                    .map_or(String::new(), |author| format!(" by {author}")),
+                check.message,
+                render_labels(&check.labels),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Each Finding with its state and text, then its activities newest first.
+#[must_use]
+pub fn render_findings(findings: &[forge_rpc::Finding]) -> String {
+    use std::fmt::Write as _;
+    findings
+        .iter()
+        .map(|finding| {
+            let state = match finding.state {
+                forge_rpc::FindingState::Open => "open",
+                forge_rpc::FindingState::Resolved => "resolved",
+            };
+            let mut text = format!(
+                "Finding {} [{state}]: {}{}",
+                finding.id,
+                finding.message,
+                render_labels(&finding.labels)
+            );
+            for activity in &finding.activities {
+                let action = match activity.action {
+                    forge_rpc::FindingAction::Raise => "raise",
+                    forge_rpc::FindingAction::Resolve => "resolve",
+                    forge_rpc::FindingAction::Reopen => "reopen",
+                    forge_rpc::FindingAction::Note => "note",
+                };
+                let _ = write!(
+                    text,
+                    "\n  {action}{}: {}{}",
+                    activity
+                        .author
+                        .as_deref()
+                        .map_or(String::new(), |author| format!(" by {author}")),
+                    activity.message,
+                    render_labels(&activity.labels)
+                );
+            }
+            text
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+fn render_labels(labels: &[forge_rpc::Label]) -> String {
+    if labels.is_empty() {
+        return String::new();
+    }
+    format!(
+        " ({})",
+        labels
+            .iter()
+            .map(|label| format!("{}={}", label.name, label.value))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
 #[must_use]
 pub fn render_record(record: &RecordResponse) -> String {
     use std::fmt::Write as _;
@@ -925,24 +931,16 @@ pub fn render_record(record: &RecordResponse) -> String {
             relationship.kind, relationship.from_id, relationship.to_id,
         );
     }
-    if let Some(checks) = &record.checks {
-        let remaining = checks
-            .iter()
-            .filter(|check| check.verdict() != Some(forge_rpc::Verdict::Pass))
-            .count();
-        let _ = write!(text, "\nChecks remaining: {remaining}/{}", checks.len());
-        for check in checks {
-            let verdict = match check.verdict() {
-                Some(forge_rpc::Verdict::Pass) => "pass",
-                Some(forge_rpc::Verdict::Fail) => "fail",
-                None => "pending",
-            };
-            let _ = write!(
-                text,
-                "\nCheck {} {} [{verdict}] version {}",
-                check.id, check.name, check.version
-            );
-        }
+    if let Some(open) = record.open_findings {
+        let _ = write!(text, "\nOpen Findings: {open}");
+    }
+    for check in record.checks.iter().flatten() {
+        let _ = write!(
+            text,
+            "\nCheck {}: {}",
+            check.name,
+            verdict_name(check.verdict)
+        );
     }
     text
 }
@@ -981,7 +979,11 @@ pub fn render_record_updates(updates: &ListRecordUpdatesResponse) -> String {
         .updates
         .iter()
         .map(|update| {
-            let detail = if let Some(id) = update.finding_activity_id {
+            let detail = if let Some(id) = update.check_id {
+                format!(" Check {id}")
+            } else if let Some(id) = update.finding_id {
+                format!(" Finding {id}")
+            } else if let Some(id) = update.finding_activity_id {
                 format!(" Finding Activity {id}")
             } else if let Some(id) = update.assessment_id {
                 format!(" Assessment {id}")
@@ -1170,7 +1172,7 @@ mod tests {
             .unwrap();
         assert_eq!(standalone.record_type, "task");
         assert!(standalone.project_scope.project_slugs.is_empty());
-        let child = request_open_task_under_spec(&url, "Child Task", spec.id, vec![], None)
+        let child = request_open_task_under_spec(&url, "Child Task", spec.id, vec![])
             .await
             .unwrap();
         assert_eq!(child.record_type, "task");
@@ -1199,6 +1201,7 @@ mod tests {
             records: vec![RecordResponse {
                 forced_completion: None,
                 checks: None,
+                open_findings: None,
                 workspace_id: "test".into(),
                 id: 4,
                 record_type: "generic".into(),
@@ -1227,6 +1230,8 @@ mod tests {
                     previous_resolution: None,
                     assessment_id: None,
                     finding_activity_id: None,
+                    check_id: None,
+                    finding_id: None,
                     id: 7,
                     created_at_millis: 42,
                     kind: "status-transition".into(),
@@ -1247,6 +1252,7 @@ mod tests {
             render_record_opened(&RecordResponse {
                 forced_completion: None,
                 checks: None,
+                open_findings: None,
                 workspace_id: "test".into(),
                 id: 4,
                 record_type: "generic".into(),

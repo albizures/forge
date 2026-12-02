@@ -23,17 +23,9 @@ Confirm publication, Open status and the Spec's single Project. Inspect direct c
 
 **If any child Task exists, refuse creation.** Report existing children. Additions, replanning and partial-plan recovery are outside this one-shot mode. Return material Spec contradictions or missing decisions to grilling rather than redefining the outcome.
 
-## 2. Resolve the Stack destination and preflight
+## 2. Resolve the Stack destination
 
 Resolve the GitHub repository, push remote and starting branch from explicit context and repository observations. A feature or release branch is valid; the default branch is not an implicit choice. Resolve ambiguity with the human before creating Tasks.
-
-Run the read-only Check Template preflight for the Spec's Project:
-
-```sh
-forge project check-template preflight personal/alpha --json
-```
-
-It exits 1 when `ok` is false or the server is too old to report blockers. Then report the `blockers` and stop: the operator must fix the template or profiles. This mode never edits templates, registers or selects profiles, or repins Checks. On success, record `version`; every Task creation in step 4 passes it so each Task opens with exactly the Checks you checked. Preflight covers configuration only, not credentials, hosting or provider readiness.
 
 ## 3. Explore and draft the plan
 
@@ -71,13 +63,11 @@ Prose or missing Stack configuration is not a reason for `waits-for`. Forks or m
 
 ## 4. Publish in order
 
-Immediately before each write, recheck the Spec's child membership; refuse if another planner has created children. Create each Task under the Spec with its Markdown body on stdin and the preflight version:
+Immediately before each write, recheck the Spec's child membership; refuse if another planner has created children. Create each Task under the Spec with its Markdown body on stdin:
 
 ```sh
-forge task under-spec --spec 42 --expected-template-version 5 --body - --json
+forge task under-spec --spec 42 --body - --json
 ```
-
-The server rejects the Task, creating nothing, with `stale-version` if the template was replaced since preflight or `check-template-blocked` if it is no longer Stack-ready. Treat either as a configuration change: stop and report.
 
 Use actual returned IDs, even when non-consecutive; never assume `N-1`. Declare every later Task as waiting for the immediately preceding one, including review and verification Tasks. Create and configure each Task before creating the next. For example, if the root returned 44 and the next Task returned 49:
 

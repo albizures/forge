@@ -18,12 +18,14 @@ fn check_and_finding_payloads_use_record_ownership_without_aliases() {
         invalid.as_object_mut().unwrap().remove("record_id");
         assert!(serde_json::from_value::<T>(invalid).is_err());
     }
-    owner_contract::<forge_rpc::RecordCheck>(json!({"id":1,"record_id":7,"name":"Implementation",
-        "description":"Deliver all work","position":0,"version":1}));
-    let activity = json!({"id":1,"finding_id":1,"action":"raise","actor":"reviewer",
-        "message":"Review issue","created_at_millis":123,"comparison":"unknown"});
-    owner_contract::<forge_rpc::Finding>(json!({"id":1,"record_id":7,"version":1,
-        "severity":"major","blocking":true,"state":"open","raised":activity,"latest_activity":activity}));
+    owner_contract::<forge_rpc::Check>(json!({"id":1,"record_id":7,"name":"Review",
+        "verdict":"pass","message":"Read it","author":null,"created_at_millis":123,
+        "labels":[],"invalidated":false,"migrated":false}));
+    let activity = json!({"id":1,"finding_id":1,"action":"raise","author":"reviewer",
+        "message":"Review issue","created_at_millis":123,"labels":[]});
+    owner_contract::<forge_rpc::Finding>(json!({"id":1,"record_id":7,"state":"open",
+        "message":"Review issue","author":"reviewer","created_at_millis":123,"labels":[],
+        "migrated":false,"activities":[activity]}));
 }
 
 #[test]
@@ -34,7 +36,7 @@ fn selected_requests_reject_duplicate_routing_and_owner_keys() {
         r#"{"workspace":"one","cwd":"/one","cwd":"/two","record":7}"#,
     ] {
         assert!(
-            serde_json::from_str::<SelectedRecordRequest<forge_rpc::RecordCheckListRequest>>(input)
+            serde_json::from_str::<SelectedRecordRequest<forge_rpc::CheckListRequest>>(input)
                 .is_err()
         );
     }
@@ -77,31 +79,12 @@ fn rejects_obsolete_owner_selector<T: DeserializeOwned + Serialize>(mut valid: V
 
 #[test]
 fn record_check_and_finding_selectors_have_no_task_aliases() {
-    rejects_obsolete_owner_selector::<forge_rpc::RecordCheckListRequest>(json!({}));
-    rejects_obsolete_owner_selector::<forge_rpc::RecordCheckShowRequest>(
-        json!({"check":1,"limit":50}),
-    );
-    rejects_obsolete_owner_selector::<forge_rpc::RecordCheckAssessRequest>(
-        json!({"check":1,"assessment":{
-        "expected_version":1,"verdict":"pass","actor":"operator","message":"Verified"}}),
-    );
-    rejects_obsolete_owner_selector::<forge_rpc::RecordCheckInvalidateRequest>(
-        json!({"check":1,"invalidation":{
-        "expected_version":1,"assessment_id":1,"actor":"operator","message":"Withdrawn"}}),
-    );
-    rejects_obsolete_owner_selector::<forge_rpc::RecordFindingListRequest>(json!({"limit":50}));
-    rejects_obsolete_owner_selector::<forge_rpc::RecordFindingShowRequest>(
-        json!({"finding":1,"limit":50}),
-    );
-    rejects_obsolete_owner_selector::<forge_rpc::RecordFindingRaiseRequest>(json!({"finding":{
-        "severity":"major","actor":"operator","message":"Missing validation"}}));
-    rejects_obsolete_owner_selector::<forge_rpc::RecordFindingResolveRequest>(
-        json!({"finding":1,"resolution":{
-        "expected_version":1,"actor":"operator","message":"Verified"}}),
-    );
-    rejects_obsolete_owner_selector::<forge_rpc::RecordFindingMutationRequest>(
-        json!({"finding":1,"mutation":{
-        "expected_version":1,"actor":"operator","message":"Fixed","change":{"action":"respond","response":"fixed"}}}),
+    rejects_obsolete_owner_selector::<forge_rpc::CheckListRequest>(json!({}));
+    rejects_obsolete_owner_selector::<forge_rpc::CheckAddRequest>(json!({"check":{
+        "name":"Review","verdict":"pass","message":"Read it"}}));
+    rejects_obsolete_owner_selector::<forge_rpc::FindingListRequest>(json!({"open":true}));
+    rejects_obsolete_owner_selector::<forge_rpc::FindingRaiseRequest>(
+        json!({"note":{"message":"Missing validation"}}),
     );
 }
 

@@ -88,8 +88,7 @@ Workspace-local planning, not daemon-wide work.
 
 | Owner | Settings |
 | --- | --- |
-| Project | Check Template and setup hook |
-| Immutable Task Check | Pinned Agent Profile revision, kept from earlier Forge versions |
+| Project | Setup hook |
 
 Forge starts nothing by itself. `ready` is workflow readiness, not a promise that
 any work will start.
