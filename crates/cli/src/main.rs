@@ -1436,9 +1436,16 @@ mod tests {
                     result.unwrap_or_else(|error| panic!("{name}:{line}: {error}"));
                     continue;
                 }
-                match Cli::try_parse_from(&args) {
-                    Ok(_) => {
+                match Cli::command().try_get_matches_from(&args) {
+                    Ok(matches) => {
                         covered.insert(args[1].clone());
+                        let mut path = Vec::new();
+                        let mut current = &matches;
+                        while let Some((name, sub)) = current.subcommand() {
+                            path.push(name);
+                            covered.insert(path.join(" "));
+                            current = sub;
+                        }
                     }
                     Err(error) if error.kind() == clap::error::ErrorKind::DisplayHelp => {}
                     Err(error) => panic!("{name}:{line}: {error}"),
@@ -1450,6 +1457,22 @@ mod tests {
                 covered.contains(command.get_name()),
                 "missing skill example for {}",
                 command.get_name()
+            );
+        }
+        for command in [
+            "record reopen",
+            "record check add",
+            "record check delete",
+            "record check list",
+            "record finding raise",
+            "record finding resolve",
+            "record finding reopen",
+            "record finding list",
+            "project setup-hook show",
+        ] {
+            assert!(
+                covered.contains(command),
+                "missing skill example for {command}"
             );
         }
     }
