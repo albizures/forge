@@ -455,8 +455,9 @@ impl Application {
         let managed = self.managed_worktrees()?;
         let mut result = Vec::new();
         for claim in managed.worktree_claims()? {
-            if managed.show_record(claim.record_id)?.workspace_id == workspace {
-                result.push(self.managed_worktree_info(claim.record_id)?);
+            let record = managed.show_record(claim.record_id)?;
+            if record.workspace_id == workspace {
+                result.push(self.assess_claim(claim, record.status)?);
             }
         }
         Ok(result)
@@ -506,8 +507,16 @@ impl Application {
         let claim = managed.worktree_claim(record_id)?.ok_or_else(|| {
             RegistrationError::new("claim-not-found", "Task has no Managed Worktree Claim")
         })?;
-        let record_status = managed.show_record(record_id)?.status;
-        let placed = claim.path == managed.worktree_path(record_id)?
+        self.assess_claim(claim, managed.show_record(record_id)?.status)
+    }
+
+    /// A Claim's info, given its Record's status.
+    fn assess_claim(
+        &self,
+        claim: WorktreeClaim,
+        record_status: RecordStatus,
+    ) -> Result<ManagedWorktreeInfo, RegistrationError> {
+        let placed = claim.path == self.managed_worktrees()?.worktree_path(claim.record_id)?
             && validate_managed_worktree_placement(&claim.path).is_ok();
         let mut safety = if placed {
             self.worktree_adapter()?.assess(&claim.path)
