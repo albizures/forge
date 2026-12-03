@@ -12,11 +12,8 @@ forgeup = { path = "../forgeup" }
 forge-rpc = { path = "../rpc" }
 clap = { version = "4.5.53", features = ["derive", "env"] }
 jsonrpsee = { version = "0.26.0", features = ["http-client"] }
-hyper = { version = "1", features = ["client", "http1"] }
 # Already in the workspace via forge-server; formats history timestamps as RFC 3339.
 time = { version = "0.3", features = ["formatting"] }
-[target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["fs", "process"] }
 
 [dependencies.serde]
 version = "1"
@@ -34,7 +31,8 @@ tempfile = "3"
 axum = "0.8.8"
 forge-app = { path = "../app" }
 forge-server = { path = "../server" }
-forge-store = { path = "../store", features = ["test-support"] }
+forge-store = { path = "../store" }
+rusqlite.workspace = true
 shlex = "2.0.1"
 
 [[bin]]

@@ -1,5 +1,5 @@
 use forge_app::{NewTypedRecord, RecordRepository, RecordType};
-use forge_store::SqliteProjectRepository;
+use forge_store::{SqliteProjectRepository, upgrade};
 use rusqlite::Connection;
 use std::{
     path::PathBuf,
@@ -48,7 +48,7 @@ fn incompatible_unversioned_store_is_rejected_without_modifying_it() {
 
 #[test]
 fn incompatible_schema_revisions_are_rejected_without_modifying_stores() {
-    for revision in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 2_000_000_000] {
+    for revision in [0, 1, 7, 13, 19, 20, 22, 2_000_000_000] {
         let database = Database::new();
         let store = SqliteProjectRepository::open(&database.0).unwrap();
         drop(store);
@@ -81,6 +81,20 @@ fn unrelated_database_is_not_adopted_even_with_a_matching_revision_number() {
     let error = SqliteProjectRepository::open(&database.0).err().unwrap();
     assert_eq!(error.code, "fresh-store-required");
     assert_eq!(std::fs::read(&database.0).unwrap(), before);
+}
+
+#[test]
+fn opening_a_fresh_store_seeds_nothing() {
+    let database = Database::new();
+    drop(SqliteProjectRepository::open(&database.0).unwrap());
+    let seeded: Vec<_> = upgrade::inspect(&database.0)
+        .unwrap()
+        .tables
+        .into_iter()
+        .filter(|table| table.rows != 0)
+        .map(|table| (table.name, table.rows))
+        .collect();
+    assert_eq!(seeded, vec![]);
 }
 
 #[test]

@@ -120,7 +120,8 @@ queries offer a clean dashboard entry rather than guessing the intended selectio
 
 Open a card title to visit `/records/{id}`. Details show the full safely rendered
 Markdown Body, identifier, type/status, Project Scope, UTC creation/update dates,
-and optional Completion Resolution. Embedded HTML is displayed as text and unsafe
+optional Completion Resolution, the open Finding count and the current verdict
+per Check name. Embedded HTML is displayed as text and unsafe
 link/image schemes are disabled. **Return to Records** restores the originating
 Workspace, filters, sort and page. Missing/foreign Records return a non-disclosing
 404; failures return 500 with retry/return navigation. Browser Back and reload use
@@ -129,8 +130,14 @@ one column on narrow screens; controls have visible labels and keyboard focus.
 Long code blocks scroll within the detail view. Browser access is read-only, but
 the shared unauthenticated listener also exposes mutating operator RPC: restrict
 it to trusted clients as described in [Security](../README.md#security).
-See [dashboard verification](records-dashboard-verification.md) for evidence and
-current limitations.
+
+Dashboard limitations: list and date reads are built in memory from per-Record
+reads, so they are not one snapshot across concurrent changes, and pagination
+promises no omissions or duplicates only while the data is unchanged. The
+dashboard has no browser mutations, search, Project filters, live updates or
+authentication. Markdown links and images with safe protocols may point outside
+the host, so a detail page is not a privacy sandbox. No screen-reader or physical
+phone audit has been run.
 
 CLI status calls `system.status` over JSON-RPC/HTTP and reports failures on
 stderr, with a request timeout of at most 10 seconds.
@@ -171,6 +178,10 @@ cargo test --workspace
 git diff --check
 ```
 
+`cargo test --workspace` needs `python3`: the store's upgrade tests run the
+independent comparison script `tests/compare_schema_20_to_21.py` on a synthetic
+schema 20 store and its schema 21 upgrade.
+
 Historical runs have encountered ownership-lock/listener failures under
 parallel tests (`WouldBlock` / `AddrInUse`) and Forgeup executable registration
 failures (`Text file busy`). These are not blanket waivers: the Manual release
@@ -191,7 +202,5 @@ Before opening an existing database with upgraded binaries, back it up under the
 normal operational policy. Incompatible stores fail with `fresh-store-required`
 before initialization; there is no automatic conversion or reset. Explicit managed
 copy-and-upgrade is documented in [Revision State upgrades](state-upgrades.md),
-including its separate activation, compatibility fence, and recovery tests. Safely retire
-ownership and reconcile retained resources before any separate operator reset.
-Preserve recovery facts and never rewrite SQLite markers to bypass compatibility,
-ownership, or capacity checks.
+including its separate activation, compatibility fence, and recovery tests. Never
+rewrite SQLite markers to bypass compatibility checks.

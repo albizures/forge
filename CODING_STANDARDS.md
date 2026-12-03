@@ -68,37 +68,28 @@ changes to safety policy require separate, explicit approval before implementati
   duplicate work or make cleanup unsafe, persist sufficient intent and resource
   identity to reconcile after restart. Retry only when duplication is prevented
   or the operation is explicitly safe to repeat.
-- **SAFE-2 — Uncertainty.** Preserve unknown outcomes as unknown. Missing
-  heartbeats, timeouts, or failed lookups alone do not establish that an Agent has
-  exited or a resource is absent. Retain capacity reservations when ownership
-  cannot safely be reconciled.
-- **SAFE-3 — Retained evidence.** Preserve recovery facts, history, retry counters,
-  and safety diagnostics. Clear Dispatch Holds, reset budgets, or release retained
-  resources only through their explicitly authorized operations, never as an
-  incidental consequence of retry, completion, or ordinary restart.
+- **SAFE-2 — Uncertainty.** Preserve unknown outcomes as unknown. Timeouts or
+  failed lookups alone do not establish that an operation failed or a resource is
+  absent.
 - **SAFE-4 — Destructive operations.** Verify ownership and canonical filesystem
   boundaries before cleanup. Missing evidence does not grant permission. Preserve
   resources for explicit repair when ownership or removal safety is uncertain.
 
-When changing dispatch or cleanup, consult [Dispatcher](docs/dispatch.md),
-[Assignment recovery](docs/assignment-recovery.md), and
+When changing cleanup, consult
 [Managed worktrees](docs/worktrees.md) for the applicable product rules.
 
 ## Security
 
-- **SEC-1 — Authorization.** Authorize Assignment operations server-side against
-  their bound identity, scope, and permitted action. Workspace selection is routing,
-  not authentication; Assignment capabilities do not authenticate operator clients.
-- **SEC-2 — Secrets.** Deliver capability secrets through the established
-  owner-only secret-file mechanism. Keep secrets out of prompts, environment
-  values, logs, errors, and ordinary output; test redaction on changed exposure paths.
+- **SEC-1 — Workspace selection is routing, not authentication.** Selecting a
+  Workspace or Project chooses where a request applies; it never grants or proves
+  identity. Do not treat selection as an access-control boundary.
+- **SEC-2 — Secrets.** Keep secrets out of logs, errors, and ordinary output; test
+  redaction on changed exposure paths.
 - **SEC-3 — Processes.** Invoke programs with explicit argument arrays. Use shell
   execution only for intentional shell-command features, such as Project Setup
   Hooks, and preserve their documented trust boundary.
 
-For capability delivery and bounded reads, consult
-[Assignment context](docs/assignment-context.md). For listener exposure, consult
-[Security](README.md#security).
+For listener exposure, consult [Security](README.md#security).
 
 ## Storage and interface contracts
 
@@ -148,6 +139,10 @@ For capability delivery and bounded reads, consult
   cargo test --workspace
   git diff --check
   ```
+
+  `cargo test --workspace` needs `python3`: it also runs the independent schema
+  20 → 21 comparison script (`tests/compare_schema_20_to_21.py`) on the synthetic
+  store, from `crates/store/tests/storage_upgrades.rs`.
 
   For shipped skill changes, also run:
 

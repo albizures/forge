@@ -71,52 +71,23 @@ macro_rules! worktree_requests {
 }
 worktree_requests! {
     worktree_setup_hook => setup_hook_set(forge_rpc::SetProjectSetupHookRequest) -> ();
+    worktree_setup_hook_show => setup_hook_show(forge_rpc::ShowProjectSetupHookRequest) -> forge_rpc::ProjectSetupHookResponse;
     worktree_create => create(forge_rpc::CreateManagedWorktreeRequest) -> forge_rpc::ManagedWorktreeResponse;
-    worktree_recover => recover(forge_rpc::RecoverManagedWorktreeRequest) -> forge_rpc::ManagedWorktreeResponse;
+    worktree_recover => recover(RecordIdRequest) -> forge_rpc::ManagedWorktreeResponse;
     worktree_info => info(RecordIdRequest) -> forge_rpc::ManagedWorktreeResponse;
     worktree_list => list(forge_rpc::ListManagedWorktreesRequest) -> forge_rpc::ListManagedWorktreesResponse;
     worktree_remove => remove(forge_rpc::RemoveManagedWorktreeRequest) -> ();
-    worktree_doctor => doctor(forge_rpc::DoctorManagedWorktreesRequest) -> forge_rpc::ListManagedWorktreesResponse;
-}
-macro_rules! dispatch_requests {
-    ($($method:ident($request:ty) -> $response:ty;)+) => {
-        impl RecordClient {
-            $(pub(super) async fn $method(&self, record: $request) -> Result<$response, jsonrpsee::core::client::Error> {
-                forge_rpc::AgentDispatchApiClient::$method(&self.client, SelectedRecordRequest { selection: self.selection.clone(), record }).await
-            })+
-        }
-    }
-}
-dispatch_requests! {
-    profile(forge_rpc::AgentDispatchProfileRequest) -> forge_rpc::AgentDispatchProfileResponse;
-    config_get(forge_rpc::DispatcherConfigGetRequest) -> forge_rpc::DispatcherConfigResponse;
-    config_set(forge_rpc::DispatcherConfigSetRequest) -> forge_rpc::DispatcherConfigResponse;
-    config_unset(forge_rpc::DispatcherConfigUnsetRequest) -> forge_rpc::DispatcherConfigResponse;
-    dispatch_status(forge_rpc::AgentDispatchStatusRequest) -> forge_rpc::AgentDispatchStatusResponse;
-    dispatch_record(forge_rpc::DispatchRecordRequest) -> forge_rpc::DispatchRecordResponse;
-    task_check_acceptance(forge_rpc::DispatchRecordRequest) -> forge_rpc::DispatchRecordResponse;
-    unstick_plan(forge_rpc::UnstickRequest) -> forge_rpc::UnstickReport;
-    unstick(forge_rpc::UnstickRequest) -> forge_rpc::UnstickReport;
+    worktree_doctor => doctor(forge_rpc::ListManagedWorktreesRequest) -> forge_rpc::WorktreeDoctorResponse;
 }
 requests! {
-    task_stack(forge_rpc::TaskStackRequest) -> Option<forge_rpc::TaskStack>;
-    project_check_template_show(forge_rpc::CheckTemplateShowRequest) -> forge_rpc::TemplatePage;
-    project_check_template_set(forge_rpc::CheckTemplateSetRequest) -> forge_rpc::CheckTemplate;
-    record_finding_list(forge_rpc::RecordFindingListRequest) -> forge_rpc::FindingList;
-    record_finding_show(forge_rpc::RecordFindingShowRequest) -> forge_rpc::FindingPage;
-    record_finding_raise(forge_rpc::RecordFindingRaiseRequest) -> forge_rpc::Finding;
-    record_finding_resolve(forge_rpc::RecordFindingResolveRequest) -> forge_rpc::Finding;
-    record_finding_mutate(forge_rpc::RecordFindingMutationRequest) -> forge_rpc::Finding;
-    record_check_list(forge_rpc::RecordCheckListRequest) -> Vec<forge_rpc::RecordCheck>;
-    record_check_invalidate(forge_rpc::RecordCheckInvalidateRequest) -> forge_rpc::RecordCheck;
-    record_check_show(forge_rpc::RecordCheckShowRequest) -> forge_rpc::CheckPage;
-    record_check_assess(forge_rpc::RecordCheckAssessRequest) -> forge_rpc::RecordCheck;
-    recover_retained_work(forge_rpc::RecoverRetainedWorkRequest) -> forge_rpc::RetainedWorkRecovery;
-    record_work_state(forge_rpc::RecordWorkStateRequest) -> forge_rpc::WorkState;
-    record_attempt_begin(forge_rpc::RecordAttemptBeginRequest) -> forge_rpc::Attempt;
-    record_outcome_submit(forge_rpc::RecordOutcomeSubmitRequest) -> forge_rpc::AcceptedOutcome;
-    record_work_invalidate(forge_rpc::RecordWorkInvalidateRequest) -> forge_rpc::WorkState;
-    execution_mode_set(forge_rpc::SetExecutionModeRequest) -> forge_rpc::RecordResponse;
+    check_add(forge_rpc::CheckAddRequest) -> forge_rpc::Check;
+    check_delete(forge_rpc::NoteIdRequest) -> forge_rpc::Check;
+    check_list(forge_rpc::CheckListRequest) -> Vec<forge_rpc::Check>;
+    finding_raise(forge_rpc::FindingRaiseRequest) -> forge_rpc::Finding;
+    finding_resolve(forge_rpc::FindingChangeRequest) -> forge_rpc::Finding;
+    finding_reopen(forge_rpc::FindingChangeRequest) -> forge_rpc::Finding;
+    finding_list(forge_rpc::FindingListRequest) -> Vec<forge_rpc::Finding>;
+
     open_initiative(OpenRecordRequest) -> RecordResponse;
     ready(ReadyRecordsRequest) -> ReadyRecordsResponse;
     open(OpenRecordRequest) -> RecordResponse;
@@ -131,6 +102,7 @@ requests! {
     edit(EditRecordRequest) -> RecordResponse;
     start(RecordIdRequest) -> RecordResponse;
     done(DoneRecordRequest) -> RecordResponse;
+    reopen(forge_rpc::ReopenRecordRequest) -> RecordResponse;
     relate(RelateRecordRequest) -> RecordResponse;
     unrelate(RelateRecordRequest) -> RecordResponse;
     comment(AddRecordCommentRequest) -> RecordCommentResponse;

@@ -42,44 +42,12 @@ fn subtree_nested_and_leaf_paths_are_bounded() {
     assert!(output.starts_with("=== forge workspace ==="));
     assert!(output.contains("=== forge workspace list ==="));
     assert!(!output.contains("=== forge record"));
-    let nested = help(&["help", "dispatcher", "config", "--all"]);
-    assert!(nested.starts_with("=== forge dispatcher config ==="));
-    assert!(nested.contains("=== forge dispatcher config get ==="));
-    assert!(!nested.contains("=== forge dispatcher status ==="));
+    let nested = help(&["help", "project", "setup-hook", "--all"]);
+    assert!(nested.starts_with("=== forge project setup-hook ==="));
+    assert!(nested.contains("=== forge project setup-hook set ==="));
+    assert!(!nested.contains("=== forge worktree"));
     let leaf = help(&["help", "record", "list", "--all"]);
     assert_eq!(leaf.matches("=== forge").count(), 1);
-}
-
-#[test]
-fn dispatch_help_promises_nothing_automatic() {
-    let words = |args: &[&str]| help(args).split_whitespace().collect::<Vec<_>>().join(" ");
-    for path in [
-        &["dispatcher", "--help"][..],
-        &["dispatcher", "-h"][..],
-        &["help", "dispatcher", "--all"][..],
-    ] {
-        assert!(
-            words(path).contains("dispatch is unsupported and nothing runs automatically"),
-            "{path:?}"
-        );
-    }
-    for path in [
-        &["dispatcher", "dispatch", "--help"][..],
-        &["dispatcher", "dispatch", "-h"][..],
-    ] {
-        assert!(
-            words(path)
-                .contains("launched Agent is not watched, nudged, timed out or completed by Forge"),
-            "{path:?}"
-        );
-    }
-    for path in [
-        &["dispatcher", "dispatch", "--help"][..],
-        &["dispatcher", "task-check-acceptance", "--help"][..],
-    ] {
-        assert!(words(path).contains("Unsupported"), "{path:?}");
-    }
-    assert!(words(&["record", "execution-mode", "--help"]).contains("Dispatched launches nothing"),);
 }
 
 #[test]
@@ -87,7 +55,7 @@ fn ordinary_help_remains_equivalent() {
     for path in [
         vec![],
         vec!["workspace"],
-        vec!["dispatcher", "config", "get"],
+        vec!["project", "setup-hook", "set"],
     ] {
         let mut ordinary = path.clone();
         ordinary.push("--help");

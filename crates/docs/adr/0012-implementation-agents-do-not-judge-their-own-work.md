@@ -1,5 +1,6 @@
 # Implementation Agents do not judge their own work
 
+- **Status:** Superseded by [ADR-014](0014-forge-tracks-work-and-never-gates-it-on-judgement.md). The body below is historical.
 - **Amended by:** [ADR-013](0013-forge-never-starts-work-by-itself.md). Forge no longer sends Nudges, delivers resume explanations or continues Checks by itself; the verdict rules still apply.
 
 Implementation Agents dispatched by Forge reported their own Check outcome and repeatedly stopped after partial work through sanctioned paths: `interrupted`, `fail/complete` with "what remains", and Continuations. Tightening instructions moved the escape from one disposition to another; the outcome verb itself was the escape hatch, and every self-reported stop consumed retries or remediation cycles.

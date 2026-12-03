@@ -8,7 +8,7 @@
 
 ## Relationships
 
-- **Forge Runtime and Broker** are independent: neither depends on the other or shares its data. Agent, Session, Parent and Child have separate meanings in each context; the Broker's glossary governs `crates/broker/`.
+- **Forge Runtime and Broker** are independent: neither depends on the other or shares its data. Parent and Child have separate meanings in each context; the Broker's glossary governs `crates/broker/`.
 
 ## Decision Records
 

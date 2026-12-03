@@ -55,8 +55,27 @@ impl ProjectReference {
     }
 }
 
-/// Validates canonical containment and the Workspace-relative reserved subtree.
-/// Both the apparent reserved location and aliases to its canonical location are reserved.
+/// Refuses a canonical Project or Workspace root that lies in, or is, any folder named
+/// `.forge`, so Forge's own folders are never registered. Callers resolve symlinks first.
+/// # Errors
+/// Returns `reserved-root` naming the root.
+pub fn refuse_forge_folder(root: &Path, what: &str) -> Result<(), RegistrationError> {
+    if root
+        .components()
+        .any(|component| component.as_os_str() == ".forge")
+    {
+        return Err(RegistrationError::new(
+            "reserved-root",
+            format!(
+                "{what} `{}` lies under a folder named .forge, which holds Forge's own files",
+                root.display()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Validates canonical containment in the Workspace and refuses any `.forge` folder.
 /// # Errors
 /// Returns unresolvable, external, or reserved Project-root errors.
 pub fn canonical_project_root(
@@ -75,61 +94,8 @@ pub fn canonical_project_root(
             "Project root must be within its selected Workspace",
         ));
     }
-    let reserved = workspace.root.join(".forge/worktrees");
-    let resolved_reserved = canonical_existing_ancestor(&reserved)?;
-    if root.starts_with(&reserved) || root.starts_with(&resolved_reserved) {
-        return Err(RegistrationError::new(
-            "reserved-project-root",
-            "Project roots cannot be within the Workspace's .forge/worktrees subtree",
-        ));
-    }
+    refuse_forge_folder(&root, "Project root")?;
     Ok(root)
-}
-
-fn canonical_existing_ancestor(path: &Path) -> Result<PathBuf, RegistrationError> {
-    let mut ancestor = path;
-    let mut suffix = Vec::new();
-    loop {
-        match std::fs::symlink_metadata(ancestor) {
-            Ok(_) => {
-                let mut resolved = ancestor.canonicalize().map_err(|_| {
-                    RegistrationError::new(
-                        "invalid-project-root",
-                        "cannot resolve the reserved Managed Worktree subtree",
-                    )
-                })?;
-                for component in suffix.iter().rev() {
-                    resolved.push(component);
-                }
-                return Ok(resolved);
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                suffix.push(
-                    ancestor
-                        .file_name()
-                        .ok_or_else(|| {
-                            RegistrationError::new(
-                                "invalid-project-root",
-                                "cannot resolve Project boundary",
-                            )
-                        })?
-                        .to_owned(),
-                );
-                ancestor = ancestor.parent().ok_or_else(|| {
-                    RegistrationError::new(
-                        "invalid-project-root",
-                        "cannot resolve Project boundary",
-                    )
-                })?;
-            }
-            Err(error) => {
-                return Err(RegistrationError::new(
-                    "invalid-project-root",
-                    error.to_string(),
-                ));
-            }
-        }
-    }
 }
 
 impl Application {

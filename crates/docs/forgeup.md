@@ -93,8 +93,8 @@ alters a manually launched daemon.
 Revision selection does not transfer records. Use the explicit
 [Revision State upgrade workflow](../../docs/state-upgrades.md) to plan, snapshot,
 migrate, validate, and publish a database copy before separately activating it.
-Schema 7 → 8 and same-schema transfers are supported initially. Both daemons must
-be stopped and agent/resource ownership resolved. Preparation upgrades the manager
+The current target upgrades schema 20 to 21 and transfers schema 21 as it is.
+Both daemons must be stopped first. Preparation upgrades the manager
 registry to schema 2 so older managers cannot bypass recovery and lineage guards;
 see the guide before using older clients or attempting rollback.
 

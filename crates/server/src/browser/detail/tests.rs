@@ -214,3 +214,53 @@ async fn malicious_markdown_metadata_and_return_inputs_are_inert() {
         assert!(!safe_destination(destination));
     }
 }
+
+#[tokio::test]
+async fn the_record_page_shows_open_findings_and_the_current_verdict_per_check_name() {
+    use forge_app::{
+        checks::{NewCheck, Verdict},
+        findings::{FindingNote, FindingState},
+    };
+    let fixture = Fixture::new();
+    let id = seed(&fixture, "a", "# Reviewed".into(), vec![]);
+    let (_, html) = fixture.page(&format!("/records/{id}?workspace=a")).await;
+    assert!(html.contains("Open Findings</dt><dd>0"), "{html}");
+    assert!(!html.contains("Current Checks"), "{html}");
+
+    let scoped = fixture.store.records_in_workspace("a").unwrap();
+    let check = |name: &str, verdict| NewCheck {
+        name: name.into(),
+        verdict,
+        message: "Read it".into(),
+        author: None,
+    };
+    scoped
+        .add_check(id, &check("Review", Verdict::Pass))
+        .unwrap();
+    scoped
+        .add_check(id, &check(" review", Verdict::Fail))
+        .unwrap();
+    scoped
+        .add_check(id, &check("<b>Tests</b>", Verdict::Pass))
+        .unwrap();
+    let note = FindingNote {
+        message: "Problem".into(),
+        author: None,
+    };
+    scoped.raise_finding(id, &note).unwrap();
+    let resolved = scoped.raise_finding(id, &note).unwrap();
+    scoped
+        .change_finding(resolved.id, FindingState::Resolved, &note)
+        .unwrap();
+
+    let (status, html) = fixture.page(&format!("/records/{id}?workspace=a")).await;
+    assert_eq!(status, 200);
+    assert!(html.contains("Open Findings</dt><dd>1"), "{html}");
+    assert!(html.contains("Current Checks"), "{html}");
+    assert!(html.contains("<li>review: fail</li>"), "{html}");
+    assert!(
+        html.contains("&#60;b&#62;Tests&#60;/b&#62;: pass"),
+        "{html}"
+    );
+    assert!(!html.contains("<b>Tests"), "{html}");
+}

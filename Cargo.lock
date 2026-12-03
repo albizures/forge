@@ -466,9 +466,8 @@ dependencies = [
  "forge-server",
  "forge-store",
  "forgeup",
- "hyper",
  "jsonrpsee",
- "rustix",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",
@@ -519,7 +518,6 @@ name = "forge-store"
 version = "0.1.0"
 dependencies = [
  "forge-app",
- "forge-store",
  "rusqlite",
  "serde_json",
  "sha2",

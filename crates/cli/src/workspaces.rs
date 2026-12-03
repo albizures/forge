@@ -7,7 +7,7 @@ use jsonrpsee::http_client::HttpClientBuilder;
 
 #[derive(Debug, Args)]
 #[command(
-    after_long_help = "A Forge Workspace has a fixed canonical filesystem root, distinct from a Herdr terminal container. Equal or overlapping roots (including symlink aliases) are rejected. IDs and roots are immutable; names are editable. Projects must be main Git checkouts at or below the root, outside .forge/worktrees. Removal requires no Projects, Records, Assignments, retained resources or dispatch configuration; it never deletes files or Herdr containers. Root relocation and Project reparenting are unavailable."
+    after_long_help = "A Forge Workspace has a fixed canonical filesystem root. Equal or overlapping roots (including symlink aliases) are rejected. IDs and roots are immutable; names are editable. Neither a Workspace root nor a Project root may lie under any folder named .forge. Projects must be main Git checkouts at or below the root. Removal requires no Projects or Records; it never deletes files. Root relocation and Project reparenting are unavailable."
 )]
 pub struct WorkspaceArgs {
     #[command(subcommand)]
@@ -19,7 +19,7 @@ pub struct WorkspaceArgs {
 }
 #[derive(Debug, Subcommand)]
 enum WorkspaceCommand {
-    /// Register a fixed canonical filesystem root (not a Herdr container).
+    /// Register a fixed canonical filesystem root.
     Add {
         id: String,
         #[arg(long)]
@@ -35,7 +35,7 @@ enum WorkspaceCommand {
     Here,
     /// Change a display name, never its ID or root.
     Rename { id: String, name: String },
-    /// Remove an empty registration; never delete files or Herdr containers.
+    /// Remove an empty registration; never delete files.
     Remove { id: String },
 }
 

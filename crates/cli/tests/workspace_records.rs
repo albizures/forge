@@ -1,5 +1,3 @@
-#[path = "support/manual_cli.rs"]
-mod manual_cli;
 use forge_app::{Application, Project, ProjectRepository, RecordRepository, WorkspaceRepository};
 use forge_rpc::{RecordApiClient, RecordIdRequest, RecordSelection, SelectedRecordRequest};
 use forge_server::{Daemon, GitInspector, router};
@@ -42,157 +40,6 @@ fn rejected(output: Output) {
         "unexpected success: {}",
         String::from_utf8(output.stdout).unwrap()
     );
-}
-
-fn spec_plan_fixture(fixture: &Fixture) -> (Application, String, String, String) {
-    use forge_app::{NewTypedRecord, RecordType};
-    for args in [
-        vec!["init", "--quiet"],
-        vec![
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.test",
-            "commit",
-            "--allow-empty",
-            "--quiet",
-            "-m",
-            "Input",
-        ],
-    ] {
-        assert!(
-            Command::new("git")
-                .args(args)
-                .current_dir(&fixture.0)
-                .status()
-                .unwrap()
-                .success()
-        );
-    }
-    let database = fixture.0.join("spec-plan.sqlite");
-    let store = SqliteProjectRepository::open(&database).unwrap();
-    store.create_workspace("one", "One", &fixture.0).unwrap();
-    store
-        .register(&Project {
-            reference: "one/api".into(),
-            workspace_id: "one".into(),
-            slug: "api".into(),
-            project_root: fixture.0.clone(),
-            origin_url: "https://example.test/api.git".into(),
-        })
-        .unwrap();
-    let selected = store.in_record_workspace("one").unwrap();
-    let parent = selected
-        .open_typed_record(&NewTypedRecord {
-            record_type: RecordType::Spec,
-            body: "Plan".into(),
-            project_slugs: vec!["one/api".into()],
-            generated_by_ids: vec![],
-        })
-        .unwrap()
-        .id
-        .to_string();
-    let first = selected
-        .open_task_under_spec("First", parent.parse().unwrap(), vec![])
-        .unwrap()
-        .id
-        .to_string();
-    let second = selected
-        .open_task_under_spec("Second", parent.parse().unwrap(), vec![])
-        .unwrap()
-        .id
-        .to_string();
-    let app = Application::new(
-        Box::new(SqliteProjectRepository::open(&database).unwrap()),
-        Box::new(GitInspector),
-    )
-    .with_workspace_repository(Box::new(SqliteProjectRepository::open(&database).unwrap()));
-    (app, parent, first, second)
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn spec_start_validation_and_structural_guards_round_trip_cli_and_rpc() {
-    let fixture = Fixture::new();
-    let (app, parent, first, second) = spec_plan_fixture(&fixture);
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = format!("http://{}/rpc", listener.local_addr().unwrap());
-    let server = tokio::spawn(async move {
-        axum::serve(listener, router(Daemon::new(app)))
-            .await
-            .unwrap();
-    });
-    let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_forge"))
-            .args(args)
-            .args(["--server-url", &endpoint, "--workspace", "one"])
-            .current_dir(&fixture.0)
-            .output()
-            .unwrap()
-    };
-    let relationship = |action, kind| {
-        json(run(&[
-            "record", action, &second, "--kind", kind, "--to", &first, "--json",
-        ]))
-    };
-    relationship("relate", "builds-on");
-    let failed = run(&["record", "start", &parent]);
-    assert!(!failed.status.success());
-    let diagnostic = String::from_utf8_lossy(&failed.stderr);
-    assert!(diagnostic.contains("stack-blocked"), "{diagnostic}");
-    assert!(diagnostic.contains("root"), "{diagnostic}");
-    assert_eq!(
-        json(run(&["record", "show", &parent, "--json"]))["status"],
-        "open"
-    );
-    relationship("unrelate", "builds-on");
-    relationship("relate", "waits-for");
-    assert_eq!(
-        json(run(&["record", "start", &parent, "--json"]))["status"],
-        "in_progress"
-    );
-    for args in [
-        vec!["task", "under-spec", "--spec", &parent, "--body", "Late"],
-        vec![
-            "record",
-            "unrelate",
-            &second,
-            "--kind",
-            "waits-for",
-            "--to",
-            &first,
-        ],
-        vec![
-            "record",
-            "relate",
-            &first,
-            "--kind",
-            "waits-for",
-            "--to",
-            &second,
-        ],
-    ] {
-        let failed = run(&args);
-        assert!(!failed.status.success());
-        let diagnostic = String::from_utf8_lossy(&failed.stderr);
-        assert!(diagnostic.contains("spec-plan-started"), "{diagnostic}");
-    }
-    json(run(&[
-        "record",
-        "edit",
-        &second,
-        "--body",
-        "Clarified",
-        "--json",
-    ]));
-    json(run(&[
-        "record",
-        "comment",
-        &second,
-        "--message",
-        "Context",
-        "--json",
-    ]));
-    server.abort();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -656,52 +503,64 @@ async fn record_commands_and_rpc_are_confined_by_explicit_or_client_cwd_selectio
         &one,
     ));
     json(run(&["record", "start", &task_id, "--json"], &one));
-    let checks = json(run(&["record", "check", "list", &task_id, "--json"], &one));
-    rejected(run(&["record", "check", "list", &task_id, "--json"], &two));
-    for check in checks.as_array().unwrap() {
-        rejected(run(
-            &[
-                "record",
-                "check",
-                "show",
-                &task_id,
-                &check["id"].to_string(),
-                "--json",
-            ],
-            &two,
-        ));
-        rejected(run(
-            &[
-                "record",
-                "check",
-                "assess",
-                &task_id,
-                &check["id"].to_string(),
-                "--expected-version",
-                &check["version"].to_string(),
-                "--verdict",
-                "pass",
-                "--actor",
-                "foreign operator",
-                "--message",
-                "Forbidden",
-                "--json",
-            ],
-            &two,
-        ));
-        manual_cli::pass(
-            |args| run(args, &one),
+    // Notes stay inside the Record's Workspace.
+    let check = json(run(
+        &[
+            "record",
+            "check",
+            "add",
             &task_id,
-            check["id"].as_u64().unwrap(),
-            &one,
-        );
-    }
+            "--name",
+            "Review",
+            "--verdict",
+            "pass",
+            "--message",
+            "Read it",
+            "--json",
+        ],
+        &one,
+    ))["id"]
+        .to_string();
+    rejected(run(&["record", "check", "list", &task_id, "--json"], &two));
+    rejected(run(&["record", "check", "delete", &check, "--json"], &two));
+    rejected(run(
+        &[
+            "record",
+            "check",
+            "add",
+            &task_id,
+            "--name",
+            "Review",
+            "--verdict",
+            "fail",
+            "--message",
+            "Forbidden",
+            "--json",
+        ],
+        &two,
+    ));
+    rejected(run(
+        &[
+            "record",
+            "finding",
+            "raise",
+            &task_id,
+            "--message",
+            "Forbidden",
+            "--json",
+        ],
+        &two,
+    ));
+    rejected(run(
+        &["record", "finding", "list", &task_id, "--json"],
+        &two,
+    ));
     json(run(
         &[
             "record",
             "done",
             &task_id,
-            "--resolution",
+            "--message",
             "verified",
             "--json",
         ],

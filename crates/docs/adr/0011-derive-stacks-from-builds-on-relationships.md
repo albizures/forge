@@ -1,5 +1,7 @@
 # Derive Stacks from explicit Builds-On Relationships
 
+- **Status:** Superseded by [ADR-014](0014-forge-tracks-work-and-never-gates-it-on-judgement.md). The body below is historical.
+
 Forge's separate dependency and Stack-link declarations overlap and make code-consumption intent ambiguous. Use Waits-For Relationships for completion-only prerequisites and Builds-On Relationships for completion plus verified repository inheritance, deriving each linear Stack from its Builds-On Relationships. This trades legacy declaration compatibility for one authoritative expression of intent while retaining root execution configuration, verified publication evidence, and existing lifecycle safeguards; it replaces the dependency/Stack declaration distinction described in ADRs 0003 and 0009 without weakening their readiness and Spec-start gates.
 
 Public cutover rejects legacy prerequisite names and separate Stack predecessor declarations with replacement guidance rather than preserving aliases. Root execution configuration, derived inspection, preparation and publication remain available. The historical schema-12 expansion did not infer relationship intent. Schema 13 now requires explicit validated staging conversion before activation: legacy predecessors become Builds-On, unambiguous remaining prerequisites become Waits-For, and ambiguous same-Spec dependencies require operator resolution. Historical Updates and execution evidence retain their original facts and terminology; ordinary opening never converts them.

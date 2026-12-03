@@ -1,15 +1,33 @@
-//! Record readiness is workflow state, not provider or dispatch configuration readiness.
+//! Workflow Readiness: whether an Open Record may start. `start` and `ready` give the
+//! same answer because both read the repository's `readiness`.
 use crate::{Application, Record, RecordStatus, RecordType, RegistrationError};
+
+/// Why an Open Record may not start yet. It may start when both are empty.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Readiness {
+    /// Direct prerequisites that are not Done, by ID. Chains are not followed.
+    pub blocked_by: Vec<u64>,
+    /// The parent Spec, while it is Open and so still a draft.
+    pub open_parent_spec: Option<u64>,
+}
+
+impl Readiness {
+    #[must_use]
+    pub fn may_start(&self) -> bool {
+        self.blocked_by.is_empty() && self.open_parent_spec.is_none()
+    }
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RecordReadiness {
     pub record: Record,
-    pub blocked_by: Vec<u64>,
-    pub execution_blockers: Vec<String>,
+    pub readiness: Readiness,
 }
+
 impl Application {
-    /// Lists the selected Workspace's executable frontier, optionally including planning,
-    /// human-in-the-loop work, or blocked candidates. No dispatch configuration is required.
+    /// Lists the selected Workspace's Open Records that may start, optionally including
+    /// planning and human-in-the-loop Records, or those that may not start yet.
+    /// Generic Records are never listed.
     ///
     /// # Errors
     /// Returns a storage or relationship lookup error.
@@ -31,37 +49,9 @@ impl Application {
             if !included {
                 continue;
             }
-            let mut blocked_by = Vec::new();
-            for edge in &record.relationships {
-                if edge.prerequisite_kind().is_some()
-                    && edge.from_id == record.id
-                    && self.show_record(edge.to_id)?.status != RecordStatus::Done
-                {
-                    blocked_by.push(edge.to_id);
-                }
-            }
-            blocked_by.sort_unstable();
-            let mut execution_blockers = Vec::new();
-            if record.record_type == RecordType::Task {
-                match self.records.validate_task_execution_plan(record.id) {
-                    Ok(()) => {}
-                    Err(error)
-                        if matches!(
-                            error.code,
-                            "spec-execution-blocked" | "invalid-spec-plan" | "stack-blocked"
-                        ) =>
-                    {
-                        execution_blockers.push(format!("{}: {}", error.code, error.message));
-                    }
-                    Err(error) => return Err(error),
-                }
-            }
-            if blocked || (blocked_by.is_empty() && execution_blockers.is_empty()) {
-                frontier.push(RecordReadiness {
-                    record,
-                    blocked_by,
-                    execution_blockers,
-                });
+            let readiness = self.records.readiness(record.id)?;
+            if blocked || readiness.may_start() {
+                frontier.push(RecordReadiness { record, readiness });
             }
         }
         Ok(frontier)

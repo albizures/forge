@@ -3,19 +3,10 @@ use crate::storage_error;
 use forge_app::RegistrationError;
 use rusqlite::Connection;
 
-// Bump for every incompatible storage contract. Revision 7 requires durable
-// retry/remediation accounting; older attempts cannot safely start with zero budgets.
-// Revision 13 requires explicit canonical prerequisite intent after validated
-// conversion; identical table definitions do not imply semantic compatibility.
-// Revision 14 retains Assignment session bootstrap provenance.
-// Revision 15 adds explicit Check-scoped continuation checkpoints and budgets.
-// Revision 16 adds append-only, Check-scoped continuation reset attribution.
-// Revision 17 records explicit retained-work salvage authority without historical backfill.
-// Revision 18 requires content-bound dirty salvage enforcement, even with unchanged SQL tables.
-// Revision 19 revalidates clean salvage identity and binds extended index flags.
-// Revision 20 adds per-Assignment Nudge counters and durable prompt intents, and drops
-// the retired Check-scoped Continuation tables.
-const SCHEMA_REVISION: i64 = 20;
+// Bump for every incompatible storage contract. A store at an older revision is never
+// opened; it goes through the offline upgrade (`crate::upgrade`) first.
+// Revision 21 drops the dispatch, Assignment and profile tables nothing reads any more.
+const SCHEMA_REVISION: i64 = 21;
 const APPLICATION_ID: i64 = 0x464f_5247; // FORG
 
 pub(super) fn validate(connection: &Connection) -> Result<(), RegistrationError> {

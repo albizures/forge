@@ -1,23 +1,16 @@
 # ADR-006: Record-update SSE delivery is in-process for V1
 
-- **Status:** Partially superseded — subscription delivery removed; single-daemon store ownership retained
+- **Status:** Amended — only the single-daemon store ownership lock remains in force
 - **Date:** 2026-10-25
-- **Decision scope:** Daemon ownership and record-update subscription delivery
+- **Decision scope:** Daemon ownership of a store
 
 ## Current scope
 
-Record Update Subscriptions and SSE delivery have been removed, with no replacement
-transport. The delivery rationale and replacement conditions below are historical.
-The exclusive per-store daemon ownership lock remains in force. See
-[Assignment context](../../../docs/assignment-context.md#subscription-removal).
-
-## Context
-
-Record Update Subscriptions replay durable SQLite updates, then use SSE as a
-low-latency wakeup mechanism. The active-connection queue, replacement,
-revocation, and lease-expiry state is deliberately in process. Multiple daemon
-processes against one store would not share that state and could produce
-inconsistent live delivery.
+Amended by [ADR-014](0014-forge-tracks-work-and-never-gates-it-on-judgement.md):
+only the exclusive per-store daemon ownership lock remains. Record Update
+Subscriptions and SSE delivery were removed with no replacement transport; the lock
+was first introduced because their in-process delivery state could not be shared
+between daemons.
 
 ## Decision
 
@@ -28,28 +21,20 @@ clearly. Closing the owning daemon releases the advisory lock so a later daemon
 can start.
 
 The lock establishes daemon ownership only. It is not a SQLite writer lock and
-does not prohibit intentional direct SQLite access. Durable SQLite record
-updates remain the source of truth; in-process SSE is only a wake transport and
-replay/reconciliation closes its publish/replay races.
+does not prohibit intentional direct SQLite access.
 
 ## Consequences
 
 - A second daemon cannot appear healthy on another listener while sharing an
   active store.
-- SSE queue and fanout behavior can remain simple and lifecycle-safe without a
-  distributed coordination layer.
 - Operators must use a distinct store for each concurrently running daemon.
-- Direct SQLite writers remain possible, but do not gain live SSE fanout merely
-  by writing the database.
+- Direct SQLite writers remain possible; the lock does not stop them.
 
 ## Replacement condition
 
-Replace this decision before supporting multiple daemons for one store or any
-cross-process subscription delivery. Its replacement must provide shared
-publication/fanout coordination, preserve durable cursor replay and ownership
-revocation semantics, and define failure recovery across daemon processes.
+Replace this decision before supporting multiple daemons for one store.
 
 ## References
 
-- [Subscription removal](../../../docs/assignment-context.md#subscription-removal)
+- Subscription removal
 - Spec #510, “Make record-update SSE delivery lifecycle-safe”

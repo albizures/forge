@@ -1,6 +1,6 @@
 use forge_app::{
-    NewRecord, NewTypedRecord, Project, ProjectRepository, RecordListFilter,
-    RecordRelationshipKind, RecordRepository, RecordType, WorkspaceRepository,
+    NewRecord, NewTypedRecord, Project, ProjectRepository, RecordListFilter, RecordRepository,
+    RecordType, WorkspaceRepository,
 };
 use forge_store::SqliteProjectRepository;
 use std::{
@@ -50,268 +50,6 @@ fn all() -> RecordListFilter {
         status: None,
         record_type: None,
     }
-}
-
-fn assert_prerequisites(fixture: &Fixture, id: u64, expected: &[u64]) {
-    let app = forge_app::Application::new(
-        Box::new(SqliteProjectRepository::open(&fixture.root.join("store.sqlite")).unwrap()),
-        Box::new(NoRepositoryInspector),
-    );
-    let readiness = app
-        .records_in_workspace("one")
-        .unwrap()
-        .ready_records(false, false, true)
-        .unwrap();
-    assert_eq!(
-        readiness
-            .iter()
-            .find(|r| r.record.id == id)
-            .unwrap()
-            .blocked_by,
-        expected
-    );
-}
-
-#[test]
-fn task_activity_inspection_respects_record_workspace_scope() {
-    let fixture = Fixture::new();
-    let one = fixture.store.in_record_workspace("one").unwrap();
-    let two = fixture.store.in_record_workspace("two").unwrap();
-    let task = one
-        .open_typed_record(&NewTypedRecord {
-            record_type: RecordType::Task,
-            body: "Inspect scope".into(),
-            project_slugs: vec![],
-            generated_by_ids: vec![],
-        })
-        .unwrap();
-    assert_eq!(
-        one.task_activity(task.id).unwrap().state(),
-        forge_app::task_inspection::TaskActivityState::Absent
-    );
-    assert!(two.task_activity(task.id).is_err());
-}
-
-#[test]
-fn ordering_only_dependencies_are_scoped_durable_ordered_and_removed_atomically() {
-    use forge_app::RecordRelationshipKind::DependsOn;
-    let fixture = Fixture::new();
-    let store = fixture.store.in_record_workspace("one").unwrap();
-    let open = |kind, body: &str| {
-        store
-            .open_typed_record(&NewTypedRecord {
-                record_type: kind,
-                body: body.into(),
-                project_slugs: vec![],
-                generated_by_ids: vec![],
-            })
-            .unwrap()
-    };
-    let blocked = open(
-        RecordType::Task,
-        "No Stack and ordering-only prose are not intent",
-    );
-    let ordinary = open(RecordType::Task, "code prerequisite");
-    let ordering = open(RecordType::Task, "ordering prerequisite");
-    let invalid = open(RecordType::Wayfinder, "invalid participant");
-    store
-        .relate_records(blocked.id, ordinary.id, DependsOn)
-        .unwrap();
-    assert!(!store.show_record(blocked.id).unwrap().relationships[0].ordering_only);
-    store
-        .relate_records(blocked.id, ordering.id, RecordRelationshipKind::WaitsFor)
-        .unwrap();
-    let before = store.show_record(blocked.id).unwrap();
-    assert_eq!(
-        before
-            .relationships
-            .iter()
-            .filter(|r| r.ordering_only)
-            .count(),
-        1
-    );
-    assert!(
-        store.start_record(blocked.id).is_err(),
-        "ordering-only must still block readiness"
-    );
-    assert_prerequisites(&fixture, blocked.id, &[ordinary.id, ordering.id]);
-    let updates = store.list_record_updates(blocked.id).unwrap();
-    for target in [blocked.id, invalid.id, ordinary.id] {
-        assert!(
-            store
-                .relate_records(blocked.id, target, RecordRelationshipKind::WaitsFor)
-                .is_err()
-        );
-        assert_eq!(store.show_record(blocked.id).unwrap(), before);
-        assert_eq!(store.list_record_updates(blocked.id).unwrap(), updates);
-    }
-    let other = fixture
-        .store
-        .in_record_workspace("two")
-        .unwrap()
-        .open_typed_record(&NewTypedRecord {
-            record_type: RecordType::Task,
-            body: "foreign".into(),
-            project_slugs: vec![],
-            generated_by_ids: vec![],
-        })
-        .unwrap();
-    assert!(
-        store
-            .relate_records(blocked.id, other.id, RecordRelationshipKind::WaitsFor)
-            .is_err()
-    );
-    assert_eq!(store.show_record(blocked.id).unwrap(), before);
-    let reopened = SqliteProjectRepository::open(&fixture.root.join("store.sqlite")).unwrap();
-    assert_eq!(reopened.show_record(blocked.id).unwrap(), before);
-    assert!(reopened.show_record(ordering.id).unwrap().relationships[0].ordering_only);
-    assert!(
-        store
-            .list_record_comments(blocked.id)
-            .unwrap()
-            .iter()
-            .any(|c| c.body.contains("Waits-For Relationship designated"))
-    );
-    store
-        .unrelate_records(blocked.id, ordering.id, DependsOn)
-        .unwrap();
-    assert!(
-        !reopened
-            .show_record(blocked.id)
-            .unwrap()
-            .relationships
-            .iter()
-            .any(|r| r.ordering_only)
-    );
-    // Recreating the same ordinary dependency must not resurrect designation metadata.
-    store
-        .relate_records(blocked.id, ordering.id, DependsOn)
-        .unwrap();
-    assert!(
-        !reopened
-            .show_record(blocked.id)
-            .unwrap()
-            .relationships
-            .iter()
-            .any(|r| r.ordering_only)
-    );
-}
-
-#[test]
-fn waits_for_rolls_back_when_required_audit_write_fails() {
-    let fixture = Fixture::new();
-    let store = fixture.store.in_record_workspace("one").unwrap();
-    let open = || {
-        store
-            .open_typed_record(&NewTypedRecord {
-                record_type: RecordType::Task,
-                body: "work".into(),
-                project_slugs: vec![],
-                generated_by_ids: vec![],
-            })
-            .unwrap()
-    };
-    let from = open();
-    let to = open();
-    let connection = rusqlite::Connection::open(fixture.root.join("store.sqlite")).unwrap();
-    connection.execute_batch("CREATE TRIGGER reject_designation_audit BEFORE INSERT ON record_comments BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END;").unwrap();
-    let updates = store.list_record_updates(from.id).unwrap();
-    assert!(
-        store
-            .relate_records(from.id, to.id, forge_app::RecordRelationshipKind::WaitsFor)
-            .is_err()
-    );
-    assert_eq!(store.show_record(from.id).unwrap(), from);
-    assert_eq!(store.show_record(to.id).unwrap(), to);
-    assert_eq!(store.list_record_updates(from.id).unwrap(), updates);
-    assert_eq!(
-        connection
-            .query_row("SELECT COUNT(*) FROM ordering_only_dependencies", [], |r| r
-                .get::<_, i64>(0))
-            .unwrap(),
-        0
-    );
-}
-
-#[test]
-fn waits_for_is_explicit_atomic_and_part_of_the_shared_prerequisite_graph() {
-    use forge_app::{
-        PrerequisiteKind,
-        RecordRelationshipKind::{DependsOn, WaitsFor},
-    };
-    let fixture = Fixture::new();
-    let store = fixture.store.in_record_workspace("one").unwrap();
-    let open = |kind| {
-        store
-            .open_typed_record(&NewTypedRecord {
-                record_type: kind,
-                body: "work without inferred inheritance".into(),
-                project_slugs: vec![],
-                generated_by_ids: vec![],
-            })
-            .unwrap()
-    };
-    let blocked = open(RecordType::Task);
-    let prerequisite = open(RecordType::Task);
-    let legacy = open(RecordType::Task);
-    store
-        .relate_records(blocked.id, prerequisite.id, WaitsFor)
-        .unwrap();
-    store
-        .relate_records(prerequisite.id, legacy.id, DependsOn)
-        .unwrap();
-    let before = store.show_record(blocked.id).unwrap();
-    assert_eq!(
-        before.relationships[0].prerequisite_kind(),
-        Some(PrerequisiteKind::WaitsFor)
-    );
-    assert_prerequisites(&fixture, blocked.id, &[prerequisite.id]);
-    let updates = store.list_record_updates(blocked.id).unwrap();
-    for kind in [WaitsFor, DependsOn] {
-        assert_eq!(
-            store
-                .relate_records(blocked.id, prerequisite.id, kind)
-                .unwrap_err()
-                .code,
-            "duplicate-relationship"
-        );
-        assert_eq!(
-            store
-                .relate_records(legacy.id, blocked.id, kind)
-                .unwrap_err()
-                .code,
-            "relationship-cycle"
-        );
-    }
-    assert!(
-        store
-            .unrelate_records(prerequisite.id, legacy.id, WaitsFor)
-            .is_err()
-    );
-    assert_eq!(store.show_record(blocked.id).unwrap(), before);
-    assert_eq!(store.list_record_updates(blocked.id).unwrap(), updates);
-    store
-        .unrelate_records(blocked.id, prerequisite.id, WaitsFor)
-        .unwrap();
-    assert!(
-        store
-            .show_record(blocked.id)
-            .unwrap()
-            .relationships
-            .is_empty()
-    );
-    assert!(
-        store
-            .unrelate_records(blocked.id, prerequisite.id, WaitsFor)
-            .is_err()
-    );
-    store
-        .relate_records(blocked.id, prerequisite.id, DependsOn)
-        .unwrap();
-    assert_eq!(
-        store.show_record(blocked.id).unwrap().relationships[0].prerequisite_kind(),
-        Some(PrerequisiteKind::LegacyDependsOn)
-    );
 }
 
 #[test]
@@ -505,9 +243,7 @@ fn relationships_and_child_creation_are_confined_and_transactional() {
     let task_one = open(&one, RecordType::Task, vec![]);
     let task_two = open(&two, RecordType::Task, vec![]);
     for kind in [
-        RecordRelationshipKind::DependsOn,
         RecordRelationshipKind::WaitsFor,
-        RecordRelationshipKind::BuildsOn,
         RecordRelationshipKind::GeneratedBy,
     ] {
         assert_eq!(
@@ -643,11 +379,7 @@ fn every_existing_record_kind_inherits_one_workspace_and_keeps_local_relationshi
             .code,
         "cross-workspace-record"
     );
-    fixture
-        .store
-        .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Manual)
-        .unwrap();
-    one.relate_records(task.id, grilling.id, RecordRelationshipKind::DependsOn)
+    one.relate_records(task.id, grilling.id, RecordRelationshipKind::WaitsFor)
         .unwrap();
     assert_eq!(
         one.start_record(task.id).unwrap_err().code,
@@ -656,39 +388,6 @@ fn every_existing_record_kind_inherits_one_workspace_and_keeps_local_relationshi
     one.start_record(grilling.id).unwrap();
     one.done_record(grilling.id, Some("decided")).unwrap();
     one.start_record(task.id).unwrap();
-    for check in one.list_record_checks(task.id).unwrap() {
-        let evidence = forge_app::outcomes::Evidence::Artifact {
-            uri: "urn:fixture:deliverable".into(),
-            sha256: "a".repeat(64),
-        };
-        let id = format!("fixture-{}", check.id);
-        one.begin_record_attempt(
-            task.id,
-            &forge_app::outcomes::AttemptInput {
-                id: id.clone(),
-                check_id: check.id,
-                generation: 1,
-                evidence: evidence.clone(),
-                actor: "operator".into(),
-            },
-        )
-        .unwrap();
-        one.submit_record_outcome(
-            task.id,
-            &forge_app::outcomes::OutcomeInput {
-                attempt_id: id,
-                generation: 1,
-                evidence,
-                verdict: forge_app::checks::Verdict::Pass,
-                actor: "operator".into(),
-                message: "Fixture deliverables verified".into(),
-                disposition: forge_app::outcomes::OutcomeDisposition::Complete,
-                findings: vec![],
-                verifications: vec![],
-            },
-        )
-        .unwrap();
-    }
     one.done_record(task.id, Some("implemented")).unwrap();
     assert_eq!(one.list_records(&all()).unwrap().len(), 3);
     assert!(two.list_records(&all()).unwrap().is_empty());
@@ -759,7 +458,7 @@ fn initiatives_and_projectless_maps_are_owned_and_relationships_do_not_cross_wor
     assert!(grilling.project_slugs.is_empty());
     assert_eq!(task.workspace_id, "one");
     assert_eq!(grilling.workspace_id, "one");
-    one.relate_records(task.id, grilling.id, RecordRelationshipKind::DependsOn)
+    one.relate_records(task.id, grilling.id, RecordRelationshipKind::WaitsFor)
         .unwrap();
     assert_eq!(
         two.open_grilling_under_wayfinder("wrong", map.id, None, vec![])
@@ -801,7 +500,7 @@ fn readiness_and_planning_remain_local_without_dispatch_configuration() {
     assert!(one.ready_records(false, false, false).unwrap().is_empty());
     let blocked = one.ready_records(false, false, true).unwrap();
     assert_eq!(blocked[0].record.id, task.id);
-    assert_eq!(blocked[0].blocked_by, [decision.id]);
+    assert_eq!(blocked[0].readiness.blocked_by, [decision.id]);
     let planning = one.ready_records(true, true, false).unwrap();
     assert_eq!(
         planning

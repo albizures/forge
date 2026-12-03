@@ -1,62 +1,21 @@
 //! Shared JSON-RPC wire contract ownership boundary.
 
-mod agent_profiles;
-mod assignment;
-mod task_inspection;
-pub use agent_profiles::*;
-pub use assignment::*;
-pub use task_inspection::*;
 mod workspaces;
 pub use workspaces::*;
 mod record_selection;
-pub use forge_app::check_templates::{
-    CheckCriterion, CheckTemplate, TemplateChange, TemplatePage, TemplateReplacement,
-};
-pub use forge_app::checks::{
-    Assessment, AssessmentInput, CheckPage, InvalidationInput, RecordCheck, Verdict,
-};
+pub use forge_app::checks::{Check, CurrentVerdict, Label, NewCheck, Verdict};
 pub use forge_app::findings::{
-    Finding, FindingActivity, FindingAmendment, FindingList, FindingMutation, FindingMutationInput,
-    FindingPage, FindingRaiseInput, FindingResolveInput, FindingResponse, FindingState, Severity,
-};
-pub use forge_app::outcomes::Evidence;
-pub use forge_app::outcomes::{AcceptedOutcome, Attempt, WorkState};
-pub use forge_app::retained_work::{RecoveryInput, RetainedWorkRecovery};
-pub use forge_app::unstick::{
-    UnstickConsent, UnstickFlag, UnstickReport, UnstickStep, UnstickStepKind, UnstickStepStatus,
-    UnstickVerdict,
+    Finding, FindingAction, FindingActivity, FindingNote, FindingState, RecordNotes,
 };
 pub use record_selection::*;
 
-pub use forge_app::ExecutionMode;
-pub use forge_app::stacks::{StackDestination, StackSource, TaskStack};
 use forge_app::{
-    AgentDispatchProjectStatus, AgentDispatchStatus, AgentProfile, ApplicationStatus,
-    ManagedWorktreeInfo, Project, Record, RecordComment, RecordRelationshipKind, RecordStatus,
-    RecordUpdate, RecordUpdateKind, RegistrationError, WorktreeClaimState,
+    ApplicationStatus, ManagedWorktreeInfo, Project, Record, RecordComment, RecordRelationshipKind,
+    RecordStatus, RecordUpdate, RecordUpdateKind, RegistrationError, WorktreeClaimState,
+    WorktreeDoctorReport, WorktreeSafetyFact,
 };
 use jsonrpsee::{core::RpcResult, proc_macros::rpc};
 use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
-pub enum TaskStackAction {
-    Show,
-    Configure {
-        source: forge_app::stacks::StackSource,
-    },
-    Prepare,
-    PublishUnchanged,
-    Publish {
-        url: String,
-    },
-}
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct TaskStackRequest {
-    pub record_id: u64,
-    pub action: TaskStackAction,
-}
 
 pub const SYSTEM_STATUS_METHOD: &str = "system.status";
 pub const PROJECT_REGISTER_METHOD: &str = "project.register";
@@ -73,16 +32,6 @@ pub const RECORD_UPDATES_METHOD: &str = "record.updates";
 pub const RECORD_COMMENT_METHOD: &str = "record.comment";
 pub const RECORD_COMMENTS_METHOD: &str = "record.comments";
 pub const RECORD_COMMENT_DELETE_METHOD: &str = "record.commentDelete";
-pub const AGENT_DISPATCH_ENDPOINT_GET_METHOD: &str = "agentDispatch.endpointGet";
-pub const AGENT_DISPATCH_ENDPOINT_SET_METHOD: &str = "agentDispatch.endpointSet";
-pub const AGENT_DISPATCH_PROFILE_METHOD: &str = "agentDispatch.profile";
-pub const AGENT_DISPATCH_PROJECT_SET_METHOD: &str = "agentDispatch.projectSet";
-pub const AGENT_DISPATCH_STATUS_METHOD: &str = "agentDispatch.status";
-pub const AGENT_DISPATCH_TASK_START_METHOD: &str = "agentDispatch.taskStart";
-pub const AGENT_DISPATCH_TASK_REOPEN_METHOD: &str = "agentDispatch.taskReopen";
-pub const AGENT_DISPATCH_RESUME_METHOD: &str = "agentDispatch.resume";
-pub const AGENT_DISPATCH_ASSIGNMENT_RETIRE_METHOD: &str = "agentDispatch.assignmentRetire";
-pub const AGENT_DISPATCH_ASSIGNMENT_INFO_METHOD: &str = "agentDispatch_assignmentInfo";
 pub const WORKTREE_SETUP_HOOK_SET_METHOD: &str = "worktree.setupHookSet";
 pub const WORKTREE_CREATE_METHOD: &str = "worktree.create";
 pub const WORKTREE_INFO_METHOD: &str = "worktree.info";
@@ -103,103 +52,6 @@ pub trait ProjectApi {
     #[method(name = "here")]
     async fn here(&self, request: ProjectHereRequest) -> RpcResult<ProjectHereResponse>;
 }
-#[rpc(client, server, namespace = "agentDispatch")]
-pub trait AgentDispatchApi {
-    #[method(name = "configGet")]
-    async fn config_get(
-        &self,
-        request: SelectedRecordRequest<DispatcherConfigGetRequest>,
-    ) -> RpcResult<DispatcherConfigResponse>;
-    #[method(name = "configSet")]
-    async fn config_set(
-        &self,
-        request: SelectedRecordRequest<DispatcherConfigSetRequest>,
-    ) -> RpcResult<DispatcherConfigResponse>;
-    #[method(name = "configUnset")]
-    async fn config_unset(
-        &self,
-        request: SelectedRecordRequest<DispatcherConfigUnsetRequest>,
-    ) -> RpcResult<DispatcherConfigResponse>;
-    #[method(name = "profile")]
-    async fn profile(
-        &self,
-        request: SelectedRecordRequest<AgentDispatchProfileRequest>,
-    ) -> RpcResult<AgentDispatchProfileResponse>;
-    #[method(name = "status")]
-    async fn dispatch_status(
-        &self,
-        request: SelectedRecordRequest<AgentDispatchStatusRequest>,
-    ) -> RpcResult<AgentDispatchStatusResponse>;
-    #[method(name = "taskCheckAcceptance")]
-    async fn task_check_acceptance(
-        &self,
-        request: SelectedRecordRequest<DispatchRecordRequest>,
-    ) -> RpcResult<DispatchRecordResponse>;
-
-    #[method(name = "dispatchRecord")]
-    async fn dispatch_record(
-        &self,
-        request: SelectedRecordRequest<DispatchRecordRequest>,
-    ) -> RpcResult<DispatchRecordResponse>;
-    #[method(name = "assignmentAcknowledge")]
-    async fn assignment_acknowledge(
-        &self,
-        request: AcknowledgeAssignmentRequest,
-    ) -> RpcResult<AgentAssignmentResponse>;
-    #[method(name = "taskStart")]
-    async fn task_start(&self, request: StartAssignmentTaskRequest) -> RpcResult<RecordResponse>;
-    #[method(name = "assignmentTaskStart")]
-    async fn assignment_task_start(
-        &self,
-        request: AuthenticatedAssignmentTaskStartRequest,
-    ) -> RpcResult<RecordResponse>;
-    #[method(name = "assignmentInstructions")]
-    async fn assignment_instructions(
-        &self,
-        request: AcknowledgeAssignmentRequest,
-    ) -> RpcResult<String>;
-    #[method(name = "assignmentBootstrapFailure")]
-    async fn assignment_bootstrap_failure(
-        &self,
-        request: AssignmentBootstrapFailureRequest,
-    ) -> RpcResult<()>;
-    #[method(name = "taskReopen")]
-    async fn task_reopen(&self, request: RecordIdRequest) -> RpcResult<RecordResponse>;
-    #[method(name = "resume")]
-    async fn resume(&self, request: ResumeRequest) -> RpcResult<()>;
-    /// Trusted operator operation, deliberately absent from the Assignment capability API.
-    #[method(name = "resetRemediation")]
-    async fn reset_remediation(
-        &self,
-        request: ResetRemediationRequest,
-    ) -> RpcResult<forge_app::outcomes::WorkState>;
-    /// Operator diagnostics on the trusted daemon interface, not a capability-authenticated agent operation.
-    #[method(name = "assignmentInfo")]
-    async fn assignment_info(
-        &self,
-        request: AssignmentInfoRequest,
-    ) -> RpcResult<AgentAssignmentInfoResponse>;
-    #[method(name = "assignmentRetire")]
-    async fn assignment_retire(&self, request: RetireAgentAssignmentRequest) -> RpcResult<()>;
-    #[method(name = "assignmentResolveUnknown")]
-    async fn assignment_resolve_unknown(
-        &self,
-        request: ResolveUnknownAgentResourcesRequest,
-    ) -> RpcResult<AgentAssignmentInfoResponse>;
-    /// Read-only one-command recovery plan for a Task; changes nothing.
-    #[method(name = "unstickPlan")]
-    async fn unstick_plan(
-        &self,
-        request: SelectedRecordRequest<UnstickRequest>,
-    ) -> RpcResult<UnstickReport>;
-    /// Applies the recovery plan through existing operations, stopping at the first gate.
-    #[method(name = "unstick")]
-    async fn unstick(
-        &self,
-        request: SelectedRecordRequest<UnstickRequest>,
-    ) -> RpcResult<UnstickReport>;
-}
-
 #[rpc(client, server, namespace = "worktree")]
 pub trait WorktreeApi {
     #[method(name = "setupHookSet")]
@@ -207,6 +59,11 @@ pub trait WorktreeApi {
         &self,
         request: SelectedRecordRequest<SetProjectSetupHookRequest>,
     ) -> RpcResult<()>;
+    #[method(name = "setupHookShow")]
+    async fn setup_hook_show(
+        &self,
+        request: SelectedRecordRequest<ShowProjectSetupHookRequest>,
+    ) -> RpcResult<ProjectSetupHookResponse>;
     #[method(name = "create")]
     async fn create(
         &self,
@@ -215,7 +72,7 @@ pub trait WorktreeApi {
     #[method(name = "recover")]
     async fn recover(
         &self,
-        request: SelectedRecordRequest<RecoverManagedWorktreeRequest>,
+        request: SelectedRecordRequest<RecordIdRequest>,
     ) -> RpcResult<ManagedWorktreeResponse>;
     #[method(name = "info")]
     async fn info(
@@ -235,17 +92,12 @@ pub trait WorktreeApi {
     #[method(name = "doctor")]
     async fn doctor(
         &self,
-        request: SelectedRecordRequest<DoctorManagedWorktreesRequest>,
-    ) -> RpcResult<ListManagedWorktreesResponse>;
+        request: SelectedRecordRequest<ListManagedWorktreesRequest>,
+    ) -> RpcResult<WorktreeDoctorResponse>;
 }
 
 #[rpc(client, server, namespace = "record")]
 pub trait RecordApi {
-    #[method(name = "taskStack")]
-    async fn task_stack(
-        &self,
-        request: SelectedRecordRequest<TaskStackRequest>,
-    ) -> RpcResult<Option<forge_app::stacks::TaskStack>>;
     #[method(name = "openInitiative")]
     async fn open_initiative(
         &self,
@@ -266,87 +118,36 @@ pub trait RecordApi {
         &self,
         request: SelectedRecordRequest<OpenSpecRequest>,
     ) -> RpcResult<RecordResponse>;
-    #[method(name = "projectCheckTemplateShow")]
-    async fn project_check_template_show(
+    #[method(name = "checkAdd")]
+    async fn check_add(&self, request: SelectedRecordRequest<CheckAddRequest>) -> RpcResult<Check>;
+    #[method(name = "checkDelete")]
+    async fn check_delete(&self, request: SelectedRecordRequest<NoteIdRequest>)
+    -> RpcResult<Check>;
+    #[method(name = "checkList")]
+    async fn check_list(
         &self,
-        request: SelectedRecordRequest<CheckTemplateShowRequest>,
-    ) -> RpcResult<TemplatePage>;
-    #[method(name = "projectCheckTemplateSet")]
-    async fn project_check_template_set(
+        request: SelectedRecordRequest<CheckListRequest>,
+    ) -> RpcResult<Vec<Check>>;
+    #[method(name = "findingRaise")]
+    async fn finding_raise(
         &self,
-        request: SelectedRecordRequest<CheckTemplateSetRequest>,
-    ) -> RpcResult<CheckTemplate>;
-    #[method(name = "recordFindingList")]
-    async fn record_finding_list(
-        &self,
-        request: SelectedRecordRequest<RecordFindingListRequest>,
-    ) -> RpcResult<FindingList>;
-    #[method(name = "recordFindingShow")]
-    async fn record_finding_show(
-        &self,
-        request: SelectedRecordRequest<RecordFindingShowRequest>,
-    ) -> RpcResult<FindingPage>;
-    #[method(name = "recordFindingRaise")]
-    async fn record_finding_raise(
-        &self,
-        request: SelectedRecordRequest<RecordFindingRaiseRequest>,
+        request: SelectedRecordRequest<FindingRaiseRequest>,
     ) -> RpcResult<Finding>;
-    #[method(name = "recordFindingResolve")]
-    async fn record_finding_resolve(
+    #[method(name = "findingResolve")]
+    async fn finding_resolve(
         &self,
-        request: SelectedRecordRequest<RecordFindingResolveRequest>,
+        request: SelectedRecordRequest<FindingChangeRequest>,
     ) -> RpcResult<Finding>;
-    #[method(name = "recordFindingMutate")]
-    async fn record_finding_mutate(
+    #[method(name = "findingReopen")]
+    async fn finding_reopen(
         &self,
-        request: SelectedRecordRequest<RecordFindingMutationRequest>,
+        request: SelectedRecordRequest<FindingChangeRequest>,
     ) -> RpcResult<Finding>;
-    /// Trusted operator route; never an Assignment capability operation.
-    #[method(name = "recoverRetainedWork")]
-    async fn recover_retained_work(
+    #[method(name = "findingList")]
+    async fn finding_list(
         &self,
-        request: SelectedRecordRequest<RecoverRetainedWorkRequest>,
-    ) -> RpcResult<forge_app::retained_work::RetainedWorkRecovery>;
-    #[method(name = "recordWorkState")]
-    async fn record_work_state(
-        &self,
-        request: SelectedRecordRequest<RecordWorkStateRequest>,
-    ) -> RpcResult<forge_app::outcomes::WorkState>;
-    #[method(name = "recordAttemptBegin")]
-    async fn record_attempt_begin(
-        &self,
-        request: SelectedRecordRequest<RecordAttemptBeginRequest>,
-    ) -> RpcResult<forge_app::outcomes::Attempt>;
-    #[method(name = "recordOutcomeSubmit")]
-    async fn record_outcome_submit(
-        &self,
-        request: SelectedRecordRequest<RecordOutcomeSubmitRequest>,
-    ) -> RpcResult<forge_app::outcomes::AcceptedOutcome>;
-    #[method(name = "recordWorkInvalidate")]
-    async fn record_work_invalidate(
-        &self,
-        request: SelectedRecordRequest<RecordWorkInvalidateRequest>,
-    ) -> RpcResult<forge_app::outcomes::WorkState>;
-    #[method(name = "recordCheckList")]
-    async fn record_check_list(
-        &self,
-        request: SelectedRecordRequest<RecordCheckListRequest>,
-    ) -> RpcResult<Vec<forge_app::checks::RecordCheck>>;
-    #[method(name = "recordCheckShow")]
-    async fn record_check_show(
-        &self,
-        request: SelectedRecordRequest<RecordCheckShowRequest>,
-    ) -> RpcResult<forge_app::checks::CheckPage>;
-    #[method(name = "recordCheckAssess")]
-    async fn record_check_assess(
-        &self,
-        request: SelectedRecordRequest<RecordCheckAssessRequest>,
-    ) -> RpcResult<forge_app::checks::RecordCheck>;
-    #[method(name = "recordCheckInvalidate")]
-    async fn record_check_invalidate(
-        &self,
-        request: SelectedRecordRequest<RecordCheckInvalidateRequest>,
-    ) -> RpcResult<RecordCheck>;
+        request: SelectedRecordRequest<FindingListRequest>,
+    ) -> RpcResult<Vec<Finding>>;
     #[method(name = "openTask")]
     async fn open_task(
         &self,
@@ -387,11 +188,6 @@ pub trait RecordApi {
         &self,
         request: SelectedRecordRequest<EditRecordRequest>,
     ) -> RpcResult<RecordResponse>;
-    #[method(name = "executionModeSet")]
-    async fn execution_mode_set(
-        &self,
-        request: SelectedRecordRequest<SetExecutionModeRequest>,
-    ) -> RpcResult<RecordResponse>;
     #[method(name = "start")]
     async fn start(
         &self,
@@ -401,6 +197,11 @@ pub trait RecordApi {
     async fn done(
         &self,
         request: SelectedRecordRequest<DoneRecordRequest>,
+    ) -> RpcResult<RecordResponse>;
+    #[method(name = "reopen")]
+    async fn reopen(
+        &self,
+        request: SelectedRecordRequest<ReopenRecordRequest>,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "relate")]
     async fn relate(
@@ -434,111 +235,46 @@ pub trait RecordApi {
     ) -> RpcResult<()>;
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct CheckTemplateShowRequest {
-    pub project: String,
-    pub after: Option<u64>,
-    pub limit: u32,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct CheckTemplateSetRequest {
-    pub project: String,
-    pub replacement: TemplateReplacement,
-}
+/// Adds a Check to any Record.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct RecordFindingListRequest {
+pub struct CheckAddRequest {
     pub record: u64,
-    pub after: Option<u64>,
-    pub limit: u32,
-    pub compare_revision: Option<String>,
+    pub check: NewCheck,
 }
+/// Names one Check by its ID.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct RecordFindingShowRequest {
-    pub record: u64,
-    pub finding: u64,
-    pub after: Option<u64>,
-    pub limit: u32,
-    pub compare_revision: Option<String>,
+pub struct NoteIdRequest {
+    pub id: u64,
 }
+/// Lists a Record's Checks, newest first.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct RecordFindingRaiseRequest {
-    pub record: u64,
-    pub finding: FindingRaiseInput,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct RecordFindingResolveRequest {
-    pub record: u64,
-    pub finding: u64,
-    pub resolution: FindingResolveInput,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct RecordFindingMutationRequest {
-    pub record: u64,
-    pub finding: u64,
-    pub mutation: FindingMutationInput,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct RecoverRetainedWorkRequest {
-    pub record: u64,
-    pub recovery: forge_app::retained_work::RecoveryInput,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct RecordWorkStateRequest {
+pub struct CheckListRequest {
     pub record: u64,
 }
+/// Raises a Finding on any Record.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct RecordAttemptBeginRequest {
+pub struct FindingRaiseRequest {
     pub record: u64,
-    pub attempt: forge_app::outcomes::AttemptInput,
+    pub note: FindingNote,
 }
+/// Resolves or reopens one Finding, with an explanation.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct RecordOutcomeSubmitRequest {
-    pub record: u64,
-    pub outcome: forge_app::outcomes::OutcomeInput,
+pub struct FindingChangeRequest {
+    pub id: u64,
+    pub note: FindingNote,
 }
+/// Lists a Record's Findings, newest first, optionally only Open ones.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct RecordWorkInvalidateRequest {
+pub struct FindingListRequest {
     pub record: u64,
-    pub invalidation: forge_app::outcomes::WorkInvalidationInput,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct RecordCheckListRequest {
-    pub record: u64,
-    pub compare_revision: Option<String>,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct RecordCheckInvalidateRequest {
-    pub record: u64,
-    pub check: u64,
-    pub invalidation: InvalidationInput,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct RecordCheckShowRequest {
-    pub compare_revision: Option<String>,
-    pub record: u64,
-    pub check: u64,
-    pub after: Option<u64>,
-    pub limit: u32,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct RecordCheckAssessRequest {
-    pub record: u64,
-    pub check: u64,
-    pub assessment: forge_app::checks::AssessmentInput,
+    #[serde(default)]
+    pub open: bool,
 }
 
 /// Immutable daemon build facts reported through the management protocol.
@@ -639,394 +375,48 @@ impl SystemStatusResponse {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct DispatcherConfigGetRequest {
-    pub key: Option<String>,
-    pub project: Option<String>,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct DispatcherConfigSetRequest {
-    pub key: String,
-    pub value: String,
-    pub project: Option<String>,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct DispatcherConfigUnsetRequest {
-    pub key: String,
-    pub project: Option<String>,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct DispatcherConfigEntryResponse {
-    pub ownership: String,
-    pub key: String,
-    pub value: Option<String>,
-    pub provenance: String,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct DispatcherConfigResponse {
-    pub entries: Vec<DispatcherConfigEntryResponse>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub applicability: Option<String>,
-}
-impl From<Vec<forge_app::DispatcherConfigEntry>> for DispatcherConfigResponse {
-    fn from(entries: Vec<forge_app::DispatcherConfigEntry>) -> Self {
-        Self {
-            applicability: None,
-            entries: entries
-                .into_iter()
-                .map(|entry| DispatcherConfigEntryResponse {
-                    ownership: entry.ownership,
-                    key: entry.key,
-                    value: entry.value,
-                    provenance: entry.provenance,
-                })
-                .collect(),
-        }
-    }
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AgentDispatchStatusRequest {
-    pub project_slug: Option<String>,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AgentDispatchProjectStatusResponse {
-    pub project_slug: String,
-    pub capacity: u16,
-    pub configured_capacity: Option<u16>,
-}
-impl From<AgentDispatchProjectStatus> for AgentDispatchProjectStatusResponse {
-    fn from(value: AgentDispatchProjectStatus) -> Self {
-        Self {
-            project_slug: value.project_slug,
-            capacity: value.capacity,
-            configured_capacity: value.configured_capacity,
-        }
-    }
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct DispatchBlockerResponse {
-    pub code: String,
-    pub message: String,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AgentDispatchStatusResponse {
-    pub workspace_id: String,
-    pub configured: bool,
-    pub dispatchable: bool,
-    pub blockers: Vec<DispatchBlockerResponse>,
-    pub herdr_socket_path: Option<String>,
-    pub endpoint_diagnostic: String,
-    pub project: Option<AgentDispatchProjectStatusResponse>,
-}
-impl From<(AgentDispatchStatus, forge_app::WorkspaceDispatchReadiness)>
-    for AgentDispatchStatusResponse
-{
-    fn from(
-        (value, readiness): (AgentDispatchStatus, forge_app::WorkspaceDispatchReadiness),
-    ) -> Self {
-        Self {
-            workspace_id: readiness.configuration.workspace_id,
-            configured: readiness.configured,
-            dispatchable: readiness.dispatchable,
-            blockers: readiness
-                .blockers
-                .into_iter()
-                .map(|b| DispatchBlockerResponse {
-                    code: b.code,
-                    message: b.message,
-                })
-                .collect(),
-            herdr_socket_path: value
-                .herdr_socket_path
-                .map(|path| path.to_string_lossy().into_owned()),
-            endpoint_diagnostic: value.endpoint_diagnostic,
-            project: value.project.map(Into::into),
-        }
-    }
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AgentDispatchProfileRequest {
-    pub kind: String,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AgentDispatchProfileResponse {
-    pub record_type: String,
-    pub revision: u32,
-    pub provider: String,
-    pub agent_kind: String,
-    pub model: String,
-    pub prompt_template: String,
-    pub startup_timeout_millis: u64,
-    pub acknowledgement_timeout_millis: u64,
-}
-impl From<AgentProfile> for AgentDispatchProfileResponse {
-    fn from(value: AgentProfile) -> Self {
-        Self {
-            record_type: record_type_name(value.record_type),
-            revision: value.revision,
-            provider: value.provider,
-            agent_kind: value.agent_kind,
-            model: value.model,
-            prompt_template: value.prompt_template,
-            startup_timeout_millis: value.startup_timeout_millis,
-            acknowledgement_timeout_millis: value.acknowledgement_timeout_millis,
-        }
-    }
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct DispatchRecordRequest {
-    pub record_id: u64,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct DispatchRecordResponse {
-    pub assignment: AgentAssignmentResponse,
-    pub already_assigned: bool,
-    pub message: String,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AgentAssignmentResponse {
-    pub id: String,
-    pub record_id: u64,
-    pub state: String,
-}
-impl From<forge_app::AgentAssignment> for AgentAssignmentResponse {
-    fn from(value: forge_app::AgentAssignment) -> Self {
-        Self {
-            id: value.id,
-            record_id: value.record_id,
-            state: format!("{:?}", value.state).to_lowercase(),
-        }
-    }
-}
-
-/// Explicit allowlist of diagnostic fields; never serialize an Agent Profile or Task body.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AgentAssignmentInfoResponse {
-    pub id: String,
-    pub record_id: u64,
-    pub project_slug: String,
-    pub task_status: String,
-    pub state: String,
-    pub provider: String,
-    pub attempt_number: u32,
-    pub claimed_at_millis: u64,
-    pub state_changed_at_millis: u64,
-    pub closed_at_millis: Option<u64>,
-    pub closure_reason: Option<String>,
-    pub launch_started_at_millis: Option<u64>,
-    pub acknowledgement_deadline_millis: Option<u64>,
-    pub acknowledged_at_millis: Option<u64>,
-    pub dispatch_hold: Option<String>,
-    pub resources: Vec<AgentAssignmentResourceResponse>,
-    #[serde(default)]
-    pub sessions: Vec<AssignmentSessionResponse>,
-    pub recovery_blockers: Vec<String>,
-    pub capacity_reserved: bool,
-    pub operations: Vec<String>,
-    #[serde(default)]
-    pub unknown_resource_resolution: Option<UnknownResourceResolutionResponse>,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct UnknownResourceResolutionResponse {
-    pub confirmed_at_millis: u64,
-    pub authority: String,
-    pub confirmation: String,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AgentAssignmentResourceResponse {
-    pub resource_kind: String,
-    pub resource_id: String,
-    pub created_at_millis: u64,
-    pub retired_at_millis: Option<u64>,
-}
-
-/// Successful bootstrap observations, not session start/end or liveness.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AssignmentSessionResponse {
-    pub session_id: String,
-    pub first_bootstrap_at_millis: u64,
-    pub last_bootstrap_at_millis: u64,
-}
-
-impl From<forge_app::AgentAssignmentInfo> for AgentAssignmentInfoResponse {
-    fn from(value: forge_app::AgentAssignmentInfo) -> Self {
-        let capacity_reserved = value.capacity_reserved();
-        let recovery_blockers = value.recovery_blockers();
-        let assignment = value.assignment;
-        let operations = vec![
-            format!("forge dispatcher assignment-info {}", assignment.id),
-            format!("forge worktree info {}", assignment.record_id),
-            format!("forge dispatcher assignment-retire {}", assignment.id),
-            format!(
-                "forge dispatcher assignment-resolve-unknown {} --confirm-old-agent-cannot-act --confirm-unknown-resources-safe",
-                assignment.id
-            ),
-            format!("forge dispatcher resume {}", assignment.record_id),
-        ];
-        Self {
-            id: assignment.id,
-            record_id: assignment.record_id,
-            project_slug: assignment.project_slug,
-            task_status: record_status_name(value.task_status),
-            state: format!("{:?}", assignment.state).to_lowercase(),
-            provider: assignment.profile.provider,
-            attempt_number: assignment.attempt_number,
-            claimed_at_millis: assignment.claimed_at_millis,
-            state_changed_at_millis: assignment.state_changed_at_millis,
-            closed_at_millis: assignment.closed_at_millis,
-            closure_reason: assignment
-                .closure_reason
-                .map(|reason| format!("{reason:?}").to_lowercase()),
-            launch_started_at_millis: value
-                .launch_intent
-                .as_ref()
-                .map(|intent| intent.started_at_millis),
-            acknowledgement_deadline_millis: value
-                .launch_intent
-                .map(|intent| intent.acknowledgement_deadline_millis),
-            acknowledged_at_millis: value.acknowledged_at_millis,
-            dispatch_hold: value.dispatch_hold.map(|hold| hold.reason),
-            resources: value
-                .resources
-                .into_iter()
-                .map(|resource| AgentAssignmentResourceResponse {
-                    resource_kind: resource.resource_kind,
-                    resource_id: resource.resource_id,
-                    created_at_millis: resource.created_at_millis,
-                    retired_at_millis: resource.retired_at_millis,
-                })
-                .collect(),
-            sessions: value
-                .sessions
-                .into_iter()
-                .map(|session| AssignmentSessionResponse {
-                    session_id: session.session_id,
-                    first_bootstrap_at_millis: session.first_bootstrap_at_millis,
-                    last_bootstrap_at_millis: session.last_bootstrap_at_millis,
-                })
-                .collect(),
-            recovery_blockers,
-            capacity_reserved,
-            operations,
-            unknown_resource_resolution: value.unknown_resource_resolution.map(|resolution| {
-                UnknownResourceResolutionResponse {
-                    confirmed_at_millis: resolution.confirmed_at_millis,
-                    authority: resolution.authority,
-                    confirmation: resolution.confirmation,
-                }
-            }),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct ResetRemediationRequest {
-    pub id: u64,
-    pub actor: String,
-    pub message: String,
-}
-/// Selects a Task and the explicit operator assertions for one-command recovery.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct UnstickRequest {
-    pub record_id: u64,
-    #[serde(default)]
-    pub consent: UnstickConsent,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct AssignmentInfoRequest {
-    pub assignment_id: String,
-}
-
-#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AcknowledgeAssignmentRequest {
-    pub assignment_id: String,
-    pub secret: String,
-    pub correlation_id: String,
-}
-
-#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AssignmentBootstrapFailureRequest {
-    pub assignment_id: String,
-    pub secret: String,
-    pub correlation_id: String,
-    pub message: String,
-}
-
-#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
-pub struct AuthenticatedAssignmentTaskStartRequest {
-    pub assignment_id: String,
-    pub secret: String,
-    pub correlation_id: String,
-    pub task_id: u64,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct StartAssignmentTaskRequest {
-    pub assignment_id: String,
-    pub capability_id: String,
-    pub correlation_id: String,
-    pub task_id: u64,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct RetireAgentAssignmentRequest {
-    pub assignment_id: String,
-}
-
-/// Trusted operator operation, never an Assignment Capability operation.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct ResolveUnknownAgentResourcesRequest {
-    pub assignment_id: String,
-    #[serde(default)]
-    pub confirm_old_agent_cannot_act: bool,
-    #[serde(default)]
-    pub confirm_unknown_resources_safe: bool,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SetProjectSetupHookRequest {
     pub project_slug: String,
     pub hook: Option<String>,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct CreateManagedWorktreeRequest {
-    pub record_id: u64,
-    pub branch: String,
-    pub base: String,
+pub struct ShowProjectSetupHookRequest {
+    pub project_slug: String,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ProjectSetupHookResponse {
+    pub project_slug: String,
+    pub hook: Option<String>,
+}
+/// Creates a Task's checkout. `branch` defaults to `feat/forge-<id>`; `base` is required
+/// for a new branch and refused for an existing one.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateManagedWorktreeRequest {
+    pub record_id: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+}
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct RemoveManagedWorktreeRequest {
     pub record_id: u64,
     pub force: bool,
 }
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+/// Lists, or reports problems with, every Claim in the selected Workspace.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct RecoverManagedWorktreeRequest {
-    pub record_id: u64,
-    pub confirm_no_active_agent: bool,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct ListManagedWorktreesRequest {
-    pub include_all: bool,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct DoctorManagedWorktreesRequest {
-    pub repair: bool,
-}
+pub struct ListManagedWorktreesRequest {}
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ManagedWorktreeResponse {
     pub record_id: u64,
     pub project_slug: String,
     pub path: String,
     pub state: String,
+    pub record_status: String,
     pub facts: Vec<String>,
     pub blockers: Vec<String>,
     pub removable: bool,
@@ -1043,9 +433,31 @@ impl From<ManagedWorktreeInfo> for ManagedWorktreeResponse {
                 WorktreeClaimState::CleanupRequired => "cleanup-required",
             }
             .into(),
-            facts: value.safety.facts,
-            blockers: value.safety.blockers,
-            removable: value.safety.removable,
+            record_status: record_status_name(value.record_status),
+            facts: names(&value.safety.facts),
+            blockers: names(&value.safety.blockers()),
+            removable: value.safety.removable(),
+        }
+    }
+}
+fn names(facts: &[WorktreeSafetyFact]) -> Vec<String> {
+    facts.iter().map(|fact| fact.as_str().to_owned()).collect()
+}
+/// What `doctor` reports; it changes nothing.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct WorktreeDoctorResponse {
+    pub problems: Vec<ManagedWorktreeResponse>,
+    pub unclaimed: Vec<String>,
+}
+impl From<WorktreeDoctorReport> for WorktreeDoctorResponse {
+    fn from(value: WorktreeDoctorReport) -> Self {
+        Self {
+            problems: value.problems.into_iter().map(Into::into).collect(),
+            unclaimed: value
+                .unclaimed
+                .into_iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect(),
         }
     }
 }
@@ -1127,11 +539,6 @@ pub struct OpenTaskUnderSpecRequest {
     pub body: String,
     pub spec_id: u64,
     pub generated_by_ids: Vec<u64>,
-    /// Planner guard: open only while the Project Check Template is at this
-    /// version and Stack-ready. Omitted when absent so older servers stay
-    /// compatible with unguarded requests; guarded requests fail closed there.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expected_template_version: Option<u64>,
 }
 /// Opens a Task under a Wayfinder with an optional selected Project.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1159,14 +566,6 @@ pub struct ProjectScopeRequest {
 pub struct RecordIdRequest {
     pub id: u64,
 }
-/// Operator resume of a Task's dispatch. A nonblank explanation is refused with
-/// `resume-explanation-unsupported`.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(default)]
-pub struct ResumeRequest {
-    pub id: u64,
-    pub explanation: Option<String>,
-}
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 pub struct ReadyRecordsRequest {
@@ -1177,9 +576,10 @@ pub struct ReadyRecordsRequest {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ReadyRecordResponse {
     pub record: RecordResponse,
+    /// Direct prerequisites that are not Done.
     pub blocked_by: Vec<u64>,
-    #[serde(default)]
-    pub execution_blockers: Vec<String>,
+    /// The parent Spec while it is Open, else null.
+    pub open_parent_spec: Option<u64>,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ReadyRecordsResponse {
@@ -1237,10 +637,17 @@ impl From<RecordComment> for RecordCommentResponse {
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct RecordUpdateResponse {
-    pub from_mode: Option<forge_app::ExecutionMode>,
-    pub to_mode: Option<forge_app::ExecutionMode>,
+    /// Historical Execution Mode changes only.
+    pub from_mode: Option<String>,
+    pub to_mode: Option<String>,
     pub mode_actor: Option<String>,
     pub mode_message: Option<String>,
+    /// The explanation of a reopen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// The Completion Resolution a reopen cleared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_resolution: Option<String>,
     pub id: u64,
     pub created_at_millis: u64,
     pub kind: String,
@@ -1251,106 +658,121 @@ pub struct RecordUpdateResponse {
     pub comment_id: Option<u64>,
     pub assessment_id: Option<u64>,
     pub finding_activity_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finding_id: Option<u64>,
 }
 impl From<RecordUpdate> for RecordUpdateResponse {
     fn from(update: RecordUpdate) -> Self {
-        let (from_mode, to_mode, mode_actor, mode_message) = match &update.kind {
+        let mut response = Self {
+            from_mode: None,
+            to_mode: None,
+            mode_actor: None,
+            mode_message: None,
+            message: None,
+            previous_resolution: None,
+            id: update.id.0,
+            created_at_millis: update.created_at_millis,
+            kind: String::new(),
+            from_status: None,
+            to_status: None,
+            related_record_id: None,
+            relationship_kind: None,
+            comment_id: None,
+            assessment_id: None,
+            finding_activity_id: None,
+            check_id: None,
+            finding_id: None,
+        };
+        (response.check_id, response.finding_id) = note_ids(&update.kind);
+        let kind = match update.kind {
             RecordUpdateKind::ExecutionModeChanged {
                 from,
                 to,
                 actor,
                 message,
-            } => (
-                Some(*from),
-                Some(*to),
-                Some(actor.clone()),
-                Some(message.clone()),
-            ),
-            _ => (None, None, None, None),
+            } => {
+                response.from_mode = Some(from);
+                response.to_mode = Some(to);
+                response.mode_actor = Some(actor);
+                response.mode_message = Some(message);
+                "execution-mode-changed"
+            }
+            RecordUpdateKind::Reopened {
+                from,
+                message,
+                previous_resolution,
+            } => {
+                response.from_status = Some(record_status_name(from));
+                response.to_status = Some(record_status_name(RecordStatus::Open));
+                response.message = Some(message);
+                response.previous_resolution = previous_resolution;
+                "reopened"
+            }
+            RecordUpdateKind::FindingActivity { activity_id } => {
+                response.finding_activity_id = Some(activity_id);
+                "finding-activity"
+            }
+            RecordUpdateKind::CheckInvalidated { assessment_id } => {
+                response.assessment_id = Some(assessment_id);
+                "check-invalidated"
+            }
+            RecordUpdateKind::CheckAssessed { assessment_id } => {
+                response.assessment_id = Some(assessment_id);
+                "check-assessed"
+            }
+            RecordUpdateKind::CheckAdded { .. } => "check-added",
+            RecordUpdateKind::CheckDeleted { .. } => "check-deleted",
+            RecordUpdateKind::FindingRaised { .. } => "finding-raised",
+            RecordUpdateKind::FindingResolved { .. } => "finding-resolved",
+            RecordUpdateKind::FindingReopened { .. } => "finding-reopened",
+            RecordUpdateKind::Created => "created",
+            RecordUpdateKind::BodyEdited => "body-edited",
+            RecordUpdateKind::StatusTransition { from, to } => {
+                response.from_status = Some(record_status_name(from));
+                response.to_status = Some(record_status_name(to));
+                "status-transition"
+            }
+            RecordUpdateKind::RelationshipAdded {
+                related_record_id,
+                relationship_kind,
+            } => {
+                response.related_record_id = Some(related_record_id);
+                response.relationship_kind = relationship_kind.map(record_relationship_kind_name);
+                "relationship-added"
+            }
+            RecordUpdateKind::RelationshipRemoved {
+                related_record_id,
+                relationship_kind,
+            } => {
+                response.related_record_id = Some(related_record_id);
+                response.relationship_kind = relationship_kind.map(record_relationship_kind_name);
+                "relationship-removed"
+            }
+            RecordUpdateKind::CommentAdded { comment_id } => {
+                response.comment_id = Some(comment_id.0);
+                "comment-added"
+            }
+            RecordUpdateKind::CommentDeleted { comment_id } => {
+                response.comment_id = Some(comment_id.0);
+                "comment-deleted"
+            }
         };
-        let finding_activity_id = match &update.kind {
-            RecordUpdateKind::FindingActivity { activity_id } => Some(*activity_id),
-            _ => None,
-        };
-        let assessment_id = match &update.kind {
-            RecordUpdateKind::CheckAssessed { assessment_id }
-            | RecordUpdateKind::CheckInvalidated { assessment_id } => Some(*assessment_id),
-            _ => None,
-        };
-        let (kind, from_status, to_status, related_record_id, relationship_kind, comment_id) =
-            match update.kind {
-                RecordUpdateKind::ExecutionModeChanged { .. } => {
-                    ("execution-mode-changed", None, None, None, None, None)
-                }
-                RecordUpdateKind::FindingActivity { .. } => {
-                    ("finding-activity", None, None, None, None, None)
-                }
-                RecordUpdateKind::CheckInvalidated { .. } => {
-                    ("check-invalidated", None, None, None, None, None)
-                }
-                RecordUpdateKind::CheckAssessed { .. } => {
-                    ("check-assessed", None, None, None, None, None)
-                }
-                RecordUpdateKind::Created => ("created", None, None, None, None, None),
-                RecordUpdateKind::BodyEdited => ("body-edited", None, None, None, None, None),
-                RecordUpdateKind::StatusTransition { from, to } => (
-                    "status-transition",
-                    Some(record_status_name(from)),
-                    Some(record_status_name(to)),
-                    None,
-                    None,
-                    None,
-                ),
-                RecordUpdateKind::RelationshipAdded {
-                    related_record_id,
-                    relationship_kind,
-                } => (
-                    "relationship-added",
-                    None,
-                    None,
-                    Some(related_record_id),
-                    relationship_kind.map(record_relationship_kind_name),
-                    None,
-                ),
-                RecordUpdateKind::RelationshipRemoved {
-                    related_record_id,
-                    relationship_kind,
-                } => (
-                    "relationship-removed",
-                    None,
-                    None,
-                    Some(related_record_id),
-                    relationship_kind.map(record_relationship_kind_name),
-                    None,
-                ),
-                RecordUpdateKind::CommentAdded { comment_id } => {
-                    ("comment-added", None, None, None, None, Some(comment_id.0))
-                }
-                RecordUpdateKind::CommentDeleted { comment_id } => (
-                    "comment-deleted",
-                    None,
-                    None,
-                    None,
-                    None,
-                    Some(comment_id.0),
-                ),
-            };
-        Self {
-            from_mode,
-            to_mode,
-            mode_actor,
-            mode_message,
-            id: update.id.0,
-            created_at_millis: update.created_at_millis,
-            kind: kind.into(),
-            from_status,
-            to_status,
-            related_record_id,
-            relationship_kind,
-            comment_id,
-            assessment_id,
-            finding_activity_id,
+        response.kind = kind.into();
+        response
+    }
+}
+/// The Check or Finding an Update names, if it is a note write.
+fn note_ids(kind: &RecordUpdateKind) -> (Option<u64>, Option<u64>) {
+    match *kind {
+        RecordUpdateKind::CheckAdded { check_id } | RecordUpdateKind::CheckDeleted { check_id } => {
+            (Some(check_id), None)
         }
+        RecordUpdateKind::FindingRaised { finding_id }
+        | RecordUpdateKind::FindingResolved { finding_id }
+        | RecordUpdateKind::FindingReopened { finding_id } => (None, Some(finding_id)),
+        _ => (None, None),
     }
 }
 fn record_relationship_kind_name(kind: RecordRelationshipKind) -> String {
@@ -1358,7 +780,6 @@ fn record_relationship_kind_name(kind: RecordRelationshipKind) -> String {
         RecordRelationshipKind::ParentChild => "parent-child",
         RecordRelationshipKind::DependsOn => "depends-on",
         RecordRelationshipKind::WaitsFor => "waits-for",
-        RecordRelationshipKind::BuildsOn => "builds-on",
         RecordRelationshipKind::GeneratedBy => "generated-by",
         RecordRelationshipKind::Initiative => "initiative",
     }
@@ -1385,30 +806,27 @@ fn record_status_name(status: RecordStatus) -> String {
     .into()
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct SetExecutionModeRequest {
-    pub id: u64,
-    pub expected: forge_app::ExecutionMode,
-    pub mode: forge_app::ExecutionMode,
-    pub actor: String,
-    pub message: String,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct EditRecordRequest {
     pub id: u64,
     pub body: String,
 }
+/// Completes an Open or In Progress Record. A resolution is required from Open.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct DoneRecordRequest {
-    /// Explicit operator authority; omitted by historical clients.
-    #[serde(default)]
-    pub force: bool,
     pub id: u64,
     pub completion_resolution: Option<String>,
 }
+/// Returns an In Progress or Done Record to Open, with a required explanation.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReopenRecordRequest {
+    pub id: u64,
+    pub message: String,
+}
 /// Links or unlinks a typed directional Record Relationship.
-/// `waits-for` requires completion only; `builds-on` additionally selects immediate
-/// verified repository inheritance. Legacy prerequisite names are rejected, not aliases.
+/// `waits-for` is the only prerequisite kind; `builds-on`, `depends-on` and
+/// `ordering-only-depends-on` are refused with an error naming `waits-for`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct RelateRecordRequest {
     pub from_id: u64,
@@ -1426,20 +844,15 @@ pub struct RecordRelationshipResponse {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecordResponse {
-    /// Additive persisted activity summary on normal Task show/list; absent on other responses.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub activity: Option<TaskActivityResponse>,
-    /// Immutable override evidence; absent for ordinary and historical completions.
+    /// A past forced completion, kept as history; absent for ordinary completions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forced_completion: Option<forge_app::completion::ForcedCompletion>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub already_done: bool,
-    /// Transaction-time consequences of a new forced transition, absent on retries/inspection.
+    /// The current verdict per Check name; present on `show` and `done`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub dependency_consequences: Option<forge_app::completion::DependencyConsequences>,
-    /// Current Check summaries on Task inspection; no history is embedded.
-    pub checks: Option<Vec<RecordCheck>>,
-    pub execution_mode: forge_app::ExecutionMode,
+    pub checks: Option<Vec<CurrentVerdict>>,
+    /// How many Findings are Open; present on `show` and `done`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_findings: Option<u64>,
     pub workspace_id: String,
     pub id: u64,
     pub record_type: String,
@@ -1452,12 +865,9 @@ pub struct RecordResponse {
 impl From<Record> for RecordResponse {
     fn from(record: Record) -> Self {
         Self {
-            activity: None,
             forced_completion: None,
-            already_done: false,
-            dependency_consequences: None,
             checks: None,
-            execution_mode: record.execution_mode,
+            open_findings: None,
             workspace_id: record.workspace_id,
             id: record.id,
             record_type: record_type_name(record.record_type),
@@ -1471,13 +881,7 @@ impl From<Record> for RecordResponse {
                 .relationships
                 .into_iter()
                 .map(|relationship| RecordRelationshipResponse {
-                    kind: if relationship.prerequisite_kind()
-                        == Some(forge_app::PrerequisiteKind::WaitsFor)
-                    {
-                        "waits-for".into()
-                    } else {
-                        record_relationship_kind_name(relationship.kind)
-                    },
+                    kind: record_relationship_kind_name(relationship.kind),
                     from_id: relationship.from_id,
                     to_id: relationship.to_id,
                     parent_id: relationship.parent_id,
@@ -1505,55 +909,15 @@ impl From<RegistrationError> for RegistrationErrorResponse {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn operator_force_is_explicit_and_assignment_completion_has_no_override_shape() {
-        let old: super::DoneRecordRequest =
-            serde_json::from_value(serde_json::json!({"id": 1, "completion_resolution": null}))
-                .unwrap();
-        assert!(!old.force);
-        let operator: super::DoneRecordRequest = serde_json::from_value(
+    fn done_has_no_force_field() {
+        let error = serde_json::from_value::<super::DoneRecordRequest>(
             serde_json::json!({"id": 1, "completion_resolution": "Obsolete", "force": true}),
         )
-        .unwrap();
-        assert!(operator.force);
-        let base = serde_json::json!({"assignmentId": "bound", "secret": "fixture", "resolution": "Obsolete", "human": null});
+        .unwrap_err();
         assert!(
-            serde_json::from_value::<crate::assignment::AssignmentDoneRequest>(base.clone())
-                .is_ok()
+            error.to_string().contains("unknown field `force`"),
+            "{error}"
         );
-        let outcome = serde_json::json!({"assignmentId":"bound", "secret":"fixture", "outcome": {
-            "attempt_id":"bound", "generation":1,
-            "evidence":{"kind":"artifact", "uri":"urn:test:output", "sha256":"a".repeat(64)},
-            "verdict":"pass", "actor":"worker", "message":"Complete"
-        }});
-        assert!(
-            serde_json::from_value::<crate::assignment::AssignmentOutcomeRequest>(outcome.clone())
-                .is_ok()
-        );
-        for field in [
-            "force",
-            "forced",
-            "forceCompletion",
-            "forced_completion",
-            "override",
-        ] {
-            let mut input = base.clone();
-            input[field] = serde_json::json!(true);
-            assert!(
-                serde_json::from_value::<crate::assignment::AssignmentDoneRequest>(input).is_err(),
-                "{field}"
-            );
-            let mut top = outcome.clone();
-            top[field] = serde_json::json!(true);
-            assert!(
-                serde_json::from_value::<crate::assignment::AssignmentOutcomeRequest>(top).is_err()
-            );
-            let mut nested = outcome.clone();
-            nested["outcome"][field] = serde_json::json!(true);
-            assert!(
-                serde_json::from_value::<crate::assignment::AssignmentOutcomeRequest>(nested)
-                    .is_err()
-            );
-        }
     }
     use super::*;
 

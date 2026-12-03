@@ -26,8 +26,16 @@ pub(super) fn page(application: &Application, id: u64, raw: &str) -> Response {
 }
 
 fn load(application: &Application, id: u64, query: &DashboardQuery) -> Response {
-    match application.record_detail(&query.workspace, id) {
-        Ok(dated) => {
+    let detail = application
+        .record_detail(&query.workspace, id)
+        .and_then(|dated| {
+            let notes = application
+                .records_in_workspace(&query.workspace)?
+                .record_notes(id)?;
+            Ok((dated, notes))
+        });
+    match detail {
+        Ok((dated, notes)) => {
             let created = display_date(dated.dates.opened_at_millis);
             let updated = display_date(dated.dates.updated_at_millis);
             let body = markdown(&dated.record.body);
@@ -40,6 +48,17 @@ fn load(application: &Application, id: u64, query: &DashboardQuery) -> Response 
                 updated: &updated,
                 body: &body,
                 resolution: resolution.as_deref(),
+                open_findings: notes.open_findings,
+                checks: &notes
+                    .checks
+                    .iter()
+                    .map(|check| {
+                        let verdict = check
+                            .verdict
+                            .map_or("no current verdict", forge_app::checks::Verdict::as_str);
+                        format!("{}: {verdict}", check.name)
+                    })
+                    .collect::<Vec<_>>(),
                 back: &query.url(query.page),
             })
             .map_or_else(
@@ -158,6 +177,9 @@ struct DetailTemplate<'a> {
     updated: &'a str,
     body: &'a str,
     resolution: Option<&'a str>,
+    open_findings: u64,
+    /// One line per Check name: its current verdict.
+    checks: &'a [String],
     back: &'a str,
 }
 

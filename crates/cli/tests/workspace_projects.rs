@@ -1,17 +1,5 @@
-use forge_app::{
-    AgentAdapterError, AgentDispatchAdapter, AgentDispatchAdapterFactory, AgentDispatchRepository,
-    AgentProfile, Application, ManagedWorktreeRepository, ProjectRepository, WorkspaceRepository,
-};
+use forge_app::{Application, ManagedWorktreeRepository, ProjectRepository, WorkspaceRepository};
 
-struct NoProvider;
-impl AgentDispatchAdapterFactory for NoProvider {
-    fn adapter_for(
-        &self,
-        _: &AgentProfile,
-    ) -> Result<Box<dyn AgentDispatchAdapter>, AgentAdapterError> {
-        panic!("Project registration and configuration must not contact a provider")
-    }
-}
 use forge_rpc::ProjectApiClient;
 use forge_server::{Daemon, GitInspector, GitWorktreeAdapter, router};
 use forge_store::SqliteProjectRepository;
@@ -106,12 +94,10 @@ async fn workspace_project_registration_selection_and_configuration_use_the_real
     let store = SqliteProjectRepository::open(&database).unwrap();
     store.create_workspace("one", "One", &one).unwrap();
     store.create_workspace("two", "Two", &two).unwrap();
-    let app = Application::with_managed_worktrees_and_agent_dispatch(
+    let app = Application::with_managed_worktrees(
         Box::new(SqliteProjectRepository::open(&database).unwrap()),
         Box::new(SqliteProjectRepository::open(&database).unwrap()),
         Box::new(GitWorktreeAdapter),
-        Box::new(SqliteProjectRepository::open(&database).unwrap()),
-        Box::new(NoProvider),
         Box::new(GitInspector),
     )
     .with_workspace_repository(Box::new(SqliteProjectRepository::open(&database).unwrap()));
@@ -236,11 +222,14 @@ async fn workspace_project_registration_selection_and_configuration_use_the_real
     repository(&reserved);
     rejected(
         run(&["add", "project", ".", "reserved"], &reserved),
-        ".forge/worktrees",
+        "folder named .forge",
     );
     let metadata = one.join(".forge/tools");
     repository(&metadata);
-    success(run(&["add", "project", ".", "metadata"], &metadata));
+    rejected(
+        run(&["add", "project", ".", "metadata"], &metadata),
+        "folder named .forge",
+    );
     rejected(run(&["workspace", "remove", "one"], &fixture.0), "projects");
     assert!(one.join(".git").exists());
     let linked = one.join("manual-linked");
@@ -307,67 +296,6 @@ async fn workspace_project_registration_selection_and_configuration_use_the_real
         store.project_setup_hook("two/api").unwrap().as_deref(),
         Some("echo two")
     );
-    success(run(
-        &[
-            "dispatcher",
-            "config",
-            "set",
-            "project-limit",
-            "2",
-            "--project",
-            "one/api",
-        ],
-        &fixture.0,
-    ));
-    success(run(
-        &[
-            "dispatcher",
-            "config",
-            "set",
-            "project-limit",
-            "3",
-            "--project",
-            "api",
-            "--workspace",
-            "two",
-        ],
-        &fixture.0,
-    ));
-    assert_eq!(
-        store
-            .effective_project_task_concurrency_limit("one/api")
-            .unwrap(),
-        2
-    );
-    assert_eq!(
-        store
-            .effective_project_task_concurrency_limit("two/api")
-            .unwrap(),
-        3
-    );
-    rejected(
-        run(
-            &[
-                "dispatcher",
-                "config",
-                "set",
-                "project-limit",
-                "99",
-                "--project",
-                "two/api",
-                "--workspace",
-                "one",
-            ],
-            &fixture.0,
-        ),
-        "conflict",
-    );
-    assert_eq!(
-        store
-            .effective_project_task_concurrency_limit("two/api")
-            .unwrap(),
-        3
-    );
     store.set_project_setup_hook("one/api", None).unwrap();
     let spec: serde_json::Value = serde_json::from_str(&success(run(
         &[
@@ -420,7 +348,7 @@ async fn workspace_project_registration_selection_and_configuration_use_the_real
     assert_eq!(managed, one.join(".forge/worktrees/api").join(&task_id));
     rejected(
         run(&["add", "project", ".", "managed-linked"], managed),
-        ".forge/worktrees subtree",
+        "folder named .forge",
     );
     assert!(store.project("one/managed-linked").is_err());
     #[cfg(unix)]

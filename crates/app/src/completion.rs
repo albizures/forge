@@ -1,30 +1,5 @@
-//! Operator-only administrative closure evidence, independent of assessment verdicts.
+//! Read-only history of forced completions. Forced completion itself is gone.
 use serde::{Deserialize, Serialize};
-
-/// Result of an operator override, including immutable already-Done retries.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CompletionResult {
-    pub record: crate::Record,
-    pub already_done: bool,
-    pub dependency_consequences: Option<DependencyConsequences>,
-}
-
-/// Completion-time workflow eligibility, not a dispatch or repository verification promise.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct DependencyConsequences {
-    pub newly_eligible_record_ids: Vec<u64>,
-    pub warning: String,
-}
-
-impl DependencyConsequences {
-    #[must_use]
-    pub fn new(newly_eligible_record_ids: Vec<u64>) -> Self {
-        Self {
-            newly_eligible_record_ids,
-            warning: "Nothing runs automatically: newly eligible dependents wait for an explicit command. Eligibility is not dispatchability; Stack and publication evidence remain independent.".into(),
-        }
-    }
-}
 
 /// A workflow condition observed and bypassed in the completion transaction.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

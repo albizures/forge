@@ -72,17 +72,48 @@ class SkillPortabilityTests(unittest.TestCase):
         self.assertIn("npx skills add albizures/forge --skill forge", spec)
         self.assertIn("If unavailable, stop", spec)
 
-    def test_to_tasks_refuses_before_any_step(self):
+    def test_to_tasks_plans_one_waits_for_chain(self):
         mode = (SKILLS / "spec" / "to-tasks.md").read_text()
-        refusal = mode.split("## ", 1)[0]
-        self.assertIn("Refuse", refusal)
-        self.assertIn("planning into Forge returns with Reduce", refusal)
-        self.assertNotIn("```", refusal)
+        self.assertIn("Linear Task Plan", mode)
+        self.assertIn("--kind waits-for", mode)
+        self.assertIn("forge record start", mode)
+        # Adding to a plan: a Done Spec points the user to reopen.
+        self.assertIn("record reopen", mode)
+        # Where a Task's code starts.
+        self.assertIn("feat/forge-<id>", mode)
+        self.assertIn("starting branch", mode)
 
-    def test_define_stops_after_publication(self):
+    def test_tracker_skills_teach_no_removed_behaviour(self):
+        documents = [SKILLS / "forge" / "SKILL.md", *sorted((SKILLS / "spec").glob("*.md"))]
+        removed = (
+            "dispatch",
+            "assignment",
+            "agent-profile",
+            "agent profile",
+            "task stack",
+            "stack",
+            "execution-mode",
+            "execution mode",
+            "check-template",
+            "check template",
+            "unstick",
+            "builds-on",
+            "--resolution",
+            "broker",
+        )
+        for document in documents:
+            original = document.read_text()
+            text = original.lower()
+            with self.subTest(document=document.name, word="Reduce"):
+                # The spec named this change before it shipped; "reducer" is fine.
+                self.assertIsNone(re.search(r"\bReduce\b", original))
+            for word in removed:
+                with self.subTest(document=document.name, word=word):
+                    self.assertFalse(word.lower() in text, f"{document.name} mentions {word}")
+
+    def test_define_hands_task_requests_to_to_tasks(self):
         define = (SKILLS / "spec" / "define.md").read_text()
-        self.assertNotIn("to-tasks.md", define)
-
+        self.assertIn("to-tasks.md", define)
 
 if __name__ == "__main__":
     unittest.main()

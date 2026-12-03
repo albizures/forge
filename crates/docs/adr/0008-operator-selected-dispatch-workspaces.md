@@ -1,6 +1,6 @@
 # Operator-selected dispatch workspaces and conservative agent recovery
 
-- **Status:** Proposed
+- **Status:** Superseded by [ADR-014](0014-forge-tracks-work-and-never-gates-it-on-judgement.md). The body below is historical.
 - **Decision scope:** Herdr workspace ownership, assignment liveness, and dispatch recovery
 - **Supersedes:** The Forge-created workspace and deferred provider-replacement portions of ADR-005
 
@@ -36,7 +36,7 @@ existing authenticated operations, reconciliation or retirement when source file
 are missing. Profile registration does not relax one-shot launch, conservative
 capacity accounting or capability-delivery decisions. Registered-policy execution
 uses authenticated bootstrap and Pi flags, not closed-runtime attestation; selected
-MCP servers are unsupported. See [Agent Profile policy](../../../docs/agent-profile-policy.md).
+MCP servers are unsupported. See Agent Profile policy.
 
 ## Consequences
 

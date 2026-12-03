@@ -1,5 +1,7 @@
 # Forge never starts work by itself
 
+- **Amended by:** [ADR-014](0014-forge-tracks-work-and-never-gates-it-on-judgement.md). Reduce removed `forge dispatcher`, Assignments, Agent Profiles, Stacks and blocking Checks, so no command starts an Agent; the decision that the daemon never starts work stands.
+
 Forge's daemon used to observe Herdr and run a periodic loop that nudged idle Agents, launched the next Check, completed Tasks and launched every eligible Dispatched Task. New Project Tasks were Dispatched by default, so creating one was enough to start an Agent. The operator wants Forge to be a tracker: work runs only when a person or Agent asks for that work at that moment.
 
 The daemon starts neither the observer nor the loop, permanently. `forge dispatcher reconcile` and its RPC method are removed, new Project Tasks are Manual, `task unstick` recovers without launching, and `resume` refuses text it can no longer deliver. Only `forge dispatcher dispatch` and `forge dispatcher task-check-acceptance` can start an Agent, each for one explicitly named Record. Both are unsupported and remain only until Reduce, the planned later change that removes dispatch, Assignments, Agent Profiles, Stacks and blocking Checks.

@@ -3,19 +3,13 @@
 //! The daemon listens on loopback by default. Binding it to a remote address
 //! exposes an unauthenticated service, so use that only on a trusted private network.
 
-mod agent_profiles;
 mod browser;
-mod herdr;
-mod stacks;
-#[cfg(test)]
-mod test_projects;
-#[cfg(all(test, unix))]
-mod workspace_dispatch_tests;
 mod workspaces;
+mod worktrees;
+pub use worktrees::GitWorktreeAdapter;
 
 use std::{
     env, fs, io,
-    io::Write,
     net::SocketAddr,
     path::{Path, PathBuf},
     process::Command,
@@ -33,28 +27,22 @@ use axum::{
     routing::{get, post},
 };
 use forge_app::{
-    AgentDispatchAdapter, AgentDispatchAdapterFactory, AgentDispatchContext, AgentProfile,
-    Application, AssignmentCapabilityDelivery, ManagedWorktreeAdapter, Project, RecordStatus,
-    RecordType, RegistrationError, RepositoryInspector, WorktreeSafetyAssessment,
+    Application, Project, RecordStatus, RecordType, RegistrationError, RepositoryInspector,
 };
 use forge_rpc::{
-    AddRecordCommentRequest, AgentAssignmentResponse, AgentDispatchApiServer,
-    AgentDispatchProfileResponse, AgentDispatchStatusRequest, AgentDispatchStatusResponse,
-    CreateManagedWorktreeRequest, DeleteRecordCommentRequest, DispatchRecordRequest,
-    DispatchRecordResponse, DoctorManagedWorktreesRequest, DoneRecordRequest, EditRecordRequest,
-    ListManagedWorktreesRequest, ListManagedWorktreesResponse, ListRecordCommentsResponse,
-    ListRecordUpdatesResponse, ListRecordsRequest, ListRecordsResponse, ManagedWorktreeResponse,
-    ManagementStatus, OpenGrillingUnderWayfinderRequest, OpenRecordRequest, OpenSpecRequest,
-    OpenTaskRequest, OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest, OpenWayfinderRequest,
+    AddRecordCommentRequest, CreateManagedWorktreeRequest, DeleteRecordCommentRequest,
+    DoneRecordRequest, EditRecordRequest, ListManagedWorktreesRequest,
+    ListManagedWorktreesResponse, ListRecordCommentsResponse, ListRecordUpdatesResponse,
+    ListRecordsRequest, ListRecordsResponse, ManagedWorktreeResponse, ManagementStatus,
+    OpenGrillingUnderWayfinderRequest, OpenRecordRequest, OpenSpecRequest, OpenTaskRequest,
+    OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest, OpenWayfinderRequest,
     ProjectApiServer, ProjectHereRequest, ProjectHereResponse, RecordApiServer, RecordIdRequest,
     RecordResponse, RegisterProjectRequest, RegisterProjectResponse, RelateRecordRequest,
-    RemoveManagedWorktreeRequest, RetireAgentAssignmentRequest, RevisionIdentity,
-    SetProjectSetupHookRequest, StartAssignmentTaskRequest, SystemApiServer, SystemStatusResponse,
-    WorktreeApiServer,
+    RemoveManagedWorktreeRequest, RevisionIdentity, SetProjectSetupHookRequest, SystemApiServer,
+    SystemStatusResponse, WorktreeApiServer,
 };
 use forge_store::SqliteProjectRepository;
 use fs2::FileExt;
-use herdr::HerdrAdapterFactory;
 use jsonrpsee::{
     core::{RpcResult, async_trait},
     server::{Server, stop_channel},
@@ -197,15 +185,11 @@ impl DaemonConfig {
     }
 }
 
-mod assignment;
-
 /// Owns the application and exposes it through the daemon transport adapters.
 #[derive(Clone)]
 pub struct Daemon {
     application: Arc<Application>,
     management: ManagementStatus,
-    capability_secret_root: Option<PathBuf>,
-    profile_operator_root: Option<PathBuf>,
 }
 
 impl Daemon {
@@ -223,8 +207,6 @@ impl Daemon {
     ) -> Self {
         Self {
             application: Arc::new(application),
-            capability_secret_root: None,
-            profile_operator_root: std::env::var_os("HOME").map(PathBuf::from),
             management: ManagementStatus::new(
                 RevisionIdentity::from(forge_build_info::current()),
                 daemon_instance_id,
@@ -300,15 +282,6 @@ impl RepositoryInspector for GitInspector {
             origin_url,
         })
     }
-
-    fn head_commit(&self, folder: &Path) -> Result<String, RegistrationError> {
-        git(folder, &["rev-parse", "HEAD"]).map_err(|()| {
-            RegistrationError::new(
-                "base-commit-unavailable",
-                "could not resolve Project root HEAD",
-            )
-        })
-    }
 }
 
 fn git(folder: &Path, arguments: &[&str]) -> Result<String, ()> {
@@ -325,247 +298,6 @@ fn git(folder: &Path, arguments: &[&str]) -> Result<String, ()> {
     }
 }
 
-/// Server-only adapter for Git worktree lifecycle and platform-shell setup hooks.
-pub struct GitWorktreeAdapter;
-
-mod retained_state;
-
-impl ManagedWorktreeAdapter for GitWorktreeAdapter {
-    fn retained_state(
-        &self,
-        path: &Path,
-    ) -> Result<forge_app::retained_work::RetainedState, RegistrationError> {
-        retained_state::observe(path)
-    }
-    fn validate_recovery(
-        &self,
-        repository: &Path,
-        path: &Path,
-        branch: &str,
-        base: &str,
-    ) -> Result<(), RegistrationError> {
-        let invalid = || {
-            RegistrationError::new(
-                "worktree-recovery-invalid",
-                "Existing worktree does not match the expected repository, path, branch, and base commit",
-            )
-        };
-        let actual_path = fs::canonicalize(path).map_err(|_| invalid())?;
-        let root = git(path, &["rev-parse", "--show-toplevel"]).map_err(|()| invalid())?;
-        if fs::canonicalize(root).map_err(|_| invalid())? != actual_path {
-            return Err(invalid());
-        }
-        let repo_common = git(
-            repository,
-            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        )
-        .map_err(|()| invalid())?;
-        let tree_common = git(
-            path,
-            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        )
-        .map_err(|()| invalid())?;
-        if fs::canonicalize(repo_common).map_err(|_| invalid())?
-            != fs::canonicalize(tree_common).map_err(|_| invalid())?
-        {
-            return Err(invalid());
-        }
-        if git(path, &["symbolic-ref", "--short", "HEAD"]).map_err(|()| invalid())? != branch {
-            return Err(invalid());
-        }
-        git(path, &["merge-base", "--is-ancestor", base, "HEAD"]).map_err(|()| invalid())?;
-        Ok(())
-    }
-    fn create(
-        &self,
-        repository: &Path,
-        path: &Path,
-        branch: &str,
-        base: &str,
-    ) -> Result<(), RegistrationError> {
-        git(
-            repository,
-            &[
-                "worktree",
-                "add",
-                "-b",
-                branch,
-                &path.to_string_lossy(),
-                base,
-            ],
-        )
-        .map(|_| ())
-        .map_err(|()| {
-            RegistrationError::new(
-                "managed-worktree-invalid",
-                "could not create Managed Worktree",
-            )
-        })
-    }
-
-    fn remove(&self, path: &Path, force: bool) -> Result<(), RegistrationError> {
-        if !path.exists() {
-            return Ok(());
-        }
-        let path = path.to_string_lossy();
-        let arguments = if force {
-            vec!["worktree", "remove", "--force", &path]
-        } else {
-            vec!["worktree", "remove", &path]
-        };
-        match git(Path::new(&*path), &arguments) {
-            Ok(_) => Ok(()),
-            Err(()) if force => fs::remove_dir_all(&*path).map_err(|_| {
-                RegistrationError::new(
-                    "managed-worktree-invalid",
-                    "could not remove Managed Worktree",
-                )
-            }),
-            Err(()) => Err(RegistrationError::new(
-                "managed-worktree-invalid",
-                "could not remove Managed Worktree",
-            )),
-        }
-    }
-
-    fn assess(&self, path: &Path) -> WorktreeSafetyAssessment {
-        let mut facts = Vec::new();
-        let mut blockers = Vec::new();
-        if !path.is_dir() {
-            return WorktreeSafetyAssessment {
-                facts: vec!["checkout-missing".into()],
-                blockers: vec!["checkout-missing".into()],
-                removable: false,
-            };
-        }
-        if !path.join(".git").is_file()
-            || git(path, &["rev-parse", "--is-inside-work-tree"]).as_deref() != Ok("true")
-            || git(path, &["rev-parse", "--show-toplevel"])
-                .ok()
-                .and_then(|root| fs::canonicalize(root).ok())
-                != fs::canonicalize(path).ok()
-        {
-            return WorktreeSafetyAssessment {
-                facts: vec!["git-metadata-invalid".into()],
-                blockers: vec!["git-metadata-invalid".into()],
-                removable: false,
-            };
-        }
-        // Repository config must not hide untracked work. Index trust flags can
-        // suppress tracked-byte checks; classify them conservatively as dirty.
-        let status = git(
-            path,
-            &[
-                "status",
-                "--porcelain",
-                "--untracked-files=all",
-                "--ignore-submodules=none",
-            ],
-        )
-        .and_then(|status| git(path, &["ls-files", "-v", "-z"]).map(|files| (status, files)));
-        match status {
-            Ok((status, files))
-                if status.is_empty()
-                    && !files.split('\0').any(|entry| {
-                        entry.starts_with('S')
-                            || entry.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-                    }) =>
-            {
-                facts.push("clean".into());
-            }
-            Ok(_) => {
-                facts.push("dirty".into());
-                blockers.push("dirty");
-            }
-            Err(()) => {
-                facts.push("git-metadata-invalid".into());
-                blockers.push("git-metadata-invalid");
-            }
-        }
-        if git(
-            path,
-            &[
-                "rev-parse",
-                "--abbrev-ref",
-                "--symbolic-full-name",
-                "@{upstream}",
-            ],
-        )
-        .is_err()
-        {
-            facts.push("upstream-unresolvable".into());
-            blockers.push("upstream-unresolvable");
-        } else if let Ok(counts) = git(
-            path,
-            &["rev-list", "--left-right", "--count", "@{upstream}...HEAD"],
-        ) {
-            let values: Vec<_> = counts.split_whitespace().collect();
-            if let [behind, ahead] = values.as_slice() {
-                if *behind != "0" {
-                    facts.push(format!("behind:{behind}"));
-                }
-                if *ahead != "0" {
-                    facts.push(format!("ahead:{ahead}"));
-                    blockers.push("ahead");
-                }
-            } else {
-                facts.push("upstream-unresolvable".into());
-                blockers.push("upstream-unresolvable");
-            }
-        } else {
-            facts.push("upstream-unresolvable".into());
-            blockers.push("upstream-unresolvable");
-        }
-        WorktreeSafetyAssessment {
-            removable: blockers.is_empty(),
-            facts,
-            blockers: blockers.into_iter().map(str::to_owned).collect(),
-        }
-    }
-
-    fn run_setup_hook(
-        &self,
-        path: &Path,
-        hook: &str,
-        project_slug: &str,
-        record_id: u64,
-        branch: &str,
-        base: &str,
-    ) -> Result<(), RegistrationError> {
-        #[cfg(windows)]
-        let mut command = {
-            let mut command = Command::new("cmd");
-            command.args(["/C", hook]);
-            command
-        };
-        #[cfg(not(windows))]
-        let mut command = {
-            let mut command = Command::new("sh");
-            command.args(["-c", hook]);
-            command
-        };
-        let status = command
-            .current_dir(path)
-            .env("FORGE_PROJECT_SLUG", project_slug)
-            .env("FORGE_RECORD_ID", record_id.to_string())
-            .env("FORGE_WORKTREE_PATH", path)
-            .env("FORGE_BRANCH", branch)
-            .env("FORGE_BASE", base)
-            .status()
-            .map_err(|_| {
-                RegistrationError::new("setup-hook-failed", "could not run Project Setup Hook")
-            })?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(RegistrationError::new(
-                "setup-hook-failed",
-                "Project Setup Hook failed",
-            ))
-        }
-    }
-}
-
 fn resolve_git_path(root: &Path, value: &str) -> PathBuf {
     let path = Path::new(value);
     fs::canonicalize(if path.is_absolute() {
@@ -576,316 +308,15 @@ fn resolve_git_path(root: &Path, value: &str) -> PathBuf {
     .unwrap_or_else(|_| root.join(path))
 }
 
-/// Writes an Assignment Capability secret outside its Agent Workspace with owner-only access.
-/// The capability is intentionally never persisted by Forge.
-///
-/// # Errors
-///
-/// Returns a validation or filesystem error without disclosing the secret.
-pub fn write_assignment_capability_secret(
-    path: &Path,
-    workspace: &Path,
-    secret: &str,
-) -> Result<(), RegistrationError> {
-    if !path.is_absolute() || path.starts_with(workspace) {
-        return Err(RegistrationError::new(
-            "invalid-capability-secret-path",
-            "capability secret file must be absolute and outside the Agent Workspace",
-        ));
-    }
-    let parent = path.parent().ok_or_else(|| {
-        RegistrationError::new(
-            "invalid-capability-secret-path",
-            "capability secret file must have a parent directory",
-        )
-    })?;
-    fs::create_dir_all(parent).map_err(|_| {
-        RegistrationError::new(
-            "capability-secret-write",
-            "could not create capability secret directory",
-        )
-    })?;
-    #[cfg(unix)]
-    let options = {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true).mode(0o600);
-        options
-    };
-    #[cfg(not(unix))]
-    let mut options = {
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        options
-    };
-    let mut file = options.open(path).map_err(|_| {
-        RegistrationError::new(
-            "capability-secret-write",
-            "could not create capability secret file",
-        )
-    })?;
-    file.write_all(secret.as_bytes())
-        .and_then(|()| file.write_all(b"\n"))
-        .map_err(|_| {
-            RegistrationError::new(
-                "capability-secret-write",
-                "could not write capability secret file",
-            )
-        })
-}
-
-fn matching_forge_cli_beside(daemon: &Path) -> Result<PathBuf, forge_app::AgentAdapterError> {
-    let cli = daemon.parent().map(|parent| parent.join("forge"));
-    let executable = cli
-        .as_ref()
-        .and_then(|path| std::fs::metadata(path).ok())
-        .is_some_and(|metadata| {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
-            }
-            #[cfg(not(unix))]
-            {
-                metadata.is_file()
-            }
-        });
-    if executable {
-        Ok(cli.expect("executable path exists"))
-    } else {
-        Err(forge_app::AgentAdapterError::Endpoint(
-            "matching Forge CLI is unavailable beside the daemon".into(),
-        ))
-    }
-}
-
-fn matching_forge_cli() -> Result<PathBuf, forge_app::AgentAdapterError> {
-    let daemon = std::env::current_exe().map_err(|_| {
-        forge_app::AgentAdapterError::Endpoint(
-            "matching Forge CLI is unavailable beside the daemon".into(),
-        )
-    })?;
-    matching_forge_cli_beside(&daemon)
-}
-
-struct ServerAgentDispatchAdapterFactory {
-    herdr: HerdrAdapterFactory,
-    daemon_url: String,
-    capability_secret_root: PathBuf,
-    cli_override: Option<PathBuf>,
-}
-
-impl ServerAgentDispatchAdapterFactory {
-    fn cli_path(&self) -> Result<PathBuf, forge_app::AgentAdapterError> {
-        self.cli_override
-            .clone()
-            .map_or_else(matching_forge_cli, Ok)
-    }
-}
-
-impl AgentDispatchAdapterFactory for ServerAgentDispatchAdapterFactory {
-    fn validate_profile(&self, profile: &AgentProfile) -> Result<(), forge_app::AgentAdapterError> {
-        HerdrAdapterFactory::validate_profile(profile)
-    }
-    fn validate_preflight(
-        &self,
-        profile: &AgentProfile,
-    ) -> Result<(), forge_app::AgentAdapterError> {
-        herdr::pi_launch_arguments(profile, "")?;
-        self.cli_path()?;
-        self.validate_profile(profile)
-    }
-    fn adapter_for(
-        &self,
-        profile: &AgentProfile,
-    ) -> Result<Box<dyn AgentDispatchAdapter>, forge_app::AgentAdapterError> {
-        self.herdr.adapter_for(profile).map(|adapter| {
-            Box::new(CapabilityDeliveryAdapter {
-                inner: adapter,
-                daemon_url: self.daemon_url.clone(),
-                capability_secret_root: self.capability_secret_root.clone(),
-                cli_override: self.cli_override.clone(),
-            }) as Box<dyn AgentDispatchAdapter>
-        })
-    }
-}
-
-/// Adds the server-owned, non-persistent capability delivery to the provider context.
-/// The bearer is created once in an owner-only file; only its path reaches the provider.
-struct CapabilityDeliveryAdapter {
-    inner: herdr::HerdrAdapter,
-    daemon_url: String,
-    capability_secret_root: PathBuf,
-    cli_override: Option<PathBuf>,
-}
-
-impl CapabilityDeliveryAdapter {
-    fn context(
-        &self,
-        context: &AgentDispatchContext,
-    ) -> Result<AgentDispatchContext, forge_app::AgentAdapterError> {
-        if !matches!(
-            context.assignment.profile.record_type,
-            forge_app::RecordType::Task | forge_app::RecordType::Grilling
-        ) {
-            return Err(forge_app::AgentAdapterError::InvalidRequest(
-                "bootstrap is only supported for Task and Grilling Assignments".into(),
-            ));
-        }
-        // Resolve the bootstrap executable before creating any capability file.
-        let cli_path = self
-            .cli_override
-            .clone()
-            .map_or_else(matching_forge_cli, Ok)?;
-        let secret_file = self.capability_secret_root.join(&context.assignment.id);
-        if !secret_file.exists() {
-            let mut bytes = [0_u8; 32];
-            getrandom::fill(&mut bytes).map_err(|_| {
-                forge_app::AgentAdapterError::Endpoint(
-                    "could not issue Assignment Capability".into(),
-                )
-            })?;
-            let secret = bytes.iter().fold(
-                String::with_capacity(bytes.len() * 2),
-                |mut secret, byte| {
-                    use std::fmt::Write;
-                    write!(secret, "{byte:02x}").expect("writing to a String cannot fail");
-                    secret
-                },
-            );
-            let workspace = context.agent_workspace.as_deref().ok_or_else(|| {
-                forge_app::AgentAdapterError::InvalidRequest(
-                    "capability delivery requires its bound execution directory".into(),
-                )
-            })?;
-            write_assignment_capability_secret(&secret_file, workspace, &secret).map_err(
-                |error| {
-                    forge_app::AgentAdapterError::Endpoint(format!(
-                        "could not issue Assignment Capability: {}",
-                        error.code
-                    ))
-                },
-            )?;
-        }
-        let mut delivered = context.clone();
-        delivered.bootstrap_prompt = Some("Run `\"$FORGE_ASSIGNMENT_FORGE_CLI\" assignment bootstrap` now. Only if it succeeds, follow the instructions it prints. If it fails, stop and wait; do not begin work.".into());
-        delivered.capability_delivery = Some(AssignmentCapabilityDelivery {
-            endpoint: self.daemon_url.clone(),
-            secret_file,
-            cli_path,
-        });
-        Ok(delivered)
-    }
-}
-
-impl AgentDispatchAdapter for CapabilityDeliveryAdapter {
-    fn probe(&self) -> Result<(), forge_app::AgentAdapterError> {
-        self.inner.probe()
-    }
-
-    fn verify_workspace(
-        &self,
-        id: &str,
-    ) -> Result<forge_app::DispatchWorkspace, forge_app::AgentAdapterError> {
-        self.inner.verify_workspace(id)
-    }
-
-    fn provision(
-        &self,
-        context: &AgentDispatchContext,
-        resources: &dyn forge_app::AgentDispatchRepository,
-    ) -> Result<(), forge_app::AgentAdapterError> {
-        // Reject deterministic policy failures before provider contact or capability issuance.
-        // Herdr checks again immediately before provisioning the launch.
-        herdr::pi_launch_arguments(&context.assignment.profile, "")?;
-        self.inner.probe()?;
-        let binding = context.dispatch_workspace.as_ref().ok_or_else(|| {
-            forge_app::AgentAdapterError::Conflict(
-                "Assignment has no retained provider binding".into(),
-            )
-        })?;
-        self.inner.verify_workspace(&binding.id)?;
-        self.inner.provision(&self.context(context)?, resources)
-    }
-
-    fn observe(
-        &self,
-        context: &AgentDispatchContext,
-    ) -> Result<forge_app::AgentObservation, forge_app::AgentAdapterError> {
-        self.inner.observe(context)
-    }
-
-    fn recover(
-        &self,
-        context: &AgentDispatchContext,
-    ) -> Result<forge_app::AgentObservation, forge_app::AgentAdapterError> {
-        self.inner.recover(context)
-    }
-
-    fn observe_turn(
-        &self,
-        context: &AgentDispatchContext,
-    ) -> Result<forge_app::AgentTurn, forge_app::AgentAdapterError> {
-        self.inner.observe_turn(context)
-    }
-
-    fn prompt(
-        &self,
-        context: &AgentDispatchContext,
-        prompt: &forge_app::AgentPrompt,
-    ) -> Result<forge_app::AgentPromptOutcome, forge_app::AgentAdapterError> {
-        self.inner.prompt(context, prompt)
-    }
-
-    fn retire(
-        &self,
-        context: &AgentDispatchContext,
-        resources: &dyn forge_app::AgentDispatchRepository,
-    ) -> Result<(), forge_app::AgentAdapterError> {
-        self.inner.retire(context, resources)
-    }
-}
-
 fn application_from_config(config: &DaemonConfig) -> Result<Application, String> {
-    application_from_config_with_cli(config, None)
-}
-
-fn application_from_config_with_cli(
-    config: &DaemonConfig,
-    cli_override: Option<PathBuf>,
-) -> Result<Application, String> {
-    let store_root = config.store_path.parent().unwrap_or_else(|| Path::new("."));
-    let capability_secret_root = if store_root.is_absolute() {
-        store_root.to_owned()
-    } else {
-        env::current_dir()
-            .map_err(|error| format!("could not resolve Forge data root: {error}"))?
-            .join(store_root)
-    }
-    .join("assignment-capabilities");
-    let records =
-        SqliteProjectRepository::open(&config.store_path).map_err(|error| error.message)?;
-    let dispatch =
-        SqliteProjectRepository::open(&config.store_path).map_err(|error| error.message)?;
-    let managed_worktrees =
-        SqliteProjectRepository::open(&config.store_path).map_err(|error| error.message)?;
-    let workspaces =
-        SqliteProjectRepository::open(&config.store_path).map_err(|error| error.message)?;
-    Ok(Application::with_managed_worktrees_and_agent_dispatch(
-        Box::new(records),
-        Box::new(managed_worktrees),
+    let open = || SqliteProjectRepository::open(&config.store_path).map_err(|error| error.message);
+    Ok(Application::with_managed_worktrees(
+        Box::new(open()?),
+        Box::new(open()?),
         Box::new(GitWorktreeAdapter),
-        Box::new(dispatch),
-        Box::new(ServerAgentDispatchAdapterFactory {
-            herdr: HerdrAdapterFactory::from_configuration_store(config.store_path.clone()),
-            daemon_url: format!("http://{}", config.bind_addr),
-            capability_secret_root,
-            cli_override,
-        }),
         Box::new(GitInspector),
     )
-    .with_stack_hosting(Box::new(stacks::GitHubStackHosting))
-    .with_workspace_repository(Box::new(workspaces)))
+    .with_workspace_repository(Box::new(open()?)))
 }
 
 #[async_trait]
@@ -895,335 +326,6 @@ impl SystemApiServer for Daemon {
             &self.application.status(),
             self.management.clone(),
         ))
-    }
-}
-
-#[async_trait]
-impl AgentDispatchApiServer for Daemon {
-    async fn config_get(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::DispatcherConfigGetRequest>,
-    ) -> RpcResult<forge_rpc::DispatcherConfigResponse> {
-        let forge_rpc::SelectedRecordRequest {
-            selection,
-            record: mut request,
-        } = request;
-        let workspace = self.record_workspace(&selection, request.project.as_mut_slice())?;
-        self.application
-            .workspace_dispatch_config_get(
-                &workspace,
-                request.key.as_deref(),
-                request.project.as_deref(),
-            )
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-
-    async fn config_set(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::DispatcherConfigSetRequest>,
-    ) -> RpcResult<forge_rpc::DispatcherConfigResponse> {
-        let forge_rpc::SelectedRecordRequest {
-            selection,
-            record: mut request,
-        } = request;
-        let workspace = self.record_workspace(&selection, request.project.as_mut_slice())?;
-        self.application
-            .workspace_dispatch_config_set(&workspace, &request.key, &request.value, request.project.as_deref())
-            .and_then(|()| self.application.workspace_dispatch_config_get(&workspace, Some(&request.key), request.project.as_deref()))
-            .map(|entries| {
-                let mut response: forge_rpc::DispatcherConfigResponse = entries.into();
-                if request.key == "acknowledgement-timeout-ms" {
-                    response.applicability = Some("New immutable Agent Profile revision applies to future Assignments only; existing Assignments retain their bound profiles.".into());
-                }
-                response
-            })
-            .map_err(rpc_error)
-    }
-
-    async fn config_unset(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::DispatcherConfigUnsetRequest>,
-    ) -> RpcResult<forge_rpc::DispatcherConfigResponse> {
-        let forge_rpc::SelectedRecordRequest {
-            selection,
-            record: mut request,
-        } = request;
-        let workspace = self.record_workspace(&selection, request.project.as_mut_slice())?;
-        self.application
-            .workspace_dispatch_config_unset(&workspace, &request.key, request.project.as_deref())
-            .and_then(|()| self.application.workspace_dispatch_config_get(&workspace, Some(&request.key), request.project.as_deref()))
-            .map(|entries| {
-                let mut response: forge_rpc::DispatcherConfigResponse = entries.into();
-                if request.key == "acknowledgement-timeout-ms" {
-                    response.applicability = Some("Default restored through a new immutable Agent Profile revision for future Assignments only; existing Assignments retain their bound profiles.".into());
-                }
-                response
-            })
-            .map_err(rpc_error)
-    }
-
-    async fn profile(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::AgentDispatchProfileRequest>,
-    ) -> RpcResult<AgentDispatchProfileResponse> {
-        let workspace = self.record_workspace(&request.selection, &mut [])?;
-        let kind = match request.record.kind.as_str() {
-            "task" => RecordType::Task,
-            "grilling" => RecordType::Grilling,
-            _ => {
-                return Err(rpc_error(RegistrationError::new(
-                    "invalid-profile-kind",
-                    "select task or grilling",
-                )));
-            }
-        };
-        self.application
-            .selected_agent_profile(&workspace, kind)
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-
-    async fn dispatch_status(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<AgentDispatchStatusRequest>,
-    ) -> RpcResult<AgentDispatchStatusResponse> {
-        let forge_rpc::SelectedRecordRequest {
-            selection,
-            record: mut request,
-        } = request;
-        let workspace = self.record_workspace(&selection, request.project_slug.as_mut_slice())?;
-        let status = self
-            .application
-            .agent_dispatch_status(request.project_slug.as_deref())
-            .map_err(rpc_error)?;
-        let readiness = self
-            .application
-            .workspace_dispatch_readiness(&workspace)
-            .map_err(rpc_error)?;
-        Ok((status, readiness).into())
-    }
-
-    async fn task_check_acceptance(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<DispatchRecordRequest>,
-    ) -> RpcResult<DispatchRecordResponse> {
-        self.record_application(&request.selection, &mut [])?
-            .show_record(request.record.record_id)
-            .map_err(rpc_error)?;
-        let application = self.application.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            application.execute_task_check_acceptance(request.record.record_id)
-        })
-        .await
-        .map_err(|_| {
-            rpc_error(RegistrationError::new(
-                "agent-dispatch-unavailable",
-                "acceptance worker failed",
-            ))
-        })?;
-        result
-            .map(|(assignment, already_assigned)| DispatchRecordResponse {
-                message: format!(
-                    "Controlled Check acceptance for Task {}: {}",
-                    assignment.record_id, assignment.id
-                ),
-                assignment: assignment.into(),
-                already_assigned,
-            })
-            .map_err(rpc_error)
-    }
-
-    async fn dispatch_record(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<DispatchRecordRequest>,
-    ) -> RpcResult<DispatchRecordResponse> {
-        let forge_rpc::SelectedRecordRequest {
-            selection,
-            record: request,
-        } = request;
-        self.record_application(&selection, &mut [])?
-            .show_record(request.record_id)
-            .map_err(rpc_error)?;
-        let application = self.application.clone();
-        let result =
-            tokio::task::spawn_blocking(move || application.dispatch_record(request.record_id))
-                .await
-                .map_err(|_| {
-                    rpc_error(RegistrationError::new(
-                        "agent-dispatch-unavailable",
-                        "dispatch worker failed",
-                    ))
-                })?;
-        result
-            .map(|(assignment, already_assigned)| DispatchRecordResponse {
-                message: if already_assigned {
-                    format!(
-                        "Record {} is already assigned to {}",
-                        assignment.record_id, assignment.id
-                    )
-                } else {
-                    format!(
-                        "Record {} dispatched as {}",
-                        assignment.record_id, assignment.id
-                    )
-                },
-                assignment: assignment.into(),
-                already_assigned,
-            })
-            .map_err(rpc_error)
-    }
-
-    async fn assignment_acknowledge(
-        &self,
-        request: forge_rpc::AcknowledgeAssignmentRequest,
-    ) -> RpcResult<AgentAssignmentResponse> {
-        self.assignment_session(&request.assignment_id, &request.secret)?
-            .acknowledge()
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-
-    async fn assignment_instructions(
-        &self,
-        request: forge_rpc::AcknowledgeAssignmentRequest,
-    ) -> RpcResult<String> {
-        self.assignment_session(&request.assignment_id, &request.secret)?
-            .behavior()
-            .map_err(rpc_error)
-    }
-
-    async fn assignment_bootstrap_failure(
-        &self,
-        request: forge_rpc::AssignmentBootstrapFailureRequest,
-    ) -> RpcResult<()> {
-        self.assignment_session(&request.assignment_id, &request.secret)?
-            .comment("Assignment bootstrap failed; stop work and request operator review.")
-            .map(|_| ())
-            .map_err(rpc_error)
-    }
-
-    async fn assignment_task_start(
-        &self,
-        request: forge_rpc::AuthenticatedAssignmentTaskStartRequest,
-    ) -> RpcResult<RecordResponse> {
-        self.assignment_session(&request.assignment_id, &request.secret)?;
-        self.application
-            .start_acknowledged_assignment_task(
-                &request.assignment_id,
-                &request.correlation_id,
-                request.task_id,
-            )
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-
-    async fn task_start(&self, _request: StartAssignmentTaskRequest) -> RpcResult<RecordResponse> {
-        Err(rpc_error(RegistrationError::new(
-            "assignment-route-removed",
-            "Unauthenticated taskStart is removed; use authenticated Assignment operations",
-        )))
-    }
-
-    async fn task_reopen(&self, request: RecordIdRequest) -> RpcResult<RecordResponse> {
-        self.application
-            .reopen_task(request.id)
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-
-    async fn reset_remediation(
-        &self,
-        request: forge_rpc::ResetRemediationRequest,
-    ) -> RpcResult<forge_app::outcomes::WorkState> {
-        self.application
-            .reset_task_remediation(request.id, &request.actor, &request.message)
-            .map_err(rpc_error)
-    }
-
-    async fn resume(&self, request: forge_rpc::ResumeRequest) -> RpcResult<()> {
-        self.application
-            .resume_task_dispatch(request.id, request.explanation.as_deref())
-            .map_err(rpc_error)
-    }
-
-    async fn assignment_info(
-        &self,
-        request: forge_rpc::AssignmentInfoRequest,
-    ) -> RpcResult<forge_rpc::AgentAssignmentInfoResponse> {
-        self.application
-            .agent_assignment_info(&request.assignment_id)
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-
-    async fn assignment_resolve_unknown(
-        &self,
-        request: forge_rpc::ResolveUnknownAgentResourcesRequest,
-    ) -> RpcResult<forge_rpc::AgentAssignmentInfoResponse> {
-        self.application
-            .resolve_unknown_agent_resources(
-                &request.assignment_id,
-                request.confirm_old_agent_cannot_act,
-                request.confirm_unknown_resources_safe,
-            )
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-
-    async fn assignment_retire(&self, request: RetireAgentAssignmentRequest) -> RpcResult<()> {
-        let result = self
-            .application
-            .retire_agent_assignment(&request.assignment_id);
-        result.map(|_| ()).map_err(rpc_error)
-    }
-
-    async fn unstick_plan(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::UnstickRequest>,
-    ) -> RpcResult<forge_rpc::UnstickReport> {
-        self.unstick_task(request, false).await
-    }
-
-    async fn unstick(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::UnstickRequest>,
-    ) -> RpcResult<forge_rpc::UnstickReport> {
-        self.unstick_task(request, true).await
-    }
-}
-
-impl Daemon {
-    /// Scope the Task to the selected Workspace, then plan or apply off the async runtime:
-    /// planning observes Git and applying contacts the provider.
-    async fn unstick_task(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::UnstickRequest>,
-        apply: bool,
-    ) -> RpcResult<forge_rpc::UnstickReport> {
-        let forge_rpc::SelectedRecordRequest {
-            selection,
-            record: request,
-        } = request;
-        self.record_application(&selection, &mut [])?
-            .show_record(request.record_id)
-            .map_err(rpc_error)?;
-        let application = self.application.clone();
-        tokio::task::spawn_blocking(move || {
-            if apply {
-                application.unstick_apply(request.record_id, &request.consent)
-            } else {
-                application.unstick_plan(request.record_id, &request.consent)
-            }
-        })
-        .await
-        .map_err(|_| {
-            rpc_error(RegistrationError::new(
-                "agent-dispatch-unavailable",
-                "unstick worker failed",
-            ))
-        })?
-        .map_err(rpc_error)
     }
 }
 
@@ -1242,6 +344,24 @@ impl WorktreeApiServer for Daemon {
             .set_project_setup_hook(&request.project_slug, request.hook.as_deref())
             .map_err(rpc_error)
     }
+    async fn setup_hook_show(
+        &self,
+        request: forge_rpc::SelectedRecordRequest<forge_rpc::ShowProjectSetupHookRequest>,
+    ) -> RpcResult<forge_rpc::ProjectSetupHookResponse> {
+        let forge_rpc::SelectedRecordRequest {
+            selection,
+            record: mut request,
+        } = request;
+        self.record_application(&selection, std::slice::from_mut(&mut request.project_slug))?;
+        let hook = self
+            .application
+            .project_setup_hook(&request.project_slug)
+            .map_err(rpc_error)?;
+        Ok(forge_rpc::ProjectSetupHookResponse {
+            project_slug: request.project_slug,
+            hook,
+        })
+    }
     async fn create(
         &self,
         request: forge_rpc::SelectedRecordRequest<CreateManagedWorktreeRequest>,
@@ -1253,27 +373,30 @@ impl WorktreeApiServer for Daemon {
         self.record_application(&selection, &mut [])?
             .show_record(request.record_id)
             .map_err(rpc_error)?;
-        let result = self
-            .application
-            .create_managed_worktree(request.record_id, &request.branch, &request.base)
-            .and_then(|_| self.application.managed_worktree_info(request.record_id));
-        // Preparation failure can commit a durable Task Comment while returning its error.
-        result.map(Into::into).map_err(rpc_error)
+        self.application
+            .create_managed_worktree(
+                request.record_id,
+                request.branch.as_deref(),
+                request.base.as_deref(),
+            )
+            .and_then(|_| self.application.managed_worktree_info(request.record_id))
+            .map(Into::into)
+            .map_err(rpc_error)
     }
     async fn recover(
         &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecoverManagedWorktreeRequest>,
+        request: forge_rpc::SelectedRecordRequest<RecordIdRequest>,
     ) -> RpcResult<ManagedWorktreeResponse> {
         let forge_rpc::SelectedRecordRequest {
             selection,
             record: request,
         } = request;
         self.record_application(&selection, &mut [])?
-            .show_record(request.record_id)
+            .show_record(request.id)
             .map_err(rpc_error)?;
         self.application
-            .recover_managed_worktree(request.record_id, request.confirm_no_active_agent)
-            .and_then(|_| self.application.managed_worktree_info(request.record_id))
+            .recover_managed_worktree(request.id)
+            .and_then(|_| self.application.managed_worktree_info(request.id))
             .map(Into::into)
             .map_err(rpc_error)
     }
@@ -1297,13 +420,10 @@ impl WorktreeApiServer for Daemon {
         &self,
         request: forge_rpc::SelectedRecordRequest<ListManagedWorktreesRequest>,
     ) -> RpcResult<ListManagedWorktreesResponse> {
-        let forge_rpc::SelectedRecordRequest {
-            selection,
-            record: request,
-        } = request;
+        let forge_rpc::SelectedRecordRequest { selection, .. } = request;
         let workspace = self.record_workspace(&selection, &mut [])?;
         self.application
-            .list_workspace_managed_worktrees(&workspace, request.include_all)
+            .list_workspace_managed_worktrees(&workspace)
             .map(|worktrees| ListManagedWorktreesResponse {
                 worktrees: worktrees.into_iter().map(Into::into).collect(),
             })
@@ -1326,223 +446,81 @@ impl WorktreeApiServer for Daemon {
     }
     async fn doctor(
         &self,
-        request: forge_rpc::SelectedRecordRequest<DoctorManagedWorktreesRequest>,
-    ) -> RpcResult<ListManagedWorktreesResponse> {
-        let forge_rpc::SelectedRecordRequest {
-            selection,
-            record: request,
-        } = request;
+        request: forge_rpc::SelectedRecordRequest<ListManagedWorktreesRequest>,
+    ) -> RpcResult<forge_rpc::WorktreeDoctorResponse> {
+        let forge_rpc::SelectedRecordRequest { selection, .. } = request;
         let workspace = self.record_workspace(&selection, &mut [])?;
-        let worktrees = self
-            .application
-            .list_workspace_managed_worktrees(&workspace, false)
-            .map_err(rpc_error)?;
-        if request.repair {
-            for worktree in &worktrees {
-                self.application
-                    .repair_managed_worktree(worktree.claim.record_id)
-                    .map_err(rpc_error)?;
-            }
-        }
-        Ok(ListManagedWorktreesResponse {
-            worktrees: if request.repair {
-                Vec::new()
-            } else {
-                worktrees.into_iter().map(Into::into).collect()
-            },
-        })
+        self.application
+            .doctor_workspace_managed_worktrees(&workspace)
+            .map(Into::into)
+            .map_err(rpc_error)
     }
 }
 
 #[async_trait]
 impl RecordApiServer for Daemon {
-    async fn task_stack(
+    async fn check_add(
         &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::TaskStackRequest>,
-    ) -> RpcResult<Option<forge_app::stacks::TaskStack>> {
-        let app = self.record_application(&request.selection, &mut [])?;
-        let id = request.record.record_id;
-        match request.record.action {
-            forge_rpc::TaskStackAction::Show => app.task_stack(id),
-            forge_rpc::TaskStackAction::Configure { source } => {
-                app.configure_task_stack(id, &source).map(Some)
-            }
-            forge_rpc::TaskStackAction::Prepare => app.prepare_task_stack(id),
-            forge_rpc::TaskStackAction::PublishUnchanged => {
-                app.publish_unchanged_task_stack(id, None).map(Some)
-            }
-            forge_rpc::TaskStackAction::Publish { url } => {
-                app.publish_task_stack(id, &url, None).map(Some)
-            }
-        }
-        .map_err(rpc_error)
-    }
-    async fn project_check_template_show(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::CheckTemplateShowRequest>,
-    ) -> RpcResult<forge_rpc::TemplatePage> {
-        let mut r = request.record;
-        let application =
-            self.record_application(&request.selection, std::slice::from_mut(&mut r.project))?;
-        application
-            .show_check_template(&r.project, r.after, r.limit)
+        request: forge_rpc::SelectedRecordRequest<forge_rpc::CheckAddRequest>,
+    ) -> RpcResult<forge_rpc::Check> {
+        self.record_application(&request.selection, &mut [])?
+            .add_check(request.record.record, &request.record.check)
             .map_err(rpc_error)
     }
-    async fn project_check_template_set(
+    async fn check_delete(
         &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::CheckTemplateSetRequest>,
-    ) -> RpcResult<forge_rpc::CheckTemplate> {
-        let mut r = request.record;
-        let application =
-            self.record_application(&request.selection, std::slice::from_mut(&mut r.project))?;
-        application
-            .replace_check_template(&r.project, &r.replacement)
+        request: forge_rpc::SelectedRecordRequest<forge_rpc::NoteIdRequest>,
+    ) -> RpcResult<forge_rpc::Check> {
+        self.record_application(&request.selection, &mut [])?
+            .delete_check(request.record.id)
             .map_err(rpc_error)
     }
-    async fn record_finding_list(
+    async fn check_list(
         &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordFindingListRequest>,
-    ) -> RpcResult<forge_rpc::FindingList> {
-        let application = self.record_application(&request.selection, &mut [])?;
-        let r = request.record;
-        application
-            .list_record_findings(r.record, r.after, r.limit, r.compare_revision.as_deref())
+        request: forge_rpc::SelectedRecordRequest<forge_rpc::CheckListRequest>,
+    ) -> RpcResult<Vec<forge_rpc::Check>> {
+        self.record_application(&request.selection, &mut [])?
+            .list_checks(request.record.record)
             .map_err(rpc_error)
     }
-    async fn record_finding_show(
+    async fn finding_raise(
         &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordFindingShowRequest>,
-    ) -> RpcResult<forge_rpc::FindingPage> {
-        let application = self.record_application(&request.selection, &mut [])?;
-        let r = request.record;
-        application
-            .show_record_finding(
-                r.record,
-                r.finding,
-                r.after,
-                r.limit,
-                r.compare_revision.as_deref(),
+        request: forge_rpc::SelectedRecordRequest<forge_rpc::FindingRaiseRequest>,
+    ) -> RpcResult<forge_rpc::Finding> {
+        self.record_application(&request.selection, &mut [])?
+            .raise_finding(request.record.record, &request.record.note)
+            .map_err(rpc_error)
+    }
+    async fn finding_resolve(
+        &self,
+        request: forge_rpc::SelectedRecordRequest<forge_rpc::FindingChangeRequest>,
+    ) -> RpcResult<forge_rpc::Finding> {
+        self.record_application(&request.selection, &mut [])?
+            .change_finding(
+                request.record.id,
+                forge_rpc::FindingState::Resolved,
+                &request.record.note,
             )
             .map_err(rpc_error)
     }
-    async fn record_finding_raise(
+    async fn finding_reopen(
         &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordFindingRaiseRequest>,
+        request: forge_rpc::SelectedRecordRequest<forge_rpc::FindingChangeRequest>,
     ) -> RpcResult<forge_rpc::Finding> {
-        let application = self.record_application(&request.selection, &mut [])?;
-        let r = request.record;
-        application
-            .raise_record_finding(r.record, &r.finding)
-            .map_err(rpc_error)
-    }
-    async fn record_finding_resolve(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordFindingResolveRequest>,
-    ) -> RpcResult<forge_rpc::Finding> {
-        let application = self.record_application(&request.selection, &mut [])?;
-        let r = request.record;
-        application
-            .resolve_record_finding(r.record, r.finding, &r.resolution)
-            .map_err(rpc_error)
-    }
-    async fn record_finding_mutate(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordFindingMutationRequest>,
-    ) -> RpcResult<forge_rpc::Finding> {
-        let application = self.record_application(&request.selection, &mut [])?;
-        let r = request.record;
-        application
-            .mutate_record_finding(r.record, r.finding, &r.mutation)
-            .map_err(rpc_error)
-    }
-    async fn recover_retained_work(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecoverRetainedWorkRequest>,
-    ) -> RpcResult<forge_app::retained_work::RetainedWorkRecovery> {
         self.record_application(&request.selection, &mut [])?
-            .show_record(request.record.record)
-            .map_err(rpc_error)?;
-        self.application
-            .recover_retained_work(request.record.record, &request.record.recovery)
-            .map_err(rpc_error)
-    }
-    async fn record_work_state(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordWorkStateRequest>,
-    ) -> RpcResult<forge_app::outcomes::WorkState> {
-        self.record_application(&request.selection, &mut [])?
-            .record_work_state(request.record.record)
-            .map_err(rpc_error)
-    }
-    async fn record_attempt_begin(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordAttemptBeginRequest>,
-    ) -> RpcResult<forge_app::outcomes::Attempt> {
-        self.record_application(&request.selection, &mut [])?
-            .begin_record_attempt(request.record.record, &request.record.attempt)
-            .map_err(rpc_error)
-    }
-    async fn record_outcome_submit(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordOutcomeSubmitRequest>,
-    ) -> RpcResult<forge_app::outcomes::AcceptedOutcome> {
-        self.record_application(&request.selection, &mut [])?
-            .submit_record_outcome(request.record.record, &request.record.outcome)
-            .map_err(rpc_error)
-    }
-    async fn record_work_invalidate(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordWorkInvalidateRequest>,
-    ) -> RpcResult<forge_app::outcomes::WorkState> {
-        self.record_application(&request.selection, &mut [])?
-            .invalidate_record_work(request.record.record, &request.record.invalidation)
-            .map_err(rpc_error)
-    }
-    async fn record_check_list(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordCheckListRequest>,
-    ) -> RpcResult<Vec<forge_app::checks::RecordCheck>> {
-        self.record_application(&request.selection, &mut [])?
-            .compare_record_checks(
-                request.record.record,
-                request.record.compare_revision.as_deref(),
+            .change_finding(
+                request.record.id,
+                forge_rpc::FindingState::Open,
+                &request.record.note,
             )
             .map_err(rpc_error)
     }
-    async fn record_check_show(
+    async fn finding_list(
         &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordCheckShowRequest>,
-    ) -> RpcResult<forge_app::checks::CheckPage> {
-        let application = self.record_application(&request.selection, &mut [])?;
-        let r = request.record;
-        application
-            .compare_record_check(
-                r.record,
-                r.check,
-                r.after,
-                r.limit,
-                r.compare_revision.as_deref(),
-            )
-            .map_err(rpc_error)
-    }
-    async fn record_check_invalidate(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordCheckInvalidateRequest>,
-    ) -> RpcResult<forge_app::checks::RecordCheck> {
-        let application = self.record_application(&request.selection, &mut [])?;
-        let r = request.record;
-        application
-            .invalidate_record_check(r.record, r.check, &r.invalidation)
-            .map_err(rpc_error)
-    }
-    async fn record_check_assess(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::RecordCheckAssessRequest>,
-    ) -> RpcResult<forge_app::checks::RecordCheck> {
-        let application = self.record_application(&request.selection, &mut [])?;
-        let r = request.record;
-        application
-            .assess_record_check(r.record, r.check, &r.assessment)
+        request: forge_rpc::SelectedRecordRequest<forge_rpc::FindingListRequest>,
+    ) -> RpcResult<Vec<forge_rpc::Finding>> {
+        self.record_application(&request.selection, &mut [])?
+            .list_findings(request.record.record, request.record.open)
             .map_err(rpc_error)
     }
     async fn open_initiative(
@@ -1581,8 +559,8 @@ impl RecordApiServer for Daemon {
                     .into_iter()
                     .map(|item| forge_rpc::ReadyRecordResponse {
                         record: item.record.into(),
-                        blocked_by: item.blocked_by,
-                        execution_blockers: item.execution_blockers,
+                        blocked_by: item.readiness.blocked_by,
+                        open_parent_spec: item.readiness.open_parent_spec,
                     })
                     .collect(),
             })
@@ -1682,12 +660,7 @@ impl RecordApiServer for Daemon {
         } = request;
         let application = self.record_application(&selection, &mut [])?;
         application
-            .open_task_under_spec_at_template(
-                &request.body,
-                request.spec_id,
-                request.generated_by_ids,
-                request.expected_template_version,
-            )
+            .open_task_under_spec(&request.body, request.spec_id, request.generated_by_ids)
             .map(Into::into)
             .map_err(rpc_error)
     }
@@ -1751,20 +724,7 @@ impl RecordApiServer for Daemon {
         response.forced_completion = application
             .forced_completion(request.id)
             .map_err(rpc_error)?;
-        if response.record_type == "task" {
-            response.activity = Some(
-                application
-                    .task_activity(request.id)
-                    .map_err(rpc_error)?
-                    .into(),
-            );
-            response.checks = Some(
-                application
-                    .list_record_checks(request.id)
-                    .map_err(rpc_error)?,
-            );
-        }
-        Ok(response)
+        with_notes(&application, response)
     }
 
     async fn list(
@@ -1793,19 +753,6 @@ impl RecordApiServer for Daemon {
                 response.forced_completion = application
                     .forced_completion(response.id)
                     .map_err(rpc_error)?;
-                if response.record_type == "task" {
-                    response.activity = Some(
-                        application
-                            .task_activity(response.id)
-                            .map_err(rpc_error)?
-                            .into(),
-                    );
-                    response.checks = Some(
-                        application
-                            .list_record_checks(response.id)
-                            .map_err(rpc_error)?,
-                    );
-                }
                 Ok(response)
             })
             .collect::<RpcResult<Vec<_>>>()?;
@@ -1822,32 +769,6 @@ impl RecordApiServer for Daemon {
         } = request;
         self.record_application(&selection, &mut [])?
             .edit_record(request.id, &request.body)
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-
-    async fn execution_mode_set(
-        &self,
-        request: forge_rpc::SelectedRecordRequest<forge_rpc::SetExecutionModeRequest>,
-    ) -> RpcResult<RecordResponse> {
-        let forge_rpc::SelectedRecordRequest {
-            selection,
-            record: request,
-        } = request;
-        // Scope authorization precedes provider/profile access. The record-only
-        // composition deliberately has no adapter factory; use the daemon's
-        // configured application after this immutable-owner check.
-        self.record_application(&selection, &mut [])?
-            .show_record(request.id)
-            .map_err(rpc_error)?;
-        self.application
-            .set_record_execution_mode(
-                request.id,
-                request.expected,
-                request.mode,
-                &request.actor,
-                &request.message,
-            )
             .map(Into::into)
             .map_err(rpc_error)
     }
@@ -1875,35 +796,24 @@ impl RecordApiServer for Daemon {
             record: request,
         } = request;
         let application = self.record_application(&selection, &mut [])?;
-        let (record, already_done, dependency_consequences) = if request.force {
-            let result = application
-                .force_done_record(
-                    request.id,
-                    request.completion_resolution.as_deref(),
-                    "operator",
-                )
-                .map_err(rpc_error)?;
-            (
-                result.record,
-                result.already_done,
-                result.dependency_consequences,
-            )
-        } else {
-            (
-                application
-                    .done_record(request.id, request.completion_resolution.as_deref())
-                    .map_err(rpc_error)?,
-                false,
-                None,
-            )
-        };
-        let mut response = RecordResponse::from(record);
-        response.already_done = already_done;
-        response.dependency_consequences = dependency_consequences;
-        response.forced_completion = application
-            .forced_completion(request.id)
+        let record = application
+            .done_record(request.id, request.completion_resolution.as_deref())
             .map_err(rpc_error)?;
-        Ok(response)
+        with_notes(&application, record.into())
+    }
+
+    async fn reopen(
+        &self,
+        request: forge_rpc::SelectedRecordRequest<forge_rpc::ReopenRecordRequest>,
+    ) -> RpcResult<RecordResponse> {
+        let forge_rpc::SelectedRecordRequest {
+            selection,
+            record: request,
+        } = request;
+        self.record_application(&selection, &mut [])?
+            .reopen_record(request.id, &request.message)
+            .map(Into::into)
+            .map_err(rpc_error)
     }
 
     async fn relate(
@@ -2093,16 +1003,17 @@ fn relationship_kind(kind: &str) -> RpcResult<forge_app::RecordRelationshipKind>
     match kind {
         "child-of" => Ok(forge_app::RecordRelationshipKind::ParentChild),
         "waits-for" => Ok(forge_app::RecordRelationshipKind::WaitsFor),
-        "builds-on" => Ok(forge_app::RecordRelationshipKind::BuildsOn),
-        "depends-on" | "ordering-only-depends-on" => Err(rpc_error(RegistrationError::new(
-            "unsupported-relationship-kind",
-            "Legacy prerequisite declarations are no longer supported; use waits-for for completion only or builds-on for completion and verified repository inheritance",
-        ))),
+        "builds-on" | "depends-on" | "ordering-only-depends-on" => {
+            Err(rpc_error(RegistrationError::new(
+                "unsupported-relationship-kind",
+                format!("{kind} is no longer a Relationship kind; use waits-for"),
+            )))
+        }
         "generated-by" => Ok(forge_app::RecordRelationshipKind::GeneratedBy),
         "initiative" => Ok(forge_app::RecordRelationshipKind::Initiative),
         _ => Err(rpc_error(RegistrationError::new(
             "unsupported-relationship-kind",
-            "Relationship kind must be child-of, waits-for, builds-on, generated-by, or initiative",
+            "Relationship kind must be child-of, waits-for, generated-by, or initiative",
         ))),
     }
 }
@@ -2148,6 +1059,17 @@ impl ProjectApiServer for Daemon {
     }
 }
 
+/// Adds the open Finding count and the current verdict per Check name.
+fn with_notes(
+    application: &forge_app::Application,
+    mut response: RecordResponse,
+) -> RpcResult<RecordResponse> {
+    let notes = application.record_notes(response.id).map_err(rpc_error)?;
+    response.open_findings = Some(notes.open_findings);
+    response.checks = Some(notes.checks);
+    Ok(response)
+}
+
 fn rpc_error(error: RegistrationError) -> jsonrpsee::types::ErrorObjectOwned {
     jsonrpsee::types::ErrorObjectOwned::owned(-32001, error.message, Some(error.code))
 }
@@ -2161,19 +1083,10 @@ pub fn router(daemon: Daemon) -> Router {
     let browser = browser::router(daemon.application.clone());
     let mut methods = SystemApiServer::into_rpc(daemon.clone());
     methods
-        .merge(forge_rpc::AgentProfileApiServer::into_rpc(daemon.clone()))
-        .expect("Agent Profile RPC methods are unique");
-    methods
         .merge(forge_rpc::WorkspaceApiServer::into_rpc(daemon.clone()))
         .expect("Workspace RPC methods are unique");
     methods
         .merge(ProjectApiServer::into_rpc(daemon.clone()))
-        .expect("RPC method names must not overlap");
-    methods
-        .merge(forge_rpc::AssignmentApiServer::into_rpc(daemon.clone()))
-        .expect("Assignment RPC method names are unique");
-    methods
-        .merge(AgentDispatchApiServer::into_rpc(daemon.clone()))
         .expect("RPC method names must not overlap");
     methods
         .merge(WorktreeApiServer::into_rpc(daemon.clone()))
@@ -2243,16 +1156,7 @@ pub async fn serve(config: DaemonConfig) -> Result<(), std::io::Error> {
         .managed
         .as_ref()
         .map(|managed| managed.daemon_instance_id.clone());
-    let mut daemon = Daemon::with_daemon_instance_id(application, daemon_instance_id);
-    let store_root = config.store_path.parent().unwrap_or_else(|| Path::new("."));
-    daemon.capability_secret_root = Some(
-        if store_root.is_absolute() {
-            store_root.to_owned()
-        } else {
-            env::current_dir()?.join(store_root)
-        }
-        .join("assignment-capabilities"),
-    );
+    let daemon = Daemon::with_daemon_instance_id(application, daemon_instance_id);
     let lifecycle_shutdown = match config.managed.as_ref() {
         Some(managed) => Some(bind_lifecycle_control(managed)?),
         None => None,
@@ -2460,23 +1364,6 @@ async fn shutdown_signal() {
 
 #[cfg(test)]
 mod tests {
-    mod stack_tests {
-        include!("stack_tests.rs");
-    }
-    mod unchanged_checkout_tests {
-        include!("unchanged_checkout_tests.rs");
-    }
-    mod check_tests {
-        include!("check_tests.rs");
-    }
-    include!("assignment_actions_tests.rs");
-    include!("task_check_attempt_tests.rs");
-    include!("implementation_rpc_tests.rs");
-    include!("assignment_finding_tests.rs");
-    include!("assignment_finding_security_tests.rs");
-    include!("assignment_context_tests.rs");
-    include!("assignment_redaction_tests.rs");
-    include!("provisioning_diagnostics_tests.rs");
     use std::{
         net::{IpAddr, Ipv4Addr, SocketAddr},
         path::{Path, PathBuf},
@@ -2490,13 +1377,9 @@ mod tests {
         body::{Body, to_bytes},
         http::{Request, StatusCode, header},
     };
-    use forge_app::{
-        AgentDispatchRepository, Application, NewAgentAssignment, NewTypedRecord, Project,
-        RecordRelationshipKind, RecordRepository, RecordStatus, RecordType, RegistrationError,
-        RepositoryInspector,
-    };
+    use forge_app::{Application, Project, RegistrationError, RepositoryInspector};
     use forge_rpc::{
-        AgentDispatchApiServer, DoneRecordRequest, EditRecordRequest, ListRecordsRequest,
+        DoneRecordRequest, EditRecordRequest, ListRecordsRequest,
         OpenGrillingUnderWayfinderRequest, OpenRecordRequest, OpenSpecRequest, OpenTaskRequest,
         OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest, OpenWayfinderRequest,
         ProjectApiClient, ProjectHereRequest, ProjectScopeRequest, RecordApiClient,
@@ -2508,70 +1391,8 @@ mod tests {
 
     use super::{
         DEFAULT_BIND_ADDR, Daemon, DaemonConfig, ManagedLaunchInputs, StoreOwnershipLock, router,
-        serve, write_assignment_capability_secret,
+        serve,
     };
-
-    #[cfg(unix)]
-    #[test]
-    fn bootstrap_cli_preflight_requires_an_executable_next_to_daemon() {
-        use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!(
-            "forge-cli-preflight-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        let daemon = root.join("forge-server");
-        let cli = root.join("forge");
-        assert!(super::matching_forge_cli_beside(&daemon).is_err());
-        std::fs::write(&cli, "not executable").unwrap();
-        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o600)).unwrap();
-        assert!(super::matching_forge_cli_beside(&daemon).is_err());
-        std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
-        assert_eq!(super::matching_forge_cli_beside(&daemon).unwrap(), cli);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn capability_secret_files_are_owner_restricted_and_outside_the_workspace() {
-        let root = std::env::temp_dir().join(format!(
-            "forge-capability-secret-{}",
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let workspace = root.join("workspace");
-        let secret_path = root.join("secrets/capability");
-        std::fs::create_dir_all(&workspace).unwrap();
-        write_assignment_capability_secret(&secret_path, &workspace, "secret-value").unwrap();
-        assert_eq!(
-            std::fs::read_to_string(&secret_path).unwrap(),
-            "secret-value\n"
-        );
-        assert_eq!(
-            write_assignment_capability_secret(&workspace.join("capability"), &workspace, "other")
-                .unwrap_err()
-                .code,
-            "invalid-capability-secret-path"
-        );
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(
-                std::fs::metadata(&secret_path)
-                    .unwrap()
-                    .permissions()
-                    .mode()
-                    & 0o777,
-                0o600
-            );
-        }
-        std::fs::remove_dir_all(root).unwrap();
-    }
 
     struct TestInspector;
 
@@ -2585,475 +1406,6 @@ mod tests {
                 origin_url: "https://example.test/origin.git".into(),
             })
         }
-
-        fn head_commit(&self, _: &Path) -> Result<String, RegistrationError> {
-            Ok("test-base".into())
-        }
-    }
-
-    #[derive(Clone)]
-    struct RecordingDispatchAdapter(
-        std::sync::Arc<std::sync::Mutex<Vec<forge_app::AgentDispatchContext>>>,
-    );
-
-    impl forge_app::AgentDispatchAdapterFactory for RecordingDispatchAdapter {
-        fn adapter_for(
-            &self,
-            _: &forge_app::AgentProfile,
-        ) -> Result<Box<dyn forge_app::AgentDispatchAdapter>, forge_app::AgentAdapterError>
-        {
-            Ok(Box::new(self.clone()))
-        }
-    }
-
-    impl forge_app::AgentDispatchAdapter for RecordingDispatchAdapter {
-        fn verify_workspace(
-            &self,
-            id: &str,
-        ) -> Result<forge_app::DispatchWorkspace, forge_app::AgentAdapterError> {
-            Ok(forge_app::DispatchWorkspace { id: id.into() })
-        }
-        fn probe(&self) -> Result<(), forge_app::AgentAdapterError> {
-            Ok(())
-        }
-        fn provision(
-            &self,
-            context: &forge_app::AgentDispatchContext,
-            _: &dyn AgentDispatchRepository,
-        ) -> Result<(), forge_app::AgentAdapterError> {
-            self.0.lock().unwrap().push(context.clone());
-            Ok(())
-        }
-        fn observe(
-            &self,
-            _: &forge_app::AgentDispatchContext,
-        ) -> Result<forge_app::AgentObservation, forge_app::AgentAdapterError> {
-            Ok(forge_app::AgentObservation::Working)
-        }
-        fn recover(
-            &self,
-            context: &forge_app::AgentDispatchContext,
-        ) -> Result<forge_app::AgentObservation, forge_app::AgentAdapterError> {
-            self.observe(context)
-        }
-        fn retire(
-            &self,
-            _: &forge_app::AgentDispatchContext,
-            _: &dyn AgentDispatchRepository,
-        ) -> Result<(), forge_app::AgentAdapterError> {
-            Ok(())
-        }
-    }
-
-    fn explicit_dispatch_fixture() -> (PathBuf, SqliteProjectRepository, Vec<forge_app::Record>) {
-        let root = std::env::temp_dir().join(format!(
-            "forge-explicit-app-{}",
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let repo = root.join("repo");
-        std::fs::create_dir_all(&repo).unwrap();
-        super::git(&repo, &["init"]).unwrap();
-        super::git(
-            &repo,
-            &[
-                "-c",
-                "user.name=Test",
-                "-c",
-                "user.email=test@example.invalid",
-                "commit",
-                "--allow-empty",
-                "-m",
-                "base",
-            ],
-        )
-        .unwrap();
-        let base = super::git(&repo, &["rev-parse", "HEAD"]).unwrap();
-        let database = root.join("store.sqlite");
-        let store = SqliteProjectRepository::open(&database).unwrap();
-        forge_app::WorkspaceRepository::create_workspace(&store, "test", "Test", &root).unwrap();
-        super::test_projects::register(&store, "alpha", Some(&repo));
-        for kind in [RecordType::Task, RecordType::Grilling] {
-            forge_app::WorkspaceDispatchRepository::select_workspace_profile(
-                &store,
-                "test",
-                kind,
-                Some(1),
-            )
-            .unwrap();
-        }
-        forge_app::WorkspaceDispatchRepository::retain_verified_workspace_binding(
-            &store,
-            "test",
-            Some(&forge_app::DispatchWorkspace {
-                id: "selected".into(),
-            }),
-            0,
-        )
-        .unwrap();
-        store
-            .set_project_task_concurrency_limit("alpha", Some(2))
-            .unwrap();
-        let mut records = Vec::new();
-        for kind in [RecordType::Task, RecordType::Task, RecordType::Grilling] {
-            let record = store
-                .open_typed_record(&NewTypedRecord {
-                    record_type: kind,
-                    body: "work".into(),
-                    project_slugs: vec!["alpha".into()],
-                    generated_by_ids: vec![],
-                })
-                .unwrap();
-            let record = if kind == RecordType::Task {
-                store.set_task_base_commit(record.id, base.trim()).unwrap();
-                store
-                    .set_stored_execution_mode(record.id, forge_app::ExecutionMode::Dispatched)
-                    .unwrap()
-            } else {
-                record
-            };
-            records.push(record);
-        }
-        (root, store, records)
-    }
-
-    #[test]
-    fn explicit_dispatch_rejects_unusable_task_pins_and_never_relaunches_grilling_duplicates() {
-        use forge_app::AgentAssignmentState;
-        let (root, store, records) = explicit_dispatch_fixture();
-        let database = root.join("store.sqlite");
-        let launches = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let app = Application::with_managed_worktrees_and_agent_dispatch(
-            Box::new(SqliteProjectRepository::open(&database).unwrap()),
-            Box::new(SqliteProjectRepository::open(&database).unwrap()),
-            Box::new(super::GitWorktreeAdapter),
-            Box::new(SqliteProjectRepository::open(&database).unwrap()),
-            Box::new(RecordingDispatchAdapter(launches.clone())),
-            Box::new(TestInspector),
-        );
-        assert_eq!(
-            app.dispatch_record(records[1].id).unwrap_err().code,
-            "invalid-check-profile"
-        );
-        assert!(
-            store
-                .list_agent_assignments(records[1].id)
-                .unwrap()
-                .is_empty()
-        );
-        assert!(
-            forge_app::ManagedWorktreeRepository::worktree_claim(&store, records[1].id)
-                .unwrap()
-                .is_none()
-        );
-        assert!(
-            store
-                .list_agent_assignments(records[0].id)
-                .unwrap()
-                .is_empty()
-        );
-        let barrier = std::sync::Barrier::new(4);
-        let concurrent = std::thread::scope(|scope| {
-            let threads: Vec<_> = (0..4)
-                .map(|_| {
-                    scope.spawn(|| {
-                        barrier.wait();
-                        app.dispatch_record(records[2].id).unwrap()
-                    })
-                })
-                .collect();
-            threads
-                .into_iter()
-                .map(|thread| thread.join().unwrap())
-                .collect::<Vec<_>>()
-        });
-        assert_eq!(
-            concurrent.iter().filter(|(_, existing)| !existing).count(),
-            1
-        );
-        let grilling_assignment = &concurrent.iter().find(|(_, existing)| !existing).unwrap().0;
-        assert!(
-            concurrent
-                .iter()
-                .all(|(assignment, _)| assignment.id == grilling_assignment.id)
-        );
-        assert_eq!(
-            grilling_assignment.state,
-            AgentAssignmentState::Provisioning
-        );
-        let (assignment, existing) = app.dispatch_record(records[2].id).unwrap();
-        assert!(existing);
-        assert_eq!(assignment.id, grilling_assignment.id);
-        let contexts = launches.lock().unwrap();
-        assert_eq!(contexts.len(), 1);
-        assert_eq!(contexts[0].agent_workspace.as_ref(), Some(&root));
-        assert_eq!(
-            store.show_record(records[1].id).unwrap().status,
-            RecordStatus::Open
-        );
-        drop(contexts);
-        drop(app);
-        drop(store);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn recovery_validates_repository_branch_path_and_base() {
-        use forge_app::ManagedWorktreeAdapter;
-        let root = std::env::temp_dir().join(format!(
-            "forge-recovery-test-{}",
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let repo = root.join("repo");
-        let tree = root.join("tree");
-        std::fs::create_dir_all(&repo).unwrap();
-        super::git(&repo, &["init"]).unwrap();
-        super::git(
-            &repo,
-            &[
-                "-c",
-                "user.name=Test",
-                "-c",
-                "user.email=test@example.invalid",
-                "commit",
-                "--allow-empty",
-                "-m",
-                "base",
-            ],
-        )
-        .unwrap();
-        let base = super::git(&repo, &["rev-parse", "HEAD"]).unwrap();
-        super::git(
-            &repo,
-            &[
-                "worktree",
-                "add",
-                "-b",
-                "feat/forge-2",
-                tree.to_str().unwrap(),
-                &base,
-            ],
-        )
-        .unwrap();
-        let adapter = super::GitWorktreeAdapter;
-        adapter
-            .validate_recovery(&repo, &tree, "feat/forge-2", &base)
-            .unwrap();
-        assert!(
-            adapter
-                .validate_recovery(&repo, &tree, "wrong", &base)
-                .is_err()
-        );
-        assert!(
-            adapter
-                .validate_recovery(&repo, &tree, "feat/forge-2", "bad-base")
-                .is_err()
-        );
-        assert!(
-            adapter
-                .validate_recovery(&repo, &tree.join("missing"), "feat/forge-2", &base)
-                .is_err()
-        );
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn git_worktree_safety_reports_missing_and_invalid_checkouts() {
-        use forge_app::ManagedWorktreeAdapter;
-
-        let adapter = super::GitWorktreeAdapter;
-        let missing = adapter.assess(Path::new("/definitely-not-a-forge-worktree"));
-        assert_eq!(missing.facts, ["checkout-missing"]);
-        assert_eq!(missing.blockers, ["checkout-missing"]);
-        assert!(!missing.removable);
-
-        let directory = std::env::temp_dir().join(format!(
-            "forge-invalid-worktree-{}",
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir(&directory).unwrap();
-        let invalid = adapter.assess(&directory);
-        assert_eq!(invalid.facts, ["git-metadata-invalid"]);
-        assert_eq!(invalid.blockers, ["git-metadata-invalid"]);
-        adapter.remove(&directory, true).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn provider_configuration_verifies_workspace_and_rechecks_safety_after_provider_call() {
-        use forge_app::{AgentAssignmentClosureReason, AgentDispatchRepository};
-        use std::os::unix::net::UnixListener;
-        let root = std::env::temp_dir().join(format!(
-            "forge-config-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        let database = root.join("forge.sqlite3");
-        let socket = root.join("herdr.sock");
-        let store = SqliteProjectRepository::open(&database).unwrap();
-        super::test_projects::register(&store, "alpha", None);
-        let task = store
-            .open_typed_record(&NewTypedRecord {
-                record_type: RecordType::Task,
-                body: "work".into(),
-                project_slugs: vec!["alpha".into()],
-                generated_by_ids: vec![],
-            })
-            .unwrap();
-        let listener = UnixListener::bind(&socket).unwrap();
-        let provider = workspace_selection_server(listener, database.clone(), task.id);
-        let app = super::application_from_config(&super::DaemonConfig {
-            bind_addr: "127.0.0.1:0".parse().unwrap(),
-            store_path: database,
-            managed: None,
-        })
-        .unwrap();
-        verify_workspace_configuration(&app, &store, &socket);
-        provider.join().unwrap();
-        store
-            .close_agent_assignment("concurrent", AgentAssignmentClosureReason::Crashed)
-            .unwrap();
-        verify_unconfigured_dispatch(&app, &store);
-        drop(app);
-        drop(store);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[cfg(unix)]
-    fn workspace_selection_server(
-        listener: std::os::unix::net::UnixListener,
-        provider_database: PathBuf,
-        task_id: u64,
-    ) -> std::thread::JoinHandle<()> {
-        use std::io::{BufRead, BufReader, Write};
-        std::thread::spawn(move || {
-            for (requested, returned) in [
-                ("selected", "selected"),
-                ("missing", "different"),
-                ("replacement", "replacement"),
-            ] {
-                let mut stream = listener.accept().unwrap().0;
-                let mut line = String::new();
-                BufReader::new(stream.try_clone().unwrap())
-                    .read_line(&mut line)
-                    .unwrap();
-                let request: serde_json::Value = serde_json::from_str(&line).unwrap();
-                assert_eq!(request["method"], "workspace.get");
-                assert_eq!(request["params"]["workspace_id"], requested);
-                if requested == "replacement" {
-                    // A concurrent provisioner reserves an Assignment after provider verification
-                    // begins. Persisting the selection must recheck in storage, not trust a preflight.
-                    let other = SqliteProjectRepository::open(&provider_database).unwrap();
-                    other
-                        .create_agent_assignment(&NewAgentAssignment {
-                            id: "concurrent".into(),
-                            record_id: task_id,
-                            project_slug: "alpha".into(),
-                            profile_revision: 1,
-                        })
-                        .unwrap();
-                }
-                serde_json::to_writer(
-                    &mut stream,
-                    &serde_json::json!({"result":{"workspace":{"workspace_id":returned}}}),
-                )
-                .unwrap();
-                stream.write_all(b"\n").unwrap();
-            }
-        })
-    }
-
-    #[cfg(unix)]
-    fn verify_workspace_configuration(
-        app: &Application,
-        store: &SqliteProjectRepository,
-        socket: &Path,
-    ) {
-        app.workspace_dispatch_config_set("test", "herdr-socket", socket.to_str().unwrap(), None)
-            .unwrap();
-        app.workspace_dispatch_config_set("test", "workspace", "selected", None)
-            .unwrap();
-        assert!(
-            app.workspace_dispatch_config_set("test", "workspace", "missing", None)
-                .is_err()
-        );
-        assert_eq!(
-            forge_app::WorkspaceDispatchRepository::workspace_dispatch_configuration(store, "test")
-                .unwrap()
-                .binding
-                .unwrap()
-                .id,
-            "selected"
-        );
-        assert_eq!(
-            app.workspace_dispatch_config_set("test", "workspace", "replacement", None)
-                .unwrap_err()
-                .code,
-            "dispatch-workspace-busy"
-        );
-        assert!(
-            app.workspace_dispatch_config_set("test", "herdr-socket", "/tmp/other.sock", None)
-                .is_err()
-        );
-        assert!(
-            app.workspace_dispatch_config_unset("test", "workspace", None)
-                .is_err()
-        );
-        assert!(
-            app.workspace_dispatch_config_unset("test", "herdr-socket", None)
-                .is_err()
-        );
-        assert_eq!(
-            forge_app::WorkspaceDispatchRepository::workspace_dispatch_configuration(store, "test")
-                .unwrap()
-                .binding
-                .unwrap()
-                .id,
-            "selected"
-        );
-        assert_eq!(store.herdr_socket_path().unwrap().as_deref(), Some(socket));
-    }
-
-    #[cfg(unix)]
-    fn verify_unconfigured_dispatch(app: &Application, store: &SqliteProjectRepository) {
-        app.workspace_dispatch_config_unset("test", "workspace", None)
-            .unwrap();
-        app.workspace_dispatch_config_unset("test", "herdr-socket", None)
-            .unwrap();
-        assert!(
-            app.workspace_dispatch_config_get("test", None, None)
-                .unwrap()
-                .iter()
-                .filter(|entry| entry.key != "acknowledgement-timeout-ms")
-                .all(|entry| entry.value.is_none() && entry.provenance == "default")
-        );
-        let grilling = store
-            .open_typed_record(&NewTypedRecord {
-                record_type: RecordType::Grilling,
-                body: "question".into(),
-                project_slugs: vec!["alpha".into()],
-                generated_by_ids: vec![],
-            })
-            .unwrap();
-        assert!(app.dispatch_record(grilling.id).is_err());
-        assert!(
-            store
-                .list_agent_assignments(grilling.id)
-                .unwrap()
-                .is_empty()
-        );
     }
 
     fn test_application() -> Application {
@@ -3078,1276 +1430,6 @@ mod tests {
             Box::new(TestInspector),
         )
         .with_workspace_repository(Box::new(workspace))
-    }
-
-    struct AssignmentTestDaemon {
-        daemon: Daemon,
-        database_path: PathBuf,
-    }
-
-    impl AssignmentTestDaemon {
-        fn daemon(&self) -> Daemon {
-            self.daemon.clone()
-        }
-    }
-
-    impl Drop for AssignmentTestDaemon {
-        fn drop(&mut self) {
-            let daemon = std::mem::replace(&mut self.daemon, Daemon::new(test_application()));
-            drop(daemon);
-            let _ =
-                std::fs::remove_dir_all(self.database_path.with_extension("assignment-secrets"));
-            let _ = std::fs::remove_dir_all(self.database_path.with_extension("owner-root"));
-            let _ = std::fs::remove_file(&self.database_path);
-        }
-    }
-
-    fn assignment_test_daemon() -> (AssignmentTestDaemon, String, u64) {
-        assignment_test_daemon_scoped(false)
-    }
-
-    fn assignment_test_daemon_scoped(scoped: bool) -> (AssignmentTestDaemon, String, u64) {
-        let database_path = std::env::temp_dir().join(format!(
-            "forge-assignment-endpoint-{}-{}.sqlite3",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let store = SqliteProjectRepository::open(&database_path).unwrap();
-        if scoped {
-            let root = database_path.with_extension("owner-root");
-            std::fs::create_dir_all(&root).unwrap();
-            forge_app::WorkspaceRepository::create_workspace(&store, "test", "Test", &root)
-                .unwrap();
-            super::test_projects::register(&store, "alpha", Some(&root.join("alpha")));
-        } else {
-            super::test_projects::register(&store, "alpha", None);
-        }
-        let owner = store
-            .open_typed_record(&NewTypedRecord {
-                record_type: RecordType::Task,
-                body: "owner".into(),
-                project_slugs: vec!["alpha".into()],
-                generated_by_ids: vec![],
-            })
-            .unwrap();
-        let target = store
-            .open_typed_record(&NewTypedRecord {
-                record_type: RecordType::Task,
-                body: "target".into(),
-                project_slugs: vec!["alpha".into()],
-                generated_by_ids: vec![],
-            })
-            .unwrap();
-        // Historical Assignment fixtures retain accepted evidence seeded through the
-        // public Manual boundary before ownership is claimed; no live agents run.
-        store.edit_record(target.id, "updated target").unwrap();
-        for record in [owner.id, target.id] {
-            check_tests::pass_checks(&store, record);
-            store.reopen_record(record).unwrap();
-        }
-        store
-            .relate_records(owner.id, target.id, RecordRelationshipKind::DependsOn)
-            .unwrap();
-        store
-            .create_agent_assignment(&NewAgentAssignment {
-                id: "owner-assignment".into(),
-                record_id: owner.id,
-                project_slug: "alpha".into(),
-                profile_revision: 1,
-            })
-            .unwrap();
-        store
-            .create_agent_assignment(&NewAgentAssignment {
-                id: "target-assignment".into(),
-                record_id: target.id,
-                project_slug: "alpha".into(),
-                profile_revision: 1,
-            })
-            .unwrap();
-        drop(store);
-        let records = SqliteProjectRepository::open(&database_path).unwrap();
-        let dispatch = SqliteProjectRepository::open(&database_path).unwrap();
-        let root = database_path.with_extension("assignment-secrets");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("owner-assignment"), "assignment-test-secret").unwrap();
-        (
-            AssignmentTestDaemon {
-                daemon: {
-                    let mut daemon = Daemon::new(Application::with_agent_dispatch(
-                        Box::new(records),
-                        Box::new(dispatch),
-                        Box::new(super::ServerAgentDispatchAdapterFactory {
-                            herdr: super::HerdrAdapterFactory::from_configuration_store(
-                                database_path.clone(),
-                            ),
-                            daemon_url: "http://127.0.0.1:45003".into(),
-                            capability_secret_root: std::env::temp_dir()
-                                .join("forge-test-capabilities"),
-                            cli_override: None,
-                        }),
-                        Box::new(TestInspector),
-                    ));
-                    daemon.capability_secret_root = Some(root);
-                    daemon
-                },
-                database_path,
-            },
-            "owner-assignment".into(),
-            target.id,
-        )
-    }
-
-    #[tokio::test]
-    async fn retirement_failure_revokes_access_and_retains_capacity_across_restart() {
-        let (fixture, assignment, _) = assignment_test_daemon();
-        let request = || forge_rpc::RetireAgentAssignmentRequest {
-            assignment_id: assignment.clone(),
-        };
-        // This fixture has no configured provider workspace: cleanup cannot be established.
-        assert!(
-            AgentDispatchApiServer::assignment_retire(&fixture.daemon(), request())
-                .await
-                .is_err()
-        );
-        let store = SqliteProjectRepository::open(&fixture.database_path).unwrap();
-        let info = store.agent_assignment_info(&assignment).unwrap();
-        assert!(
-            info.assignment.closed_at_millis.is_some(),
-            "retirement revokes even when cleanup fails"
-        );
-        assert!(info.capacity_reserved());
-        assert!(info.dispatch_hold.is_some());
-        let denied = AgentDispatchApiServer::task_start(
-            &fixture.daemon(),
-            forge_rpc::StartAssignmentTaskRequest {
-                assignment_id: assignment.clone(),
-                capability_id: assignment.clone(),
-                correlation_id: "after-retirement".into(),
-                task_id: info.assignment.record_id,
-            },
-        )
-        .await
-        .unwrap_err();
-        assert!(denied.to_string().contains("assignment-route-removed"));
-        assert!(
-            fixture
-                .daemon()
-                .assignment_session(&assignment, "assignment-test-secret")
-                .is_err()
-        );
-        drop(store);
-        // A closed Assignment with unfinished cleanup must remain retryable, not report success.
-        assert!(
-            AgentDispatchApiServer::assignment_retire(&fixture.daemon(), request())
-                .await
-                .is_err()
-        );
-        let store = SqliteProjectRepository::open(&fixture.database_path).unwrap();
-        assert!(
-            store
-                .agent_assignment_info(&assignment)
-                .unwrap()
-                .capacity_reserved()
-        );
-    }
-
-    #[tokio::test]
-    async fn unknown_resolution_requires_confirmation_and_revocation_and_preserves_other_blockers()
-    {
-        let (fixture, assignment, _) = assignment_test_daemon();
-        let store = SqliteProjectRepository::open(&fixture.database_path).unwrap();
-        for (kind, id) in [
-            ("provision-intent", "once"),
-            ("pane", "known-pane"),
-            ("retirement-pending", "operator"),
-        ] {
-            store
-                .add_agent_assignment_resource(&forge_app::NewAgentAssignmentResource {
-                    assignment_id: assignment.clone(),
-                    resource_kind: kind.into(),
-                    resource_id: id.into(),
-                })
-                .unwrap();
-        }
-        verify_unknown_resolution_request_validation(&fixture, &assignment).await;
-        verify_unknown_resolution_confirmation_and_persistence(&fixture, &assignment, store).await;
-    }
-
-    async fn verify_unknown_resolution_request_validation(
-        fixture: &AssignmentTestDaemon,
-        assignment: &str,
-    ) {
-        for field in ["secret", "capability_id", "capability", "correlation_id"] {
-            let mut payload = serde_json::json!({
-                "assignment_id": assignment,
-                "confirm_old_agent_cannot_act": true,
-                "confirm_unknown_resources_safe": true,
-            });
-            payload[field] = "agent-credential".into();
-            assert!(
-                serde_json::from_value::<forge_rpc::ResolveUnknownAgentResourcesRequest>(payload)
-                    .is_err()
-            );
-        }
-        let absent = serde_json::from_value::<forge_rpc::ResolveUnknownAgentResourcesRequest>(
-            serde_json::json!({"assignment_id": assignment}),
-        )
-        .unwrap();
-        assert!(
-            AgentDispatchApiServer::assignment_resolve_unknown(&fixture.daemon(), absent)
-                .await
-                .unwrap_err()
-                .to_string()
-                .contains("confirmation-required")
-        );
-        let missing = forge_rpc::ResolveUnknownAgentResourcesRequest {
-            assignment_id: "does-not-exist".into(),
-            confirm_old_agent_cannot_act: true,
-            confirm_unknown_resources_safe: true,
-        };
-        assert!(
-            AgentDispatchApiServer::assignment_resolve_unknown(&fixture.daemon(), missing)
-                .await
-                .unwrap_err()
-                .to_string()
-                .contains("assignment-not-found")
-        );
-    }
-
-    async fn verify_unknown_resolution_confirmation_and_persistence(
-        fixture: &AssignmentTestDaemon,
-        assignment: &str,
-        store: SqliteProjectRepository,
-    ) {
-        let assignment = assignment.to_owned();
-        let request = |agent, resources| forge_rpc::ResolveUnknownAgentResourcesRequest {
-            assignment_id: assignment.clone(),
-            confirm_old_agent_cannot_act: agent,
-            confirm_unknown_resources_safe: resources,
-        };
-        let resolve = |request| {
-            let daemon = fixture.daemon();
-            async move { AgentDispatchApiServer::assignment_resolve_unknown(&daemon, request).await }
-        };
-        assert!(
-            resolve(request(true, true))
-                .await
-                .unwrap_err()
-                .to_string()
-                .contains("assignment-not-revoked")
-        );
-        store
-            .close_agent_assignment(
-                &assignment,
-                forge_app::AgentAssignmentClosureReason::Retired,
-            )
-            .unwrap();
-        store
-            .hold_dispatch(
-                store.agent_assignment(&assignment).unwrap().record_id,
-                "operator review",
-            )
-            .unwrap();
-        for (agent, resources) in [(false, false), (true, false), (false, true)] {
-            assert!(
-                resolve(request(agent, resources))
-                    .await
-                    .unwrap_err()
-                    .to_string()
-                    .contains("confirmation-required")
-            );
-        }
-        let before = AgentDispatchApiServer::assignment_info(
-            &fixture.daemon(),
-            forge_rpc::AssignmentInfoRequest {
-                assignment_id: assignment.clone(),
-            },
-        )
-        .await
-        .unwrap();
-        assert!(before.unknown_resource_resolution.is_none());
-        assert!(
-            before
-                .resources
-                .iter()
-                .find(|r| r.resource_kind == "provision-intent")
-                .unwrap()
-                .retired_at_millis
-                .is_none()
-        );
-        let resolved = resolve(request(true, true)).await.unwrap();
-        assert!(resolved.capacity_reserved);
-        assert!(resolved.dispatch_hold.is_some());
-        assert!(
-            !resolved
-                .recovery_blockers
-                .iter()
-                .any(|b| b == "uncertain-provisioning")
-        );
-        let audit = resolved.unknown_resource_resolution.unwrap();
-        assert!(audit.confirmed_at_millis > 0);
-        assert_eq!(audit.authority, "trusted-operator-rpc");
-        assert!(audit.confirmation.contains("old agent can no longer act"));
-        assert!(audit.confirmation.contains("unknown resources"));
-        // Repeating the assertion must not rewrite the original audit timestamp.
-        assert_eq!(
-            resolve(request(true, true))
-                .await
-                .unwrap()
-                .unknown_resource_resolution,
-            Some(audit.clone())
-        );
-        drop(store);
-        verify_resolved_resource_persistence(&fixture.database_path, &assignment, audit);
-    }
-
-    fn verify_resolved_resource_persistence(
-        database_path: &Path,
-        assignment: &str,
-        audit: forge_rpc::UnknownResourceResolutionResponse,
-    ) {
-        let reopened = SqliteProjectRepository::open(database_path).unwrap();
-        let persisted: forge_rpc::AgentAssignmentInfoResponse =
-            reopened.agent_assignment_info(assignment).unwrap().into();
-        assert_eq!(persisted.unknown_resource_resolution, Some(audit));
-        assert!(persisted.capacity_reserved);
-        reopened
-            .retire_agent_assignment_resource(assignment, "pane", "known-pane")
-            .unwrap();
-        assert!(
-            reopened
-                .agent_assignment_info(assignment)
-                .unwrap()
-                .capacity_reserved(),
-            "retirement-pending still reserves capacity"
-        );
-        reopened
-            .retire_agent_assignment_resource(assignment, "retirement-pending", "operator")
-            .unwrap();
-        assert!(
-            !reopened
-                .agent_assignment_info(assignment)
-                .unwrap()
-                .capacity_reserved()
-        );
-        assert!(
-            reopened
-                .agent_assignment_info(assignment)
-                .unwrap()
-                .dispatch_hold
-                .is_some()
-        );
-        drop(reopened);
-        let after_restart = SqliteProjectRepository::open(database_path).unwrap();
-        assert!(
-            !after_restart
-                .agent_assignment_info(assignment)
-                .unwrap()
-                .capacity_reserved()
-        );
-        assert!(
-            after_restart
-                .agent_assignment_info(assignment)
-                .unwrap()
-                .unknown_resource_resolution
-                .is_some()
-        );
-    }
-
-    #[test]
-    fn retirement_rejects_assignment_credential_shaped_requests() {
-        assert!(
-            serde_json::from_value::<forge_rpc::RetireAgentAssignmentRequest>(serde_json::json!({
-                "assignment_id": "owner-assignment", "secret": "agent-secret"
-            }))
-            .is_err()
-        );
-    }
-
-    #[tokio::test]
-    #[allow(clippy::too_many_lines)]
-    async fn assignment_checks_are_bound_and_attributed() {
-        use forge_rpc::{
-            AssignmentApiServer, AssignmentCheckAssessRequest, AssignmentCheckListRequest,
-        };
-        let (fixture, assignment, _) = assignment_test_daemon();
-        let root = fixture.database_path.with_extension("check-secrets");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join(&assignment), "check-secret\n").unwrap();
-        let mut daemon = fixture.daemon();
-        daemon.capability_secret_root = Some(root.clone());
-        let checks = AssignmentApiServer::check_list(
-            &daemon,
-            AssignmentCheckListRequest {
-                assignment_id: assignment.clone(),
-                secret: "check-secret".into(),
-                compare_revision: None,
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(checks[0].name, "Implementation");
-        let rejected = AssignmentApiServer::check_assess(
-            &daemon,
-            AssignmentCheckAssessRequest {
-                assignment_id: assignment.clone(),
-                secret: "check-secret".into(),
-                check: checks[0].id,
-                expected_version: checks[0].version,
-                verdict: forge_app::checks::Verdict::Pass,
-                message: "deliverables verified".into(),
-                revision: None,
-                dirty: Some(false),
-            },
-        )
-        .await
-        .unwrap_err();
-        assert!(rejected.to_string().contains("attempt-required"));
-        let session = daemon
-            .assignment_session(&assignment, "check-secret")
-            .unwrap();
-        let store = SqliteProjectRepository::open(&fixture.database_path).unwrap();
-        let task = store.agent_assignment(&assignment).unwrap().record_id;
-        let check = checks[0].id;
-        let input = forge_app::checks::AssessmentInput {
-            actor: "forged operator".into(),
-            expected_version: checks[0].version,
-            verdict: forge_app::checks::Verdict::Fail,
-            message: "needs work".into(),
-            revision: Some("a".repeat(40)),
-            dirty: Some(true),
-        };
-        let before = store.list_record_updates(task).unwrap();
-        assert_eq!(
-            session.check_assess(check, &input).unwrap_err().code,
-            "attempt-required"
-        );
-        assert_eq!(store.list_record_updates(task).unwrap(), before);
-        let invalidation = forge_app::checks::InvalidationInput {
-            actor: "untrusted".into(),
-            expected_version: checks[0].version,
-            assessment_id: checks[0].latest_assessment.as_ref().unwrap().id,
-            message: "withdraw evidence".into(),
-            revision: Some("b".repeat(40)),
-            dirty: None,
-        };
-        let pending = AssignmentApiServer::check_invalidate(
-            &daemon,
-            forge_rpc::AssignmentCheckInvalidateRequest {
-                assignment_id: assignment.clone(),
-                secret: "check-secret".into(),
-                check,
-                expected_version: invalidation.expected_version,
-                assessment_id: invalidation.assessment_id,
-                message: invalidation.message.clone(),
-                revision: invalidation.revision.clone(),
-                dirty: invalidation.dirty,
-            },
-        )
-        .await
-        .unwrap();
-        assert_eq!(pending.current_verdict, None);
-        let i = pending
-            .latest_assessment
-            .as_ref()
-            .unwrap()
-            .invalidation
-            .as_ref()
-            .unwrap();
-        assert_eq!(i.actor, assignment);
-        assert_eq!(i.assignment_id.as_deref(), Some(assignment.as_str()));
-        let mut repeated = invalidation.clone();
-        repeated.expected_version = pending.version;
-        assert_eq!(
-            session.check_invalidate(check, &repeated).unwrap_err().code,
-            "invalid-transition"
-        );
-        repeated.assessment_id = checks[0].latest_assessment.as_ref().unwrap().id;
-        assert_eq!(
-            session.check_invalidate(check, &repeated).unwrap_err().code,
-            "invalid-transition"
-        );
-        let page = session
-            .check_show(check, None, 1, Some(&"a".repeat(40)))
-            .unwrap();
-        assert_eq!(page.activities.len(), 1);
-        assert_eq!(
-            page.check.latest_assessment.as_ref().unwrap().comparison,
-            forge_app::checks::RevisionComparison::Unknown
-        );
-        assert_eq!(
-            page.check
-                .latest_assessment
-                .as_ref()
-                .unwrap()
-                .invalidation
-                .as_ref()
-                .unwrap()
-                .comparison,
-            forge_app::checks::RevisionComparison::Mismatching
-        );
-        let next = session
-            .check_show(check, page.next_cursor, 1, None)
-            .unwrap();
-        assert!(next.activities[0].id > page.activities[0].id);
-        assert_eq!(
-            session.check_show(check, None, 101, None).unwrap_err().code,
-            "invalid-page"
-        );
-        // A related Task may be read through the existing context API, but its Checks
-        // cannot be substituted into own-Task operations.
-        let other = store
-            .agent_assignment("target-assignment")
-            .unwrap()
-            .record_id;
-        let foreign = store.list_record_checks(other).unwrap()[0].id;
-        assert!(session.record(other).is_ok());
-        assert_eq!(
-            session
-                .check_show(foreign, None, 10, None)
-                .unwrap_err()
-                .code,
-            "check-not-found"
-        );
-        let mut fresh = input.clone();
-        fresh.expected_version = pending.version;
-        assert_eq!(
-            session.check_assess(foreign, &fresh).unwrap_err().code,
-            "check-not-found"
-        );
-        assert!(
-            daemon
-                .assignment_session(&assignment, "wrong-secret")
-                .is_err()
-        );
-        std::fs::remove_file(root.join(&assignment)).unwrap();
-        assert_eq!(
-            session.check_list(None).unwrap_err().code,
-            "assignment-capability-denied"
-        );
-        std::fs::write(root.join(&assignment), "check-secret\n").unwrap();
-        // Satisfy existing lifecycle/dependency constraints before comparing Check gates.
-        check_tests::pass_checks(&store, other);
-        store
-            .start_owned_record(other, "target-assignment")
-            .unwrap();
-        store
-            .close_agent_assignment(
-                "target-assignment",
-                forge_app::AgentAssignmentClosureReason::Retired,
-            )
-            .unwrap();
-        store.done_record(other, None).unwrap();
-        session.acknowledge().unwrap();
-        session.start().unwrap();
-        // Pending completion reports exactly the repository's shared blockers.
-        let operator_error = store.done_record(task, None).unwrap_err();
-        let assignment_error = session.done(None, None).unwrap_err();
-        assert_eq!(operator_error, assignment_error);
-        assert!(operator_error.message.contains(&check.to_string()));
-        fresh.verdict = forge_app::checks::Verdict::Pass;
-        assert_eq!(
-            session.check_assess(check, &fresh).unwrap_err().code,
-            "attempt-required"
-        );
-        assert_eq!(store.record_work_state(task).unwrap().generation, 2);
-        store
-            .close_agent_assignment(
-                &assignment,
-                forge_app::AgentAssignmentClosureReason::Retired,
-            )
-            .unwrap();
-        assert_eq!(
-            session.check_list(None).unwrap_err().code,
-            "assignment-capability-denied"
-        );
-        assert_eq!(
-            session.check_assess(check, &fresh).unwrap_err().code,
-            "assignment-capability-denied"
-        );
-        let reopened = SqliteProjectRepository::open(&fixture.database_path).unwrap();
-        let persisted = reopened.show_record_check(task, check, None, 10).unwrap();
-        assert!(
-            persisted
-                .assessments
-                .iter()
-                .all(|a| a.assignment_id.is_none() && !a.attempt_id.is_empty())
-        );
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[tokio::test]
-    #[allow(clippy::too_many_lines)]
-    async fn assignment_template_checks_share_gates_and_reject_foreign_scope() {
-        use forge_app::check_templates::{CheckCriterion, TemplateReplacement};
-        let (fixture, _, _) = assignment_test_daemon_scoped(true);
-        let store = SqliteProjectRepository::open(&fixture.database_path).unwrap();
-        store
-            .replace_check_template(
-                "alpha",
-                &TemplateReplacement {
-                    expected_version: 0,
-                    actor: "operator".into(),
-                    message: "require review".into(),
-                    criteria: [
-                        forge_app::check_templates::baseline(),
-                        vec![CheckCriterion {
-                            name: "Review".into(),
-                            description: "Review deliverables".into(),
-                            profile_revision: None,
-                        }],
-                    ]
-                    .concat(),
-                },
-            )
-            .unwrap();
-        let task = store
-            .open_typed_record(&NewTypedRecord {
-                record_type: RecordType::Task,
-                body: "templated".into(),
-                project_slugs: vec!["alpha".into()],
-                generated_by_ids: vec![],
-            })
-            .unwrap();
-        let task = store
-            .set_stored_execution_mode(task.id, forge_app::ExecutionMode::Dispatched)
-            .unwrap();
-        store
-            .create_agent_assignment(&NewAgentAssignment {
-                id: "templated".into(),
-                record_id: task.id,
-                project_slug: "alpha".into(),
-                profile_revision: 1,
-            })
-            .unwrap();
-        let root = fixture.database_path.with_extension("template-secrets");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("templated"), "secret").unwrap();
-        let mut daemon = fixture.daemon();
-        daemon.capability_secret_root = Some(root.clone());
-        let session = daemon.assignment_session("templated", "secret").unwrap();
-        session.acknowledge().unwrap();
-        session.start().unwrap();
-        let checks = session.check_list(None).unwrap();
-        assert_eq!(
-            checks.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
-            ["Implementation", "Review"]
-        );
-        let error = session.done(None, None).unwrap_err();
-        assert_eq!(error, store.done_record(task.id, None).unwrap_err());
-        assert_eq!(error.code, "dispatched-completion-forbidden");
-        let input = forge_app::checks::AssessmentInput {
-            actor: "ignored".into(),
-            expected_version: 1,
-            verdict: forge_app::checks::Verdict::Pass,
-            message: "verified".into(),
-            revision: None,
-            dirty: None,
-        };
-        let mut invalid = input.clone();
-        invalid.message = " ".into();
-        let updates = store.list_record_updates(task.id).unwrap();
-        assert_eq!(
-            session
-                .check_assess(checks[0].id, &invalid)
-                .unwrap_err()
-                .code,
-            "invalid-assessment"
-        );
-        invalid.message = "ok".into();
-        invalid.revision = Some("short".into());
-        assert_eq!(
-            session
-                .check_assess(checks[0].id, &invalid)
-                .unwrap_err()
-                .code,
-            "invalid-revision"
-        );
-        assert_eq!(store.list_record_updates(task.id).unwrap(), updates);
-        assert_eq!(
-            session.check_assess(checks[0].id, &input).unwrap_err().code,
-            "attempt-required"
-        );
-        assert!(session.done(None, None).is_err());
-        // Cross-Workspace Check IDs do not acquire authority through capability requests.
-        forge_app::WorkspaceRepository::create_workspace(&store, "foreign", "Foreign", &root)
-            .unwrap();
-        let foreign_store = store.records_in_workspace("foreign").unwrap();
-        let foreign = foreign_store
-            .open_typed_record(&NewTypedRecord {
-                record_type: RecordType::Task,
-                body: "foreign".into(),
-                project_slugs: vec![],
-                generated_by_ids: vec![],
-            })
-            .unwrap();
-        let foreign_check = foreign_store
-            .list_record_checks(foreign.id)
-            .unwrap()
-            .remove(0);
-        assert!(session.record(foreign.id).is_err());
-        assert_eq!(
-            session
-                .check_assess(foreign_check.id, &input)
-                .unwrap_err()
-                .code,
-            "check-not-found"
-        );
-        assert_eq!(
-            session
-                .check_show(foreign_check.id, None, 1, None)
-                .unwrap_err()
-                .code,
-            "check-not-found"
-        );
-        assert_eq!(
-            session.check_assess(checks[1].id, &input).unwrap_err().code,
-            "attempt-required"
-        );
-        assert_eq!(
-            session.done(None, None).unwrap_err().code,
-            "dispatched-completion-forbidden"
-        );
-        let grilling = store
-            .open_typed_record(&NewTypedRecord {
-                record_type: RecordType::Grilling,
-                body: "decision".into(),
-                project_slugs: vec!["alpha".into()],
-                generated_by_ids: vec![],
-            })
-            .unwrap();
-        store
-            .create_agent_assignment(&NewAgentAssignment {
-                id: "grilling-checks".into(),
-                record_id: grilling.id,
-                project_slug: "alpha".into(),
-                profile_revision: 1,
-            })
-            .unwrap();
-        std::fs::write(root.join("grilling-checks"), "secret").unwrap();
-        let grilling_session = daemon
-            .assignment_session("grilling-checks", "secret")
-            .unwrap();
-        assert_eq!(
-            grilling_session.check_list(None).unwrap_err().code,
-            "invalid-record-type"
-        );
-        assert_eq!(
-            grilling_session
-                .check_assess(checks[0].id, &input)
-                .unwrap_err()
-                .code,
-            "invalid-record-type"
-        );
-        // Operator attribution remains explicitly distinct, even if it uses the same actor text.
-        check_tests::pass_checks(foreign_store.as_ref(), foreign.id);
-        let assessment = foreign_store.list_record_checks(foreign.id).unwrap()[0]
-            .latest_assessment
-            .clone()
-            .unwrap();
-        assert_eq!(assessment.assignment_id, None);
-        assert!(!assessment.attempt_id.is_empty());
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn assignment_check_wire_rejects_caller_identity_and_task_selection() {
-        let base = serde_json::json!({"assignmentId":"a", "secret":"s", "check":1,
-            "expectedVersion":1, "verdict":"pass", "message":"verified"});
-        for field in ["actor", "task", "target", "assignment_id", "criteria"] {
-            let mut request = base.clone();
-            request[field] = serde_json::json!("injected");
-            assert!(
-                serde_json::from_value::<forge_rpc::AssignmentCheckAssessRequest>(request).is_err()
-            );
-        }
-        let mut request = base;
-        request.as_object_mut().unwrap().remove("expectedVersion");
-        assert!(
-            serde_json::from_value::<forge_rpc::AssignmentCheckAssessRequest>(request).is_err()
-        );
-    }
-
-    #[tokio::test]
-    async fn assignment_info_does_not_invent_missing_evidence() {
-        let (fixture, assignment, _) = assignment_test_daemon();
-        let initial = AgentDispatchApiServer::assignment_info(
-            &fixture.daemon(),
-            forge_rpc::AssignmentInfoRequest {
-                assignment_id: assignment.clone(),
-            },
-        )
-        .await
-        .unwrap();
-        assert!(initial.resources.is_empty());
-        assert_eq!(initial.dispatch_hold, None);
-        assert_eq!(initial.acknowledged_at_millis, None);
-        assert_eq!(initial.launch_started_at_millis, None);
-        assert_eq!(initial.acknowledgement_deadline_millis, None);
-        assert!(initial.capacity_reserved);
-    }
-
-    #[tokio::test]
-    async fn assignment_info_reports_persisted_evidence_without_prompts_or_secrets() {
-        let (fixture, assignment, prerequisite) = assignment_test_daemon();
-        let store = SqliteProjectRepository::open(&fixture.database_path).unwrap();
-        let task_id = store.agent_assignment(&assignment).unwrap().record_id;
-        store
-            .unrelate_records(task_id, prerequisite, RecordRelationshipKind::DependsOn)
-            .unwrap();
-        store.edit_record(task_id, "PRIVATE TASK PROMPT").unwrap();
-        store.begin_agent_launch(&assignment, 1000).unwrap();
-        store
-            .guard_agent_provisioning(&assignment, 301_000)
-            .unwrap();
-        for (kind, id) in [("pane", "pane-live"), ("tab", "tab-retired")] {
-            store
-                .add_agent_assignment_resource(&forge_app::NewAgentAssignmentResource {
-                    assignment_id: assignment.clone(),
-                    resource_kind: kind.into(),
-                    resource_id: id.into(),
-                })
-                .unwrap();
-        }
-        store
-            .retire_agent_assignment_resource(&assignment, "tab", "tab-retired")
-            .unwrap();
-        let root = fixture.database_path.with_extension("info-secrets");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join(&assignment), "PRIVATE CAPABILITY VALUE\n").unwrap();
-        let mut daemon = fixture.daemon();
-        daemon.capability_secret_root = Some(root.clone());
-        let request = || forge_rpc::AssignmentInfoRequest {
-            assignment_id: assignment.clone(),
-        };
-        let before = AgentDispatchApiServer::assignment_info(&daemon, request())
-            .await
-            .unwrap();
-        assert_eq!(before.id, assignment);
-        assert_eq!(before.record_id, task_id);
-        assert_eq!(before.task_status, "open");
-        assert_eq!(before.state, "provisioning");
-        assert_eq!(before.launch_started_at_millis, Some(1000));
-        assert_eq!(before.acknowledgement_deadline_millis, Some(301_000));
-        assert_eq!(before.acknowledged_at_millis, None);
-        assert!(
-            before
-                .dispatch_hold
-                .as_deref()
-                .unwrap()
-                .contains("deadline expired")
-        );
-        assert!(before.capacity_reserved);
-        assert!(
-            before
-                .recovery_blockers
-                .contains(&"unretired-resources".into())
-        );
-        assert_eq!(before.resources.len(), 2);
-        assert!(
-            before
-                .resources
-                .iter()
-                .any(|r| r.resource_id == "tab-retired" && r.retired_at_millis.is_some())
-        );
-        let encoded = serde_json::to_string(&before).unwrap();
-        for private in [
-            "PRIVATE TASK PROMPT",
-            "PRIVATE CAPABILITY VALUE",
-            "agent-dispatch/task/v1",
-            "prompt_template",
-            "capability",
-            "secret",
-        ] {
-            assert!(!encoded.contains(private), "leaked {private}");
-        }
-        // A late acknowledgement must remain distinguishable from hold clearing.
-        store.acknowledge_agent_assignment(&assignment).unwrap();
-        let after = AgentDispatchApiServer::assignment_info(&daemon, request())
-            .await
-            .unwrap();
-        assert_eq!(after.state, "working");
-        assert!(after.acknowledged_at_millis.unwrap() > 301_000);
-        assert_eq!(after.dispatch_hold, before.dispatch_hold);
-        assert_eq!(
-            after.acknowledgement_deadline_millis,
-            before.acknowledgement_deadline_millis
-        );
-        assert!(
-            AgentDispatchApiServer::assignment_info(
-                &daemon,
-                forge_rpc::AssignmentInfoRequest {
-                    assignment_id: "missing".into(),
-                }
-            )
-            .await
-            .unwrap_err()
-            .data()
-            .unwrap()
-            .get()
-            .contains("assignment-not-found")
-        );
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[tokio::test]
-    async fn assignment_info_retains_closed_recovery_evidence_across_reopen() {
-        let (fixture, assignment, prerequisite) = assignment_test_daemon();
-        {
-            let store = SqliteProjectRepository::open(&fixture.database_path).unwrap();
-            let task = store.agent_assignment(&assignment).unwrap().record_id;
-            store
-                .unrelate_records(task, prerequisite, RecordRelationshipKind::DependsOn)
-                .unwrap();
-            store.begin_agent_provision(&assignment).unwrap();
-            store.hold_uncertain_agent_assignment(&assignment).unwrap();
-            store
-                .close_agent_assignment(
-                    &assignment,
-                    forge_app::AgentAssignmentClosureReason::Crashed,
-                )
-                .unwrap();
-        }
-        let request = || forge_rpc::AssignmentInfoRequest {
-            assignment_id: assignment.clone(),
-        };
-        let info = AgentDispatchApiServer::assignment_info(&fixture.daemon(), request())
-            .await
-            .unwrap();
-        assert!(info.closed_at_millis.is_some());
-        assert_eq!(info.closure_reason.as_deref(), Some("crashed"));
-        assert_eq!(info.launch_started_at_millis, None);
-        assert_eq!(info.acknowledgement_deadline_millis, None);
-        assert_eq!(info.acknowledged_at_millis, None);
-        assert!(info.capacity_reserved);
-        assert_eq!(
-            info.recovery_blockers,
-            ["unretired-resources", "uncertain-provisioning"]
-        );
-        {
-            let store = SqliteProjectRepository::open(&fixture.database_path).unwrap();
-            store.resume_dispatch(info.record_id).unwrap();
-        }
-        let resumed = AgentDispatchApiServer::assignment_info(&fixture.daemon(), request())
-            .await
-            .unwrap();
-        assert_eq!(resumed.dispatch_hold, None);
-        assert!(resumed.capacity_reserved);
-        assert_eq!(resumed.recovery_blockers, info.recovery_blockers);
-        {
-            let store = SqliteProjectRepository::open(&fixture.database_path).unwrap();
-            store
-                .retire_agent_assignment_resource(&assignment, "provision-intent", "once")
-                .unwrap();
-        }
-        let resolved = AgentDispatchApiServer::assignment_info(&fixture.daemon(), request())
-            .await
-            .unwrap();
-        assert!(!resolved.capacity_reserved);
-        assert!(resolved.recovery_blockers.is_empty());
-        assert!(resolved.resources[0].retired_at_millis.is_some());
-    }
-
-    #[tokio::test]
-    async fn assignment_info_uses_the_operator_contract_not_assignment_credentials() {
-        let (fixture, assignment, _) = assignment_test_daemon();
-        // Like resume and retirement, this read is on the existing trusted operator RPC
-        // surface. It does not authenticate operators or accept agent credentials.
-        let module = AgentDispatchApiServer::into_rpc(fixture.daemon());
-        let request = serde_json::json!({
-            "jsonrpc": "2.0", "id": 1, "method": forge_rpc::AGENT_DISPATCH_ASSIGNMENT_INFO_METHOD,
-            "params": [{"assignment_id": assignment, "secret": "PRIVATE SECRET"}],
-        });
-        let (response, _) = module
-            .raw_json_request(&request.to_string(), 1)
-            .await
-            .unwrap();
-        let denied: serde_json::Value = serde_json::from_str(response.get()).unwrap();
-        assert_eq!(denied["error"]["code"], -32602);
-        assert!(denied.get("result").is_none());
-        assert!(!response.get().contains("PRIVATE SECRET"));
-        let request = serde_json::json!({
-            "jsonrpc": "2.0", "id": 2, "method": forge_rpc::AGENT_DISPATCH_ASSIGNMENT_INFO_METHOD,
-            "params": [{"assignment_id": assignment}],
-        });
-        let (response, _) = module
-            .raw_json_request(&request.to_string(), 1)
-            .await
-            .unwrap();
-        let allowed: serde_json::Value = serde_json::from_str(response.get()).unwrap();
-        assert_eq!(allowed["result"]["id"], assignment);
-        assert!(allowed.get("error").is_none());
-    }
-
-    #[tokio::test]
-    async fn acknowledgement_requires_the_assignment_secret() {
-        let (fixture, assignment, _) = assignment_test_daemon();
-        let root = fixture.database_path.with_extension("secrets");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join(&assignment), "correct-secret\n").unwrap();
-        std::fs::write(root.join("target-assignment"), "other-secret\n").unwrap();
-        let mut daemon = fixture.daemon();
-        daemon.capability_secret_root = Some(root.clone());
-        let request = |secret: &str| forge_rpc::AcknowledgeAssignmentRequest {
-            assignment_id: assignment.clone(),
-            secret: secret.into(),
-            correlation_id: "test".into(),
-        };
-        assert!(
-            AgentDispatchApiServer::assignment_acknowledge(&daemon, request("wrong"))
-                .await
-                .is_err()
-        );
-        assert_eq!(
-            AgentDispatchApiServer::assignment_acknowledge(&daemon, request("correct-secret"))
-                .await
-                .unwrap()
-                .state,
-            "working"
-        );
-        assert_eq!(
-            AgentDispatchApiServer::assignment_acknowledge(&daemon, request("correct-secret"))
-                .await
-                .unwrap()
-                .state,
-            "working"
-        );
-        assert!(
-            AgentDispatchApiServer::assignment_acknowledge(
-                &daemon,
-                forge_rpc::AcknowledgeAssignmentRequest {
-                    assignment_id: "target-assignment".into(),
-                    secret: "correct-secret".into(),
-                    correlation_id: "cross".into()
-                }
-            )
-            .await
-            .is_err()
-        );
-        let store = SqliteProjectRepository::open(&fixture.database_path).unwrap();
-        store
-            .close_agent_assignment(
-                &assignment,
-                forge_app::AgentAssignmentClosureReason::Replaced,
-            )
-            .unwrap();
-        assert!(
-            AgentDispatchApiServer::assignment_acknowledge(&daemon, request("correct-secret"))
-                .await
-                .is_err()
-        );
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[tokio::test]
-    async fn authenticated_assignment_start_checks_secret_binding_and_retries() {
-        let (fixture, assignment, other_task) = assignment_test_daemon();
-        let root = fixture.database_path.with_extension("start-secrets");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join(&assignment), "correct-secret\n").unwrap();
-        let mut daemon = fixture.daemon();
-        daemon.capability_secret_root = Some(root.clone());
-        verify_assignment_before_ack(&daemon, &assignment, &fixture.database_path).await;
-        verify_authenticated_assignment_start(
-            &daemon,
-            &assignment,
-            other_task,
-            &fixture.database_path,
-        )
-        .await;
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    async fn verify_assignment_before_ack(daemon: &Daemon, assignment: &str, database_path: &Path) {
-        let daemon = daemon.clone();
-        let assignment = assignment.to_owned();
-        let read_request = |secret: &str| forge_rpc::AcknowledgeAssignmentRequest {
-            assignment_id: assignment.clone(),
-            secret: secret.into(),
-            correlation_id: "read".into(),
-        };
-        assert!(
-            AgentDispatchApiServer::assignment_instructions(
-                &daemon,
-                read_request("correct-secret")
-            )
-            .await
-            .is_err()
-        );
-        assert!(
-            AgentDispatchApiServer::assignment_instructions(&daemon, read_request("wrong"))
-                .await
-                .is_err()
-        );
-        let initial_store = SqliteProjectRepository::open(database_path).unwrap();
-        let owner_id = initial_store
-            .agent_assignment(&assignment)
-            .unwrap()
-            .record_id;
-        assert!(
-            AgentDispatchApiServer::assignment_task_start(
-                &daemon,
-                forge_rpc::AuthenticatedAssignmentTaskStartRequest {
-                    assignment_id: assignment.clone(),
-                    secret: "correct-secret".into(),
-                    correlation_id: "before-ack".into(),
-                    task_id: owner_id,
-                }
-            )
-            .await
-            .is_err()
-        );
-    }
-
-    async fn verify_authenticated_assignment_start(
-        daemon: &Daemon,
-        assignment: &str,
-        other_task: u64,
-        database_path: &Path,
-    ) {
-        let daemon = daemon.clone();
-        let assignment = assignment.to_owned();
-        let read_request = |secret: &str| forge_rpc::AcknowledgeAssignmentRequest {
-            assignment_id: assignment.clone(),
-            secret: secret.into(),
-            correlation_id: "read".into(),
-        };
-        let acknowledged = AgentDispatchApiServer::assignment_acknowledge(
-            &daemon,
-            forge_rpc::AcknowledgeAssignmentRequest {
-                assignment_id: assignment.clone(),
-                secret: "correct-secret".into(),
-                correlation_id: "ack".into(),
-            },
-        )
-        .await
-        .unwrap();
-        assert!(
-            AgentDispatchApiServer::assignment_instructions(
-                &daemon,
-                read_request("correct-secret")
-            )
-            .await
-            .is_err()
-        );
-        let request = |secret: &str, task_id| forge_rpc::AuthenticatedAssignmentTaskStartRequest {
-            assignment_id: assignment.clone(),
-            secret: secret.into(),
-            correlation_id: "start".into(),
-            task_id,
-        };
-        assert!(
-            AgentDispatchApiServer::assignment_task_start(
-                &daemon,
-                request("wrong", acknowledged.record_id)
-            )
-            .await
-            .is_err()
-        );
-        assert!(
-            AgentDispatchApiServer::assignment_task_start(
-                &daemon,
-                request("correct-secret", other_task)
-            )
-            .await
-            .is_err()
-        );
-        let store = SqliteProjectRepository::open(database_path).unwrap();
-        store
-            .start_owned_record(other_task, "target-assignment")
-            .unwrap();
-        check_tests::pass_checks(&store, other_task);
-        store
-            .close_agent_assignment(
-                "target-assignment",
-                forge_app::AgentAssignmentClosureReason::Retired,
-            )
-            .unwrap();
-        store.done_record(other_task, Some("done")).unwrap();
-        assert!(
-            AgentDispatchApiServer::assignment_task_start(
-                &daemon,
-                request("correct-secret", acknowledged.record_id)
-            )
-            .await
-            .is_ok()
-        );
-        assert!(
-            AgentDispatchApiServer::assignment_task_start(
-                &daemon,
-                request("correct-secret", acknowledged.record_id)
-            )
-            .await
-            .is_ok()
-        );
-        assert!(
-            AgentDispatchApiServer::assignment_instructions(
-                &daemon,
-                read_request("correct-secret"),
-            )
-            .await
-            .is_err(),
-            "acknowledged start without trusted context cannot release behavior"
-        );
-        assert!(
-            AgentDispatchApiServer::assignment_instructions(&daemon, read_request("wrong"))
-                .await
-                .is_err()
-        );
-        verify_revoked_assignment_start(
-            &daemon,
-            &assignment,
-            acknowledged.record_id,
-            database_path,
-        )
-        .await;
-    }
-
-    async fn verify_revoked_assignment_start(
-        daemon: &Daemon,
-        assignment: &str,
-        task_id: u64,
-        database_path: &Path,
-    ) {
-        let daemon = daemon.clone();
-        let assignment = assignment.to_owned();
-        let read_request = |secret: &str| forge_rpc::AcknowledgeAssignmentRequest {
-            assignment_id: assignment.clone(),
-            secret: secret.into(),
-            correlation_id: "read".into(),
-        };
-        let request = |secret: &str, task_id| forge_rpc::AuthenticatedAssignmentTaskStartRequest {
-            assignment_id: assignment.clone(),
-            secret: secret.into(),
-            correlation_id: "start".into(),
-            task_id,
-        };
-        let store = SqliteProjectRepository::open(database_path).unwrap();
-        store
-            .close_agent_assignment(
-                &assignment,
-                forge_app::AgentAssignmentClosureReason::Replaced,
-            )
-            .unwrap();
-        assert!(
-            AgentDispatchApiServer::assignment_instructions(
-                &daemon,
-                read_request("correct-secret")
-            )
-            .await
-            .is_err()
-        );
-        assert!(
-            AgentDispatchApiServer::assignment_task_start(
-                &daemon,
-                request("correct-secret", task_id)
-            )
-            .await
-            .is_err()
-        );
     }
 
     #[test]
@@ -4713,7 +1795,6 @@ mod tests {
                 body: "A daemon-backed Task".into(),
                 spec_id: spec.id,
                 generated_by_ids: vec![],
-                expected_template_version: None,
             }))
             .await
             .unwrap();
@@ -4794,7 +1875,6 @@ mod tests {
                     body: "Invalid child".into(),
                     spec_id: record.id,
                     generated_by_ids: vec![],
-                    expected_template_version: None,
                 }))
                 .await
                 .is_err()
@@ -4826,7 +1906,6 @@ mod tests {
             .done(selected(DoneRecordRequest {
                 id: record.id,
                 completion_resolution: Some("complete".into()),
-                force: false,
             }))
             .await
             .unwrap();

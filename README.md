@@ -1,13 +1,12 @@
 # Forge
 
 Forge tracks project work from planning to completion. A local daemon
-keeps Projects, Specs, Tasks, managed Git worktrees, and agent assignments in
+keeps Projects, Specs, Tasks, and managed Git worktrees in
 SQLite; the `forge` CLI operates on that shared state.
 
 - **Plan work:** register a Forge Workspace and its Git Projects, then create Specs and Tasks.
 - **Isolate implementation:** give Tasks their own managed worktrees and branches.
-- **Stay in control:** Forge never starts work by itself. Agent dispatch is
-  [unsupported](docs/dispatch.md); explicit recovery controls remain for earlier work.
+- **Stay in control:** Forge never starts work by itself and cannot launch an Agent.
 
 The daemon serves a read-only [Records dashboard](docs/development.md#browser-and-rpc)
 at `/records`, with Workspace selection, type/status filters, date sorting,
@@ -54,18 +53,21 @@ Use the Spec ID printed by that command to open a Task:
 forge task under-spec --body 'Implement the migration' --spec <spec-id>
 ```
 
-For manual work, use the returned Task ID to advance it:
+Start the Spec when its plan is ready, then start and complete the Task with
+its returned ID:
 
 ```sh
+forge record start <spec-id>
 forge record start <task-id>
-# Do the work, pass its Checks, then record its completion.
-forge record done <task-id> --resolution 'Implemented and verified'
+forge record done <task-id> --message 'Implemented and verified'
 ```
 
-Records normally advance from `open` to `in-progress` to `done`. A Spec can be
-completed after its Tasks are done. Start the Spec before its Tasks. Every Check must
-pass before a Task completes; see [manual completion](docs/manual-release.md).
-Nothing runs automatically: each step is an explicit command.
+Records move from `open` to `in-progress` to `done`, and `forge record reopen`
+returns one to `open`. A Task under an Open Spec cannot start, a Record cannot
+start until the Records it waits for are done, and a parent cannot be completed
+while a child is unfinished. Nothing else refuses a move: Checks and Findings are
+optional notes. See [the lifecycle](docs/records.md#lifecycle). Nothing runs
+automatically: each step is an explicit command.
 
 ## Agent skills
 
@@ -83,11 +85,13 @@ npx skills add mattpocock/skills --skill grill-me writing-for-agents improve-cod
 
 | Skill | Description |
 | --- | --- |
-| [forge](skills/forge/SKILL.md) | Manage Forge records, worktrees, and assignment recovery; agent dispatch is unsupported. |
-| [spec](skills/spec/SKILL.md) | Publish a Spec. Planning its Tasks into Forge returns with Reduce, the planned later change that removes dispatch, Assignments, Agent Profiles, Stacks and blocking Checks. Requires the `forge` skill. |
+| [forge](skills/forge/SKILL.md) | Track work in Forge: Records, claiming and completing Tasks, ready work, Checks and Findings, and worktrees. |
+| [spec](skills/spec/SKILL.md) | Publish a Spec and plan it into a linear chain of Tasks, or add missing Tasks to its plan. Requires the `forge` skill. |
 | [grilling](skills/grilling/SKILL.md) | Stress-test a plan or idea through structured questions and explicit decisions. |
 | [broker](skills/broker/SKILL.md) | Exchange Messages with other running coding agents and spawn new ones. Requires an installed [broker](docs/broker.md). |
 | [domain-modeling](skills/domain-modeling/SKILL.md) | Clarify domain terminology, maintain a glossary, and record architectural decisions. |
+| [review-implementation](skills/review-implementation/SKILL.md) | Review a Task's changes against what the Task and its Spec asked for. |
+| [review-coding-standards](skills/review-coding-standards/SKILL.md) | Review code changes against the project's coding standards. |
 
 Each skill directory is directly installable and includes its required local
 references. To install `spec` individually, also install its named dependency:
@@ -107,13 +111,10 @@ uses installed CLI help; no Forge source checkout or online manual is required.
 | [CLI examples](docs/cli-examples.md) | Illustrative commands for repository readers; installed skills use CLI help |
 | [Workspaces](docs/workspaces.md) | Registration, selection, filesystem boundaries, and configuration ownership |
 | [Projects](docs/projects.md) | Workspace-local identities, nested main checkouts, and canonical roots |
-| [Records](docs/records.md) | Scope, lifecycle, hierarchy, and provenance |
-| [Task stacks](docs/stacks.md) | Linear branch inheritance and verified non-draft PR publication |
-| [Managed worktrees](docs/worktrees.md) | Manual checkout creation, safety checks, and repair |
-| [Dispatcher](docs/dispatch.md) | Unsupported explicit Record dispatch: configuration, launch, and ownership boundaries |
-| [Assignment recovery](docs/assignment-recovery.md) | Investigation, retirement, unknown resources, and holds |
+| [Records](docs/records.md) | Scope, lifecycle, relationships, Checks and Findings, and readiness |
+| [Managed worktrees](docs/worktrees.md) | Checkout creation, setup hooks, safety checks, and recovery |
 | [Forgeup operations](crates/docs/forgeup.md) | Revision registration, selection, daemon lifecycle, and recovery |
-| [Revision State upgrades](docs/state-upgrades.md) | Explicit database copy-and-upgrade, activation, rollback, and crash recovery |
+| [Revision State upgrades](docs/state-upgrades.md) | The schema 20 to 21 upgrade, dropped data and the archive, activation, limited rollback, and crash recovery |
 | [Broker](docs/broker.md) | Messages between coding agents, independent of Forge: installation, upgrades, backups, rollback, and accepted limits |
 | [Development](docs/development.md) | Source setup, manual daemon endpoints, browser/RPC, and verification |
 | [Database structure](crates/store/README.md) | SQLite tables, relationships, constraints, indexes, and initialization |
@@ -124,11 +125,9 @@ uses installed CLI help; no Forge source checkout or online manual is required.
 The daemon uses **unauthenticated plaintext HTTP** and binds to loopback by
 default. Its operator RPC surface can mutate state; keep access restricted to
 trusted clients. A non-loopback bind is suitable only for an explicitly trusted
-private network, not public exposure. Assignment capabilities restrict agent
-operations but do not authenticate operator clients.
+private network, not public exposure.
 
 Workspace selection is routing, not authentication or OS/process isolation.
-Forge and Herdr Workspaces are distinct; no Herdr plugin or upstream change is required.
 
 Authentication, TLS termination, browser mutations, CSRF handling, and CORS access
 are not provided by this foundation.
@@ -141,6 +140,7 @@ Run the intended quality gate from the repository root:
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+git diff --check
 ```
 
 These are verification commands, not a claim that the current checkout passes
