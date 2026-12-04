@@ -1,3 +1,7 @@
+---
+Status: partially superseded by ADR-0002 (forgeup now manages the broker as a Tool)
+---
+
 # Independent broker with its own daemon, outside forgeup
 
 Agents need to exchange messages and start one another, whether or not their work is tracked in Forge. The broker is a separate context in this workspace: crate and binary `broker`, with its own daemon and database. It depends on no Forge crate, no Forge crate depends on it, and forgeup neither installs nor manages it.

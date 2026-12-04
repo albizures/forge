@@ -1,8 +1,12 @@
-# Forge Runtime
+# Records
 
-The Forge Runtime context is the product domain implemented by Forge's Rust components. It exists to provide Forge's user-facing and supporting capabilities as one cohesive system.
+The Records context is the domain of the `forge-records` **Tool**: it tracks specs, tasks and other Records for a Workspace.
 
 ## Language
+
+### Revision management (legacy)
+
+These terms describe the current `forgeup`. They are superseded by the [Forgeup](./forgeup/CONTEXT.md) context's **Tool**, **Tool Manager**, **Profile** and **Tool Contract**, and are removed when the record system joins the Forge family.
 
 **Forge Revision**:
 An installed Forge build identified primarily by its source commit ID and optionally labelled with its release version.
@@ -59,6 +63,8 @@ _Avoid_: daemon API, server protocol
 **Daemon Instance**:
 One launch of a Managed Daemon, identified by a Forgeup-generated random instance ID that the daemon reports for ownership verification.
 _Avoid_: revision, daemon version
+
+### Records
 
 **Forge Workspace**:
 A Forge-owned boundary with a fixed filesystem root that groups Projects and Records.
@@ -131,6 +137,10 @@ _Avoid_: specification, issue
 **Task**:
 A leaf Record type that represents a unit of work with exactly one Project when opened under a Project-scoped Wayfinder, selected from that Wayfinder's Project Scope; a Projectless Wayfinder's Task remains Projectless. It may also be opened under one Spec, from which it receives its Project Scope, or opened without a parent. Its membership and scope are immutable after opening.
 _Avoid_: subtask, to-do
+
+**Checkout**:
+The folder where a **Task**'s work happens, recorded by path however it was created; Records keeps and reports it but never creates or removes it. A Task has at most one.
+_Avoid_: worktree, workdir, claim
 
 **Check**:
 An optional, immutable note on any Record recording one named judgement: a name, a pass or fail verdict, text, an optional author and a time. For each name, compared trimmed and ignoring case, the newest Check is current. A Check never refuses or changes any operation.
