@@ -114,9 +114,8 @@ fn copy_in(
     let tool_dir = home.tool_dir(tool);
     home.ensure_dir(&tool_dir)
         .map_err(|error| format!("could not create {}: {error}", tool_dir.display()))?;
-    let temp = ForgeHome::temp_path(&tool_dir, key);
-    let built = (|| {
-        home.ensure_dir(&temp)
+    ForgeHome::put_in_place(&home.build_dir(tool, key), |temp| {
+        home.ensure_dir(temp)
             .map_err(|error| format!("could not create {}: {error}", temp.display()))?;
         let binary = temp.join(tool.program_name());
         copy_file(source, &binary)
@@ -137,16 +136,8 @@ fn copy_in(
         write_new(&identity_file, output.stdout.as_bytes(), 0o444)
             .map_err(|error| format!("could not write {}: {error}", identity_file.display()))?;
         fs::set_permissions(&binary, fs::Permissions::from_mode(0o555))
-            .map_err(|error| format!("could not seal {}: {error}", binary.display()))?;
-        let build = home.build_dir(tool, key);
-        fs::rename(&temp, &build)
-            .map_err(|error| format!("could not put {} in place: {error}", build.display()))
-    })();
-    if built.is_err() {
-        // Best effort: a temp directory left here is removed by the next mutating run.
-        let _ = fs::remove_dir_all(&temp);
-    }
-    built
+            .map_err(|error| format!("could not seal {}: {error}", binary.display()))
+    })
 }
 
 /// Runs identity on a file just written. Another thread of this process that forks while the

@@ -87,21 +87,17 @@ pub(crate) fn find_shim(home: &ForgeHome, tool: &ToolName) -> io::Result<FoundSh
 ///
 /// A failure to write; the temp file is then removed.
 pub fn write_shim(home: &ForgeHome, tool: &ToolName) -> io::Result<()> {
-    let bin = home.bin_dir();
-    home.ensure_dir(&bin)?;
-    let temp = ForgeHome::temp_path(&bin, &tool.program_name());
-    let written = (|| {
+    home.ensure_dir(&home.bin_dir())?;
+    ForgeHome::put_in_place(&home.shim(tool), |temp| {
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o755)
-            .open(&temp)?;
-        file.write_all(shim_text(home, tool).as_bytes())?;
-        file.sync_all()?;
-        fs::rename(&temp, home.shim(tool))
-    })();
-    if written.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
-    written
+            .open(temp)
+            .map_err(|error| error.to_string())?;
+        file.write_all(shim_text(home, tool).as_bytes())
+            .and_then(|()| file.sync_all())
+            .map_err(|error| error.to_string())
+    })
+    .map_err(io::Error::other)
 }

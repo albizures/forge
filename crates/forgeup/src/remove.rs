@@ -1,10 +1,6 @@
 //! `forgeup remove`: deletes an installed build that no Profile pins.
 
-use crate::{
-    Context,
-    home::{ForgeHome, remove_tree},
-    lock::Lock,
-};
+use crate::{Context, home::ForgeHome, lock::Lock};
 use forge_tool_contract::ToolName;
 use std::{fs, io::ErrorKind, path::Path};
 
@@ -49,7 +45,7 @@ pub(crate) fn remove(context: &mut Context<'_>, tool: &str, key: &str) -> Result
 
     // The build goes first, under a temp name: from here on it is gone, and a crash leaves
     // only a temp directory the next mutating run removes.
-    discard(&home.build_dir(&tool, &key))?;
+    ForgeHome::discard(&home.build_dir(&tool, &key))?;
     for profile in &profiles {
         let link = home.previous_link(profile, &tool);
         if ForgeHome::linked_key(&link, &tool).as_deref() == Some(&key) {
@@ -64,7 +60,7 @@ pub(crate) fn remove(context: &mut Context<'_>, tool: &str, key: &str) -> Result
         ))?;
     }
     if last {
-        discard(&home.tool_dir(&tool))?;
+        ForgeHome::discard(&home.tool_dir(&tool))?;
         context.say(&format!(
             "removed {program}'s shim and service template: no build of it is left"
         ))?;
@@ -92,19 +88,6 @@ fn refuse_enabled(context: &Context<'_>, home: &ForgeHome, tool: &ToolName) -> R
          forgeup stop {tool} --profile <p>",
         enabled.join(", ")
     ))
-}
-
-/// Renames directory `dir` to a temp name beside it, then removes it.
-fn discard(dir: &Path) -> Result<(), String> {
-    let parent = dir.parent().ok_or("a directory without a parent")?;
-    let name = dir
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("dir");
-    let temp = ForgeHome::temp_path(parent, name);
-    fs::rename(dir, &temp)
-        .map_err(|error| format!("could not remove {}: {error}", dir.display()))?;
-    remove_tree(&temp).map_err(|error| format!("could not remove {}: {error}", temp.display()))
 }
 
 fn remove_link(link: &Path) -> Result<(), String> {

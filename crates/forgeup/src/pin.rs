@@ -87,17 +87,9 @@ fn warn_if_running(
 }
 
 /// Points `link` at `target` through a temp link renamed into place.
-pub(crate) fn replace_link(link: &Path, target: &Path) -> Result<(), String> {
-    let dir = link.parent().ok_or("a link without a directory")?;
-    let name = link
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("link");
-    let temp = ForgeHome::temp_path(dir, name);
-    let written = symlink(target, &temp).and_then(|()| fs::rename(&temp, link));
-    if written.is_err() {
-        // Best effort: a temp link left here is removed by the next mutating run.
-        let _ = fs::remove_file(&temp);
-    }
-    written.map_err(|error| format!("could not write {}: {error}", link.display()))
+fn replace_link(link: &Path, target: &Path) -> Result<(), String> {
+    ForgeHome::put_in_place(link, |temp| {
+        symlink(target, temp)
+            .map_err(|error| format!("could not write {}: {error}", link.display()))
+    })
 }

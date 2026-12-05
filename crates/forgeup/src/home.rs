@@ -389,6 +389,47 @@ impl ForgeHome {
         dir.join(format!("{TEMP_PREFIX}{}-{n}-{name}", std::process::id()))
     }
 
+    /// Builds something at a fresh temp path beside `target` with `build`, then renames it
+    /// over `target`. On failure the temp is removed; if that fails too, the error says so
+    /// (the next mutating run removes it).
+    ///
+    /// # Errors
+    ///
+    /// `build`'s error, or the failure to rename, each with any failure to clean up.
+    pub(crate) fn put_in_place(
+        target: &Path,
+        build: impl FnOnce(&Path) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let (dir, name) = beside(target)?;
+        let temp = Self::temp_path(dir, name);
+        let put = build(&temp).and_then(|()| {
+            fs::rename(&temp, target)
+                .map_err(|error| format!("could not put {} in place: {error}", target.display()))
+        });
+        put.map_err(|error| match remove_any(&temp) {
+            Err(cleanup) if cleanup.kind() != ErrorKind::NotFound => format!(
+                "{error}; and could not remove {} ({cleanup}), which the next mutating run removes",
+                temp.display()
+            ),
+            _ => error,
+        })
+    }
+
+    /// Removes directory `dir`: renamed to a temp name beside it first, so it is gone at once,
+    /// then removed with [`remove_tree`]. A crash in between leaves only a temp directory, which
+    /// the next mutating run removes.
+    ///
+    /// # Errors
+    ///
+    /// The failure to rename or to remove.
+    pub(crate) fn discard(dir: &Path) -> Result<(), String> {
+        let (parent, name) = beside(dir)?;
+        let temp = Self::temp_path(parent, name);
+        fs::rename(dir, &temp)
+            .map_err(|error| format!("could not remove {}: {error}", dir.display()))?;
+        remove_tree(&temp).map_err(|error| format!("could not remove {}: {error}", temp.display()))
+    }
+
     /// Removes the temp files and directories a crashed run left. Only call it under the lock.
     ///
     /// # Errors
@@ -433,6 +474,18 @@ impl ForgeHome {
         found.sort();
         Ok(found)
     }
+}
+
+/// The directory `path` is in, and its name, for a temp path beside it.
+fn beside(path: &Path) -> Result<(&Path, &str), String> {
+    let dir = path
+        .parent()
+        .ok_or_else(|| format!("{} has no parent directory", path.display()))?;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("temp");
+    Ok((dir, name))
 }
 
 /// The UTF-8 names in `dir`; none if it is missing or not a directory.

@@ -1,11 +1,6 @@
 //! `forgeup profile`: create (empty or cloned), delete and list Profiles.
 
-use crate::{
-    Context, ProfileName,
-    home::{ForgeHome, remove_tree},
-    lock::Lock,
-    service::UnitState,
-};
+use crate::{Context, ProfileName, home::ForgeHome, lock::Lock, service::UnitState};
 use forge_tool_contract::ToolName;
 use serde_json::{Value, json};
 use std::{
@@ -50,14 +45,10 @@ pub(crate) fn create(
     let profiles_dir = home.profiles_dir();
     home.ensure_dir(&profiles_dir)
         .map_err(|error| format!("could not create {}: {error}", profiles_dir.display()))?;
-    let temp = ForgeHome::temp_path(&profiles_dir, profile.as_str());
-    let built =
-        build(&home, &temp, source.as_ref(), &contents).and_then(|()| fs::rename(&temp, &dir));
-    if let Err(error) = built {
-        // Best effort: a temp directory left here is removed by the next mutating run.
-        let _ = remove_tree(&temp);
-        return Err(format!("could not create Profile {profile}: {error}"));
-    }
+    ForgeHome::put_in_place(&dir, |temp| {
+        build(&home, temp, source.as_ref(), &contents).map_err(|error| error.to_string())
+    })
+    .map_err(|error| format!("could not create Profile {profile}: {error}"))?;
     match source {
         None => context.say(&format!("created Profile {profile}")),
         Some(source) => context.say(&format!("created Profile {profile} from {source}")),
@@ -231,12 +222,7 @@ pub(crate) fn delete(context: &mut Context<'_>, name: &str) -> Result<(), String
                 })?;
         }
     }
-    // Renamed away first, so the Profile is gone at once; a crashed run's leftover is a temp
-    // directory the next mutating run removes.
-    let temp = ForgeHome::temp_path(&home.profiles_dir(), profile.as_str());
-    fs::rename(&dir, &temp)
-        .map_err(|error| format!("could not delete {}: {error}", dir.display()))?;
-    remove_tree(&temp).map_err(|error| format!("could not remove {}: {error}", temp.display()))?;
+    ForgeHome::discard(&dir)?;
     context.say(&format!("deleted Profile {profile}"))
 }
 
