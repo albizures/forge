@@ -17,7 +17,7 @@ use forge_cli::{
     request_project_setup_hook_show, request_record_comments, request_record_updates,
     request_register_project_selected, request_relate_record, request_select_project,
     request_show_record, request_start_record, request_status, request_unrelate_record,
-    resolve_endpoint as resolve_managed_endpoint,
+    resolve_endpoint as resolve_server_endpoint,
 };
 use std::io::Read;
 
@@ -801,7 +801,7 @@ async fn worktree(command: WorktreeCommand, workspace: Option<String>) -> i32 {
 }
 
 async fn resolve_endpoint(flag: Option<&str>) -> String {
-    match resolve_managed_endpoint(flag).await {
+    match resolve_server_endpoint(flag).await {
         Ok(endpoint) => endpoint,
         Err(error) => {
             eprintln!("forge: {error}");

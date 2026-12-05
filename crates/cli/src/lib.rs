@@ -15,70 +15,34 @@ use forge_rpc::{
     RelateRecordRequest, SystemApiClient, SystemStatusResponse,
 };
 use jsonrpsee::http_client::HttpClientBuilder;
-use sha2::{Digest, Sha256};
-use std::{env, fs, time::Duration};
-pub const DEFAULT_SERVER_URL: &str = "http://127.0.0.1:45003/rpc";
+use std::{env, time::Duration};
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
-#[must_use]
-pub fn server_url(flag: Option<&str>, environment: Option<&str>) -> String {
-    flag.or(environment)
-        .unwrap_or(DEFAULT_SERVER_URL)
-        .to_owned()
-}
-/// Resolves the endpoint for one ordinary CLI command.
-///
-/// An explicit flag or environment value is an Endpoint Override. It returns
-/// immediately, so managed endpoint resolution added here remains entirely
-/// below the no-override branch.
+/// The error when neither `--server-url` nor `FORGE_SERVER_URL` names a daemon.
+pub const NO_ENDPOINT: &str = "no Forge daemon endpoint: pass --server-url or set FORGE_SERVER_URL";
+
+/// Chooses the daemon endpoint: the flag, else the environment value.
 ///
 /// # Errors
 ///
-/// Returns an actionable error when the active Revision cannot be read,
-/// attested, or started.
+/// Returns [`NO_ENDPOINT`] when neither is given.
+pub fn server_url(flag: Option<&str>, environment: Option<&str>) -> Result<String, String> {
+    flag.or(environment)
+        .map(str::to_owned)
+        .ok_or_else(|| NO_ENDPOINT.to_owned())
+}
+
+/// Resolves the endpoint for one ordinary CLI command from `--server-url`,
+/// else `FORGE_SERVER_URL`.
+///
+/// # Errors
+///
+/// Returns [`NO_ENDPOINT`] when neither is given.
 #[allow(clippy::unused_async)] // Kept async for uniform command endpoint resolution.
 pub async fn resolve_endpoint(flag: Option<&str>) -> Result<String, String> {
-    if let Some(endpoint) = flag.or(env::var("FORGE_SERVER_URL").ok().as_deref()) {
-        return Ok(endpoint.to_owned());
-    }
-
-    let installation = forgeup::active_installation().map_err(|error| managed_error(&error))?;
-    let executable = std::env::current_exe()
-        .map_err(|error| format!("could not identify this Forge CLI executable: {error}"))?;
-    let hash = sha256(&executable)?;
-    let identity = forge_build_info::current();
-    if hash != installation.cli_sha256
-        || identity.commit != installation.identity.commit
-        || identity.dirty != installation.identity.dirty
-        || identity.management_protocol_revision
-            != installation.identity.management_protocol_revision
-        || identity.version != installation.identity.version
-    {
-        return Err(format!(
-            "this Forge CLI is not the active Revision `{}`; run `forgeup use {}` or provide --server-url / FORGE_SERVER_URL",
-            installation.selector, installation.selector
-        ));
-    }
-
-    forgeup::ensure_active_daemon().map_err(|error| managed_error(&error))?;
-    Ok(format!("http://{}/rpc", installation.endpoint))
+    server_url(flag, env::var("FORGE_SERVER_URL").ok().as_deref())
 }
 
-fn sha256(path: &std::path::Path) -> Result<String, String> {
-    let contents = fs::read(path).map_err(|error| {
-        format!(
-            "could not hash Forge CLI executable `{}`: {error}",
-            path.display()
-        )
-    })?;
-    Ok(format!("{:x}", Sha256::digest(contents)))
-}
-
-fn managed_error(error: &forgeup::ForgeupError) -> String {
-    format!(
-        "could not resolve the active Forge Revision: {error}. Run `forgeup use <selector>` or provide --server-url / FORGE_SERVER_URL"
-    )
-}
 fn client(url: &str) -> Result<jsonrpsee::http_client::HttpClient, String> {
     HttpClientBuilder::default()
         .request_timeout(REQUEST_TIMEOUT)
@@ -1127,24 +1091,18 @@ mod tests {
         .with_workspace_repository(Box::new(workspace))
     }
     #[test]
-    fn endpoint_configuration_prioritizes_flag_then_environment_then_default() {
+    fn endpoint_configuration_prioritizes_flag_then_environment() {
         assert_eq!(
-            server_url(Some("http://flag/rpc"), Some("http://environment/rpc")),
+            server_url(Some("http://flag/rpc"), Some("http://environment/rpc")).unwrap(),
             "http://flag/rpc"
         );
         assert_eq!(
-            server_url(None, Some("http://environment/rpc")),
+            server_url(None, Some("http://environment/rpc")).unwrap(),
             "http://environment/rpc"
         );
-        assert_eq!(server_url(None, None), DEFAULT_SERVER_URL);
-    }
-    #[tokio::test]
-    async fn endpoint_override_resolves_without_managed_endpoint_work() {
         assert_eq!(
-            resolve_endpoint(Some("http://manual-daemon/rpc"))
-                .await
-                .unwrap(),
-            "http://manual-daemon/rpc"
+            server_url(None, None).unwrap_err(),
+            "no Forge daemon endpoint: pass --server-url or set FORGE_SERVER_URL"
         );
     }
 
