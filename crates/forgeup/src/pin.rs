@@ -87,7 +87,7 @@ fn warn_if_running(
 }
 
 /// Points `link` at `target` through a temp link renamed into place.
-fn replace_link(link: &Path, target: &Path) -> Result<(), String> {
+pub(crate) fn replace_link(link: &Path, target: &Path) -> Result<(), String> {
     let dir = link.parent().ok_or("a link without a directory")?;
     let name = link
         .file_name()

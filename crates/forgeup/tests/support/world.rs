@@ -1,6 +1,9 @@
 //! A temp Forge Home driven through the command entry point with the in-memory fake.
 
-use forgeup::{Environment, Timing, run, service::fake::FakeServiceManager};
+use forgeup::{
+    Environment, Timing, run,
+    service::{ServiceManager, fake::FakeServiceManager},
+};
 use std::{
     fs,
     io::ErrorKind,
@@ -22,23 +25,31 @@ pub struct Out {
     pub stderr: String,
 }
 
-/// A temp directory holding a Forge Home (`<dir>/home`) and stand-in binaries (`<dir>/build`).
-pub struct World {
+/// A temp directory holding a Forge Home (`<dir>/home`) and stand-in binaries (`<dir>/build`),
+/// driven with the service manager `fake`: the in-memory fake unless a test picks another.
+pub struct World<S = FakeServiceManager> {
     dir: TempDir,
     pub forge_home: PathBuf,
-    pub fake: FakeServiceManager,
+    pub fake: S,
     pub timing: Timing,
 }
 
 impl World {
     pub fn new() -> Self {
+        Self::with_service(FakeServiceManager::new())
+    }
+}
+
+impl<S: ServiceManager> World<S> {
+    /// A World driven with `service`.
+    pub fn with_service(service: S) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let forge_home = dir.path().join("home");
         fs::create_dir(dir.path().join("build")).unwrap();
         Self {
             dir,
             forge_home,
-            fake: FakeServiceManager::new(),
+            fake: service,
             timing: Timing {
                 identity_timeout: Duration::from_secs(10),
                 ..Timing::default()

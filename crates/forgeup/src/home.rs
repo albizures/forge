@@ -247,6 +247,24 @@ impl ForgeHome {
         Ok(found)
     }
 
+    /// The Tools a Profile contains, its pin links, in name order.
+    ///
+    /// # Errors
+    ///
+    /// A failure to read the Profile's directory, other than its absence.
+    pub fn pinned_tools(&self, profile: &ProfileName) -> io::Result<Vec<ToolName>> {
+        let mut found: Vec<ToolName> = entry_names(&self.profile_dir(profile))?
+            .iter()
+            .filter_map(|name| ToolName::new(name.strip_prefix("forge-")?).ok())
+            .filter(|tool| {
+                fs::symlink_metadata(self.pin_link(profile, tool))
+                    .is_ok_and(|meta| meta.file_type().is_symlink())
+            })
+            .collect();
+        found.sort();
+        Ok(found)
+    }
+
     /// Resolves `given` to one installed key of `tool`: the key itself, or a prefix of exactly
     /// one key.
     ///
