@@ -8,11 +8,13 @@ mod install;
 mod lifecycle;
 mod list;
 mod lock;
+mod logs;
 mod pin;
 mod profile;
 mod readiness;
 pub mod service;
 mod shim;
+mod status;
 
 pub use home::ForgeHome;
 pub use profile::ProfileName;
@@ -126,6 +128,35 @@ enum Command {
     /// Restart a running Tool in a Profile, or every Tool it pins, onto its pinned build, and
     /// wait until each is ready. A Tool that isn't running fails: use `forgeup start`.
     Restart(Lifecycle),
+    /// Show each Tool in each Profile: its pin, its state, the build it runs, "restart
+    /// pending", "not answering", "rollback available" and "data without a pin".
+    ///
+    /// Takes no lock, and exits 0 whatever the daemons' states.
+    Status {
+        /// Only this Tool [default: every Tool].
+        tool: Option<String>,
+        /// Only this Profile [default: every Profile].
+        #[arg(long)]
+        profile: Option<String>,
+        /// Print `[{profile, tool, pinned, previous, state, exit, restarts, enabled,
+        /// running: {identity, started} | null}]`.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the logs of one Tool in one Profile, of a whole Profile, or of everything.
+    Logs {
+        /// The Tool, in `--profile` or else the Default Profile [default: every Tool].
+        tool: Option<String>,
+        /// The Profile [default: every Profile, or the Default Profile with a Tool].
+        #[arg(long)]
+        profile: Option<String>,
+        /// Keep writing new lines as they come.
+        #[arg(long)]
+        follow: bool,
+        /// How many of the last lines to show [default: the service manager's].
+        #[arg(long)]
+        lines: Option<usize>,
+    },
 }
 
 /// The arguments of `start`, `stop` and `restart`.
@@ -222,6 +253,23 @@ where
                 Command::Start(args) => lifecycle(&mut context, Action::Start, &args),
                 Command::Stop(args) => lifecycle(&mut context, Action::Stop, &args),
                 Command::Restart(args) => lifecycle(&mut context, Action::Restart, &args),
+                Command::Status {
+                    tool,
+                    profile,
+                    json,
+                } => status::status(&mut context, tool.as_deref(), profile.as_deref(), json),
+                Command::Logs {
+                    tool,
+                    profile,
+                    follow,
+                    lines,
+                } => logs::logs(
+                    &mut context,
+                    tool.as_deref(),
+                    profile.as_deref(),
+                    follow,
+                    lines,
+                ),
             };
             match result {
                 Ok(()) => SUCCESS,

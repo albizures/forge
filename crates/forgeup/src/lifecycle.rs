@@ -159,16 +159,21 @@ fn warn_if_restart_pending(
     if status.identity == *pinned {
         return;
     }
-    let running = installed_key(home, tool, &status.identity).unwrap_or_else(|| {
-        let identity = &status.identity;
-        let commit = identity.commit.get(..12).unwrap_or(&identity.commit);
-        format!("{}+{commit}", identity.version)
-    });
+    let running = running_key(home, tool, &status.identity);
     context.warn(&format!(
         "`{}` in `{profile}` still runs `{running}`; run `forgeup restart {tool}{}`",
         tool.program_name(),
         profile_flag(profile)
     ));
+}
+
+/// The key a running build goes by: the installed key whose `identity.json` is `identity`,
+/// else `<version>+<commit12>`.
+pub(crate) fn running_key(home: &ForgeHome, tool: &ToolName, identity: &Identity) -> String {
+    installed_key(home, tool, identity).unwrap_or_else(|| {
+        let commit = identity.commit.get(..12).unwrap_or(&identity.commit);
+        format!("{}+{commit}", identity.version)
+    })
 }
 
 /// The installed key whose `identity.json` is `identity`, if there is one.
