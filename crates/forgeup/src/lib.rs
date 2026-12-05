@@ -223,15 +223,11 @@ enum ProfileCommand {
         name: String,
     },
     /// List each Profile's Tools, pinned keys and running count. `*` marks the Profile
-    /// `--profile`, else `FORGE_PROFILE`, else `default` selects.
+    /// `FORGE_PROFILE` selects if it is set and nonempty, else `default`.
     List {
         /// Print `[{profile, selected, tools: [{tool, pinned}], running}]`.
         #[arg(long)]
         json: bool,
-        /// The Profile to mark as selected [default: `FORGE_PROFILE` if set and nonempty,
-        /// else `default`].
-        #[arg(long)]
-        profile: Option<String>,
     },
 }
 
@@ -332,9 +328,7 @@ where
                         profiles::create(&mut context, &name, from.as_deref())
                     }
                     ProfileCommand::Delete { name } => profiles::delete(&mut context, &name),
-                    ProfileCommand::List { json, profile } => {
-                        profiles::list(&mut context, json, profile.as_deref())
-                    }
+                    ProfileCommand::List { json } => profiles::list(&mut context, json),
                 },
                 Command::Start(args) => lifecycle(&mut context, Action::Start, &args),
                 Command::Stop(args) => lifecycle(&mut context, Action::Stop, &args),

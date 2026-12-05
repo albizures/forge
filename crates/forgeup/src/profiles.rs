@@ -251,13 +251,9 @@ struct Row {
 }
 
 /// Read-only, so it takes no lock.
-pub(crate) fn list(
-    context: &mut Context<'_>,
-    json: bool,
-    flag: Option<&str>,
-) -> Result<(), String> {
+pub(crate) fn list(context: &mut Context<'_>, json: bool) -> Result<(), String> {
     let home = context.home()?;
-    let selected = context.selected_profile(flag)?;
+    let selected = context.selected_profile(None)?;
     let mut profiles = home
         .profiles()
         .map_err(|error| format!("could not read the Profiles: {error}"))?;

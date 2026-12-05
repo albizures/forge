@@ -499,7 +499,7 @@ fn list_json_gives_each_profile_its_tools_pins_running_count_and_selection() {
 }
 
 #[test]
-fn the_selected_marker_follows_the_flag_then_forge_profile_then_the_default() {
+fn the_selected_marker_follows_forge_profile_then_the_default() {
     let world = three_profiles();
     let selected = |environment: &forgeup::Environment, args: &[&str]| {
         let out = world.forgeup_in(environment, args);
@@ -532,8 +532,11 @@ fn the_selected_marker_follows_the_flag_then_forge_profile_then_the_default() {
     );
     assert_eq!(selected(&lab, &["profile", "list", "--json"]), ["lab"]);
     assert_eq!(
-        selected(&lab, &["profile", "list", "--json", "--profile", "work"]),
-        ["work"]
+        world
+            .forgeup_in(&lab, &["profile", "list", "--profile", "work"])
+            .code,
+        2,
+        "the marker follows FORGE_PROFILE or default; profile list takes no --profile"
     );
     let out = world.forgeup_in(&lab, &["profile", "list"]);
     assert!(out.stdout.contains("\n* lab  "), "{}", out.stdout);
