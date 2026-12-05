@@ -537,9 +537,12 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "forge-tool-contract",
+ "rustix",
+ "serde",
  "serde_json",
  "sha2",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]

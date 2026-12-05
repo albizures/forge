@@ -3,7 +3,7 @@ mod support;
 
 use forgeup::service::{LeftAlone, fake::Call};
 use std::fs;
-use support::{World, mode};
+use support::world::{self as stand_ins, World, mode};
 
 #[test]
 fn a_clean_build_is_copied_in_under_its_key_and_never_pinned() {
@@ -91,7 +91,7 @@ fn an_existing_key_is_already_installed_and_nothing_changes() {
         "forge-fixture",
         &format!(
             "# rebuilt\nif [ \"$1 $2\" = \"contract identity\" ]; then echo '{}'; fi\n",
-            support::identity("fixture", "0.3.0", false)
+            stand_ins::identity("fixture", "0.3.0", false)
         ),
     );
 
@@ -114,7 +114,7 @@ fn an_identity_that_changes_after_the_copy_is_refused() {
         &format!(
             "case \"$0\" in */tools/*) version=0.4.0 ;; *) version=0.3.0 ;; esac\n\
              echo \"{{\\\"name\\\":\\\"fixture\\\",\\\"version\\\":\\\"$version\\\",\\\"commit\\\":\\\"{}\\\",\\\"dirty\\\":false,\\\"contract\\\":1}}\"\n",
-            support::COMMIT
+            stand_ins::COMMIT
         ),
     );
 
@@ -162,7 +162,7 @@ fn each_bad_binary_is_refused_with_a_clear_message() {
             world.stand_in(
                 "name",
                 "forge-Fixture",
-                &support::identity("Fixture", "0.3.0", false),
+                &stand_ins::identity("Fixture", "0.3.0", false),
             ),
             "the Tool Name starts with 'F'",
         ),
@@ -170,7 +170,7 @@ fn each_bad_binary_is_refused_with_a_clear_message() {
             world.stand_in(
                 "file",
                 "fixture",
-                &support::identity("fixture", "0.3.0", false),
+                &stand_ins::identity("fixture", "0.3.0", false),
             ),
             "its identity names the Tool fixture, so its file must be named forge-fixture",
         ),
@@ -178,7 +178,7 @@ fn each_bad_binary_is_refused_with_a_clear_message() {
             world.stand_in(
                 "contract",
                 "forge-fixture",
-                &support::identity("fixture", "0.3.0", false)
+                &stand_ins::identity("fixture", "0.3.0", false)
                     .replace("\"contract\":1", "\"contract\":2"),
             ),
             "names contract 2, not 1",

@@ -3,7 +3,7 @@ mod support;
 
 use forgeup::Environment;
 use std::{fs, io::Write};
-use support::World;
+use support::world::World;
 
 #[test]
 fn forge_home_defaults_to_home_local_share_forge() {

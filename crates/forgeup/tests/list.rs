@@ -3,7 +3,7 @@ mod support;
 
 use serde_json::json;
 use std::{fs, os::unix::fs::symlink};
-use support::World;
+use support::world::{self as stand_ins, World};
 
 const OLD: &str = "0.3.0+0123456789ab";
 const NEW: &str = "0.4.0+0123456789ab";
@@ -57,7 +57,7 @@ fn list_json_gives_tool_key_identity_pins_and_previous_pins() {
     let out = world.forgeup(&["list", "--json"]);
 
     assert_eq!(out.code, 0, "{out:?}");
-    let identity = |name: &str, version: &str| json!({"name": name, "version": version, "commit": support::COMMIT, "dirty": false, "contract": 1});
+    let identity = |name: &str, version: &str| json!({"name": name, "version": version, "commit": stand_ins::COMMIT, "dirty": false, "contract": 1});
     let listed: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
     assert_eq!(
         listed,
