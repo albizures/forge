@@ -212,28 +212,6 @@ fn a_restore_that_creates_a_missing_directory_breaks_the_no_op_rule() {
     );
 }
 
-#[test]
-fn a_restore_that_writes_into_an_empty_directory_breaks_the_no_op_rule() {
-    let bin = tempfile::tempdir().expect("tempdir");
-    let binary = restoring(
-        bin.path(),
-        r#"[ -d "$4" ] && touch "$4/lock"; echo 'nothing to restore'"#,
-    );
-
-    let failure = Conformance::new(&binary, Store::Without)
-        .run()
-        .expect_err("restore writes");
-
-    assert_eq!(failure.rule, Rule::RestoreEmptyDirIsNoOp);
-    assert_eq!(
-        failure.evidence,
-        Evidence::Mismatch {
-            expected: "an empty directory".to_owned(),
-            found: "lock".to_owned(),
-        }
-    );
-}
-
 /// Runs the helper against a stand-in with `flaws`, and returns its failure.
 fn failure_with(flaws: &[&str]) -> forge_tool_contract::conformance::Failure {
     let bin = tempfile::tempdir().expect("tempdir");
@@ -437,17 +415,43 @@ fn a_tool_that_follows_every_generic_rule_passes_and_is_left_stopped() {
 }
 
 #[test]
-fn a_restore_that_writes_after_the_daemon_stopped_breaks_the_no_op_rule() {
-    let failure = failure_with(&["restore-writes"]);
+fn a_restore_that_creates_its_lock_file_in_an_empty_directory_passes() {
+    // The stand-in's restore takes its directory lock, which creates the lock file, in the empty
+    // directory and in the stopped daemon's directory alike.
+    let bin = tempfile::tempdir().expect("tempdir");
+    let binary = support::standin(bin.path(), "fixture", &[]);
+
+    Conformance::new(&binary, Store::Without)
+        .run()
+        .expect("taking the lock is allowed");
+}
+
+#[test]
+fn a_restore_that_deletes_an_existing_entry_breaks_the_after_stop_rule() {
+    let failure = failure_with(&["restore-deletes"]);
 
     assert_eq!(failure.rule, Rule::RestoreAfterStopIsNoOp);
     assert_eq!(
         failure.evidence,
         Evidence::Changed {
-            added: vec!["restored".into()],
-            removed: vec![],
+            added: vec![],
+            removed: vec!["stopped".into()],
             modified: vec![],
         }
+    );
+}
+
+#[test]
+fn a_restore_after_which_the_daemon_cannot_start_breaks_the_empty_dir_rule() {
+    let failure = failure_with(&["restore-blocks-start"]);
+
+    assert_eq!(failure.rule, Rule::RestoreEmptyDirIsNoOp);
+    assert_eq!(
+        failure.evidence,
+        Evidence::Exit(Exit {
+            code: Some(1),
+            stderr_tail: "a restore left the directory blocked".to_owned(),
+        })
     );
 }
 

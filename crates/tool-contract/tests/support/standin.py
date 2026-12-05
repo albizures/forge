@@ -85,6 +85,9 @@ def daemon(directory):
         print("refusing a store in use", file=sys.stderr)
         sys.exit(8)
     held = lock(directory)
+    if "restore-blocks-start" in flaws and os.path.exists(os.path.join(directory, "blocked")):
+        print("a restore left the directory blocked", file=sys.stderr)
+        sys.exit(1)
     if "no-restart" in flaws and os.path.exists(os.path.join(directory, "stopped")):
         print("the directory is still locked", file=sys.stderr)
         sys.exit(1)
@@ -135,13 +138,19 @@ def daemon(directory):
 
 
 def restore(directory):
-    if not os.path.isdir(directory) or not os.listdir(directory):
+    # A missing directory is checked for before the lock, which would create it.
+    if not os.path.isdir(directory):
         print("nothing to restore")
         return
+    # Taking the lock creates the lock file, in an empty directory too.
     if "restore-ignores-lock" not in flaws:
         lock(directory)
-    if "restore-writes" in flaws:
-        open(os.path.join(directory, "restored"), "w").close()
+    if "restore-deletes" in flaws:
+        stopped = os.path.join(directory, "stopped")
+        if os.path.exists(stopped):
+            os.unlink(stopped)
+    if "restore-blocks-start" in flaws:
+        open(os.path.join(directory, "blocked"), "w").close()
     store = os.path.join(directory, "store")
     if not has_store or not os.path.exists(store):
         print("nothing to restore")

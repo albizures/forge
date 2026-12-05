@@ -1,4 +1,4 @@
-//! A directory tree's file names and contents, to show a command changed nothing.
+//! A directory tree's file names and contents, to show what a command changed.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -30,14 +30,18 @@ impl Tree {
         Self(nodes)
     }
 
-    /// What changed from `self` to `after`, or `None` if nothing did.
-    pub(super) fn changes(&self, after: &Self) -> Option<Evidence> {
-        let removed: Vec<_> = self
-            .0
+    /// The entries of `self` that `after` no longer has: removed, or renamed away.
+    pub(super) fn removed(&self, after: &Self) -> Vec<PathBuf> {
+        self.0
             .keys()
             .filter(|path| !after.0.contains_key(*path))
             .cloned()
-            .collect();
+            .collect()
+    }
+
+    /// What changed from `self` to `after`, or `None` if nothing did.
+    pub(super) fn changes(&self, after: &Self) -> Option<Evidence> {
+        let removed = self.removed(after);
         let added: Vec<_> = after
             .0
             .keys()

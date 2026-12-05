@@ -147,9 +147,17 @@ how: the backup format and location are the Tool's own business.
   forward), restore does nothing and exits 0.
 - If the store is newer and a backup this build can open exists, restore sets the current store
   aside inside `<dir>`, puts the newest openable backup in its place, and exits 0.
-- If the store is newer and no openable backup exists, restore changes nothing and exits nonzero.
-- A missing or empty `<dir>` is a no-op that exits 0.
-- A Tool with no store does nothing and exits 0.
+- If the store is newer and no openable backup exists, restore changes nothing, leaving `<dir>`
+  byte-identical, and exits nonzero.
+- A missing `<dir>` is a no-op that exits 0, and `<dir>` stays missing: check for it before taking
+  the lock, which would create it.
+- An empty `<dir>` is a no-op that exits 0.
+- A Tool with no store does nothing beyond a no-op, and exits 0.
+
+A no-op restore removes or renames no entry in `<dir>`, and the next `daemon run` on `<dir>`
+starts as it would have before. It may take its lock, creating the lock file, and the store's
+engine may touch its own files (SQLite's `-wal` and `-shm`), so a no-op may create files and change
+their contents.
 
 Also:
 
@@ -253,7 +261,7 @@ On any binary, it checks that:
 - `contract identity` exits 0 and prints valid JSON, its `name` is a Tool Name that matches the
   binary's `forge-<name>` file name, its `contract` is the crate's version, and its output is the
   same on every run
-- `contract restore` on a missing or empty directory exits 0 and changes nothing
+- `contract restore` on a missing directory exits 0 and leaves it missing
 - `daemon run` on a missing directory answers the status query, and creates the directory at 0700
   and `<name>.sock` at 0600
 - the status answer's `identity` equals the identity output, and `started` lies between just before
@@ -265,8 +273,10 @@ On any binary, it checks that:
 - a stale socket file is replaced
 - a directory whose socket path is 108 bytes fails with a code other than 0 or 8, and binds nothing
   at the path cut to 107 bytes
-- `contract restore` on the directory of a daemon that ran and stopped exits 0 and leaves the
-  directory byte-identical
+- `contract restore` on an empty directory, and on the directory of a daemon that ran and stopped,
+  exits 0 and removes or renames no entry that was there, and the next `daemon run` on that
+  directory answers the status query and stops cleanly. Created files and changed contents are
+  allowed.
 
 With `Store::With`, it also checks, each scenario in a fresh directory, that:
 

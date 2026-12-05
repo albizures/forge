@@ -1,20 +1,23 @@
-//! The restore no-op checks (a missing, an empty, or a stopped daemon's directory is left as it
-//! was), and the restore runs the store checks share.
+//! The restore no-op checks (a missing directory stays missing; an empty or a stopped daemon's
+//! directory loses no entry and still starts), and the restore runs the store checks share.
 
-use std::fs;
+use std::fs::DirBuilder;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 use std::time::Duration;
 
+use super::daemon::ToolDir;
 use super::tree::Tree;
 use super::{Evidence, Failure, Rule};
+use crate::ToolName;
 use crate::client::{self, Exit};
 
 /// How long one `contract restore` run may take.
 pub(super) const TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Checks that `contract restore` on a missing and on an empty directory exits 0 and changes
-/// nothing. `scratch` is an empty directory the check may use.
-pub(super) fn check_no_op(binary: &Path, scratch: &Path) -> Result<(), Failure> {
+/// Checks that `contract restore` on a missing directory exits 0 and leaves it missing. `scratch`
+/// is an empty directory the check may use.
+pub(super) fn check_missing(binary: &Path, scratch: &Path) -> Result<(), Failure> {
     let missing = scratch.join("missing");
     run(binary, &missing, Rule::RestoreMissingDirIsNoOp)?;
     if missing.exists() {
@@ -30,29 +33,45 @@ pub(super) fn check_no_op(binary: &Path, scratch: &Path) -> Result<(), Failure> 
             },
         ));
     }
-
-    let empty = scratch.join("empty");
-    fs::create_dir(&empty).expect("the helper creates an empty directory");
-    run(binary, &empty, Rule::RestoreEmptyDirIsNoOp)?;
-    let entries = entries(&empty);
-    if !entries.is_empty() {
-        return Err(Failure::new(
-            Rule::RestoreEmptyDirIsNoOp,
-            Evidence::Mismatch {
-                expected: "an empty directory".to_owned(),
-                found: entries.join(", "),
-            },
-        ));
-    }
     Ok(())
 }
 
-/// Fails `rule` unless `contract restore --dir <dir>` exits 0 and leaves the tree under `dir`
-/// byte-identical.
-pub(super) fn check_unchanged(binary: &Path, dir: &Path, rule: Rule) -> Result<(), Failure> {
+/// Checks that `contract restore` on an empty directory is a no-op, as [`check_no_op`] checks it.
+/// `scratch` is a directory the check may use.
+pub(super) fn check_empty(binary: &Path, name: &ToolName, scratch: &Path) -> Result<(), Failure> {
+    let empty = scratch.join("empty");
+    DirBuilder::new()
+        .mode(0o700)
+        .create(&empty)
+        .expect("the helper creates an empty directory");
+    check_no_op(binary, name, &empty, Rule::RestoreEmptyDirIsNoOp)
+}
+
+/// Fails `rule` unless `contract restore --dir <dir>` exits 0, removes or renames no entry under
+/// `dir`, and the next `daemon run` there answers and stops. Restore may take its lock and touch
+/// its store's files, so created entries and changed contents are allowed.
+pub(super) fn check_no_op(
+    binary: &Path,
+    name: &ToolName,
+    dir: &Path,
+    rule: Rule,
+) -> Result<(), Failure> {
     let before = Tree::read(dir);
     run(binary, dir, rule)?;
-    unchanged(&before, dir, rule)
+    let removed = before.removed(&Tree::read(dir));
+    if !removed.is_empty() {
+        return Err(Failure::new(
+            rule,
+            Evidence::Changed {
+                added: Vec::new(),
+                removed,
+                modified: Vec::new(),
+            },
+        ));
+    }
+    let tool = ToolDir::new(binary, name, dir);
+    let (daemon, _) = tool.start(rule)?;
+    tool.stop(daemon)
 }
 
 /// Fails `rule` unless the tree under `dir` is still `before`.
@@ -79,19 +98,4 @@ pub(super) fn exit(binary: &Path, dir: &Path, rule: Rule) -> Result<Exit, Failur
     client::restore(binary, dir, TIMEOUT)
         .map(|restored| restored.exit)
         .map_err(|error| Failure::new(rule, Evidence::Other(error.to_string())))
-}
-
-/// The names in `dir`, sorted. A directory that cannot be read lists as its error.
-fn entries(dir: &Path) -> Vec<String> {
-    let mut names = match fs::read_dir(dir) {
-        Ok(entries) => entries
-            .map(|entry| match entry {
-                Ok(entry) => entry.file_name().to_string_lossy().into_owned(),
-                Err(error) => format!("<unreadable: {error}>"),
-            })
-            .collect::<Vec<_>>(),
-        Err(error) => vec![format!("<unreadable: {error}>")],
-    };
-    names.sort();
-    names
 }

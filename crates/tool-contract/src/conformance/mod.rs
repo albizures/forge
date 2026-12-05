@@ -116,9 +116,11 @@ impl<'a> Conformance<'a> {
     pub fn run(&self) -> Result<(), Failure> {
         let (identity, name) = identity::check(&self.binary)?;
         let scratch = scratch();
-        restore::check_no_op(&self.binary, scratch.path())?;
+        restore::check_missing(&self.binary, scratch.path())?;
         let stopped = lifecycle::check(&self.binary, &name, &identity, scratch.path())?;
-        restore::check_unchanged(&self.binary, &stopped, Rule::RestoreAfterStopIsNoOp)?;
+        // After the daemon checks, so a daemon that never answers fails as such first.
+        restore::check_empty(&self.binary, &name, scratch.path())?;
+        restore::check_no_op(&self.binary, &name, &stopped, Rule::RestoreAfterStopIsNoOp)?;
         match self.store {
             Store::With(scenarios) => store::check(&self.binary, &name, scenarios, scratch.path()),
             Store::Without => Ok(()),
@@ -170,7 +172,7 @@ pub enum Rule {
     IdentityIsStable,
     /// `contract restore` on a missing directory exits 0 and leaves it missing.
     RestoreMissingDirIsNoOp,
-    /// `contract restore` on an empty directory exits 0 and leaves it empty.
+    /// `contract restore` on an empty directory exits 0, and the next `daemon run` there answers.
     RestoreEmptyDirIsNoOp,
     /// `daemon run` on a missing directory starts and answers the status query.
     DaemonAnswers,
@@ -196,7 +198,8 @@ pub enum Rule {
     StaleSocketReplaced,
     /// A socket path over the limit is an ordinary failure before bind, never truncated.
     LongSocketPathFails,
-    /// `contract restore` on the directory of a stopped daemon exits 0 and changes nothing.
+    /// `contract restore` on the directory of a stopped daemon exits 0, removes or renames no
+    /// entry, and the next `daemon run` there answers.
     RestoreAfterStopIsNoOp,
     /// `daemon run` on a newer store exits 8 without answering and leaves no socket.
     NewerStoreNeedsOperator,
@@ -224,10 +227,10 @@ impl fmt::Display for Rule {
             Self::IdentityContract => "the identity's `contract` is the crate's contract version",
             Self::IdentityIsStable => "`contract identity` prints the same output on every run",
             Self::RestoreMissingDirIsNoOp => {
-                "`contract restore` on a missing directory exits 0 and changes nothing"
+                "`contract restore` on a missing directory exits 0 and leaves it missing"
             }
             Self::RestoreEmptyDirIsNoOp => {
-                "`contract restore` on an empty directory exits 0 and changes nothing"
+                "`contract restore` on an empty directory exits 0, and the next `daemon run` answers"
             }
             Self::DaemonAnswers => {
                 "`daemon run` on a missing directory starts and answers the status query"
@@ -254,7 +257,8 @@ impl fmt::Display for Rule {
                 "an over-long directory fails before bind with a code other than 0 or 8"
             }
             Self::RestoreAfterStopIsNoOp => {
-                "`contract restore` on a stopped daemon's directory exits 0 and changes nothing"
+                "`contract restore` on a stopped daemon's directory exits 0, removes or renames \
+                 nothing, and the next `daemon run` answers"
             }
             Self::NewerStoreNeedsOperator => {
                 "`daemon run` on a newer store exits 8 and never creates a socket"
