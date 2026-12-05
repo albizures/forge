@@ -30,6 +30,15 @@ pub trait ServiceManager {
     /// [`ServiceError::OtherHome`], or a failure to remove or reload.
     fn remove_tool(&self, home: &ForgeHome, tool: &ToolName) -> Result<Installed, ServiceError>;
 
+    /// Refuses when the platform can't run the Tool's instances as services. `state` and
+    /// `instances` still answer then, reporting nothing running, so `start`, `stop` and
+    /// `restart` ask this first rather than conclude "already stopped" or "not running".
+    ///
+    /// # Errors
+    ///
+    /// [`ServiceError::NotInit`].
+    fn check_init(&self, tool: &ToolName) -> Result<(), ServiceError>;
+
     /// Enables and starts the instance. Returns once the platform accepted the request.
     ///
     /// # Errors

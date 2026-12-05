@@ -130,7 +130,7 @@ impl FakeServiceManager {
         self.inner.borrow_mut().install_failure = Some(message.to_owned());
     }
 
-    /// Makes systemd not init: start, stop, restart and logs fail.
+    /// Makes systemd not init: `check_init`, start, stop, restart and logs fail.
     pub fn not_init(&self) {
         let mut inner = self.inner.borrow_mut();
         inner.not_init = true;
@@ -231,6 +231,16 @@ impl ServiceManager for FakeServiceManager {
         Ok(Installed {
             left_alone: Self::template_left_alone(&inner, home, tool),
         })
+    }
+
+    fn check_init(&self, tool: &ToolName) -> Result<(), ServiceError> {
+        if self.inner.borrow().not_init {
+            Err(ServiceError::NotInit {
+                tool: Some(tool.clone()),
+            })
+        } else {
+            Ok(())
+        }
     }
 
     fn start(

@@ -675,6 +675,7 @@ fn without_systemd_as_init_service_requests_say_to_run_the_daemon() {
     let (records, default) = (tool("records"), profile("default"));
     let expected = "systemd is not running here; run `forge-records daemon run` yourself";
     for refused in [
+        systemd.check_init(&records),
         systemd.start(&rig.home, &records, &default),
         systemd.stop(&rig.home, &records, &default),
         systemd.restart(&rig.home, &records, &default),

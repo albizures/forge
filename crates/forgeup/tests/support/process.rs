@@ -180,6 +180,10 @@ impl ServiceManager for ProcessServiceManager {
         }
     }
 
+    fn check_init(&self, _tool: &ToolName) -> Result<(), ServiceError> {
+        Ok(())
+    }
+
     fn start(
         &self,
         home: &ForgeHome,

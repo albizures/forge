@@ -143,11 +143,7 @@ impl Systemd {
 
     /// Refuses a lifecycle request on an instance whose template isn't this Forge Home's.
     fn check_lifecycle(&self, home: &ForgeHome, tool: &ToolName) -> Result<(), ServiceError> {
-        if !self.is_init() {
-            return Err(ServiceError::NotInit {
-                tool: Some(tool.clone()),
-            });
-        }
+        self.check_init(tool)?;
         let path = self.template(tool)?;
         match Self::find(&path)? {
             Found::Ours { home: owner, .. } if owner != home.root() => {
@@ -349,6 +345,16 @@ impl ServiceManager for Systemd {
             _ => left_alone.push(LeftAlone::Foreign { path: shim }),
         }
         Ok(Installed { left_alone })
+    }
+
+    fn check_init(&self, tool: &ToolName) -> Result<(), ServiceError> {
+        if self.is_init() {
+            Ok(())
+        } else {
+            Err(ServiceError::NotInit {
+                tool: Some(tool.clone()),
+            })
+        }
     }
 
     fn start(

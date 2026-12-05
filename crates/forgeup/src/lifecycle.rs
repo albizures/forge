@@ -94,6 +94,9 @@ fn one(
     let program = tool.program_name();
     let instance = format!("{program} in {profile}");
     let service = context.service;
+    service
+        .check_init(tool)
+        .map_err(|error| format!("could not {} {instance}: {error}", action.verb()))?;
     let state = service
         .state(home, tool, profile)
         .map_err(|error| format!("could not read the state of {instance}: {error}"))?;

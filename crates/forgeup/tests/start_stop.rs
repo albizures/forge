@@ -265,3 +265,24 @@ fn start_stop_and_restart_hold_the_lock() {
     }
     assert_eq!(lifecycle_calls(&world), []);
 }
+
+#[test]
+fn without_systemd_start_stop_and_restart_say_to_run_the_daemon() {
+    let world = pinned(&["alpha"]);
+    world.fake.not_init();
+
+    for verb in ["start", "stop", "restart"] {
+        let out = world.forgeup(&[verb, "alpha"]);
+
+        assert_eq!(out.code, 1, "{verb}: {out:?}");
+        assert_eq!(out.stdout, "", "{verb}");
+        assert_eq!(
+            out.stderr,
+            format!(
+                "forgeup: could not {verb} forge-alpha in default: systemd is not running here; \
+                 run `forge-alpha daemon run` yourself\n"
+            ),
+            "{verb}"
+        );
+    }
+}
