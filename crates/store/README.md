@@ -13,7 +13,6 @@ by migrations—not just the initial `CREATE TABLE` statements.
   contract validation, consistent snapshots and the one step, 20 → 21
   ([`src/upgrade/v020_to_v021.rs`](src/upgrade/v020_to_v021.rs)). See
   [Upgrading from schema 20](#upgrading-from-schema-20).
-  See [Revision State upgrades](../../docs/state-upgrades.md) for orchestration.
 - [`src/record_workspaces.rs`](src/record_workspaces.rs): Record ownership,
   cross-Workspace guards, and update-history migration.
 - [`src/checks.rs`](src/checks.rs): Check and Finding notes on any Record, with
@@ -42,7 +41,7 @@ is documented separately in [Records](../../docs/records.md),
 - Foreign keys use SQLite's default delete behavior unless stated otherwise.
   Most references do **not** cascade.
 - Ordinary repository opening accepts only the current marked schema revision.
-  Triggers and repository validation also enforce invariants. Explicit managed
+  Triggers and repository validation also enforce invariants. The explicit offline
   copy-and-upgrade targets revision 21 from revision 20 (or 21, as a same-schema
   transfer); unsupported stores are rejected without automatic conversion or reset.
 
@@ -459,6 +458,4 @@ sqlite3 -readonly /path/to/forge.sqlite3 'PRAGMA foreign_key_list(worktree_claim
 sqlite3 -readonly /path/to/forge.sqlite3 'PRAGMA index_list(record_relationships);'
 ```
 
-See [Development](../../docs/development.md) and
-[Forgeup locations](../docs/forgeup.md#locations-and-recovery) for database location
-and revision-specific storage details.
+See [Development](../../docs/development.md) for the database location.

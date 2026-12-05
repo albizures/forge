@@ -16,22 +16,27 @@ at `/` (with its `/status` fragment).
 
 ## Quickstart
 
-You need Linux (macOS and Windows are planned but not yet supported), `forgeup`, and a matching
-`forge` / `forge-server` pair registered with Forgeup. To build and register them,
-follow [source setup](docs/development.md#build-and-register-a-revision)
-(Rust 1.98.0 or newer).
-
-Select your registered Revision, replacing `dev` with its selector or alias:
+You need Linux (macOS and Windows are planned but not yet supported) and Rust
+1.98.0 or newer. Build the `forge` CLI and its daemon, `forge-server`, from the
+repository root (see [source setup](docs/development.md#build-and-run-a-daemon)):
 
 ```sh
-forgeup use dev
-forgeup daemon start
-forge status
+cargo build --release -p forge-cli -p forge-server
 ```
 
-Ensure [Forgeup's managed bin directory](crates/docs/forgeup.md#locations-and-recovery)
-is on `PATH`. Ordinary `forge` commands use the selected Revision and ensure its
-managed daemon is running; you do not need to start a separate server.
+Run the daemon by hand in one shell:
+
+```sh
+target/release/forge-server
+```
+
+In another shell, point `forge` at it with `FORGE_SERVER_URL` (or pass
+`--server-url` to each command); `forge` needs one of them:
+
+```sh
+export FORGE_SERVER_URL=http://127.0.0.1:45003/rpc
+target/release/forge status
+```
 
 ## Example workflow
 
@@ -113,12 +118,9 @@ uses installed CLI help; no Forge source checkout or online manual is required.
 | [Projects](docs/projects.md) | Workspace-local identities, nested main checkouts, and canonical roots |
 | [Records](docs/records.md) | Scope, lifecycle, relationships, Checks and Findings, and readiness |
 | [Managed worktrees](docs/worktrees.md) | Checkout creation, setup hooks, safety checks, and recovery |
-| [Forgeup operations](crates/docs/forgeup.md) | Revision registration, selection, daemon lifecycle, and recovery |
-| [Revision State upgrades](docs/state-upgrades.md) | The schema 20 to 21 upgrade, dropped data and the archive, activation, limited rollback, and crash recovery |
 | [Broker](docs/broker.md) | Messages between coding agents, independent of Forge: installation, upgrades, backups, rollback, and accepted limits |
-| [Development](docs/development.md) | Source setup, manual daemon endpoints, browser/RPC, and verification |
+| [Development](docs/development.md) | Source setup, running the daemon, endpoints, browser/RPC, and verification |
 | [Database structure](crates/store/README.md) | SQLite tables, relationships, constraints, indexes, and initialization |
-| [Management Protocol](crates/docs/management-protocol.md) | Forgeup's daemon attestation and lifecycle contract |
 
 ## Security
 

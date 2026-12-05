@@ -101,6 +101,6 @@ and cascading deletion are unavailable.
 Opening an unversioned or incompatible store fails with `fresh-store-required`
 before initialization, without conversion, deletion, reset, or adoption into a
 default Workspace. Restart of the current marked schema retains durable facts.
-An older store crosses through the explicit
-[Revision State upgrade](state-upgrades.md); a fresh store starts empty and
+A schema 20 store crosses only through the store's offline 20 → 21 step
+([Upgrading from schema 20](../crates/store/README.md#upgrading-from-schema-20)); a fresh store starts empty and
 does not carry Records over.
