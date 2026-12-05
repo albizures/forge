@@ -8,9 +8,12 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+# The contract's JSON: the identity and the status answer.
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.145"
+# The helper sends SIGTERM to the daemons it starts, without `unsafe`.
 rustix = { version = "1", features = ["process"], optional = true }
+# The helper makes and removes its own temporary directories.
 tempfile = { version = "3", optional = true }
 
 [features]
