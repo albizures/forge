@@ -166,3 +166,18 @@ fn a_chunk_size_past_any_body_length_is_not_answering_as_malformed() {
 
     assert!(matches!(error, NotAnswering::Malformed(_)), "got {error:?}");
 }
+
+#[test]
+fn a_status_of_another_contract_version_is_refused_with_its_version() {
+    // A future contract version may change every identity field but `name` and `contract`.
+    let server = CannedServer::answering(ok_with_length(
+        r#"{"identity":{"name":"fixture","version":3,"contract":2},"started":"soon"}"#,
+    ));
+
+    let error = client::status(&server.socket, TIMEOUT).expect_err("contract 2");
+
+    assert!(
+        matches!(error, NotAnswering::UnsupportedContract { found: 2 }),
+        "got {error:?}"
+    );
+}

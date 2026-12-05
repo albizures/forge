@@ -88,3 +88,21 @@ fn a_hang_past_the_timeout_is_reported_and_the_child_killed() {
     );
     support::assert_gone(&pid_file);
 }
+
+#[test]
+fn an_identity_of_another_contract_version_is_refused_with_its_version() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    // A future contract version may change every field but `name` and `contract`.
+    let binary = support::script(
+        dir.path(),
+        "fixture",
+        r#"echo '{"name":"fixture","version":3,"contract":2}'"#,
+    );
+
+    let error = identity(&binary, TIMEOUT).expect_err("contract 2");
+
+    assert!(
+        matches!(error, IdentityError::UnsupportedContract { found: 2 }),
+        "got {error:?}"
+    );
+}

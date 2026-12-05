@@ -12,12 +12,10 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Checks the identity rules and returns the identity and the Tool Name.
 pub(super) fn check(binary: &Path) -> Result<(Identity, ToolName), Failure> {
-    let identity = client::identity(binary, TIMEOUT).map_err(|error| {
-        let evidence = match error {
-            IdentityError::Failed(exit) => Evidence::Exit(exit),
-            other => Evidence::Other(other.to_string()),
-        };
-        Failure::new(Rule::IdentityIsJson, evidence)
+    let identity = client::identity(binary, TIMEOUT).map_err(|error| match error {
+        IdentityError::UnsupportedContract { found } => contract_mismatch(found),
+        IdentityError::Failed(exit) => Failure::new(Rule::IdentityIsJson, Evidence::Exit(exit)),
+        other => Failure::new(Rule::IdentityIsJson, Evidence::Other(other.to_string())),
     })?;
     let name = ToolName::new(&identity.name).map_err(|error| {
         Failure::new(
@@ -33,15 +31,6 @@ pub(super) fn check(binary: &Path) -> Result<(Identity, ToolName), Failure> {
             Evidence::Mismatch {
                 expected: program,
                 found,
-            },
-        ));
-    }
-    if identity.contract != CONTRACT_VERSION {
-        return Err(Failure::new(
-            Rule::IdentityContract,
-            Evidence::Mismatch {
-                expected: CONTRACT_VERSION.to_string(),
-                found: identity.contract.to_string(),
             },
         ));
     }
@@ -80,4 +69,15 @@ fn output(binary: &Path) -> Result<String, Failure> {
         ));
     }
     Ok(String::from_utf8_lossy(&finished.stdout).into_owned())
+}
+
+/// The failure of an identity naming contract version `found`.
+fn contract_mismatch(found: u32) -> Failure {
+    Failure::new(
+        Rule::IdentityContract,
+        Evidence::Mismatch {
+            expected: CONTRACT_VERSION.to_string(),
+            found: found.to_string(),
+        },
+    )
 }

@@ -171,6 +171,10 @@ Also:
 - The identity keys `name` and `contract`, the path `/contract/status` and the `identity` wrapper in
   the status answer never change, in any version. A consumer can always read them and refuse an
   unsupported version cleanly.
+- A consumer reads `name` and `contract` first, and refuses a `contract` it does not support before
+  it reads any other field, since another version may have changed them. The crate's client does
+  this for `contract identity` and for the status answer's `identity`: it reports an unsupported
+  version as such, with the version it found, never as output that won't parse.
 - A breaking change in the `forge-tool-contract` crate is a contract version bump, because the crate
   is the contract.
 

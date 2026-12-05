@@ -14,7 +14,8 @@ use std::path::Path;
 use std::process::ExitStatus;
 use std::time::Duration;
 
-use crate::Identity;
+use crate::wire::StableIdentity;
+use crate::{CONTRACT_VERSION, Identity};
 
 use process::{Finished, RunError};
 
@@ -23,16 +24,30 @@ use process::{Finished, RunError};
 /// # Errors
 ///
 /// Returns an [`IdentityError`] if the binary cannot be started, runs past `timeout` (it is then
-/// killed), exits nonzero, or prints something that is not an identity.
+/// killed), exits nonzero, prints an identity of a contract version other than
+/// [`CONTRACT_VERSION`], or prints something that is not an identity.
 pub fn identity(binary: &Path, timeout: Duration) -> Result<Identity, IdentityError> {
     let finished = process::run(binary, &["contract".as_ref(), "identity".as_ref()], timeout)?;
     if !finished.status.success() {
         return Err(IdentityError::Failed(finished.into()));
     }
-    serde_json::from_slice(&finished.stdout).map_err(|error| IdentityError::Json {
+    parse_identity(&finished.stdout)
+}
+
+/// Parses an identity, refusing one of another contract version by the keys every version keeps
+/// before reading the fields that version may have changed.
+fn parse_identity(stdout: &[u8]) -> Result<Identity, IdentityError> {
+    let json = |error| IdentityError::Json {
         error,
-        stdout: String::from_utf8_lossy(&finished.stdout).into_owned(),
-    })
+        stdout: String::from_utf8_lossy(stdout).into_owned(),
+    };
+    let stable: StableIdentity = serde_json::from_slice(stdout).map_err(json)?;
+    if stable.contract != CONTRACT_VERSION {
+        return Err(IdentityError::UnsupportedContract {
+            found: stable.contract,
+        });
+    }
+    serde_json::from_slice(stdout).map_err(json)
 }
 
 /// Runs `<binary> contract restore --dir <dir>` and reports how it ended.
@@ -115,6 +130,12 @@ pub enum IdentityError {
     TimedOut(Duration),
     /// The binary exited unsuccessfully.
     Failed(Exit),
+    /// The binary implements a contract version other than [`CONTRACT_VERSION`]. Only `name` and
+    /// `contract` were read, as they are the same in every version.
+    UnsupportedContract {
+        /// The version in the identity's `contract`.
+        found: u32,
+    },
     /// The binary's stdout is not an identity.
     Json {
         /// The parse error.
@@ -175,6 +196,10 @@ impl fmt::Display for IdentityError {
                 )
             }
             Self::Failed(exit) => write!(f, "`contract identity` {exit}"),
+            Self::UnsupportedContract { found } => write!(
+                f,
+                "`contract identity` names contract {found}, not {CONTRACT_VERSION}"
+            ),
             Self::Json { error, stdout } => {
                 write!(
                     f,
@@ -190,7 +215,7 @@ impl std::error::Error for IdentityError {
         match self {
             Self::Spawn(error) => Some(error),
             Self::Json { error, .. } => Some(error),
-            Self::TimedOut(_) | Self::Failed(_) => None,
+            Self::TimedOut(_) | Self::Failed(_) | Self::UnsupportedContract { .. } => None,
         }
     }
 }

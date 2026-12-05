@@ -6,7 +6,8 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crate::{STATUS_PATH, Status};
+use crate::wire::StableStatus;
+use crate::{CONTRACT_VERSION, STATUS_PATH, Status};
 
 /// The longest response head read, in bytes.
 const HEAD_MAX_BYTES: u64 = 16 * 1024;
@@ -60,10 +61,23 @@ fn exchange(mut stream: UnixStream, deadline: Instant) -> Result<Status, NotAnsw
         return Err(NotAnswering::Status(head.code));
     }
     let body = read_body(&mut reader, &head.framing)?;
-    serde_json::from_slice(&body).map_err(|error| NotAnswering::Body {
+    parse_status(&body)
+}
+
+/// Parses a status body, refusing an identity of another contract version by the keys every
+/// version keeps before reading the fields that version may have changed.
+fn parse_status(body: &[u8]) -> Result<Status, NotAnswering> {
+    let json = |error| NotAnswering::Body {
         error,
-        body: String::from_utf8_lossy(&body).into_owned(),
-    })
+        body: String::from_utf8_lossy(body).into_owned(),
+    };
+    let stable: StableStatus = serde_json::from_slice(body).map_err(json)?;
+    if stable.identity.contract != CONTRACT_VERSION {
+        return Err(NotAnswering::UnsupportedContract {
+            found: stable.identity.contract,
+        });
+    }
+    serde_json::from_slice(body).map_err(json)
 }
 
 /// Why a Tool counts as not answering the status query.
@@ -83,6 +97,12 @@ pub enum NotAnswering {
     Malformed(String),
     /// The answer's status code is not 200.
     Status(u16),
+    /// The `200` answer's identity is of a contract version other than [`CONTRACT_VERSION`].
+    /// Only the identity's `name` and `contract` were read, as they are the same in every version.
+    UnsupportedContract {
+        /// The version in the identity's `contract`.
+        found: u32,
+    },
     /// The `200` answer's body is not a status.
     Body {
         /// The parse error.
@@ -103,6 +123,12 @@ impl fmt::Display for NotAnswering {
             Self::Io(error) => write!(f, "the exchange failed: {error}"),
             Self::Malformed(why) => write!(f, "the answer is not HTTP/1.1: {why}"),
             Self::Status(code) => write!(f, "status code {code}, not 200"),
+            Self::UnsupportedContract { found } => {
+                write!(
+                    f,
+                    "the identity names contract {found}, not {CONTRACT_VERSION}"
+                )
+            }
             Self::Body { error, body } => write!(f, "the body is not a status ({error}): {body:?}"),
         }
     }

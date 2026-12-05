@@ -3,6 +3,7 @@
 //! Field names and order follow `docs/tool-contract.md`. Reading ignores unknown fields, so a
 //! Tool may add fields of its own; every documented field is required.
 
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
 /// What `forge-<name> contract identity` prints.
@@ -30,4 +31,20 @@ pub struct Status {
     pub identity: Identity,
     /// When this run of the daemon started, in milliseconds since the Unix epoch.
     pub started: u64,
+}
+
+/// The identity keys every contract version keeps, `name` and `contract`: enough to refuse an
+/// unsupported version before reading the fields that version may have changed.
+#[derive(Deserialize)]
+pub(crate) struct StableIdentity {
+    /// Required, like in every version, but not read.
+    #[serde(rename = "name")]
+    _name: IgnoredAny,
+    pub(crate) contract: u32,
+}
+
+/// The part of the status answer every contract version keeps: the `identity` wrapper.
+#[derive(Deserialize)]
+pub(crate) struct StableStatus {
+    pub(crate) identity: StableIdentity,
 }

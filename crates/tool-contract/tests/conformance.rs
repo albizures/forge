@@ -67,6 +67,30 @@ fn an_identity_of_another_contract_version_breaks_the_contract_rule() {
 }
 
 #[test]
+fn an_identity_of_a_future_contract_with_other_fields_changed_breaks_the_contract_rule() {
+    let bin = tempfile::tempdir().expect("tempdir");
+    let binary = support::script(
+        bin.path(),
+        "fixture",
+        r#"echo '{"name":"fixture","version":3,"contract":2}'"#,
+    );
+    support::ready(&binary);
+
+    let failure = Conformance::new(&binary, Store::Without)
+        .run()
+        .expect_err("contract 2");
+
+    assert_eq!(failure.rule, Rule::IdentityContract);
+    assert_eq!(
+        failure.evidence,
+        Evidence::Mismatch {
+            expected: "1".to_owned(),
+            found: "2".to_owned(),
+        }
+    );
+}
+
+#[test]
 fn identity_output_that_changes_between_runs_breaks_the_stability_rule() {
     let bin = tempfile::tempdir().expect("tempdir");
     let counter = bin.path().join("runs");
