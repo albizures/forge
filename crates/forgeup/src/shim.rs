@@ -47,6 +47,39 @@ exec "$link" "$@"
     )
 }
 
+/// What is at a Tool's shim path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FoundShim {
+    /// Nothing.
+    Nothing,
+    /// A file with [`SHIM_MARKER`] as its second line: forgeup's to replace or remove.
+    Ours,
+    /// Anything else, which forgeup leaves alone.
+    Foreign,
+}
+
+/// Looks at `bin/forge-<tool>` without following a link.
+///
+/// # Errors
+///
+/// A failure to read it, other than its absence.
+pub(crate) fn find_shim(home: &ForgeHome, tool: &ToolName) -> io::Result<FoundShim> {
+    let path = home.shim(tool);
+    match fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(FoundShim::Nothing),
+        Err(error) => return Err(error),
+        Ok(meta) if !meta.is_file() => return Ok(FoundShim::Foreign),
+        Ok(_) => {}
+    }
+    let bytes = fs::read(&path)?;
+    let ours = bytes.split(|&byte| byte == b'\n').nth(1) == Some(SHIM_MARKER.as_bytes());
+    Ok(if ours {
+        FoundShim::Ours
+    } else {
+        FoundShim::Foreign
+    })
+}
+
 /// Writes the shim at `bin/forge-<tool>`, mode 0755, through a temp file renamed into place.
 /// Creates `bin/` if needed.
 ///

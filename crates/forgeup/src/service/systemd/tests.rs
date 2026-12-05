@@ -10,7 +10,7 @@ use crate::{
         Checks, Instance, InstanceState, LeftAlone, LogSelection, ServiceError, ServiceManager,
         Template, TemplateOwner, UnitState,
     },
-    shim::SHIM_MARKER,
+    shim::{self, SHIM_MARKER},
 };
 use forge_tool_contract::ToolName;
 use std::{
@@ -278,6 +278,45 @@ fn install_leaves_a_foreign_file_alone_and_reports_it() {
         "[Service]\nExecStart=/bin/true\n"
     );
     assert!(rig.runner.calls().is_empty());
+}
+
+#[test]
+fn install_leaves_a_foreign_shim_alone_and_reports_it_but_still_writes_the_template() {
+    let rig = Rig::new();
+    let shim = rig.home.shim(&tool("records"));
+    put(&shim, "#!/bin/sh\necho theirs\n");
+    let installed = rig
+        .systemd()
+        .install_tool(&rig.home, &tool("records"))
+        .unwrap();
+    assert_eq!(
+        installed.left_alone,
+        [LeftAlone::Foreign { path: shim.clone() }]
+    );
+    assert_eq!(
+        fs::read_to_string(&shim).unwrap(),
+        "#!/bin/sh\necho theirs\n"
+    );
+    assert_eq!(
+        fs::read_to_string(rig.template("records")).unwrap(),
+        unit::text(&rig.home, &tool("records"))
+    );
+}
+
+#[test]
+fn install_replaces_a_shim_of_its_own() {
+    let rig = Rig::new();
+    let shim = rig.home.shim(&tool("records"));
+    put(&shim, &format!("#!/bin/sh\n{SHIM_MARKER}\nold\n"));
+    let installed = rig
+        .systemd()
+        .install_tool(&rig.home, &tool("records"))
+        .unwrap();
+    assert!(installed.left_alone.is_empty());
+    assert_eq!(
+        fs::read_to_string(&shim).unwrap(),
+        shim::shim_text(&rig.home, &tool("records"))
+    );
 }
 
 #[test]

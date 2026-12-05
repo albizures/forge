@@ -18,7 +18,11 @@ use super::{
     Checks, Installed, Instance, InstanceState, LeftAlone, LogSelection, ServiceError,
     ServiceManager, Template, TemplateOwner, UnitState,
 };
-use crate::{home::ForgeHome, profile::ProfileName, shim};
+use crate::{
+    home::ForgeHome,
+    profile::ProfileName,
+    shim::{self, FoundShim},
+};
 use forge_tool_contract::ToolName;
 use std::{
     ffi::OsString,
@@ -289,22 +293,30 @@ impl ServiceManager for Systemd {
     fn install_tool(&self, home: &ForgeHome, tool: &ToolName) -> Result<Installed, ServiceError> {
         home.check_writable().map_err(ServiceError::Failed)?;
         let path = self.template(tool)?;
-        shim::write_shim(home, tool).map_err(|error| {
+        let mut left_alone = Vec::new();
+        let shim = home.shim(tool);
+        let written = match shim::find_shim(home, tool) {
+            Ok(FoundShim::Foreign) => {
+                left_alone.push(LeftAlone::Foreign { path: shim });
+                Ok(())
+            }
+            Ok(FoundShim::Nothing | FoundShim::Ours) => shim::write_shim(home, tool),
+            Err(error) => Err(error),
+        };
+        written.map_err(|error| {
             ServiceError::Failed(format!("could not write the {tool} shim ({error})"))
         })?;
         let wanted = unit::text(home, tool);
         let new = match Self::find(&path)? {
             Found::Foreign => {
-                return Ok(Installed {
-                    left_alone: vec![LeftAlone::Foreign { path }],
-                });
+                left_alone.push(LeftAlone::Foreign { path });
+                return Ok(Installed { left_alone });
             }
             Found::Ours { home: owner, .. } if owner != home.root() => {
-                return Ok(Installed {
-                    left_alone: vec![LeftAlone::OtherHome { path, home: owner }],
-                });
+                left_alone.push(LeftAlone::OtherHome { path, home: owner });
+                return Ok(Installed { left_alone });
             }
-            Found::Ours { text, .. } if text == wanted => return Ok(Installed::default()),
+            Found::Ours { text, .. } if text == wanted => return Ok(Installed { left_alone }),
             Found::Ours { .. } => false,
             Found::Nothing => true,
         };
@@ -312,7 +324,7 @@ impl ServiceManager for Systemd {
             ServiceError::Failed(format!("could not write {} ({error})", path.display()))
         })?;
         self.reload(&format!("{} is written", path.display()))?;
-        Ok(Installed::default())
+        Ok(Installed { left_alone })
     }
 
     fn remove_tool(&self, home: &ForgeHome, tool: &ToolName) -> Result<Installed, ServiceError> {
@@ -335,14 +347,15 @@ impl ServiceManager for Systemd {
             Found::Nothing => {}
         }
         let shim = home.shim(tool);
-        match fs::read_to_string(&shim) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Ok(text) if text.lines().nth(1) == Some(shim::SHIM_MARKER) => {
-                unit::remove(&shim).map_err(|error| {
-                    ServiceError::Failed(format!("could not remove {} ({error})", shim.display()))
-                })?;
-            }
-            _ => left_alone.push(LeftAlone::Foreign { path: shim }),
+        let found = shim::find_shim(home, tool).map_err(|error| {
+            ServiceError::Failed(format!("could not read {} ({error})", shim.display()))
+        })?;
+        match found {
+            FoundShim::Nothing => {}
+            FoundShim::Ours => unit::remove(&shim).map_err(|error| {
+                ServiceError::Failed(format!("could not remove {} ({error})", shim.display()))
+            })?,
+            FoundShim::Foreign => left_alone.push(LeftAlone::Foreign { path: shim }),
         }
         Ok(Installed { left_alone })
     }
