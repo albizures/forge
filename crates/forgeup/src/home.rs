@@ -5,7 +5,7 @@ use forge_tool_contract::{SOCKET_PATH_MAX_BYTES, ToolName};
 use std::{
     fs::{self, DirBuilder},
     io::{self, ErrorKind},
-    os::unix::fs::DirBuilderExt,
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -265,6 +265,25 @@ impl ForgeHome {
         Ok(found)
     }
 
+    /// The Tools with a data directory in a Profile but no pin link there ("data without a
+    /// pin"), in name order.
+    ///
+    /// # Errors
+    ///
+    /// A failure to read the Profile's directory, other than its absence.
+    pub fn unpinned_data(&self, profile: &ProfileName) -> io::Result<Vec<ToolName>> {
+        let mut found: Vec<ToolName> = entry_names(&self.profile_dir(profile))?
+            .iter()
+            .filter_map(|name| ToolName::new(name).ok())
+            .filter(|tool| {
+                fs::symlink_metadata(self.data_dir(profile, tool)).is_ok_and(|meta| meta.is_dir())
+                    && fs::symlink_metadata(self.pin_link(profile, tool)).is_err()
+            })
+            .collect();
+        found.sort();
+        Ok(found)
+    }
+
     /// Resolves `given` to one installed key of `tool`: the key itself, or a prefix of exactly
     /// one key.
     ///
@@ -385,8 +404,25 @@ fn entry_names(dir: &Path) -> io::Result<Vec<String>> {
 /// Removes a file, a link or a whole directory, without following links.
 fn remove_any(path: &Path) -> io::Result<()> {
     if fs::symlink_metadata(path)?.is_dir() {
-        fs::remove_dir_all(path)
+        remove_tree(path)
     } else {
         fs::remove_file(path)
     }
+}
+
+/// Removes directory `path` and everything in it, even directories a Tool made read-only
+/// (a backup directory at 0500, say). Links are removed, never followed.
+pub(crate) fn remove_tree(path: &Path) -> io::Result<()> {
+    make_writable(path)?;
+    fs::remove_dir_all(path)
+}
+
+fn make_writable(path: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(path)?.is_dir() {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        for entry in fs::read_dir(path)? {
+            make_writable(&entry?.path())?;
+        }
+    }
+    Ok(())
 }

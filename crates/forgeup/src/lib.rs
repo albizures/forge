@@ -8,12 +8,16 @@ mod install;
 mod lifecycle;
 mod list;
 mod lock;
+mod logs;
 mod pin;
 mod profile;
+mod profiles;
 mod readiness;
+mod remove;
 mod rollback;
 pub mod service;
 mod shim;
+mod status;
 
 pub use home::ForgeHome;
 pub use profile::ProfileName;
@@ -115,6 +119,22 @@ enum Command {
         #[arg(long)]
         profile: Option<String>,
     },
+    /// Delete an installed build that no Profile pins.
+    ///
+    /// The key is a full key or a prefix of exactly one installed key. `.previous` links to the
+    /// build are deleted, so those Profiles lose Rollback. Removing a Tool's last build also
+    /// removes its shim and service template, and refuses while any of its instances is enabled.
+    Remove {
+        /// The Tool's name.
+        tool: String,
+        /// The build's key, or a unique prefix of it.
+        key: String,
+    },
+    /// Create, clone, delete and list Profiles.
+    Profile {
+        #[command(subcommand)]
+        command: ProfileCommand,
+    },
     /// Start a Tool in a Profile, or every Tool it pins, and wait until each is ready.
     ///
     /// Ready means the daemon answers its status query with the pinned build's identity and a
@@ -139,6 +159,69 @@ enum Command {
         /// The Tool's name.
         tool: String,
         /// The Profile [default: `FORGE_PROFILE` if set and nonempty, else `default`].
+        #[arg(long)]
+        profile: Option<String>,
+    },
+    /// Show each Tool in each Profile: its pin, its state, the build it runs, "restart
+    /// pending", "not answering", "rollback available" and "data without a pin".
+    ///
+    /// Takes no lock, and exits 0 whatever the daemons' states.
+    Status {
+        /// Only this Tool [default: every Tool].
+        tool: Option<String>,
+        /// Only this Profile [default: every Profile].
+        #[arg(long)]
+        profile: Option<String>,
+        /// Print `[{profile, tool, pinned, previous, state, exit, restarts, enabled,
+        /// running: {identity, started} | null}]`.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show the logs of one Tool in one Profile, of a whole Profile, or of everything.
+    Logs {
+        /// The Tool, in `--profile` or else the Default Profile [default: every Tool].
+        tool: Option<String>,
+        /// The Profile [default: every Profile, or the Default Profile with a Tool].
+        #[arg(long)]
+        profile: Option<String>,
+        /// Keep writing new lines as they come.
+        #[arg(long)]
+        follow: bool,
+        /// How many of the last lines to show [default: the service manager's].
+        #[arg(long)]
+        lines: Option<usize>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ProfileCommand {
+    /// Create a Profile: empty, or a copy of another one's pins and data.
+    ///
+    /// The name matches `[a-z][a-z0-9-]*`, is at most 32 bytes, and isn't `default`. A copy
+    /// takes the source's `forge-<tool>` links (never `.previous`, so it starts with no
+    /// Rollback) and each Tool's data directory, and refuses while a source daemon runs.
+    Create {
+        /// The new Profile's name.
+        name: String,
+        /// The Profile to copy.
+        #[arg(long, value_name = "PROFILE")]
+        from: Option<String>,
+    },
+    /// Delete a Profile and all its data, without a prompt.
+    ///
+    /// Refuses `default`, and a Profile with a running or enabled instance.
+    Delete {
+        /// The Profile's name.
+        name: String,
+    },
+    /// List each Profile's Tools, pinned keys and running count. `*` marks the Profile
+    /// `--profile`, else `FORGE_PROFILE`, else `default` selects.
+    List {
+        /// Print `[{profile, selected, tools: [{tool, pinned}], running}]`.
+        #[arg(long)]
+        json: bool,
+        /// The Profile to mark as selected [default: `FORGE_PROFILE` if set and nonempty,
+        /// else `default`].
         #[arg(long)]
         profile: Option<String>,
     },
@@ -235,12 +318,39 @@ where
                 Command::Pin { tool, key, profile } => {
                     pin::pin(&mut context, &tool, &key, profile.as_deref())
                 }
+                Command::Remove { tool, key } => remove::remove(&mut context, &tool, &key),
+                Command::Profile { command } => match command {
+                    ProfileCommand::Create { name, from } => {
+                        profiles::create(&mut context, &name, from.as_deref())
+                    }
+                    ProfileCommand::Delete { name } => profiles::delete(&mut context, &name),
+                    ProfileCommand::List { json, profile } => {
+                        profiles::list(&mut context, json, profile.as_deref())
+                    }
+                },
                 Command::Start(args) => lifecycle(&mut context, Action::Start, &args),
                 Command::Stop(args) => lifecycle(&mut context, Action::Stop, &args),
                 Command::Restart(args) => lifecycle(&mut context, Action::Restart, &args),
                 Command::Rollback { tool, profile } => {
                     rollback::rollback(&mut context, &tool, profile.as_deref())
                 }
+                Command::Status {
+                    tool,
+                    profile,
+                    json,
+                } => status::status(&mut context, tool.as_deref(), profile.as_deref(), json),
+                Command::Logs {
+                    tool,
+                    profile,
+                    follow,
+                    lines,
+                } => logs::logs(
+                    &mut context,
+                    tool.as_deref(),
+                    profile.as_deref(),
+                    follow,
+                    lines,
+                ),
             };
             match result {
                 Ok(()) => SUCCESS,
