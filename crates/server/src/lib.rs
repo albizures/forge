@@ -1466,9 +1466,12 @@ mod tests {
                 .as_nanos()
         ));
         let first = StoreOwnershipLock::acquire(&store_path).unwrap();
-        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let bind_addr = probe.local_addr().unwrap();
-        drop(probe);
+        // Hold the address for the whole `serve` call. A daemon that bound its
+        // listener before taking the ownership lock would fail with an
+        // address-in-use error instead of the lock error asserted below. Don't
+        // release the port and re-bind it afterwards: that races parallel tests.
+        let held_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let bind_addr = held_listener.local_addr().unwrap();
 
         let error = serve(DaemonConfig {
             bind_addr,
@@ -1480,11 +1483,10 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("exclusive daemon ownership lock")
+                .contains("exclusive daemon ownership lock"),
+            "expected the ownership-lock error before any bind, got: {error}"
         );
-        let listener = std::net::TcpListener::bind(bind_addr)
-            .expect("rejected daemon must not bind its listener");
-        drop(listener);
+        drop(held_listener);
         drop(first);
         std::fs::remove_file(format!("{}.lock", store_path.display())).unwrap();
     }
