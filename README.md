@@ -16,7 +16,7 @@ at `/` (with its `/status` fragment).
 
 ## Quickstart
 
-You need a supported platform (macOS, Windows, or Linux), `forgeup`, and a matching
+You need Linux (macOS and Windows are planned but not yet supported), `forgeup`, and a matching
 `forge` / `forge-server` pair registered with Forgeup. To build and register them,
 follow [source setup](docs/development.md#build-and-register-a-revision)
 (Rust 1.98.0 or newer).

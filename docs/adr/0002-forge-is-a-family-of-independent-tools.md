@@ -17,3 +17,4 @@ Forge is the name of a family, not of the record system. Each member is a Tool (
 - Tool versions never need to match; forgeup upgrades one Tool in one Profile at a time.
 - Rollback re-pins a Tool's earlier version and restores its pre-migration backup, losing later writes; experiments belong in a cloned Profile.
 - Tools are composed only from outside, by the operator or agents.
+- Linux is the only supported platform at first; platform-specific parts (service supervision, process identity) sit behind a seam so macOS and Windows can follow.
