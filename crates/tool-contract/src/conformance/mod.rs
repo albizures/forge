@@ -241,7 +241,7 @@ impl fmt::Display for Rule {
                 "the status answer's `identity` equals what `contract identity` prints"
             }
             Self::StatusStarted => {
-                "the status answer's `started` lies between just before the start and now"
+                "the status answer's `started` lies between just before the start and the answer"
             }
             Self::SecondDaemonFails => {
                 "a second `daemon run` on the same directory fails with a code other than 0 or 8"

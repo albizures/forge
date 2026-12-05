@@ -19,8 +19,7 @@ A Tool is known by its Tool Name, such as `broker`.
 
 - A Tool Name matches `[a-z][a-z0-9]*` and is at most 16 bytes. It has no uppercase letters, no
   leading digit and no `-`.
-- The Tool's program is named `forge-<name>`. forgeup refuses a binary whose file name and identity
-  disagree.
+- The Tool's program is named `forge-<name>`.
 - Every contract command is a subcommand of `contract`, except `daemon run`.
 
 ## Identity
@@ -152,7 +151,7 @@ how: the backup format and location are the Tool's own business.
 - A missing `<dir>` is a no-op that exits 0, and `<dir>` stays missing: check for it before taking
   the lock, which would create it.
 - An empty `<dir>` is a no-op that exits 0.
-- A Tool with no store does nothing beyond a no-op, and exits 0.
+- For a Tool with no store, every restore is a no-op that exits 0.
 
 A no-op restore removes or renames no entry in `<dir>`, and the next `daemon run` on `<dir>`
 starts as it would have before. It may take its lock, creating the lock file, and the store's
