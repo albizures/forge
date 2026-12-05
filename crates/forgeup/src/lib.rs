@@ -5,11 +5,13 @@
 
 mod home;
 mod install;
+mod lifecycle;
 mod list;
 mod lock;
 mod pin;
 mod profile;
 mod profiles;
+mod readiness;
 pub mod service;
 mod shim;
 
@@ -18,6 +20,7 @@ pub use profile::ProfileName;
 pub use shim::{SHIM_MARKER, shim_text, write_shim};
 
 use clap::{Parser, Subcommand};
+use lifecycle::Action;
 use service::ServiceManager;
 use std::{ffi::OsString, io::Write, path::PathBuf, time::Duration};
 
@@ -117,6 +120,18 @@ enum Command {
         #[command(subcommand)]
         command: ProfileCommand,
     },
+    /// Start a Tool in a Profile, or every Tool it pins, and wait until each is ready.
+    ///
+    /// Ready means the daemon answers its status query with the pinned build's identity and a
+    /// start time after the command began. A daemon that exits 8 needs an operator; one still
+    /// starting at the deadline is left running. Starting a running Tool changes nothing.
+    /// Never pins: a Tool the Profile doesn't pin fails.
+    Start(Lifecycle),
+    /// Stop a Tool in a Profile, or every Tool it pins. It won't start at login again.
+    Stop(Lifecycle),
+    /// Restart a running Tool in a Profile, or every Tool it pins, onto its pinned build, and
+    /// wait until each is ready. A Tool that isn't running fails: use `forgeup start`.
+    Restart(Lifecycle),
 }
 
 #[derive(Debug, Subcommand)]
@@ -151,6 +166,16 @@ enum ProfileCommand {
         #[arg(long)]
         profile: Option<String>,
     },
+}
+
+/// The arguments of `start`, `stop` and `restart`.
+#[derive(Debug, clap::Args)]
+struct Lifecycle {
+    /// The Tool's name [default: every Tool the Profile pins, in name order].
+    tool: Option<String>,
+    /// The Profile [default: `FORGE_PROFILE` if set and nonempty, else `default`].
+    #[arg(long)]
+    profile: Option<String>,
 }
 
 /// What a command runs with.
@@ -195,6 +220,15 @@ impl Context<'_> {
     }
 }
 
+fn lifecycle(context: &mut Context<'_>, action: Action, args: &Lifecycle) -> Result<(), String> {
+    lifecycle::lifecycle(
+        context,
+        action,
+        args.tool.as_deref(),
+        args.profile.as_deref(),
+    )
+}
+
 /// Runs one forgeup command and returns its exit code.
 ///
 /// `args` starts with the program name, as `std::env::args_os` does.
@@ -234,6 +268,9 @@ where
                         profiles::list(&mut context, json, profile.as_deref())
                     }
                 },
+                Command::Start(args) => lifecycle(&mut context, Action::Start, &args),
+                Command::Stop(args) => lifecycle(&mut context, Action::Stop, &args),
+                Command::Restart(args) => lifecycle(&mut context, Action::Restart, &args),
             };
             match result {
                 Ok(()) => SUCCESS,

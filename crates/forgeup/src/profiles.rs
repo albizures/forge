@@ -117,33 +117,27 @@ impl Contents {
             }
             Err(error) => return Err(format!("could not read {}: {error}", dir.display())),
         };
-        let mut contents = Self::default();
+        let mut data = Vec::new();
         for entry in entries {
             let entry =
                 entry.map_err(|error| format!("could not read {}: {error}", dir.display()))?;
-            let Ok(name) = entry.file_name().into_string() else {
-                continue;
-            };
             let kind = entry
                 .file_type()
                 .map_err(|error| format!("could not read {}: {error}", entry.path().display()))?;
-            if kind.is_symlink() {
-                // `forge-<tool>` only: a `.previous` link is never a valid Tool Name.
-                if let Some(tool) = name
-                    .strip_prefix("forge-")
-                    .and_then(|n| ToolName::new(n).ok())
-                {
-                    contents.links.push(tool);
-                }
-            } else if kind.is_dir()
-                && let Ok(tool) = ToolName::new(&name)
+            if kind.is_dir()
+                && let Some(tool) = entry
+                    .file_name()
+                    .to_str()
+                    .and_then(|name| ToolName::new(name).ok())
             {
-                contents.data.push(tool);
+                data.push(tool);
             }
         }
-        contents.links.sort();
-        contents.data.sort();
-        Ok(contents)
+        data.sort();
+        let links = home
+            .pinned_tools(source)
+            .map_err(|error| format!("could not read {}: {error}", dir.display()))?;
+        Ok(Self { links, data })
     }
 }
 
