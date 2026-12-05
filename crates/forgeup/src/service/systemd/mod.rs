@@ -118,11 +118,22 @@ impl Systemd {
     }
 
     fn checked(&self, program: &str, args: &[String]) -> Result<String, ServiceError> {
+        self.checked_unless(program, args, |_| false)
+    }
+
+    /// Like [`Self::checked`], but a failure whose standard error `tolerated` accepts counts as
+    /// success.
+    fn checked_unless(
+        &self,
+        program: &str,
+        args: &[String],
+        tolerated: impl Fn(&str) -> bool,
+    ) -> Result<String, ServiceError> {
         let output = self
             .runner
             .output(program, args)
             .map_err(ServiceError::Failed)?;
-        if output.success {
+        if output.success || tolerated(&output.stderr) {
             Ok(output.stdout)
         } else {
             Err(ServiceError::Failed(runner::failure(
@@ -388,7 +399,13 @@ impl ServiceManager for Systemd {
         profile: &ProfileName,
     ) -> Result<(), ServiceError> {
         self.check_lifecycle(home, tool)?;
-        self.systemctl(&["disable", "--now", &instance_name(tool, profile)])
+        let instance = instance_name(tool, profile);
+        self.systemctl(&["disable", "--now", &instance])?;
+        // `disable --now` leaves an instance that failed loaded as "failed"; clearing that makes
+        // a stopped instance leave `systemctl --user list-units`. One that isn't loaded is gone
+        // already.
+        let args = ["--user", "reset-failed", instance.as_str()].map(str::to_owned);
+        self.checked_unless("systemctl", &args, |said| said.contains("not loaded"))
             .map(drop)
     }
 

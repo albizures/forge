@@ -425,8 +425,50 @@ fn start_stop_and_restart_drive_the_instance() {
             RELOAD,
             "systemctl --user enable --now forge-records@work.service",
             "systemctl --user disable --now forge-records@work.service",
+            "systemctl --user reset-failed forge-records@work.service",
             "systemctl --user restart forge-records@work.service",
         ]
+    );
+}
+
+#[test]
+fn stop_clears_a_failed_instance_and_tolerates_one_that_is_not_loaded() {
+    let rig = Rig::new();
+    rig.runner.answer(
+        "systemctl --user reset-failed forge-records@work.service",
+        Ok(output(
+            false,
+            "",
+            "Failed to reset failed state of unit forge-records@work.service: \
+             Unit forge-records@work.service not loaded.\n",
+        )),
+    );
+    rig.systemd()
+        .stop(&rig.home, &tool("records"), &profile("work"))
+        .unwrap();
+    assert_eq!(
+        rig.runner.calls(),
+        [
+            "systemctl --user disable --now forge-records@work.service",
+            "systemctl --user reset-failed forge-records@work.service",
+        ]
+    );
+}
+
+#[test]
+fn stop_passes_on_any_other_reset_failed_refusal() {
+    let rig = Rig::new();
+    rig.runner.answer(
+        "systemctl --user reset-failed forge-records@work.service",
+        Ok(output(false, "", "Access denied.\n")),
+    );
+    let failed = rig
+        .systemd()
+        .stop(&rig.home, &tool("records"), &profile("work"))
+        .unwrap_err();
+    assert_eq!(
+        failed.to_string(),
+        "systemctl --user reset-failed forge-records@work.service failed (exit status: 1: Access denied.)"
     );
 }
 

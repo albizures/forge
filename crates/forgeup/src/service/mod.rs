@@ -55,7 +55,8 @@ pub trait ServiceManager {
         profile: &ProfileName,
     ) -> Result<(), ServiceError>;
 
-    /// Disables and stops the instance. Returns once the platform accepted the request.
+    /// Disables and stops the instance, and clears a failed state so a stopped instance leaves no
+    /// trace in the platform. Returns once the platform accepted the request.
     ///
     /// # Errors
     ///
