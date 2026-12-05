@@ -15,7 +15,7 @@ use forgeup::{
     ForgeHome, ProfileName,
     service::{
         Checks, Installed, Instance, InstanceState, LogSelection, ServiceError, ServiceManager,
-        UnitState,
+        Template, TemplateOwner, UnitState,
     },
     write_shim,
 };
@@ -311,5 +311,31 @@ impl ServiceManager for ProcessServiceManager {
             journal_persistent: Some(true),
             manager_path: None,
         }
+    }
+
+    /// One template of this Forge Home per shim: the fake keeps them together.
+    fn templates(&self, home: &ForgeHome) -> Result<Vec<Template>, ServiceError> {
+        let entries = match fs::read_dir(home.bin_dir()) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            result => result.map_err(failed)?,
+        };
+        let mut templates = Vec::new();
+        for entry in entries {
+            let name = entry.map_err(failed)?.file_name();
+            let Some(tool) = name
+                .to_str()
+                .and_then(|name| name.strip_prefix("forge-"))
+                .and_then(|name| ToolName::new(name).ok())
+            else {
+                continue;
+            };
+            templates.push(Template {
+                path: home.root().join(format!("forge-{tool}@.service")),
+                tool,
+                owner: TemplateOwner::ThisHome,
+            });
+        }
+        templates.sort_by(|a, b| a.tool.cmp(&b.tool));
+        Ok(templates)
     }
 }

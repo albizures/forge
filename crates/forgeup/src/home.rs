@@ -265,6 +265,58 @@ impl ForgeHome {
         Ok(found)
     }
 
+    /// The Tools a Profile holds a `forge-<tool>.previous` link for, in name order.
+    ///
+    /// # Errors
+    ///
+    /// A failure to read the Profile's directory, other than its absence.
+    pub fn previous_tools(&self, profile: &ProfileName) -> io::Result<Vec<ToolName>> {
+        let mut found: Vec<ToolName> = entry_names(&self.profile_dir(profile))?
+            .iter()
+            .filter_map(|name| {
+                let tool = name.strip_prefix("forge-")?.strip_suffix(".previous")?;
+                ToolName::new(tool).ok()
+            })
+            .filter(|tool| {
+                fs::symlink_metadata(self.previous_link(profile, tool))
+                    .is_ok_and(|meta| meta.file_type().is_symlink())
+            })
+            .collect();
+        found.sort();
+        Ok(found)
+    }
+
+    /// The Tools with something named `forge-<tool>` in `bin/`, in name order.
+    ///
+    /// # Errors
+    ///
+    /// A failure to read `bin/`, other than its absence.
+    pub fn shim_tools(&self) -> io::Result<Vec<ToolName>> {
+        let mut found: Vec<ToolName> = entry_names(&self.bin_dir())?
+            .iter()
+            .filter_map(|name| ToolName::new(name.strip_prefix("forge-")?).ok())
+            .collect();
+        found.sort();
+        Ok(found)
+    }
+
+    /// The Tools a Profile holds a data directory for, in name order.
+    ///
+    /// # Errors
+    ///
+    /// A failure to read the Profile's directory, other than its absence.
+    pub fn data_tools(&self, profile: &ProfileName) -> io::Result<Vec<ToolName>> {
+        let mut found: Vec<ToolName> = entry_names(&self.profile_dir(profile))?
+            .iter()
+            .filter_map(|name| ToolName::new(name).ok())
+            .filter(|tool| {
+                fs::symlink_metadata(self.data_dir(profile, tool)).is_ok_and(|meta| meta.is_dir())
+            })
+            .collect();
+        found.sort();
+        Ok(found)
+    }
+
     /// Resolves `given` to one installed key of `tool`: the key itself, or a prefix of exactly
     /// one key.
     ///
@@ -338,6 +390,20 @@ impl ForgeHome {
     ///
     /// The first failure to read a directory or remove a leftover.
     pub fn remove_stale_temps(&self) -> io::Result<Vec<PathBuf>> {
+        let stale = self.stale_temps()?;
+        for path in &stale {
+            remove_any(path)?;
+        }
+        Ok(stale)
+    }
+
+    /// The temp files and directories in the places forgeup makes them, in path order. Without
+    /// the lock, some may belong to a run still going.
+    ///
+    /// # Errors
+    ///
+    /// The first failure to read a directory.
+    pub fn stale_temps(&self) -> io::Result<Vec<PathBuf>> {
         let mut dirs = vec![
             self.root.clone(),
             self.bin_dir(),
@@ -351,17 +417,16 @@ impl ForgeHome {
                 }
             }
         }
-        let mut removed = Vec::new();
+        let mut found = Vec::new();
         for dir in dirs {
             for name in entry_names(&dir)? {
                 if name.starts_with(TEMP_PREFIX) {
-                    let path = dir.join(name);
-                    remove_any(&path)?;
-                    removed.push(path);
+                    found.push(dir.join(name));
                 }
             }
         }
-        Ok(removed)
+        found.sort();
+        Ok(found)
     }
 }
 

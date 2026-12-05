@@ -106,6 +106,36 @@ pub trait ServiceManager {
 
     /// What `doctor` asks of the platform.
     fn checks(&self, home: &ForgeHome) -> Checks;
+
+    /// Every `forge-<tool>` template where this Forge Home's would be, whoever wrote it, in
+    /// Tool order. Read-only; it works whether or not the service manager runs.
+    ///
+    /// # Errors
+    ///
+    /// A failure to read where templates live.
+    fn templates(&self, home: &ForgeHome) -> Result<Vec<Template>, ServiceError>;
+}
+
+/// A Tool's service template, as [`ServiceManager::templates`] found it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Template {
+    /// The Tool it is for.
+    pub tool: ToolName,
+    /// The file.
+    pub path: PathBuf,
+    /// Who wrote it.
+    pub owner: TemplateOwner,
+}
+
+/// Who wrote a template.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TemplateOwner {
+    /// forgeup, for the Forge Home asked about.
+    ThisHome,
+    /// forgeup, for the Forge Home named.
+    OtherHome(PathBuf),
+    /// Not forgeup: no ownership marker, or not a file.
+    Foreign,
 }
 
 /// What [`ServiceManager::install_tool`] and [`ServiceManager::remove_tool`] left alone.

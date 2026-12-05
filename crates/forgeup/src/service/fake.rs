@@ -7,7 +7,7 @@
 
 use super::{
     Checks, Installed, Instance, InstanceState, LeftAlone, LogSelection, ServiceError,
-    ServiceManager, UnitState,
+    ServiceManager, Template, TemplateOwner, UnitState,
 };
 use crate::{home::ForgeHome, profile::ProfileName};
 use forge_tool_contract::ToolName;
@@ -49,6 +49,7 @@ struct Inner {
     states: BTreeMap<(ToolName, ProfileName), InstanceState>,
     left_alone: Vec<LeftAlone>,
     other_home: BTreeMap<ToolName, PathBuf>,
+    templates: BTreeMap<ToolName, TemplateOwner>,
     not_init: bool,
     install_failure: Option<String>,
     logs: String,
@@ -63,6 +64,7 @@ impl Default for FakeServiceManager {
                 states: BTreeMap::new(),
                 left_alone: Vec::new(),
                 other_home: BTreeMap::new(),
+                templates: BTreeMap::new(),
                 not_init: false,
                 install_failure: None,
                 logs: String::new(),
@@ -104,12 +106,23 @@ impl FakeServiceManager {
     }
 
     /// Makes the Tool's template belong to Forge Home `home`: start, stop, restart and
-    /// `remove_tool` refuse it, and `install_tool` reports it left alone.
+    /// `remove_tool` refuse it, `install_tool` reports it left alone, and `templates` lists it.
     pub fn owned_by_other_home(&self, tool: &ToolName, home: PathBuf) {
-        self.inner
-            .borrow_mut()
-            .other_home
-            .insert(tool.clone(), home);
+        let mut inner = self.inner.borrow_mut();
+        inner
+            .templates
+            .insert(tool.clone(), TemplateOwner::OtherHome(home.clone()));
+        inner.other_home.insert(tool.clone(), home);
+    }
+
+    /// Sets what `templates` lists for the Tool, `None` for no template. `install_tool` and
+    /// `remove_tool` otherwise keep this Forge Home's templates.
+    pub fn set_template(&self, tool: &ToolName, owner: Option<TemplateOwner>) {
+        let mut inner = self.inner.borrow_mut();
+        match owner {
+            Some(owner) => inner.templates.insert(tool.clone(), owner),
+            None => inner.templates.remove(tool),
+        };
     }
 
     /// Makes `install_tool` fail with `message`.
@@ -194,6 +207,10 @@ impl ServiceManager for FakeServiceManager {
         if let Some(message) = &inner.install_failure {
             return Err(ServiceError::Failed(message.clone()));
         }
+        inner
+            .templates
+            .entry(tool.clone())
+            .or_insert(TemplateOwner::ThisHome);
         Ok(Installed {
             left_alone: Self::template_left_alone(&inner, home, tool),
         })
@@ -207,6 +224,9 @@ impl ServiceManager for FakeServiceManager {
                 unit: format!("{}@.service", tool.program_name()),
                 home: other.clone(),
             });
+        }
+        if inner.templates.get(tool) == Some(&TemplateOwner::ThisHome) {
+            inner.templates.remove(tool);
         }
         Ok(Installed {
             left_alone: Self::template_left_alone(&inner, home, tool),
@@ -308,5 +328,19 @@ impl ServiceManager for FakeServiceManager {
 
     fn checks(&self, _home: &ForgeHome) -> Checks {
         self.inner.borrow().checks.clone()
+    }
+
+    fn templates(&self, home: &ForgeHome) -> Result<Vec<Template>, ServiceError> {
+        Ok(self
+            .inner
+            .borrow()
+            .templates
+            .iter()
+            .map(|(tool, owner)| Template {
+                tool: tool.clone(),
+                path: unit_path(home, tool),
+                owner: owner.clone(),
+            })
+            .collect())
     }
 }

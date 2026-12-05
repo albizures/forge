@@ -8,7 +8,7 @@ use crate::{
     profile::ProfileName,
     service::{
         Checks, Instance, InstanceState, LeftAlone, LogSelection, ServiceError, ServiceManager,
-        UnitState,
+        Template, TemplateOwner, UnitState,
     },
     shim::SHIM_MARKER,
 };
@@ -716,4 +716,46 @@ fn without_systemd_as_init_install_still_writes_the_shim_and_template() {
     assert!(rig.home.shim(&tool("records")).is_file());
     assert!(rig.template("records").is_file());
     assert!(rig.runner.calls().is_empty(), "no daemon-reload");
+}
+
+#[test]
+fn templates_lists_every_forge_template_with_its_owner_without_systemd_or_a_command() {
+    let rig = Rig::new().not_init();
+    let ours = rig.template("alpha");
+    put(&ours, &unit::text(&rig.home, &tool("alpha")));
+    let theirs = rig.other_homes_template("beta");
+    let foreign = rig.template("gamma");
+    put(&foreign, "[Service]\nExecStart=/bin/true\n");
+    put(&rig.units.join("other.service"), "[Service]\n");
+    put(&rig.units.join("forge-Bad@.service"), "[Service]\n");
+
+    let templates = rig.systemd().templates(&rig.home).unwrap();
+
+    assert_eq!(
+        templates,
+        [
+            Template {
+                tool: tool("alpha"),
+                path: ours,
+                owner: TemplateOwner::ThisHome,
+            },
+            Template {
+                tool: tool("beta"),
+                path: theirs,
+                owner: TemplateOwner::OtherHome(PathBuf::from("/elsewhere/forge")),
+            },
+            Template {
+                tool: tool("gamma"),
+                path: foreign,
+                owner: TemplateOwner::Foreign,
+            },
+        ]
+    );
+    assert!(rig.runner.calls().is_empty());
+}
+
+#[test]
+fn templates_of_a_missing_unit_directory_are_none() {
+    let rig = Rig::new();
+    assert_eq!(rig.systemd().templates(&rig.home).unwrap(), []);
 }

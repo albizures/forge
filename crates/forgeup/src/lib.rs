@@ -3,6 +3,7 @@
 //! [`run`] is the one command entry point. It takes everything a command may
 //! depend on explicitly, so nothing below it reads the process environment.
 
+mod doctor;
 mod home;
 mod install;
 mod lifecycle;
@@ -132,6 +133,13 @@ enum Command {
     /// Restart a running Tool in a Profile, or every Tool it pins, onto its pinned build, and
     /// wait until each is ready. A Tool that isn't running fails: use `forgeup start`.
     Restart(Lifecycle),
+    /// Check the setup and grade each check ok, warn or fail. Never repairs anything and
+    /// takes no lock. Exits 1 when a check fails; warnings alone exit 0.
+    Doctor {
+        /// Print `[{check, grade, detail}]`.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -271,6 +279,7 @@ where
                 Command::Start(args) => lifecycle(&mut context, Action::Start, &args),
                 Command::Stop(args) => lifecycle(&mut context, Action::Stop, &args),
                 Command::Restart(args) => lifecycle(&mut context, Action::Restart, &args),
+                Command::Doctor { json } => doctor::doctor(&mut context, json),
             };
             match result {
                 Ok(()) => SUCCESS,

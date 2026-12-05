@@ -16,7 +16,7 @@ use runner::CommandRunner;
 
 use super::{
     Checks, Installed, Instance, InstanceState, LeftAlone, LogSelection, ServiceError,
-    ServiceManager, UnitState,
+    ServiceManager, Template, TemplateOwner, UnitState,
 };
 use crate::{home::ForgeHome, profile::ProfileName, shim};
 use forge_tool_contract::ToolName;
@@ -165,6 +165,16 @@ impl Systemd {
 
     /// The Tools whose templates this Forge Home wrote, in name order.
     fn owned_tools(&self, home: &ForgeHome) -> Result<Vec<ToolName>, ServiceError> {
+        Ok(self
+            .find_templates(home)?
+            .into_iter()
+            .filter(|template| template.owner == TemplateOwner::ThisHome)
+            .map(|template| template.tool)
+            .collect())
+    }
+
+    /// Every `forge-<tool>@.service` in the unit directory, with its owner, in Tool order.
+    fn find_templates(&self, home: &ForgeHome) -> Result<Vec<Template>, ServiceError> {
         let units = self.units()?;
         let entries = match fs::read_dir(units) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -176,7 +186,7 @@ impl Systemd {
             }
             Ok(entries) => entries,
         };
-        let mut tools = Vec::new();
+        let mut templates = Vec::new();
         for entry in entries {
             let entry = entry.map_err(|error| {
                 ServiceError::Failed(format!("could not read {} ({error})", units.display()))
@@ -190,13 +200,17 @@ impl Systemd {
             else {
                 continue;
             };
-            if matches!(Self::find(&entry.path())?, Found::Ours { home: owner, .. } if owner == home.root())
-            {
-                tools.push(tool);
-            }
+            let path = entry.path();
+            let owner = match Self::find(&path)? {
+                Found::Nothing => continue,
+                Found::Ours { home: owner, .. } if owner == home.root() => TemplateOwner::ThisHome,
+                Found::Ours { home: owner, .. } => TemplateOwner::OtherHome(owner),
+                Found::Foreign => TemplateOwner::Foreign,
+            };
+            templates.push(Template { tool, path, owner });
         }
-        tools.sort();
-        Ok(tools)
+        templates.sort_by(|a, b| a.tool.cmp(&b.tool));
+        Ok(templates)
     }
 
     /// The `PATH` in the user manager's environment.
@@ -470,5 +484,9 @@ impl ServiceManager for Systemd {
             journal_persistent: self.journal_persistent(),
             manager_path: self.manager_path(),
         }
+    }
+
+    fn templates(&self, home: &ForgeHome) -> Result<Vec<Template>, ServiceError> {
+        self.find_templates(home)
     }
 }
