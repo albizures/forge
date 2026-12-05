@@ -192,45 +192,44 @@ contract.
 
 ## Proving conformance
 
-The crate's conformance helper runs your binary through every rule above. Enable the crate's
+The crate's conformance helper runs your binary through the rules above that hold for any Tool. It
+does not yet check the rules about a store: exit 8, and restore on a newer store. Enable the crate's
 `conformance` feature in your dev-dependencies and add one test that calls the helper with the path
-of your built binary (for an integration test, `env!("CARGO_BIN_EXE_forge-<name>")`). The helper
-makes its own temporary directories and stops any daemon it started.
+of your built binary:
 
-The helper needs to know about your store. Give it exactly one of:
+```rust
+use forge_tool_contract::conformance::Conformance;
 
-- a `Scenarios` implementation, if your Tool has a store. Each method prepares a directory it is
-  given:
-  - `newer_store`: a store newer than this build can open
-  - `newer_store_with_backup`: the same, plus a backup this build can open
-  - `failing_migration` (optional): a store whose migration fails
-- a no-store declaration, if your Tool has none
+#[test]
+fn follows_the_tool_contract() {
+    Conformance::new(env!("CARGO_BIN_EXE_forge-<name>"))
+        .run()
+        .expect("forge-<name> follows the Tool Contract");
+}
+```
+
+`run` makes its own temporary directories under the system's (`TMPDIR`), which must leave room for
+a socket path, and stops every daemon it started, whether a check passed or not. It stops at the
+first rule broken.
 
 On any binary, it checks that:
 
-- `contract identity` prints valid JSON, its `name` matches the binary's `forge-<name>` file name,
-  its `contract` is the crate's version, and its output is the same on every run
-- `daemon run` creates the directory at 0700 and `<name>.sock` at 0600
+- `contract identity` exits 0 and prints valid JSON, its `name` is a Tool Name that matches the
+  binary's `forge-<name>` file name, its `contract` is the crate's version, and its output is the
+  same on every run
+- `contract restore` on a missing or empty directory exits 0 and changes nothing
+- `daemon run` on a missing directory answers the status query, and creates the directory at 0700
+  and `<name>.sock` at 0600
 - the status answer's `identity` equals the identity output, and `started` lies between just before
-  the start and now
+  the start and the answer
 - a second `daemon run` on the same directory fails with a code other than 0 or 8
+- `contract restore` fails while the daemon runs
+- SIGTERM gives exit 0 within 30 s and removes the socket, every time the helper stops a daemon
+- SIGTERM releases the lock, so a restart succeeds
 - a stale socket file is replaced
-- an over-long directory fails before bind with a code other than 8
-- SIGTERM gives exit 0 within 30 s, removes the socket and releases the lock, so a restart succeeds
-- `contract restore` on a missing or empty directory exits 0 and changes nothing, and fails while
-  the daemon runs
+- a directory whose socket path is 108 bytes fails with a code other than 0 or 8, and binds nothing
+  at the path cut to 107 bytes
 
-With `Scenarios`, it also checks that:
-
-- `daemon run` exits 8 on a newer store, and on a failing migration if you supplied one, and never
-  creates a socket
-- `contract restore` on a newer store with a backup exits 0, and the next `daemon run` answers the
-  status query
-- `contract restore` on a newer store with no backup exits nonzero and leaves the directory
-  byte-identical
-
-With the no-store declaration, it checks that `contract restore` is always a no-op that exits 0,
-and skips the exit-8 checks.
-
-A failed check names the rule it broke and its evidence: the exit code, the tail of stderr, or the
-file mode it found.
+A failed check returns a `Failure`: its `rule` names the rule broken, and its `evidence` holds what
+the helper found, such as the exit code and the tail of stderr, or the file mode. Its text, which
+`expect` prints, gives both.

@@ -10,6 +10,12 @@ repository.workspace = true
 [dependencies]
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.145"
+rustix = { version = "1", features = ["process"], optional = true }
+tempfile = { version = "3", optional = true }
+
+[features]
+# The conformance helper, for Tools to enable in their dev-dependencies.
+conformance = ["dep:rustix", "dep:tempfile"]
 
 [dev-dependencies]
 tempfile = "3"

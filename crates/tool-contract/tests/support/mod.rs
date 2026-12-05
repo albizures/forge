@@ -103,3 +103,35 @@ impl CannedServer {
             .expect("the client sent a request")
     }
 }
+
+/// Waits until the freshly written stand-in at `binary` can be run, so the code under test never
+/// meets a busy executable.
+pub fn ready(binary: &Path) {
+    when_not_busy(
+        || std::process::Command::new(binary).arg("ready").output(),
+        is_busy,
+    )
+    .expect("run stand-in");
+}
+
+/// Writes a stand-in Tool named `forge-<name>` into `dir`: a python3 daemon with no store that
+/// follows the contract except for `flaws` (see `standin.py`). Each daemon it runs appends its
+/// pid to `dir/pids`.
+pub fn standin(dir: &Path, name: &str, flaws: &[&str]) -> PathBuf {
+    let flaws = if flaws.is_empty() {
+        "none".to_owned()
+    } else {
+        flaws.join(",")
+    };
+    let program = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/standin.py");
+    let binary = script(
+        dir,
+        name,
+        &format!(
+            "STANDIN_PIDS='{}' exec python3 -I '{program}' {name} {flaws} \"$@\"",
+            dir.join("pids").display()
+        ),
+    );
+    ready(&binary);
+    binary
+}

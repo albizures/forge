@@ -25,11 +25,14 @@ pub(crate) struct Finished {
 impl Finished {
     /// The last [`STDERR_TAIL_BYTES`] of stderr, trimmed, as text.
     pub(crate) fn stderr_tail(&self) -> String {
-        let start = self.stderr.len().saturating_sub(STDERR_TAIL_BYTES);
-        String::from_utf8_lossy(&self.stderr[start..])
-            .trim()
-            .to_owned()
+        tail(&self.stderr)
     }
+}
+
+/// The last [`STDERR_TAIL_BYTES`] of `stderr`, trimmed, as text.
+pub(crate) fn tail(stderr: &[u8]) -> String {
+    let start = stderr.len().saturating_sub(STDERR_TAIL_BYTES);
+    String::from_utf8_lossy(&stderr[start..]).trim().to_owned()
 }
 
 #[derive(Debug)]

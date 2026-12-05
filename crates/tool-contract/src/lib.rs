@@ -23,6 +23,8 @@ pub const STOP_DEADLINE: Duration = Duration::from_secs(30);
 pub const SOCKET_PATH_MAX_BYTES: usize = 107;
 
 pub mod client;
+#[cfg(feature = "conformance")]
+pub mod conformance;
 mod tool_name;
 mod wire;
 

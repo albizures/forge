@@ -4,7 +4,7 @@
 //! process that runs past it is killed and reaped.
 
 mod http;
-mod process;
+pub(crate) mod process;
 
 pub use http::{NotAnswering, status};
 
