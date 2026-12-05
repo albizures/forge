@@ -4,6 +4,7 @@
 use crate::{
     Context, ProfileName,
     home::ForgeHome,
+    key::clean_key,
     lock::Lock,
     readiness::{now_ms, pinned_identity, wait_ready},
     service::UnitState,
@@ -166,10 +167,7 @@ fn warn_if_restart_pending(
 /// The key a running build goes by: the installed key whose `identity.json` is `identity`,
 /// else `<version>+<commit12>`.
 pub(crate) fn running_key(home: &ForgeHome, tool: &ToolName, identity: &Identity) -> String {
-    installed_key(home, tool, identity).unwrap_or_else(|| {
-        let commit = identity.commit.get(..12).unwrap_or(&identity.commit);
-        format!("{}+{commit}", identity.version)
-    })
+    installed_key(home, tool, identity).unwrap_or_else(|| clean_key(identity))
 }
 
 /// The installed key whose `identity.json` is `identity`, if there is one.

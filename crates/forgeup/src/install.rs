@@ -1,13 +1,11 @@
 //! `forgeup install`: copies a verified local build into Forge Home. It never pins.
 
-use crate::{Context, ProfileName, home::ForgeHome, lock::Lock};
+use crate::{Context, ProfileName, home::ForgeHome, key, lock::Lock};
 use forge_tool_contract::{
-    Identity, ToolName,
+    ToolName,
     client::{self, IdentityError, IdentityOutput},
 };
-use sha2::{Digest, Sha256};
 use std::{
-    fmt::Write as _,
     fs::{self, OpenOptions},
     io::{self, Write},
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
@@ -38,7 +36,7 @@ pub(crate) fn install(context: &mut Context<'_>, path: &Path) -> Result<(), Stri
             "its identity names the Tool {tool}, so its file must be named {program}"
         )));
     }
-    let key = build_key(&output.identity, path).map_err(|error| refused(&error))?;
+    let key = key::build_key(&output.identity, path).map_err(|error| refused(&error))?;
     if home.build_dir(&tool, &key).exists() {
         return context.say(&format!("{program} {key} is already installed"));
     }
@@ -65,40 +63,6 @@ pub(crate) fn install(context: &mut Context<'_>, path: &Path) -> Result<(), Stri
         context.warn(&left.to_string());
     }
     context.say(&format!("installed {program} {key}"))
-}
-
-/// `<version>+<commit12>`, with `.dirty-<sha256 12>` of the binary for a dirty build.
-fn build_key(identity: &Identity, binary: &Path) -> Result<String, String> {
-    let commit = identity
-        .commit
-        .get(..12)
-        .filter(|commit| commit.chars().all(|c| c.is_ascii_hexdigit()))
-        .ok_or_else(|| {
-            format!(
-                "its identity's commit {:?} is not a full git hash",
-                identity.commit
-            )
-        })?;
-    let version = &identity.version;
-    let names_a_directory = !version.is_empty()
-        && !version.starts_with('.')
-        && version
-            .chars()
-            .all(|c| c.is_ascii_graphic() && c != '/' && c != '\\');
-    if !names_a_directory {
-        return Err(format!(
-            "its identity's version {version:?} can't name a directory"
-        ));
-    }
-    let mut key = format!("{version}+{commit}");
-    if identity.dirty {
-        let bytes = fs::read(binary).map_err(|error| error.to_string())?;
-        key.push_str(".dirty-");
-        for byte in &Sha256::digest(&bytes)[..6] {
-            write!(key, "{byte:02x}").map_err(|error| error.to_string())?;
-        }
-    }
-    Ok(key)
 }
 
 /// Builds the build's directory under a temp name inside `tools/<tool>/`, verifies the copy

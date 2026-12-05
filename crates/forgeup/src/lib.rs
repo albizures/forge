@@ -6,6 +6,7 @@
 mod doctor;
 mod home;
 mod install;
+mod key;
 mod lifecycle;
 mod list;
 mod lock;
