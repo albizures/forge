@@ -2,6 +2,10 @@
 //!
 //! The logic above it never sees systemd. Polling, identity matching, locking, Profile rules
 //! and everything in the Tool Contract stay above it.
+//!
+//! Beyond the calls the spec lists, the seam has [`ServiceManager::check_init`], so lifecycle
+//! commands refuse without systemd instead of reading a stopped state, and
+//! [`ServiceManager::templates`], for `doctor`'s unit checks.
 
 pub mod fake;
 pub mod systemd;
@@ -118,6 +122,11 @@ pub trait ServiceManager {
 
     /// Every `forge-<tool>` template where this Forge Home's would be, whoever wrote it, in
     /// Tool order. Read-only; it works whether or not the service manager runs.
+    ///
+    /// It exists for `doctor`'s unit checks, beyond the spec's list of seam calls: a missing
+    /// template for an installed Tool, one another Forge Home owns, a Foreign file `start`
+    /// would refuse, and one of this Forge Home's left for a Tool with no build. The other
+    /// methods each find the one template they act on themselves.
     ///
     /// # Errors
     ///
