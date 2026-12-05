@@ -1,6 +1,6 @@
 //! The Profile name rule.
 
-use std::fmt;
+use std::{ffi::OsStr, fmt};
 
 /// A valid Profile name: matches `[a-z][a-z0-9-]*` and is at most [`ProfileName::MAX_BYTES`]
 /// bytes. Safe in paths and unit names.
@@ -31,6 +31,25 @@ impl ProfileName {
                 "{name:?} is not a Profile name: a Profile name matches [a-z][a-z0-9-]* and is at most {} bytes",
                 Self::MAX_BYTES
             ))
+        }
+    }
+
+    /// The Profile selection rule: `flag` (`--profile`), else `forge_profile`
+    /// (`FORGE_PROFILE`) if it is set and nonempty, else the Default Profile.
+    ///
+    /// # Errors
+    ///
+    /// The selected name breaks the Profile name rule.
+    pub fn select(flag: Option<&str>, forge_profile: Option<&OsStr>) -> Result<Self, String> {
+        if let Some(name) = flag {
+            return Self::new(name);
+        }
+        match forge_profile.filter(|value| !value.is_empty()) {
+            None => Ok(Self::default_profile()),
+            Some(value) => value.to_str().map_or_else(
+                || Err("FORGE_PROFILE is not UTF-8, so it is not a Profile name".to_owned()),
+                |name| Self::new(name).map_err(|error| format!("FORGE_PROFILE: {error}")),
+            ),
         }
     }
 

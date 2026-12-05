@@ -69,7 +69,25 @@ impl World {
         self.forgeup_in(&self.environment(), args)
     }
 
+    /// Runs forgeup. A lock "held" by this test process itself is a child another test thread
+    /// forked while an earlier run held the lock: the child keeps the lock until it execs. That
+    /// is waited out, so only a lock held by someone else reaches the test.
     pub fn forgeup_in(&self, environment: &Environment, args: &[&str]) -> Out {
+        let own = format!(
+            "forgeup: another forgeup is running (pid {})\n",
+            std::process::id()
+        );
+        for _ in 0..100 {
+            let out = self.forgeup_once(environment, args);
+            if out.stderr != own {
+                return out;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("forgeup.lock stayed held by this process");
+    }
+
+    fn forgeup_once(&self, environment: &Environment, args: &[&str]) -> Out {
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
         let code = run(
             std::iter::once("forgeup").chain(args.iter().copied()),

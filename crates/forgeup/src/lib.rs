@@ -7,6 +7,7 @@ mod home;
 mod install;
 mod list;
 mod lock;
+mod pin;
 mod profile;
 pub mod service;
 mod shim;
@@ -95,6 +96,21 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Point a Profile at an installed build. `forge-<tool>` then runs it in that Profile.
+    ///
+    /// The key is a full key or a prefix of exactly one installed key. The Default Profile is
+    /// created if needed; any other Profile must exist. The pin it replaces becomes
+    /// `forge-<tool>.previous`, for `rollback`. Never touches shims, units or a running daemon:
+    /// a running instance keeps its build until `forgeup restart`.
+    Pin {
+        /// The Tool's name.
+        tool: String,
+        /// The build's key, or a unique prefix of it.
+        key: String,
+        /// The Profile [default: `FORGE_PROFILE` if set and nonempty, else `default`].
+        #[arg(long)]
+        profile: Option<String>,
+    },
 }
 
 /// What a command runs with.
@@ -120,6 +136,12 @@ impl Context<'_> {
         let home = self.home()?;
         home.check_writable()?;
         Ok(home)
+    }
+
+    /// The Profile a command acts on: `--profile`, else `FORGE_PROFILE` if it is set and
+    /// nonempty, else the Default Profile.
+    fn selected_profile(&self, flag: Option<&str>) -> Result<ProfileName, String> {
+        ProfileName::select(flag, self.environment.forge_profile.as_deref())
     }
 
     /// Prints a line on stdout.
@@ -160,6 +182,9 @@ where
             let result = match command {
                 Command::Install { path } => install::install(&mut context, &path),
                 Command::List { json } => list::list(&mut context, json),
+                Command::Pin { tool, key, profile } => {
+                    pin::pin(&mut context, &tool, &key, profile.as_deref())
+                }
             };
             match result {
                 Ok(()) => SUCCESS,

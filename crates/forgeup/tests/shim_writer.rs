@@ -1,4 +1,4 @@
-//! The shared shim writer puts a valid `sh` script in place. Its behaviour is tested with `pin`.
+//! The shared shim writer puts a valid `sh` script in place. Its behaviour is tested in `shim.rs`.
 use forge_tool_contract::ToolName;
 use forgeup::{ForgeHome, SHIM_MARKER, write_shim};
 use std::{fs, os::unix::fs::PermissionsExt, process::Command};

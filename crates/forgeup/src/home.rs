@@ -247,6 +247,44 @@ impl ForgeHome {
         Ok(found)
     }
 
+    /// Resolves `given` to one installed key of `tool`: the key itself, or a prefix of exactly
+    /// one key.
+    ///
+    /// # Errors
+    ///
+    /// No build installed, an ambiguous prefix (listing its matches), or no match (listing the
+    /// installed keys).
+    pub fn resolve_key(&self, tool: &ToolName, given: &str) -> Result<String, String> {
+        let program = tool.program_name();
+        let keys = self
+            .keys(tool)
+            .map_err(|error| format!("could not read the builds of {program}: {error}"))?;
+        if keys.is_empty() {
+            return Err(format!(
+                "no build of {program} is installed; run: forgeup install <path>"
+            ));
+        }
+        if keys.iter().any(|key| key == given) {
+            return Ok(given.to_owned());
+        }
+        let matches: Vec<&String> = keys.iter().filter(|key| key.starts_with(given)).collect();
+        match matches.as_slice() {
+            [key] => Ok((*key).clone()),
+            [] => Err(format!(
+                "no build of {program} matches {given:?}; installed: {}",
+                keys.join(", ")
+            )),
+            several => Err(format!(
+                "{given:?} matches several builds of {program}: {}; give more of the key",
+                several
+                    .iter()
+                    .map(|key| key.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+        }
+    }
+
     /// The key a pin or previous link points at, if it is a link of the shape forgeup writes.
     #[must_use]
     pub fn linked_key(link: &Path, tool: &ToolName) -> Option<String> {
