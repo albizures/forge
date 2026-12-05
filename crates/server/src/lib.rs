@@ -1367,7 +1367,7 @@ mod tests {
     use std::{
         net::{IpAddr, Ipv4Addr, SocketAddr},
         path::{Path, PathBuf},
-        time::{Duration, SystemTime, UNIX_EPOCH},
+        time::{Duration, Instant, SystemTime, UNIX_EPOCH},
     };
 
     #[cfg(unix)]
@@ -1432,6 +1432,27 @@ mod tests {
         .with_workspace_repository(Box::new(workspace))
     }
 
+    /// Acquires a store lock that the caller has just released, waiting up to a second.
+    ///
+    /// The lock belongs to the open file, and a child another test thread forks while the lock
+    /// is held shares that file until it execs. So a released lock can stay held for a moment,
+    /// and no event marks the moment it frees. A lock that is never released still fails here,
+    /// with the last error.
+    fn acquire_once_released(store_path: &Path) -> std::io::Result<StoreOwnershipLock> {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            match StoreOwnershipLock::acquire(store_path) {
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::WouldBlock
+                        && Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                result => return result,
+            }
+        }
+    }
+
     #[test]
     fn store_ownership_lock_rejects_a_second_owner_and_releases_for_a_later_one() {
         let store_path = std::env::temp_dir().join(format!(
@@ -1450,7 +1471,7 @@ mod tests {
                 .contains("exclusive daemon ownership lock")
         );
         drop(first);
-        let later_owner = StoreOwnershipLock::acquire(&store_path).unwrap();
+        let later_owner = acquire_once_released(&store_path).unwrap();
         drop(later_owner);
         std::fs::remove_file(format!("{}.lock", store_path.display())).unwrap();
     }
