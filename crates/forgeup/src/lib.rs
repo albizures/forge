@@ -11,6 +11,7 @@ mod lock;
 mod pin;
 mod profile;
 mod readiness;
+mod rollback;
 pub mod service;
 mod shim;
 
@@ -126,6 +127,21 @@ enum Command {
     /// Restart a running Tool in a Profile, or every Tool it pins, onto its pinned build, and
     /// wait until each is ready. A Tool that isn't running fails: use `forgeup start`.
     Restart(Lifecycle),
+    /// Undo an upgrade: put back the build the Profile pinned before, and the newest store
+    /// backup it can open.
+    ///
+    /// Needs `forge-<tool>.previous` with its build still installed. Stops the instance, has
+    /// the previous build run `contract restore`, then makes it the pin again; `.previous` is
+    /// gone after. An enabled instance is started again, with the readiness wait; a disabled
+    /// one stays stopped. If restore fails, nothing changes except that the instance is
+    /// stopped.
+    Rollback {
+        /// The Tool's name.
+        tool: String,
+        /// The Profile [default: `FORGE_PROFILE` if set and nonempty, else `default`].
+        #[arg(long)]
+        profile: Option<String>,
+    },
 }
 
 /// The arguments of `start`, `stop` and `restart`.
@@ -222,6 +238,9 @@ where
                 Command::Start(args) => lifecycle(&mut context, Action::Start, &args),
                 Command::Stop(args) => lifecycle(&mut context, Action::Stop, &args),
                 Command::Restart(args) => lifecycle(&mut context, Action::Restart, &args),
+                Command::Rollback { tool, profile } => {
+                    rollback::rollback(&mut context, &tool, profile.as_deref())
+                }
             };
             match result {
                 Ok(()) => SUCCESS,
