@@ -2,7 +2,7 @@
 
 ## Build and register a Revision
 
-Install Rust 1.98.0 or newer on macOS, Windows, or Linux. The repository selects
+Install Rust 1.98.0 or newer on Linux, the only supported platform for now. The repository selects
 its toolchain through `rust-toolchain.toml`.
 
 From the repository root, build Forgeup and a matching CLI/daemon pair together:
@@ -11,8 +11,7 @@ From the repository root, build Forgeup and a matching CLI/daemon pair together:
 cargo build --release -p forgeup -p forge-cli -p forge-server
 ```
 
-The following examples use a POSIX shell. On Windows, use the corresponding
-shell syntax and executables with the `.exe` suffix.
+The following examples use a POSIX shell.
 
 ```sh
 export PATH="$PWD/target/release:$PATH"
