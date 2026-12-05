@@ -416,6 +416,20 @@ impl ForgeHome {
         remove_tree(&temp).map_err(|error| format!("could not remove {}: {error}", temp.display()))
     }
 
+    /// Removes a link (or file); one already missing is fine.
+    ///
+    /// # Errors
+    ///
+    /// Any other failure to remove it.
+    pub(crate) fn remove_link(link: &Path) -> Result<(), String> {
+        match fs::remove_file(link) {
+            Err(error) if error.kind() != ErrorKind::NotFound => {
+                Err(format!("could not remove {}: {error}", link.display()))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Removes the temp files and directories a crashed run left. Only call it under the lock.
     ///
     /// # Errors

@@ -2,7 +2,6 @@
 
 use crate::{Context, home::ForgeHome, lock::Lock};
 use forge_tool_contract::ToolName;
-use std::{fs, io::ErrorKind, path::Path};
 
 pub(crate) fn remove(context: &mut Context<'_>, tool: &str, key: &str) -> Result<(), String> {
     let home = context.writable_home()?;
@@ -49,7 +48,7 @@ pub(crate) fn remove(context: &mut Context<'_>, tool: &str, key: &str) -> Result
     for profile in &profiles {
         let link = home.previous_link(profile, &tool);
         if ForgeHome::linked_key(&link, &tool).as_deref() == Some(&key) {
-            remove_link(&link)?;
+            ForgeHome::remove_link(&link)?;
         }
     }
     context.say(&format!("removed {program} {key}"))?;
@@ -88,13 +87,4 @@ fn refuse_enabled(context: &Context<'_>, home: &ForgeHome, tool: &ToolName) -> R
          forgeup stop {tool} --profile <p>",
         enabled.join(", ")
     ))
-}
-
-fn remove_link(link: &Path) -> Result<(), String> {
-    match fs::remove_file(link) {
-        Err(error) if error.kind() != ErrorKind::NotFound => {
-            Err(format!("could not remove {}: {error}", link.display()))
-        }
-        _ => Ok(()),
-    }
 }

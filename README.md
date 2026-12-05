@@ -137,6 +137,16 @@ forgeup profile delete scratch
 After a bad upgrade, `forgeup rollback <tool>` puts back the previous pin and
 the newest store backup that build can open.
 
+To take a Tool out of a Profile, stop it and unpin it; its data stays, and a
+later `pin` picks it up again. Once no Profile pins a build, `remove` deletes
+it:
+
+```sh
+forgeup stop <tool>
+forgeup unpin <tool>
+forgeup remove <tool> <key>
+```
+
 ## Agent skills
 
 Install the skills with the [Skills CLI](https://skills.sh):

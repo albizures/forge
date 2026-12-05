@@ -20,6 +20,7 @@ mod rollback;
 pub mod service;
 mod shim;
 mod status;
+mod unpin;
 
 pub use home::ForgeHome;
 pub use profile::ProfileName;
@@ -117,6 +118,18 @@ enum Command {
         tool: String,
         /// The build's key, or a unique prefix of it.
         key: String,
+        /// The Profile [default: `FORGE_PROFILE` if set and nonempty, else `default`].
+        #[arg(long)]
+        profile: Option<String>,
+    },
+    /// Take a Tool out of a Profile: delete its pin and previous pin, keep its data.
+    ///
+    /// Refuses while the instance runs or is enabled: `forgeup stop` it first. `status` then
+    /// shows the data as "data without a pin", and a later `pin` adopts it. Once no Profile pins
+    /// a build, `remove` can delete it.
+    Unpin {
+        /// The Tool's name.
+        tool: String,
         /// The Profile [default: `FORGE_PROFILE` if set and nonempty, else `default`].
         #[arg(long)]
         profile: Option<String>,
@@ -322,6 +335,9 @@ where
                 Command::List { json } => list::list(&mut context, json),
                 Command::Pin { tool, key, profile } => {
                     pin::pin(&mut context, &tool, &key, profile.as_deref())
+                }
+                Command::Unpin { tool, profile } => {
+                    unpin::unpin(&mut context, &tool, profile.as_deref())
                 }
                 Command::Remove { tool, key } => remove::remove(&mut context, &tool, &key),
                 Command::Profile { command } => match command {

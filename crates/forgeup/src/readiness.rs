@@ -26,14 +26,8 @@ pub(crate) fn pinned_identity(
     tool: &ToolName,
     profile: &ProfileName,
 ) -> Result<Identity, String> {
-    let program = tool.program_name();
+    check_pinned(home, tool, profile)?;
     let link = home.pin_link(profile, tool);
-    if !is_present(&link).map_err(|error| format!("could not read {}: {error}", link.display()))? {
-        return Err(format!(
-            "{program} is not pinned in {profile}; run: forgeup pin {tool} <key>{}",
-            profile.flag()
-        ));
-    }
     let key = ForgeHome::linked_key(&link, tool).ok_or_else(|| {
         format!(
             "{} does not point at an installed build; run: forgeup pin {tool} <key>{}",
@@ -46,6 +40,28 @@ pub(crate) fn pinned_identity(
         .map_err(|error| format!("could not read {}: {error}", file.display()))?;
     serde_json::from_str(&text)
         .map_err(|error| format!("could not read {}: {error}", file.display()))
+}
+
+/// Refuses a Tool the Profile doesn't pin, naming the `forgeup pin` command.
+///
+/// # Errors
+///
+/// No pin link, or one that can't be read.
+pub(crate) fn check_pinned(
+    home: &ForgeHome,
+    tool: &ToolName,
+    profile: &ProfileName,
+) -> Result<(), String> {
+    let link = home.pin_link(profile, tool);
+    if is_present(&link).map_err(|error| format!("could not read {}: {error}", link.display()))? {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} is not pinned in {profile}; run: forgeup pin {tool} <key>{}",
+            tool.program_name(),
+            profile.flag()
+        ))
+    }
 }
 
 /// The moment a command began, to compare with a status answer's `started`.

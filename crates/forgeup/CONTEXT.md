@@ -53,7 +53,7 @@ The name of a **Build**: `<version>+<commit12>`, with `.dirty-<12 hex of the bin
 _Avoid_: build id, hash
 
 **Pin**:
-The **Build** a **Profile** runs for a **Tool**, recorded as the Profile's stable link `forge-<Tool Name>`; pinning changes it without touching a running daemon.
+The **Build** a **Profile** runs for a **Tool**, recorded as the Profile's stable link `forge-<Tool Name>`; pinning changes it without touching a running daemon. Unpinning a stopped **Instance** deletes the Pin and its **Previous Pin** and keeps the Tool's data, which a later Pin adopts.
 _Avoid_: active version, selection
 
 **Previous Pin**:
