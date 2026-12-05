@@ -17,11 +17,13 @@ changes to safety policy require separate, explicit approval before implementati
   command parsing and presentation in `cli`. Adapters delegate business policy
   rather than independently redefining it. Defensive validation may repeat at
   distinct trust or consistency boundaries.
-  The `broker` crate is exempt: it depends on none of these crates and layers itself.
+  Every Tool crate (today the `broker`) and `forgeup` are exempt: each depends on
+  none of these crates and layers itself.
 - **ARCH-2 — Integration boundaries.** Isolate Git, filesystem, process, and
   provider operations behind explicit interfaces so policy can be tested without
-  those external systems. Keep Forgeup Revision selection and Managed Daemon
-  lifecycle in `forgeup`, separate from Record execution policy.
+  those external systems. Keep Profiles, pinning and service lifecycle in
+  `forgeup`; keep the platform's service manager behind its seam; forgeup knows
+  the Tool Contract, never a particular Tool.
 - **ARCH-3 — Cohesion.** Place changes in a capability-focused module. Extract a
   meaningful capability when extending `lib.rs` would mix responsibilities;
   file length alone does not require extraction. Introduce abstractions for an

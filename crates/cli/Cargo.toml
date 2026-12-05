@@ -8,7 +8,6 @@ repository.workspace = true
 
 [dependencies]
 forge-build-info = { path = "../build-info" }
-forgeup = { path = "../forgeup" }
 forge-rpc = { path = "../rpc" }
 clap = { version = "4.5.53", features = ["derive", "env"] }
 jsonrpsee = { version = "0.26.0", features = ["http-client"] }
@@ -19,8 +18,6 @@ time = { version = "0.3", features = ["formatting"] }
 version = "1"
 [dependencies.serde_json]
 version = "1.0.145"
-[dependencies.sha2]
-version = "0.10.9"
 
 [dependencies.tokio]
 version = "1.48.0"

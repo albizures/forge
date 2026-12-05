@@ -61,7 +61,7 @@ pub async fn qualify(command: &mut Command, workspace: Option<&str>) -> Result<(
     if projects.is_empty() {
         return Ok(());
     }
-    let endpoint = super::resolve_endpoint(endpoint).await;
+    let endpoint = super::resolve_endpoint(endpoint);
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     // Resolve every selector before the command is executed, so a rejected scope
     // cannot leave a partially applied mutation behind.

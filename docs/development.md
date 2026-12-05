@@ -1,73 +1,39 @@
 # Development and source setup
 
-## Build and register a Revision
+## Build and run a daemon
 
 Install Rust 1.98.0 or newer on Linux, the only supported platform for now. The repository selects
 its toolchain through `rust-toolchain.toml`.
 
-From the repository root, build Forgeup and a matching CLI/daemon pair together:
+From the repository root, build the CLI and daemon together:
 
 ```sh
-cargo build --release -p forgeup -p forge-cli -p forge-server
+cargo build --release -p forge-cli -p forge-server
 ```
 
-The following examples use a POSIX shell.
+The following examples use a POSIX shell. Start the daemon by hand:
 
 ```sh
-export PATH="$PWD/target/release:$PATH"
-forgeup register --source-label local \
-  --cli "$PWD/target/release/forge" \
-  --daemon "$PWD/target/release/forge-server" \
-  --local-build-alias dev
+target/release/forge-server
 ```
 
-Forgeup snapshots both executables. Select that registered Revision:
-
-```sh
-forgeup use dev
-```
-
-Put Forgeup's **managed bin directory before `target/release` on `PATH`** so
-`forge` resolves to the selected snapshot rather than a later local rebuild.
-Find the platform-specific location in
-[Forgeup locations](../crates/docs/forgeup.md#locations-and-recovery). For example,
-on Linux with default XDG locations:
-
-```sh
-export PATH="$HOME/.local/share/forgeup/bin:$PATH"
-forgeup daemon start
-forge status
-```
-
-Persist the appropriate PATH entries in your shell configuration. Ordinary
-`forge` commands attest their executable to the Active Forge Revision, ensure
-its managed daemon, and use its registered endpoint. An absent selection, stale
-CLI, invalid registry, or daemon failure produces recovery guidance; there is
-no fallback to a default manual endpoint. Use `forgeup doctor` and `forgeup logs`
-for diagnosis. `forge --build-info --json` works offline.
-
-Rebuilding does not update an existing immutable registration. See
-[Replacement Registration](../crates/docs/forgeup.md#register-a-revision) before
-replacing artifacts under the same selector; retained state is not disposable.
-
-## Run a manual daemon
-
-For direct development without managed lifecycle resolution:
-
-```sh
-cargo run -p forge-server --bin forge-server
-```
-
-In another shell, explicitly target that daemon:
+In another shell, point `forge` at that daemon. Every daemon command needs an
+endpoint: `--server-url`, else `FORGE_SERVER_URL`. With neither, `forge` fails
+with "no Forge daemon endpoint: pass --server-url or set FORGE_SERVER_URL";
+there is no default endpoint and no daemon lookup.
 
 ```sh
 export FORGE_SERVER_URL=http://127.0.0.1:45003/rpc
-cargo run -p forge-cli --bin forge -- status
+target/release/forge status
 ```
 
-`--server-url` overrides `FORGE_SERVER_URL`. Either bypasses Forgeup lookup,
-attestation, and lifecycle work completely. Unset `FORGE_SERVER_URL` before
-returning to managed usage.
+`--server-url` overrides `FORGE_SERVER_URL`. `forge --build-info --json` works
+offline. While developing, `cargo run` does the same from source:
+
+```sh
+cargo run -p forge-server --bin forge-server
+cargo run -p forge-cli --bin forge -- status --server-url http://127.0.0.1:45003/rpc
+```
 
 The default listener is `127.0.0.1:45003`. Set `--bind-addr` or `FORGE_BIND_ADDR`
 to change it; the flag wins:
@@ -81,19 +47,17 @@ Stop the daemon with Ctrl-C; SIGTERM also requests graceful shutdown where
 supported. A non-loopback bind is unauthenticated: use only an explicitly
 trusted private network. Startup logging warns about this boundary.
 
-A manual daemon defaults to `forge.sqlite3` in its working directory;
+The daemon defaults to `forge.sqlite3` in its working directory;
 `FORGE_STORE_PATH` selects another store. Startup takes a non-blocking exclusive
 advisory sidecar lock and rejects a second owner before binding the listener.
 This prevents competing daemon ownership, not deliberate direct SQLite access.
-Managed daemons instead use Forgeup's isolated per-Revision state.
 
 ## Browser and RPC
 
-On the default manual listener, open <http://127.0.0.1:45003/>. Browser routes
+On the default listener, open <http://127.0.0.1:45003/>. Browser routes
 and JSON-RPC share one listener. The server-rendered status page uses locally
 served HTMX and refreshes when the user selects **Refresh status**. Its fragment
-route is `/status`; the JSON-RPC endpoint is `POST /rpc`. Managed daemon ports
-are allocated by Forgeup rather than fixed at 45003.
+route is `/status`; the JSON-RPC endpoint is `POST /rpc`.
 
 Open `/records` (or use the status page's **Records** link) for the read-only
 Records dashboard. Select a Forge Workspace, optional Record Type/Status
@@ -182,8 +146,7 @@ independent comparison script `tests/compare_schema_20_to_21.py` on a synthetic
 schema 20 store and its schema 21 upgrade.
 
 Historical runs have encountered ownership-lock/listener failures under
-parallel tests (`WouldBlock` / `AddrInUse`) and Forgeup executable registration
-failures (`Text file busy`). These are not blanket waivers: the Manual release
+parallel tests (`WouldBlock` / `AddrInUse`). These are not blanket waivers: the Manual release
 verification passed both strict Clippy and the default-parallel workspace suite.
 A serial run can help diagnose a failure, but does not substitute for a passing
 default-parallel gate:
@@ -199,7 +162,5 @@ deployment owner must apply the release policy rather than silently waive gates.
 
 Before opening an existing database with upgraded binaries, back it up under the
 normal operational policy. Incompatible stores fail with `fresh-store-required`
-before initialization; there is no automatic conversion or reset. Explicit managed
-copy-and-upgrade is documented in [Revision State upgrades](state-upgrades.md),
-including its separate activation, compatibility fence, and recovery tests. Never
-rewrite SQLite markers to bypass compatibility checks.
+before initialization; there is no automatic conversion or reset. Never rewrite
+SQLite markers to bypass compatibility checks.

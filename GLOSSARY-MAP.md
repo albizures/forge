@@ -10,6 +10,7 @@
 ## Relationships
 
 - **Forgeup and every Tool context**: Forgeup owns the family-wide terms (Tool, Tool Manager, Profile, Tool Contract); Tool contexts use them and never depend on one another.
+- **Records and Forgeup**: Records has no terms of its own for installing or running it. The old Revision terms (Forge Revision, Managed Daemon, Management Protocol and the rest) are retired; Forgeup's terms replace them.
 - **Records and Broker** are independent: neither depends on the other or shares its data. Parent and Child have separate meanings in each context; the Broker's glossary governs `crates/broker/`.
 
 ## Decision Records

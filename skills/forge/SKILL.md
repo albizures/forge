@@ -19,7 +19,7 @@ forge help --all
 
 If the CLI or a required operation is missing, stop and request installation or an update. Switching to a source-built CLI is a separate, explicit Forge-development action.
 
-Ordinary commands use Forgeup's Active Forge Revision. Use `--server-url` or `FORGE_SERVER_URL` only when an explicit endpoint override is intended. Forgeup is a separate program, not a Forge subcommand.
+Every command that reaches the daemon needs its endpoint: `FORGE_SERVER_URL` or `--server-url` (the flag wins). With neither, `forge` fails with "no Forge daemon endpoint"; ask the human for the endpoint rather than guessing one.
 
 ## Establish scope before writing
 

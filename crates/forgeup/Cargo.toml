@@ -1,5 +1,6 @@
 [package]
 name = "forgeup"
+description = "The optional Forge Tool Manager."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,22 +8,36 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-forge-app = { path = "../app" }
+# The only workspace crate forgeup may know (tests/independence.rs).
+forge-tool-contract = { path = "../tool-contract" }
 clap = { version = "4.5.53", features = ["derive"] }
-fs4 = "0.13.1"
+# The fixture Tool reads its build trailer and prints its identity and status answer as JSON.
 serde = { version = "1.0.228", features = ["derive"] }
+# The fixture's JSON, and forgeup's `identity.json` and `--json` outputs.
 serde_json = "1.0.145"
+# A dirty build's key holds a hash of its binary; std has no sha256.
 sha2 = "0.10.9"
-toml = "0.9.8"
+# The fixture Tool's socket and its stop signals: std has no safe signal handling, and the
+# workspace forbids unsafe code. Already in the workspace lockfile. `process`: forgeup's systemd
+# seam runs `systemctl` with a time limit, as the broker's does.
+tokio = { version = "1.48.0", features = ["io-util", "macros", "net", "process", "rt", "signal", "time"] }
 
 [dev-dependencies]
-forge-store = { path = "../store" }
-rusqlite.workspace = true
+# The conformance helper proves the fixture Tool follows the Tool Contract.
+forge-tool-contract = { path = "../tool-contract", features = ["conformance"] }
+# Signals sent to fixture daemons.
+rustix = { version = "1", features = ["process"] }
+# Temp Forge Homes, stand-in binaries, fixture builds and their data.
 tempfile = "3"
 
 [[bin]]
 name = "forgeup"
 path = "src/main.rs"
+
+# The fixture Tool, for tests only: `cargo install --bin forgeup` never installs it.
+[[bin]]
+name = "forge-fixture"
+path = "fixture/main.rs"
 
 [lints]
 workspace = true

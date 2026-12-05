@@ -1,7 +1,7 @@
 # Workspace-owned Records
 
-Record commands use the selected Forgeup Revision, or an explicit
-[endpoint override](development.md#run-a-manual-daemon). Add `--json` for structured
+Record commands reach the daemon named by `--server-url` or `FORGE_SERVER_URL`
+(see [running a daemon](development.md#build-and-run-a-daemon)). Add `--json` for structured
 output. See [Project registration and selection](projects.md) for canonical roots,
 nested Projects, Workspace-local slugs and qualified Project references.
 
@@ -102,8 +102,7 @@ forge record unrelate 44 --kind waits-for --to 45 --workspace personal
 `builds-on`, `depends-on` and `ordering-only-depends-on` are refused, on the CLI
 and the RPC, with an error naming `waits-for`. Older Update Log entries keep the
 `depends-on` wording they were written with; new entries say `waits-for`. Forge no
-longer posts `forge-dependency` Comments; old ones stay. It does not change daemon
-Management Protocol 1 or offline upgrade interface 2.
+longer posts `forge-dependency` Comments; old ones stay.
 
 An Open Spec is a draft plan: its Tasks cannot start until the Spec starts.
 Starting a Spec validates nothing about its plan. Tasks may be added under an
@@ -245,8 +244,9 @@ Projectless Records and Initiatives, prevent Workspace removal.
 
 The daemon opens only a fresh store or one at the current schema revision.
 Unversioned or incompatible stores fail with `fresh-store-required` before schema
-initialization, without conversion, deletion, or reset; an older store crosses
-through the explicit [Revision State upgrade](state-upgrades.md). Ordinary restart
+initialization, without conversion, deletion, or reset; a schema 20 store crosses
+only through the store's offline 20 → 21 step
+([Upgrading from schema 20](../crates/store/README.md#upgrading-from-schema-20)). Ordinary restart
 preserves ownership, scopes, logs, Checks and Findings.
 
 Checks and Findings are stored in `checks`, `findings` and `finding_activities`,

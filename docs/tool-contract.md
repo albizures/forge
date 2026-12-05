@@ -171,8 +171,7 @@ Also:
 
 ## Versioning
 
-- The contract version is one integer. Tool Contract 1 is the first; Management Protocol revisions
-  are not continued.
+- The contract version is one integer. Tool Contract 1 is the first.
 - Each Tool build implements exactly one version, and states it in `contract`. A consumer supports a
   set of versions and refuses a Tool outside it.
 - Any breaking change to any of the five parts bumps the integer. Adding an optional field does not.

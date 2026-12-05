@@ -1,8 +1,18 @@
 # Forge
 
-Forge tracks project work from planning to completion. A local daemon
-keeps Projects, Specs, Tasks, and managed Git worktrees in
-SQLite; the `forge` CLI operates on that shared state.
+Forge is a family of independent Tools plus an optional Tool Manager,
+`forgeup` ([ADR 0002](docs/adr/0002-forge-is-a-family-of-independent-tools.md)).
+Each Tool is a single-purpose `forge-<name>` program with its own CLI, daemon,
+store and migrations, and works on its own. Tools never call one another or
+share data. `forgeup` installs local builds of any Tool that follows the
+[Tool Contract](docs/tool-contract.md), pins a version per isolated Profile and
+runs the daemons under the platform's service manager.
+
+The record system is the first member and will become the `forge-records`
+Tool. Until then it is the `forge` CLI and its `forge-server` daemon, outside
+`forgeup`. It tracks project work from planning to completion: the daemon keeps
+Projects, Specs, Tasks, and managed Git worktrees in SQLite, and `forge`
+operates on that shared state.
 
 - **Plan work:** register a Forge Workspace and its Git Projects, then create Specs and Tasks.
 - **Isolate implementation:** give Tasks their own managed worktrees and branches.
@@ -16,22 +26,27 @@ at `/` (with its `/status` fragment).
 
 ## Quickstart
 
-You need Linux (macOS and Windows are planned but not yet supported), `forgeup`, and a matching
-`forge` / `forge-server` pair registered with Forgeup. To build and register them,
-follow [source setup](docs/development.md#build-and-register-a-revision)
-(Rust 1.98.0 or newer).
-
-Select your registered Revision, replacing `dev` with its selector or alias:
+You need Linux (macOS and Windows are planned but not yet supported) and Rust
+1.98.0 or newer. Build the `forge` CLI and its daemon, `forge-server`, from the
+repository root (see [source setup](docs/development.md#build-and-run-a-daemon)):
 
 ```sh
-forgeup use dev
-forgeup daemon start
-forge status
+cargo build --release -p forge-cli -p forge-server
 ```
 
-Ensure [Forgeup's managed bin directory](crates/docs/forgeup.md#locations-and-recovery)
-is on `PATH`. Ordinary `forge` commands use the selected Revision and ensure its
-managed daemon is running; you do not need to start a separate server.
+Run the daemon by hand in one shell:
+
+```sh
+target/release/forge-server
+```
+
+In another shell, point `forge` at it with `FORGE_SERVER_URL` (or pass
+`--server-url` to each command); `forge` needs one of them:
+
+```sh
+export FORGE_SERVER_URL=http://127.0.0.1:45003/rpc
+target/release/forge status
+```
 
 ## Example workflow
 
@@ -68,6 +83,69 @@ start until the Records it waits for are done, and a parent cannot be completed
 while a child is unfinished. Nothing else refuses a move: Checks and Findings are
 optional notes. See [the lifecycle](docs/records.md#lifecycle). Nothing runs
 automatically: each step is an explicit command.
+
+## Tool Manager: forgeup
+
+`forgeup` is optional and Linux-only for now; it runs daemons as systemd user
+services. Every command's details are in `forgeup <command> --help`.
+
+No Tool runs under `forgeup` yet: the first one will be the broker, when it
+joins the family. Until then the broker installs itself ([Broker](docs/broker.md))
+and records runs by hand as in the Quickstart.
+
+One-time setup, from the repository root. Forge Home is `$FORGE_HOME`, by
+default `~/.local/share/forge`:
+
+```sh
+cargo install --path crates/forgeup --bin forgeup
+export PATH="$HOME/.local/share/forge/bin:$PATH"   # also add this to your shell's profile
+mkdir -p ~/.config/environment.d
+echo 'PATH=$HOME/.local/share/forge/bin:$PATH' >> ~/.config/environment.d/forge.conf
+loginctl enable-linger $USER
+forgeup doctor
+```
+
+The `environment.d` line puts the Tool Shims on the service manager's PATH too,
+so daemons and what they start find them, and linger keeps daemons running after you log out. `forgeup doctor` checks the
+whole setup and repairs nothing.
+
+Install a build, pin it in the Default Profile and start it. `install` prints
+the build's key; any unique prefix of it works:
+
+```sh
+forgeup install target/release/forge-<tool>
+forgeup pin <tool> <key>
+forgeup start <tool>
+forgeup status
+forge-<tool> <command>
+```
+
+`forge-<tool>` is the Tool Shim: it runs the build pinned in the selected
+Profile, against that Profile's data. Clone a Profile for an experiment or an
+agent (cloning needs the source's daemons stopped), then select it with
+`FORGE_PROFILE` or `--profile`:
+
+```sh
+forgeup stop <tool>
+forgeup profile create scratch --from default
+forgeup start <tool> --profile scratch
+FORGE_PROFILE=scratch forge-<tool> <command>
+forgeup stop --profile scratch
+forgeup profile delete scratch
+```
+
+After a bad upgrade, `forgeup rollback <tool>` puts back the previous pin and
+the newest store backup that build can open.
+
+To take a Tool out of a Profile, stop it and unpin it; its data stays, and a
+later `pin` picks it up again. Once no Profile pins a build, `remove` deletes
+it:
+
+```sh
+forgeup stop <tool>
+forgeup unpin <tool>
+forgeup remove <tool> <key>
+```
 
 ## Agent skills
 
@@ -113,12 +191,10 @@ uses installed CLI help; no Forge source checkout or online manual is required.
 | [Projects](docs/projects.md) | Workspace-local identities, nested main checkouts, and canonical roots |
 | [Records](docs/records.md) | Scope, lifecycle, relationships, Checks and Findings, and readiness |
 | [Managed worktrees](docs/worktrees.md) | Checkout creation, setup hooks, safety checks, and recovery |
-| [Forgeup operations](crates/docs/forgeup.md) | Revision registration, selection, daemon lifecycle, and recovery |
-| [Revision State upgrades](docs/state-upgrades.md) | The schema 20 to 21 upgrade, dropped data and the archive, activation, limited rollback, and crash recovery |
+| [Tool Contract](docs/tool-contract.md) | What a Tool provides so `forgeup` can install, identify, start, stop, check and roll it back |
 | [Broker](docs/broker.md) | Messages between coding agents, independent of Forge: installation, upgrades, backups, rollback, and accepted limits |
-| [Development](docs/development.md) | Source setup, manual daemon endpoints, browser/RPC, and verification |
+| [Development](docs/development.md) | Source setup, running the daemon, endpoints, browser/RPC, and verification |
 | [Database structure](crates/store/README.md) | SQLite tables, relationships, constraints, indexes, and initialization |
-| [Management Protocol](crates/docs/management-protocol.md) | Forgeup's daemon attestation and lifecycle contract |
 
 ## Security
 
@@ -128,6 +204,10 @@ trusted clients. A non-loopback bind is suitable only for an explicitly trusted
 private network, not public exposure.
 
 Workspace selection is routing, not authentication or OS/process isolation.
+
+Tool daemons listen on owner-only Unix sockets in their Profile's directory:
+file permissions are the only access control. Profiles isolate data but are not
+a security boundary.
 
 Authentication, TLS termination, browser mutations, CSRF handling, and CORS access
 are not provided by this foundation.
