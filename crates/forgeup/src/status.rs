@@ -37,11 +37,7 @@ pub(crate) fn status(
     let profiles = match profile {
         Some(flag) => {
             let profile = ProfileName::select(Some(flag), None)?;
-            if profile != ProfileName::default_profile() && !home.profile_dir(&profile).is_dir() {
-                return Err(format!(
-                    "Profile {profile} does not exist; run: forgeup profile create {profile}"
-                ));
-            }
+            home.check_profile_exists(&profile)?;
             vec![profile]
         }
         None => home

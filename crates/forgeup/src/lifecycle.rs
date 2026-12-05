@@ -5,7 +5,7 @@ use crate::{
     Context, ProfileName,
     home::ForgeHome,
     lock::Lock,
-    readiness::{now_ms, pinned_identity, profile_flag, wait_ready},
+    readiness::{now_ms, pinned_identity, wait_ready},
     service::UnitState,
 };
 use forge_tool_contract::{Identity, ToolName, client};
@@ -42,11 +42,7 @@ pub(crate) fn lifecycle(
         .map_err(|error| error.to_string())?;
     let profile = context.selected_profile(profile)?;
     let _lock = Lock::take(&home)?;
-    if profile != ProfileName::default_profile() && !home.profile_dir(&profile).is_dir() {
-        return Err(format!(
-            "Profile {profile} does not exist; run: forgeup profile create {profile}"
-        ));
-    }
+    home.check_profile_exists(&profile)?;
     match tool {
         Some(tool) => one(context, &home, action, &tool, &profile),
         None => whole_profile(context, &home, action, &profile),
@@ -100,10 +96,7 @@ fn one(
     let state = service
         .state(home, tool, profile)
         .map_err(|error| format!("could not read the state of {instance}: {error}"))?;
-    let running = matches!(
-        state.state,
-        UnitState::Running | UnitState::Restarting { .. }
-    );
+    let running = state.state.is_running();
     match action {
         Action::Start => {
             let pinned = pinned_identity(home, tool, profile)?;
@@ -132,7 +125,7 @@ fn one(
             if !running {
                 return Err(format!(
                     "{instance} is not running; use `forgeup start {tool}{}`",
-                    profile_flag(profile)
+                    profile.flag()
                 ));
             }
             let pinned = pinned_identity(home, tool, profile)?;
@@ -166,7 +159,7 @@ fn warn_if_restart_pending(
     context.warn(&format!(
         "`{}` in `{profile}` still runs `{running}`; run `forgeup restart {tool}{}`",
         tool.program_name(),
-        profile_flag(profile)
+        profile.flag()
     ));
 }
 

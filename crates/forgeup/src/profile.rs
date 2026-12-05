@@ -59,6 +59,17 @@ impl ProfileName {
         Self(Self::DEFAULT.to_owned())
     }
 
+    /// ` --profile <name>`, or nothing for the Default Profile. Appended to a command forgeup
+    /// suggests, it makes the command right whatever `FORGE_PROFILE` is.
+    #[must_use]
+    pub fn flag(&self) -> String {
+        if *self == Self::default_profile() {
+            String::new()
+        } else {
+            format!(" --profile {self}")
+        }
+    }
+
     /// The name itself.
     #[must_use]
     pub fn as_str(&self) -> &str {

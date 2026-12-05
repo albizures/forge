@@ -31,14 +31,14 @@ pub(crate) fn pinned_identity(
     if !is_present(&link).map_err(|error| format!("could not read {}: {error}", link.display()))? {
         return Err(format!(
             "{program} is not pinned in {profile}; run: forgeup pin {tool} <key>{}",
-            profile_flag(profile)
+            profile.flag()
         ));
     }
     let key = ForgeHome::linked_key(&link, tool).ok_or_else(|| {
         format!(
             "{} does not point at an installed build; run: forgeup pin {tool} <key>{}",
             link.display(),
-            profile_flag(profile)
+            profile.flag()
         )
     })?;
     let file = home.identity_file(tool, &key);
@@ -46,16 +46,6 @@ pub(crate) fn pinned_identity(
         .map_err(|error| format!("could not read {}: {error}", file.display()))?;
     serde_json::from_str(&text)
         .map_err(|error| format!("could not read {}: {error}", file.display()))
-}
-
-/// ` --profile <p>` for a Profile other than the Default Profile, so a suggested command is
-/// right whatever `FORGE_PROFILE` is.
-pub(crate) fn profile_flag(profile: &ProfileName) -> String {
-    if *profile == ProfileName::default_profile() {
-        String::new()
-    } else {
-        format!(" --profile {profile}")
-    }
 }
 
 /// The moment a command began, to compare with a status answer's `started`.
@@ -92,7 +82,7 @@ pub(crate) fn wait_ready(
         if left.is_zero() {
             return Err(format!(
                 "{program} in {profile} is still starting, see `forgeup logs {tool}{}`",
-                profile_flag(profile)
+                profile.flag()
             ));
         }
         if let Ok(status) = client::status(&socket, timing.status_timeout.min(left))

@@ -21,13 +21,8 @@ pub(crate) fn logs(
     let profile = profile
         .map(|flag| ProfileName::select(Some(flag), None))
         .transpose()?;
-    if let Some(profile) = &profile
-        && *profile != ProfileName::default_profile()
-        && !home.profile_dir(profile).is_dir()
-    {
-        return Err(format!(
-            "Profile {profile} does not exist; run: forgeup profile create {profile}"
-        ));
+    if let Some(profile) = &profile {
+        home.check_profile_exists(profile)?;
     }
     let selection = match (tool, profile) {
         (Some(tool), Some(profile)) => LogSelection::Instance { tool, profile },

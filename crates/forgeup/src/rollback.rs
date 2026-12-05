@@ -6,7 +6,6 @@ use crate::{
     home::{ForgeHome, is_present},
     lock::Lock,
     readiness::{now_ms, pinned_identity, wait_ready},
-    service::UnitState,
 };
 use forge_tool_contract::{ToolName, client};
 use std::{fs, time::Duration};
@@ -31,10 +30,7 @@ pub(crate) fn rollback(
     let state = service
         .state(&home, &tool, &profile)
         .map_err(|error| format!("could not read the state of {instance}: {error}"))?;
-    let running = matches!(
-        state.state,
-        UnitState::Running | UnitState::Restarting { .. }
-    );
+    let running = state.state.is_running();
     if state.enabled || running {
         service
             .stop(&home, &tool, &profile)

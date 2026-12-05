@@ -1,9 +1,7 @@
 //! `forgeup doctor`: grades the setup ok, warn or fail. Read-only: it takes no lock, changes
 //! nothing on disk and makes no mutating seam call.
 
-use crate::{
-    Context, ProfileName, home::ForgeHome, readiness::profile_flag, service::TemplateOwner,
-};
+use crate::{Context, ProfileName, home::ForgeHome, service::TemplateOwner};
 use forge_tool_contract::ToolName;
 use serde_json::{Value, json};
 use std::{
@@ -332,7 +330,7 @@ fn pins(home: &ForgeHome, layout: &Layout) -> io::Result<Vec<(Grade, String)>> {
     for profile in &layout.profiles {
         for tool in home.pinned_tools(profile)? {
             let program = tool.program_name();
-            let hint = format!("run: forgeup pin {tool} <key>{}", profile_flag(profile));
+            let hint = format!("run: forgeup pin {tool} <key>{}", profile.flag());
             match link_target(home, &home.pin_link(profile, &tool), &tool) {
                 Ok((_, true)) => {}
                 Ok((key, false)) => problems.push((
@@ -380,7 +378,7 @@ fn data(home: &ForgeHome, layout: &Layout) -> io::Result<Vec<(Grade, String)>> {
                 Grade::Warn,
                 format!(
                     "Profile {profile} holds data for {tool} but doesn't pin it; run: forgeup pin {tool} <key>{}",
-                    profile_flag(profile)
+                    profile.flag()
                 ),
             ));
         }

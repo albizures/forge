@@ -1,12 +1,7 @@
 //! `forgeup pin`: points a Profile at an installed build. It never touches shims, units or the
 //! daemon.
 
-use crate::{
-    Context, ProfileName,
-    home::ForgeHome,
-    lock::Lock,
-    service::{InstanceState, UnitState},
-};
+use crate::{Context, ProfileName, home::ForgeHome, lock::Lock, service::InstanceState};
 use forge_tool_contract::ToolName;
 use std::{fs, io::ErrorKind, os::unix::fs::symlink, path::Path};
 
@@ -28,10 +23,8 @@ pub(crate) fn pin(
     if profile == ProfileName::default_profile() {
         home.ensure_dir(&profile_dir)
             .map_err(|error| format!("could not create {}: {error}", profile_dir.display()))?;
-    } else if !profile_dir.is_dir() {
-        return Err(format!(
-            "Profile {profile} does not exist; run: forgeup profile create {profile}"
-        ));
+    } else {
+        home.check_profile_exists(&profile)?;
     }
     let link = home.pin_link(&profile, &tool);
     let current = match fs::read_link(&link) {
@@ -66,16 +59,9 @@ fn warn_if_running(
     old: &str,
 ) {
     let program = tool.program_name();
-    let restart = if *profile == ProfileName::default_profile() {
-        format!("forgeup restart {tool}")
-    } else {
-        format!("forgeup restart {tool} --profile {profile}")
-    };
+    let restart = format!("forgeup restart {tool}{}", profile.flag());
     match context.service.state(home, tool, profile) {
-        Ok(InstanceState {
-            state: UnitState::Running | UnitState::Restarting { .. },
-            ..
-        }) => context.warn(&format!(
+        Ok(InstanceState { state, .. }) if state.is_running() => context.warn(&format!(
             "`{program}` in `{profile}` still runs `{old}`; run `{restart}`"
         )),
         Ok(_) => {}

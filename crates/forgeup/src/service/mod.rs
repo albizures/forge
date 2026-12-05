@@ -217,6 +217,14 @@ pub enum UnitState {
     },
 }
 
+impl UnitState {
+    /// Whether the instance runs: running, or waiting to be started again after a failure.
+    #[must_use]
+    pub fn is_running(self) -> bool {
+        matches!(self, Self::Running | Self::Restarting { .. })
+    }
+}
+
 /// An instance's state and whether it is enabled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InstanceState {

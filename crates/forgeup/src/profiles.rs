@@ -67,7 +67,7 @@ fn refuse_running_source(
         .map_err(|error| format!("could not tell whether Profile {source} runs: {error}"))?;
     let running: Vec<String> = instances
         .iter()
-        .filter(|instance| runs(instance.state.state))
+        .filter(|instance| instance.state.state.is_running())
         .map(|instance| instance.tool.program_name())
         .collect();
     if running.is_empty() {
@@ -77,11 +77,6 @@ fn refuse_running_source(
         "{} run in Profile {source}; stop them first: forgeup stop --profile {source}",
         running.join(", ")
     ))
-}
-
-/// Whether an instance in `state` runs: Running, or waiting to restart.
-fn runs(state: UnitState) -> bool {
-    matches!(state, UnitState::Running | UnitState::Restarting { .. })
 }
 
 /// What a clone copies from its source: the Tools it pins and the Tools with a data directory.
@@ -193,7 +188,7 @@ pub(crate) fn delete(context: &mut Context<'_>, name: &str) -> Result<(), String
     let live: Vec<String> = instances
         .iter()
         .filter_map(|instance| {
-            let how = if runs(instance.state.state) {
+            let how = if instance.state.state.is_running() {
                 "running"
             } else if instance.state.enabled {
                 "enabled"
@@ -274,7 +269,7 @@ pub(crate) fn list(context: &mut Context<'_>, json: bool) -> Result<(), String> 
         let running = instances.as_ref().map(|instances| {
             instances
                 .iter()
-                .filter(|instance| instance.profile == profile && runs(instance.state.state))
+                .filter(|instance| instance.profile == profile && instance.state.state.is_running())
                 .count()
         });
         rows.push(Row {

@@ -149,6 +149,22 @@ impl ForgeHome {
         self.profiles_dir().join(profile.as_str())
     }
 
+    /// Refuses a Profile without a directory, other than the Default Profile, which always
+    /// exists.
+    ///
+    /// # Errors
+    ///
+    /// The refusal, naming the command that creates the Profile.
+    pub fn check_profile_exists(&self, profile: &ProfileName) -> Result<(), String> {
+        if *profile == ProfileName::default_profile() || self.profile_dir(profile).is_dir() {
+            Ok(())
+        } else {
+            Err(format!(
+                "Profile {profile} does not exist; run: forgeup profile create {profile}"
+            ))
+        }
+    }
+
     /// `profiles/<profile>/forge-<tool>`, the stable link that is the pin.
     #[must_use]
     pub fn pin_link(&self, profile: &ProfileName, tool: &ToolName) -> PathBuf {
