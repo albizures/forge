@@ -14,6 +14,8 @@ mod pin;
 mod profile;
 mod profiles;
 mod readiness;
+mod remove;
+mod rollback;
 pub mod service;
 mod shim;
 mod status;
@@ -118,6 +120,17 @@ enum Command {
         #[arg(long)]
         profile: Option<String>,
     },
+    /// Delete an installed build that no Profile pins.
+    ///
+    /// The key is a full key or a prefix of exactly one installed key. `.previous` links to the
+    /// build are deleted, so those Profiles lose Rollback. Removing a Tool's last build also
+    /// removes its shim and service template, and refuses while any of its instances is enabled.
+    Remove {
+        /// The Tool's name.
+        tool: String,
+        /// The build's key, or a unique prefix of it.
+        key: String,
+    },
     /// Create, clone, delete and list Profiles.
     Profile {
         #[command(subcommand)]
@@ -141,6 +154,21 @@ enum Command {
         /// Print `[{check, grade, detail}]`.
         #[arg(long)]
         json: bool,
+    },
+    /// Undo an upgrade: put back the build the Profile pinned before, and the newest store
+    /// backup it can open.
+    ///
+    /// Needs `forge-<tool>.previous` with its build still installed. Stops the instance, has
+    /// the previous build run `contract restore`, then makes it the pin again; `.previous` is
+    /// gone after. An enabled instance is started again, with the readiness wait; a disabled
+    /// one stays stopped. If restore fails, nothing changes except that the instance is
+    /// stopped.
+    Rollback {
+        /// The Tool's name.
+        tool: String,
+        /// The Profile [default: `FORGE_PROFILE` if set and nonempty, else `default`].
+        #[arg(long)]
+        profile: Option<String>,
     },
     /// Show each Tool in each Profile: its pin, its state, the build it runs, "restart
     /// pending", "not answering", "rollback available" and "data without a pin".
@@ -298,6 +326,7 @@ where
                 Command::Pin { tool, key, profile } => {
                     pin::pin(&mut context, &tool, &key, profile.as_deref())
                 }
+                Command::Remove { tool, key } => remove::remove(&mut context, &tool, &key),
                 Command::Profile { command } => match command {
                     ProfileCommand::Create { name, from } => {
                         profiles::create(&mut context, &name, from.as_deref())
@@ -311,6 +340,9 @@ where
                 Command::Stop(args) => lifecycle(&mut context, Action::Stop, &args),
                 Command::Restart(args) => lifecycle(&mut context, Action::Restart, &args),
                 Command::Doctor { json } => doctor::doctor(&mut context, json),
+                Command::Rollback { tool, profile } => {
+                    rollback::rollback(&mut context, &tool, profile.as_deref())
+                }
                 Command::Status {
                     tool,
                     profile,
