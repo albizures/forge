@@ -1,0 +1,196 @@
+//! A blocking client for the contract's identity command, status query and restore command.
+//!
+//! It uses only `std`: no async runtime and no HTTP crate. Every call takes a timeout; a child
+//! process that runs past it is killed and reaped.
+
+mod http;
+mod process;
+
+pub use http::{NotAnswering, status};
+
+use std::fmt;
+use std::io;
+use std::path::Path;
+use std::process::ExitStatus;
+use std::time::Duration;
+
+use crate::Identity;
+
+use process::{Finished, RunError};
+
+/// Runs `<binary> contract identity` and parses what it prints.
+///
+/// # Errors
+///
+/// Returns an [`IdentityError`] if the binary cannot be started, runs past `timeout` (it is then
+/// killed), exits nonzero, or prints something that is not an identity.
+pub fn identity(binary: &Path, timeout: Duration) -> Result<Identity, IdentityError> {
+    let finished = process::run(binary, &["contract".as_ref(), "identity".as_ref()], timeout)?;
+    if !finished.status.success() {
+        return Err(IdentityError::Failed(finished.into()));
+    }
+    serde_json::from_slice(&finished.stdout).map_err(|error| IdentityError::Json {
+        error,
+        stdout: String::from_utf8_lossy(&finished.stdout).into_owned(),
+    })
+}
+
+/// Runs `<binary> contract restore --dir <dir>` and reports how it ended.
+///
+/// A nonzero exit is not an error here: it is the answer, in [`Restored::status`].
+///
+/// # Errors
+///
+/// Returns a [`RestoreError`] if the binary cannot be started or runs past `timeout` (it is then
+/// killed).
+pub fn restore(binary: &Path, dir: &Path, timeout: Duration) -> Result<Restored, RestoreError> {
+    let args = [
+        "contract".as_ref(),
+        "restore".as_ref(),
+        "--dir".as_ref(),
+        dir.as_os_str(),
+    ];
+    let finished = process::run(binary, &args, timeout).map_err(|error| match error {
+        RunError::Spawn(error) => RestoreError::Spawn(error),
+        RunError::TimedOut(timeout) => RestoreError::TimedOut(timeout),
+    })?;
+    Ok(Restored {
+        status: finished.status,
+        line: String::from_utf8_lossy(&finished.stdout)
+            .trim_end()
+            .to_owned(),
+        stderr_tail: finished.stderr_tail(),
+    })
+}
+
+/// How a `contract restore` run ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Restored {
+    /// The exit status: success means nothing needed restoring or a backup was put back.
+    pub status: ExitStatus,
+    /// The human line it printed on stdout, without its trailing newline.
+    pub line: String,
+    /// The tail of what it wrote to stderr.
+    pub stderr_tail: String,
+}
+
+/// Why [`restore`] could not run `contract restore` to its end.
+#[derive(Debug)]
+pub enum RestoreError {
+    /// The binary could not be started, or its output could not be read.
+    Spawn(io::Error),
+    /// The binary ran past the timeout and was killed.
+    TimedOut(Duration),
+}
+
+impl fmt::Display for RestoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Spawn(error) => write!(f, "could not run `contract restore`: {error}"),
+            Self::TimedOut(timeout) => {
+                write!(
+                    f,
+                    "`contract restore` did not finish within {timeout:?} and was killed"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for RestoreError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Spawn(error) => Some(error),
+            Self::TimedOut(_) => None,
+        }
+    }
+}
+
+/// Why [`identity`] gave no identity.
+#[derive(Debug)]
+pub enum IdentityError {
+    /// The binary could not be started, or its output could not be read.
+    Spawn(io::Error),
+    /// The binary ran past the timeout and was killed.
+    TimedOut(Duration),
+    /// The binary exited unsuccessfully.
+    Failed(Exit),
+    /// The binary's stdout is not an identity.
+    Json {
+        /// The parse error.
+        error: serde_json::Error,
+        /// What the binary printed.
+        stdout: String,
+    },
+}
+
+/// How a child process ended, for error reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exit {
+    /// The exit code, or `None` if a signal ended the process.
+    pub code: Option<i32>,
+    /// The tail of what the process wrote to stderr.
+    pub stderr_tail: String,
+}
+
+impl From<Finished> for Exit {
+    fn from(finished: Finished) -> Self {
+        Self {
+            code: finished.status.code(),
+            stderr_tail: finished.stderr_tail(),
+        }
+    }
+}
+
+impl From<RunError> for IdentityError {
+    fn from(error: RunError) -> Self {
+        match error {
+            RunError::Spawn(error) => Self::Spawn(error),
+            RunError::TimedOut(timeout) => Self::TimedOut(timeout),
+        }
+    }
+}
+
+impl fmt::Display for Exit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.code {
+            Some(code) => write!(f, "exited with code {code}")?,
+            None => f.write_str("was ended by a signal")?,
+        }
+        if !self.stderr_tail.is_empty() {
+            write!(f, "; stderr ends: {}", self.stderr_tail)?;
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Display for IdentityError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Spawn(error) => write!(f, "could not run `contract identity`: {error}"),
+            Self::TimedOut(timeout) => {
+                write!(
+                    f,
+                    "`contract identity` gave no answer within {timeout:?} and was killed"
+                )
+            }
+            Self::Failed(exit) => write!(f, "`contract identity` {exit}"),
+            Self::Json { error, stdout } => {
+                write!(
+                    f,
+                    "`contract identity` printed no valid identity ({error}): {stdout:?}"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for IdentityError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Spawn(error) => Some(error),
+            Self::Json { error, .. } => Some(error),
+            Self::TimedOut(_) | Self::Failed(_) => None,
+        }
+    }
+}

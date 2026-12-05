@@ -22,6 +22,7 @@ pub const STOP_DEADLINE: Duration = Duration::from_secs(30);
 /// A longer path is an ordinary failure before bind, never truncated.
 pub const SOCKET_PATH_MAX_BYTES: usize = 107;
 
+pub mod client;
 mod tool_name;
 mod wire;
 

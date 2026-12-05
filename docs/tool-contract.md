@@ -83,8 +83,9 @@ GET /contract/status HTTP/1.1
 
 Sent on `<dir>/<name>.sock`.
 
-- The request needs no headers. No Tool may put a protocol gate or authentication on this path.
-  Other methods on the path are unspecified.
+- The request needs no headers beyond the `Host` that HTTP/1.1 requires (the crate's client sends
+  `Host: localhost`). No Tool may put a protocol gate or authentication on this path. Other methods
+  on the path are unspecified.
 - The answer is `200` with `content-type: application/json` and this body:
 
   ```json
