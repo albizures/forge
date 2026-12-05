@@ -12,6 +12,7 @@ mod pin;
 mod profile;
 mod profiles;
 mod readiness;
+mod remove;
 pub mod service;
 mod shim;
 
@@ -114,6 +115,17 @@ enum Command {
         /// The Profile [default: `FORGE_PROFILE` if set and nonempty, else `default`].
         #[arg(long)]
         profile: Option<String>,
+    },
+    /// Delete an installed build that no Profile pins.
+    ///
+    /// The key is a full key or a prefix of exactly one installed key. `.previous` links to the
+    /// build are deleted, so those Profiles lose Rollback. Removing a Tool's last build also
+    /// removes its shim and service template, and refuses while any of its instances is enabled.
+    Remove {
+        /// The Tool's name.
+        tool: String,
+        /// The build's key, or a unique prefix of it.
+        key: String,
     },
     /// Create, clone, delete and list Profiles.
     Profile {
@@ -259,6 +271,7 @@ where
                 Command::Pin { tool, key, profile } => {
                     pin::pin(&mut context, &tool, &key, profile.as_deref())
                 }
+                Command::Remove { tool, key } => remove::remove(&mut context, &tool, &key),
                 Command::Profile { command } => match command {
                     ProfileCommand::Create { name, from } => {
                         profiles::create(&mut context, &name, from.as_deref())
