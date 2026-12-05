@@ -12,6 +12,10 @@ _Avoid_: Forge Runtime, the forge CLI
 One independent, single-purpose member of **Forge** with its own command-line interface, daemon, store and migrations, usable without the **Tool Manager**. Tools never call one another or share data.
 _Avoid_: component, service, plugin, product
 
+**Tool Name**:
+The short name a **Tool** is known by, such as `broker`; its program is `forge-<Tool Name>`.
+_Avoid_: binary name, tool id
+
 **Tool Manager**:
 The optional `forgeup` program that installs **Tools**, runs them and keeps them in **Profiles**; it is not a **Tool** and never migrates a Tool's data.
 _Avoid_: launcher, version manager, forge CLI
@@ -31,3 +35,11 @@ _Avoid_: active revision, main profile
 **Forge Home**:
 The root directory under which every **Profile** lives.
 _Avoid_: forgeup home, data dir
+
+**Rollback**:
+Re-pinning the version of a **Tool** a **Profile** pinned before, after that version restores the Tool's store to the last state it can open; later writes leave the live store.
+_Avoid_: downgrade, revert
+
+**Tool Shim**:
+The `forge-<Tool Name>` command the **Tool Manager** puts on PATH; it runs the version of that **Tool** pinned in the selected **Profile**, pointed at that Profile's directory.
+_Avoid_: proxy, wrapper

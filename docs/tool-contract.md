@@ -8,7 +8,8 @@ read forgeup's code. Terms are in the [Forgeup context](../crates/forgeup/CONTEX
 The `forge-tool-contract` crate implements this document. It holds the contract's values and types,
 a blocking client and a conformance helper. Every Tool and forgeup depend on it, and it depends on
 no Tool and not on forgeup. Where the crate and this document disagree, one of them has a bug, and
-both are fixed in the same change.
+both are fixed in the same change. Why the crate exists:
+[ADR 0004](adr/0004-tools-share-one-contract-crate.md).
 
 The contract has five parts: identity, `daemon run`, the status query, exit codes and stop, and
 restore. A Tool implements all five, including a Tool with no store.
