@@ -4,6 +4,7 @@
 //! and everything in the Tool Contract stay above it.
 
 pub mod fake;
+pub mod systemd;
 
 use crate::{home::ForgeHome, profile::ProfileName};
 use forge_tool_contract::ToolName;
