@@ -375,17 +375,14 @@ fn previous(home: &ForgeHome, layout: &Layout) -> io::Result<Vec<(Grade, String)
 fn data(home: &ForgeHome, layout: &Layout) -> io::Result<Vec<(Grade, String)>> {
     let mut problems = Vec::new();
     for profile in &layout.profiles {
-        let pinned = home.pinned_tools(profile)?;
-        for tool in home.data_tools(profile)? {
-            if !pinned.contains(&tool) {
-                problems.push((
-                    Grade::Warn,
-                    format!(
-                        "Profile {profile} holds data for {tool} but doesn't pin it; run: forgeup pin {tool} <key>{}",
-                        profile_flag(profile)
-                    ),
-                ));
-            }
+        for tool in home.unpinned_data(profile)? {
+            problems.push((
+                Grade::Warn,
+                format!(
+                    "Profile {profile} holds data for {tool} but doesn't pin it; run: forgeup pin {tool} <key>{}",
+                    profile_flag(profile)
+                ),
+            ));
         }
     }
     Ok(problems)
@@ -398,7 +395,7 @@ fn sockets(home: &ForgeHome, layout: &Layout) -> io::Result<Vec<(Grade, String)>
     for profile in &layout.profiles {
         let mut tools: BTreeSet<ToolName> = layout.installed.iter().cloned().collect();
         tools.extend(home.pinned_tools(profile)?);
-        tools.extend(home.data_tools(profile)?);
+        tools.extend(home.unpinned_data(profile)?);
         for tool in tools {
             if let Err(refusal) = home.check_socket(profile, &tool) {
                 problems.push((Grade::Fail, refusal));
