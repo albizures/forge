@@ -15,7 +15,7 @@ use forge_rpc::{
     RelateRecordRequest, SystemApiClient, SystemStatusResponse,
 };
 use jsonrpsee::http_client::HttpClientBuilder;
-use std::{env, time::Duration};
+use std::time::Duration;
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The error when neither `--server-url` nor `FORGE_SERVER_URL` names a daemon.
@@ -30,17 +30,6 @@ pub fn server_url(flag: Option<&str>, environment: Option<&str>) -> Result<Strin
     flag.or(environment)
         .map(str::to_owned)
         .ok_or_else(|| NO_ENDPOINT.to_owned())
-}
-
-/// Resolves the endpoint for one ordinary CLI command from `--server-url`,
-/// else `FORGE_SERVER_URL`.
-///
-/// # Errors
-///
-/// Returns [`NO_ENDPOINT`] when neither is given.
-#[allow(clippy::unused_async)] // Kept async for uniform command endpoint resolution.
-pub async fn resolve_endpoint(flag: Option<&str>) -> Result<String, String> {
-    server_url(flag, env::var("FORGE_SERVER_URL").ok().as_deref())
 }
 
 fn client(url: &str) -> Result<jsonrpsee::http_client::HttpClient, String> {

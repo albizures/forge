@@ -74,7 +74,7 @@ async fn request(
     args: &WorkspaceArgs,
     workspace: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let endpoint = super::resolve_endpoint(args.server_url.as_deref()).await;
+    let endpoint = super::resolve_endpoint(args.server_url.as_deref());
     let client = HttpClientBuilder::default()
         .build(&endpoint)
         .map_err(|error| error.to_string())?;

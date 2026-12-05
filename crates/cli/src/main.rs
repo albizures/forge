@@ -16,8 +16,7 @@ use forge_cli::{
     request_open_task_under_wayfinder, request_open_wayfinder, request_project_setup_hook,
     request_project_setup_hook_show, request_record_comments, request_record_updates,
     request_register_project_selected, request_relate_record, request_select_project,
-    request_show_record, request_start_record, request_status, request_unrelate_record,
-    resolve_endpoint as resolve_server_endpoint,
+    request_show_record, request_start_record, request_status, request_unrelate_record, server_url,
 };
 use std::io::Read;
 
@@ -588,7 +587,7 @@ async fn run_record(command: RecordCommand, workspace: Option<String>) -> i32 {
             "show",
             args.json,
             request_show_record(
-                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
+                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()),
                 args.id,
             )
             .await,
@@ -597,7 +596,7 @@ async fn run_record(command: RecordCommand, workspace: Option<String>) -> i32 {
             "edit",
             args.json,
             request_edit_record(
-                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
+                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()),
                 args.id,
                 &args.body,
             )
@@ -607,14 +606,14 @@ async fn run_record(command: RecordCommand, workspace: Option<String>) -> i32 {
             "start",
             args.json,
             request_start_record(
-                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
+                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()),
                 args.id,
             )
             .await,
         ),
         RecordCommand::Done(args) => {
             let result = forge_cli::request_done_record(
-                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
+                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()),
                 args.id,
                 args.message,
             )
@@ -633,7 +632,7 @@ async fn run_record(command: RecordCommand, workspace: Option<String>) -> i32 {
             "reopen",
             args.json,
             forge_cli::request_reopen_record(
-                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
+                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()),
                 args.id,
                 args.message,
             )
@@ -643,7 +642,7 @@ async fn run_record(command: RecordCommand, workspace: Option<String>) -> i32 {
             "relate",
             args.json,
             request_relate_record(
-                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
+                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()),
                 args.from_id,
                 args.to_id,
                 args.kind,
@@ -654,7 +653,7 @@ async fn run_record(command: RecordCommand, workspace: Option<String>) -> i32 {
             "unrelate",
             args.json,
             request_unrelate_record(
-                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
+                selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()),
                 args.from_id,
                 args.to_id,
                 args.kind,
@@ -680,7 +679,7 @@ async fn project(command: ProjectCommand, workspace: Option<String>) -> i32 {
         ProjectSetupHookCommand::Clear(args) => (args.project, None, args.server_url, args.json),
     };
     match request_project_setup_hook(
-        selected_record_endpoint(server_url.as_deref(), workspace.as_deref()).await,
+        selected_record_endpoint(server_url.as_deref(), workspace.as_deref()),
         project,
         hook,
     )
@@ -702,7 +701,7 @@ async fn project(command: ProjectCommand, workspace: Option<String>) -> i32 {
 }
 async fn show_setup_hook(args: ProjectSetupHookClearArgs, workspace: Option<String>) -> i32 {
     match request_project_setup_hook_show(
-        selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
+        selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()),
         args.project,
     )
     .await
@@ -725,14 +724,12 @@ async fn show_setup_hook(args: ProjectSetupHookClearArgs, workspace: Option<Stri
     }
 }
 async fn worktree(command: WorktreeCommand, workspace: Option<String>) -> i32 {
-    let endpoint = |url: Option<String>| {
-        let workspace = workspace.clone();
-        async move { selected_record_endpoint(url.as_deref(), workspace.as_deref()).await }
-    };
+    let endpoint =
+        |url: Option<String>| selected_record_endpoint(url.as_deref(), workspace.as_deref());
     let (result, json) = match command {
         WorktreeCommand::Create(args) => (
             request_managed_worktree_create(
-                endpoint(args.server_url).await,
+                endpoint(args.server_url),
                 args.task,
                 args.branch,
                 args.base,
@@ -742,31 +739,31 @@ async fn worktree(command: WorktreeCommand, workspace: Option<String>) -> i32 {
             args.json,
         ),
         WorktreeCommand::Recover(args) => (
-            request_managed_worktree_recover(endpoint(args.server_url).await, args.task)
+            request_managed_worktree_recover(endpoint(args.server_url), args.task)
                 .await
                 .map(|value| serde_json::to_value(value).unwrap()),
             args.json,
         ),
         WorktreeCommand::Info(args) => (
-            request_managed_worktree_info(endpoint(args.server_url).await, args.task)
+            request_managed_worktree_info(endpoint(args.server_url), args.task)
                 .await
                 .map(|value| serde_json::to_value(value).unwrap()),
             args.json,
         ),
         WorktreeCommand::List(args) => (
-            request_managed_worktree_list(endpoint(args.server_url).await)
+            request_managed_worktree_list(endpoint(args.server_url))
                 .await
                 .map(|value| serde_json::to_value(value).unwrap()),
             args.json,
         ),
         WorktreeCommand::Remove(args) => (
-            request_managed_worktree_remove(endpoint(args.server_url).await, args.task, args.force)
+            request_managed_worktree_remove(endpoint(args.server_url), args.task, args.force)
                 .await
                 .map(|()| serde_json::Value::Null),
             args.json,
         ),
         WorktreeCommand::Doctor(args) => (
-            request_managed_worktree_doctor(endpoint(args.server_url).await)
+            request_managed_worktree_doctor(endpoint(args.server_url))
                 .await
                 .map(|value| serde_json::to_value(value).unwrap()),
             args.json,
@@ -800,8 +797,10 @@ async fn worktree(command: WorktreeCommand, workspace: Option<String>) -> i32 {
     }
 }
 
-async fn resolve_endpoint(flag: Option<&str>) -> String {
-    match resolve_server_endpoint(flag).await {
+/// The daemon endpoint from `--server-url`, else `FORGE_SERVER_URL`; exits when neither is
+/// given.
+fn resolve_endpoint(flag: Option<&str>) -> String {
+    match server_url(flag, std::env::var("FORGE_SERVER_URL").ok().as_deref()) {
         Ok(endpoint) => endpoint,
         Err(error) => {
             eprintln!("forge: {error}");
@@ -827,7 +826,7 @@ fn print_build_info_if_requested() -> bool {
 }
 
 async fn status(flag: Option<&str>, json: bool) -> i32 {
-    match request_status(&resolve_endpoint(flag).await).await {
+    match request_status(&resolve_endpoint(flag)).await {
         Ok(response) => {
             println!(
                 "{}",
@@ -859,7 +858,7 @@ async fn here(
         }
     };
     match request_select_project(
-        &resolve_endpoint(flag).await,
+        &resolve_endpoint(flag),
         &folder.to_string_lossy(),
         workspace,
         project,
@@ -897,7 +896,7 @@ async fn add_project(
         }
     };
     match request_register_project_selected(
-        &resolve_endpoint(flag).await,
+        &resolve_endpoint(flag),
         &folder.to_string_lossy(),
         slug,
         workspace,
@@ -916,7 +915,7 @@ async fn add_project(
 }
 async fn ready_records(args: ReadyRecordsArgs, workspace: Option<String>) -> i32 {
     match forge_cli::request_ready_records(
-        selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
+        selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()),
         args.planning,
         args.include_hitl,
         args.blocked,
@@ -966,7 +965,7 @@ async fn open_initiative(args: OpenWayfinderArgs, workspace: Option<String>) -> 
         "initiative open",
         args.json,
         forge_cli::request_open_initiative(
-            selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
+            selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()),
             &body,
             args.project,
             args.generated_by_ids,
@@ -975,12 +974,12 @@ async fn open_initiative(args: OpenWayfinderArgs, workspace: Option<String>) -> 
     )
 }
 
-async fn selected_record_endpoint(
+fn selected_record_endpoint(
     flag: Option<&str>,
     workspace: Option<&str>,
 ) -> forge_cli::RecordEndpoint {
     forge_cli::RecordEndpoint {
-        url: resolve_endpoint(flag).await,
+        url: resolve_endpoint(flag),
         workspace: workspace.map(str::to_owned),
     }
 }
@@ -988,7 +987,7 @@ async fn selected_record_endpoint(
 async fn list_records(args: ListRecordsArgs, workspace: Option<String>) -> i32 {
     let status = args.status.map(|status| status.replace('-', "_"));
     match request_list_records(
-        selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
+        selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()),
         args.project,
         status,
         args.record_type,
@@ -1015,7 +1014,7 @@ async fn list_records(args: ListRecordsArgs, workspace: Option<String>) -> i32 {
 
 async fn record_comment(args: AddRecordCommentArgs, workspace: Option<String>) -> i32 {
     match request_add_record_comment(
-        selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
+        selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()),
         args.id,
         &args.message,
         args.author,
@@ -1041,7 +1040,7 @@ async fn record_comment(args: AddRecordCommentArgs, workspace: Option<String>) -
 }
 async fn delete_record_comment(args: DeleteRecordCommentArgs, workspace: Option<String>) -> i32 {
     match request_delete_record_comment(
-        selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
+        selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()),
         args.record_id,
         args.comment_id,
     )
@@ -1075,7 +1074,7 @@ fn normalize_comment_delete(arguments: impl IntoIterator<Item = String>) -> Vec<
 }
 async fn record_comments(args: RecordIdArgs, workspace: Option<String>) -> i32 {
     match request_record_comments(
-        selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
+        selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()),
         args.id,
     )
     .await
@@ -1100,7 +1099,7 @@ async fn record_comments(args: RecordIdArgs, workspace: Option<String>) -> i32 {
 }
 async fn record_updates(args: RecordIdArgs, workspace: Option<String>) -> i32 {
     match request_record_updates(
-        selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
+        selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()),
         args.id,
     )
     .await
@@ -1168,7 +1167,7 @@ async fn open_record(args: OpenRecordArgs, workspace: Option<String>) -> i32 {
         Err(exit_code) => return exit_code,
     };
     match request_open_record(
-        selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
+        selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()),
         &body,
         args.project,
         args.generated_by_ids,
@@ -1202,7 +1201,7 @@ async fn open_spec(args: OpenSpecArgs, workspace: Option<String>) -> i32 {
         "spec open",
         args.json,
         request_open_spec(
-            selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
+            selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()),
             &body,
             args.project,
             args.generated_by_ids,
@@ -1220,7 +1219,7 @@ async fn open_wayfinder(args: OpenWayfinderArgs, workspace: Option<String>) -> i
         "wayfinder open",
         args.json,
         request_open_wayfinder(
-            selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
+            selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()),
             &body,
             args.project,
             args.generated_by_ids,
@@ -1238,7 +1237,7 @@ async fn open_task(args: OpenTaskArgs, workspace: Option<String>) -> i32 {
         "task open",
         args.json,
         request_open_task(
-            selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
+            selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()),
             &body,
             args.project,
             args.generated_by_ids,
@@ -1256,7 +1255,7 @@ async fn open_task_under_spec(args: OpenTaskUnderSpecArgs, workspace: Option<Str
         "task under-spec",
         args.json,
         request_open_task_under_spec(
-            selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
+            selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()),
             &body,
             args.spec,
             args.generated_by_ids,
@@ -1277,7 +1276,7 @@ async fn open_grilling_under_wayfinder(
         "grilling open",
         args.json,
         request_open_grilling_under_wayfinder(
-            selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
+            selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()),
             &body,
             args.wayfinder,
             args.project,
@@ -1299,7 +1298,7 @@ async fn open_task_under_wayfinder(
         "task under-wayfinder",
         args.json,
         request_open_task_under_wayfinder(
-            selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()).await,
+            selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()),
             &body,
             args.wayfinder,
             args.project,

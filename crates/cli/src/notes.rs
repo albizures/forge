@@ -145,12 +145,12 @@ impl FindingCommand {
     }
 }
 
-async fn endpoint(output: &Output, workspace: Option<&str>) -> forge_cli::RecordEndpoint {
-    super::selected_record_endpoint(output.server_url.as_deref(), workspace).await
+fn endpoint(output: &Output, workspace: Option<&str>) -> forge_cli::RecordEndpoint {
+    super::selected_record_endpoint(output.server_url.as_deref(), workspace)
 }
 
 pub async fn run_check(command: CheckCommand, workspace: Option<String>) -> i32 {
-    let endpoint = endpoint(command.output(), workspace.as_deref()).await;
+    let endpoint = endpoint(command.output(), workspace.as_deref());
     let json = command.output().json;
     match command {
         CheckCommand::Add(args) => {
@@ -186,7 +186,7 @@ pub async fn run_check(command: CheckCommand, workspace: Option<String>) -> i32 
 }
 
 pub async fn run_finding(command: FindingCommand, workspace: Option<String>) -> i32 {
-    let endpoint = endpoint(command.output(), workspace.as_deref()).await;
+    let endpoint = endpoint(command.output(), workspace.as_deref());
     let json = command.output().json;
     match command {
         FindingCommand::Raise(args) => {
