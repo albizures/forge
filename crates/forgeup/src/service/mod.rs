@@ -237,10 +237,23 @@ pub enum LogSelection {
         /// The Profile.
         profile: ProfileName,
     },
+    /// One Tool in every Profile.
+    Tool(ToolName),
     /// Every Tool in a Profile.
     Profile(ProfileName),
     /// Every instance.
     All,
+}
+
+impl LogSelection {
+    /// The one Tool selected, if the selection is limited to one.
+    #[must_use]
+    pub fn tool(&self) -> Option<&ToolName> {
+        match self {
+            Self::Instance { tool, .. } | Self::Tool(tool) => Some(tool),
+            Self::Profile(_) | Self::All => None,
+        }
+    }
 }
 
 /// What [`ServiceManager::checks`] found. `None` means it couldn't tell.

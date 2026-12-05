@@ -3,9 +3,9 @@
 use crate::{Context, ProfileName, service::LogSelection};
 use forge_tool_contract::ToolName;
 
-/// `<tool>` with `--profile p` is that instance; `<tool>` alone is the instance in the Default
-/// Profile, so the `forgeup logs <tool>` forgeup suggests is right whatever `FORGE_PROFILE` is;
-/// `--profile p` alone is the whole Profile; neither is everything.
+/// `<tool>` with `--profile p` is that instance; `<tool>` alone is that Tool in every Profile;
+/// `--profile p` alone is the whole Profile; neither is everything. `FORGE_PROFILE` never
+/// narrows the selection.
 pub(crate) fn logs(
     context: &mut Context<'_>,
     tool: Option<&str>,
@@ -30,10 +30,8 @@ pub(crate) fn logs(
         ));
     }
     let selection = match (tool, profile) {
-        (Some(tool), profile) => LogSelection::Instance {
-            tool,
-            profile: profile.unwrap_or_else(ProfileName::default_profile),
-        },
+        (Some(tool), Some(profile)) => LogSelection::Instance { tool, profile },
+        (Some(tool), None) => LogSelection::Tool(tool),
         (None, Some(profile)) => LogSelection::Profile(profile),
         (None, None) => LogSelection::All,
     };

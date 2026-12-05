@@ -441,14 +441,13 @@ impl ServiceManager for Systemd {
         out: &mut dyn Write,
     ) -> Result<(), ServiceError> {
         if !self.is_init() {
-            let tool = match selection {
-                LogSelection::Instance { tool, .. } => Some(tool.clone()),
-                LogSelection::Profile(_) | LogSelection::All => None,
-            };
-            return Err(ServiceError::NotInit { tool });
+            return Err(ServiceError::NotInit {
+                tool: selection.tool().cloned(),
+            });
         }
         let units = match selection {
             LogSelection::Instance { tool, profile } => instance_name(tool, profile),
+            LogSelection::Tool(tool) => format!("{}@*.service", tool.program_name()),
             LogSelection::Profile(profile) => format!("forge-*@{profile}.service"),
             LogSelection::All => "forge-*@*.service".to_owned(),
         };

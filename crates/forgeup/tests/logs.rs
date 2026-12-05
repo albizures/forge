@@ -61,7 +61,7 @@ fn a_tool_and_a_profile_select_one_instance() {
 }
 
 #[test]
-fn a_tool_alone_selects_its_instance_in_the_default_profile() {
+fn a_tool_alone_selects_that_tool_in_every_profile() {
     let (world, environment) = world();
 
     let out = world.forgeup_in(&environment, &["logs", "alpha"]);
@@ -69,7 +69,11 @@ fn a_tool_alone_selects_its_instance_in_the_default_profile() {
     assert_eq!(out.code, 0, "{out:?}");
     assert_eq!(
         world.fake.calls(),
-        [logs_call(instance("alpha", "default"), false, None)]
+        [logs_call(
+            LogSelection::Tool(ToolName::new("alpha").unwrap()),
+            false,
+            None
+        )]
     );
 }
 

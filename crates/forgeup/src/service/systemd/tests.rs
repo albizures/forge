@@ -575,6 +575,7 @@ fn logs_line(selection: &LogSelection, follow: bool, lines: Option<usize>) -> (S
         "journalctl --user --no-pager -u {}",
         match selection {
             LogSelection::Instance { .. } => "forge-records@work.service",
+            LogSelection::Tool(_) => "forge-records@*.service",
             LogSelection::Profile(_) => "forge-*@work.service",
             LogSelection::All => "forge-*@*.service",
         }
@@ -601,6 +602,10 @@ fn logs_read_the_user_journal_for_the_selection() {
             "journalctl --user --no-pager -u forge-records@work.service".to_owned(),
             "a line\n".to_owned()
         )
+    );
+    assert_eq!(
+        logs_line(&LogSelection::Tool(tool("records")), false, None).0,
+        "journalctl --user --no-pager -u forge-records@*.service"
     );
     assert_eq!(
         logs_line(&LogSelection::Profile(profile("work")), true, Some(20)).0,
@@ -687,6 +692,8 @@ fn without_systemd_as_init_service_requests_say_to_run_the_daemon() {
             .to_string()
     };
     assert_eq!(logs(&instance), expected);
+    let one_tool = LogSelection::Tool(records.clone());
+    assert_eq!(logs(&one_tool), expected);
     assert_eq!(
         logs(&LogSelection::All),
         "systemd is not running here; run `forge-<tool> daemon run` yourself"

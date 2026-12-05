@@ -316,11 +316,9 @@ impl ServiceManager for FakeServiceManager {
             lines,
         });
         if inner.not_init {
-            let tool = match selection {
-                LogSelection::Instance { tool, .. } => Some(tool.clone()),
-                LogSelection::Profile(_) | LogSelection::All => None,
-            };
-            return Err(ServiceError::NotInit { tool });
+            return Err(ServiceError::NotInit {
+                tool: selection.tool().cloned(),
+            });
         }
         out.write_all(inner.logs.as_bytes())
             .map_err(|error| ServiceError::Failed(error.to_string()))

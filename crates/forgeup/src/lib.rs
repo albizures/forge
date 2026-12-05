@@ -187,9 +187,9 @@ enum Command {
     },
     /// Show the logs of one Tool in one Profile, of a whole Profile, or of everything.
     Logs {
-        /// The Tool, in `--profile` or else the Default Profile [default: every Tool].
+        /// Only this Tool [default: every Tool].
         tool: Option<String>,
-        /// The Profile [default: every Profile, or the Default Profile with a Tool].
+        /// Only this Profile [default: every Profile].
         #[arg(long)]
         profile: Option<String>,
         /// Keep writing new lines as they come.
