@@ -9,6 +9,7 @@ mod list;
 mod lock;
 mod pin;
 mod profile;
+mod profiles;
 pub mod service;
 mod shim;
 
@@ -111,6 +112,45 @@ enum Command {
         #[arg(long)]
         profile: Option<String>,
     },
+    /// Create, clone, delete and list Profiles.
+    Profile {
+        #[command(subcommand)]
+        command: ProfileCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ProfileCommand {
+    /// Create a Profile: empty, or a copy of another one's pins and data.
+    ///
+    /// The name matches `[a-z][a-z0-9-]*`, is at most 32 bytes, and isn't `default`. A copy
+    /// takes the source's `forge-<tool>` links (never `.previous`, so it starts with no
+    /// Rollback) and each Tool's data directory, and refuses while a source daemon runs.
+    Create {
+        /// The new Profile's name.
+        name: String,
+        /// The Profile to copy.
+        #[arg(long, value_name = "PROFILE")]
+        from: Option<String>,
+    },
+    /// Delete a Profile and all its data, without a prompt.
+    ///
+    /// Refuses `default`, and a Profile with a running or enabled instance.
+    Delete {
+        /// The Profile's name.
+        name: String,
+    },
+    /// List each Profile's Tools, pinned keys and running count. `*` marks the Profile
+    /// `--profile`, else `FORGE_PROFILE`, else `default` selects.
+    List {
+        /// Print `[{profile, selected, tools: [{tool, pinned}], running}]`.
+        #[arg(long)]
+        json: bool,
+        /// The Profile to mark as selected [default: `FORGE_PROFILE` if set and nonempty,
+        /// else `default`].
+        #[arg(long)]
+        profile: Option<String>,
+    },
 }
 
 /// What a command runs with.
@@ -185,6 +225,15 @@ where
                 Command::Pin { tool, key, profile } => {
                     pin::pin(&mut context, &tool, &key, profile.as_deref())
                 }
+                Command::Profile { command } => match command {
+                    ProfileCommand::Create { name, from } => {
+                        profiles::create(&mut context, &name, from.as_deref())
+                    }
+                    ProfileCommand::Delete { name } => profiles::delete(&mut context, &name),
+                    ProfileCommand::List { json, profile } => {
+                        profiles::list(&mut context, json, profile.as_deref())
+                    }
+                },
             };
             match result {
                 Ok(()) => SUCCESS,
