@@ -93,23 +93,26 @@ For listener exposure, consult [Security](README.md#security).
 
 ## Storage and interface contracts
 
-- **CONTRACT-1 — Storage compatibility.** In Forge's stores, advance the schema
-  revision for breaking storage-contract changes. Reject incompatible stores before initialization
-  writes, without automatic conversion, reset, invented backfills, or marker
-  rewrites. Update [Database structure](crates/store/README.md) with schema changes.
 - **CONTRACT-2 — Wire compatibility.** Assess compatibility explicitly when
-  changing CLI arguments, RPC methods, serialized fields, or machine-readable
-  output. Make breaking changes intentional and tested; preserve structured output
-  separately from diagnostics. Update affected help, examples, and contract tests.
-- **CONTRACT-3 — Management Protocol.** Follow the compatibility and revision rules
-  in [Management Protocol](crates/docs/management-protocol.md) when changing daemon
-  attestation or lifecycle contracts. Treat storage and protocol revisions as
-  separate contracts.
-- **CONTRACT-4 — Broker migrations.** The broker's daemon migrates its own database
-  at start: automatically, forward only, after a checked backup, and in one
+  changing a Tool's CLI arguments, socket requests, serialized fields or
+  machine-readable output. Make breaking changes intentional and tested; preserve
+  structured output separately from diagnostics. Update affected help, examples,
+  and contract tests. The Tool Contract's own commands and status answer fall
+  under CONTRACT-3.
+- **CONTRACT-3 — Tool Contract.** Follow the [Tool Contract](docs/tool-contract.md):
+  - Every Tool implements exactly one Tool Contract version and passes the
+    conformance helper in its own tests.
+  - Any breaking change to any contract part bumps the version; optional added
+    fields don't.
+  - The identity fields `name` and `contract` never change.
+  - A Tool never depends on forgeup or another Tool.
+  - A Tool reads only `FORGE_<NAME>_DIR`.
+- **CONTRACT-4 — Tool migrations.** Every Tool's daemon migrates its own store at
+  start: automatically, forward only, after a checked backup, and in one
   transaction with integrity and foreign-key checks. Add a step, which raises the
-  schema number, for every change to a released schema. Refuse a damaged, foreign,
-  unknown or newer database untouched, and never delete a backup.
+  schema number, for every change to a released schema. Refuse a damaged,
+  foreign, unknown or newer store untouched, and never delete a backup. A failed
+  migration or a refused store exits 8. Implement `contract restore`.
 
 ## Tests and shipped skills
 
