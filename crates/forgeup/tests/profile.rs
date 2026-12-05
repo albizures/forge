@@ -396,7 +396,7 @@ fn delete_refuses_a_profile_with_a_running_or_enabled_instance_naming_them() {
     assert_eq!(out.code, 1, "{out:?}");
     assert_eq!(
         out.stderr,
-        "forgeup: forge-fixture (enabled), forge-other (running) in Profile src; \
+        "forgeup: forge-other is running and forge-fixture is enabled in Profile src; \
          stop them first: forgeup stop --profile src\n"
     );
     assert!(world.forge_home.join("profiles/src/fixture/store").exists());
@@ -408,6 +408,43 @@ fn delete_refuses_a_profile_with_a_running_or_enabled_instance_naming_them() {
             .any(|call| matches!(call, Call::Stop(..))),
         "{:?}",
         world.fake.calls()
+    );
+}
+
+#[test]
+fn a_delete_refusal_naming_one_tool_is_singular() {
+    let world = source();
+    set_state(&world, "fixture", "src", UnitState::Stopped, true);
+
+    let out = world.forgeup(&["profile", "delete", "src"]);
+
+    writable(&world, "src");
+    assert_eq!(out.code, 1, "{out:?}");
+    assert_eq!(
+        out.stderr,
+        "forgeup: forge-fixture is enabled in Profile src; \
+         stop it first: forgeup stop --profile src\n"
+    );
+    assert!(world.forge_home.join("profiles/src").is_dir());
+}
+
+#[test]
+fn a_delete_refusal_lists_several_running_and_enabled_tools() {
+    let world = source();
+    set_state(&world, "fixture", "src", UnitState::Running, true);
+    set_state(&world, "other", "src", UnitState::Running, false);
+    set_state(&world, "third", "src", UnitState::Stopped, true);
+    set_state(&world, "fourth", "src", UnitState::Failed { exit: 1 }, true);
+
+    let out = world.forgeup(&["profile", "delete", "src"]);
+
+    writable(&world, "src");
+    assert_eq!(out.code, 1, "{out:?}");
+    assert_eq!(
+        out.stderr,
+        "forgeup: forge-fixture and forge-other are running and \
+         forge-fourth and forge-third are enabled in Profile src; \
+         stop them first: forgeup stop --profile src\n"
     );
 }
 

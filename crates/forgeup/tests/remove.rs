@@ -125,6 +125,23 @@ fn set_state(world: &World, tool: &str, profile: &str, state: UnitState, enabled
 }
 
 #[test]
+fn removing_the_last_build_while_enabled_in_one_profile_names_its_stop_command() {
+    let world = one_build();
+    set_state(&world, "fixture", "beta", UnitState::Stopped, true);
+
+    let out = world.forgeup(&["remove", "fixture", OLD]);
+
+    assert_eq!(out.code, 1, "{out:?}");
+    assert_eq!(
+        out.stderr,
+        "forgeup: can't remove the last build of forge-fixture: \
+         forge-fixture is enabled in Profile beta; \
+         stop it first: forgeup stop fixture --profile beta\n"
+    );
+    assert!(world.forge_home.join("tools/fixture").join(OLD).is_dir());
+}
+
+#[test]
 fn removing_the_last_build_while_instances_are_enabled_is_refused_naming_them() {
     let world = one_build();
     world.install(&world.tool("other", "other", "1.0.0", false));
@@ -144,8 +161,9 @@ fn removing_the_last_build_while_instances_are_enabled_is_refused_naming_them() 
     assert_eq!(out.code, 1, "{out:?}");
     assert_eq!(
         out.stderr,
-        "forgeup: forge-fixture is enabled in beta, default; \
-         stop it there before removing its last build: forgeup stop fixture --profile <p>\n"
+        "forgeup: can't remove the last build of forge-fixture: \
+         forge-fixture is enabled in Profiles beta and default; \
+         stop it first: forgeup stop fixture --profile <p>\n"
     );
     assert!(world.forge_home.join("tools/fixture").join(OLD).is_dir());
     assert!(

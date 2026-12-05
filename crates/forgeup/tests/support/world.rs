@@ -181,3 +181,27 @@ fn wait_until_executable(path: &Path) {
 pub fn mode(path: &Path) -> u32 {
     fs::metadata(path).unwrap().permissions().mode() & 0o7777
 }
+
+/// Every path under `dir` with its kind, size and link target, to show nothing changed.
+pub fn snapshot(dir: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut stack = vec![dir.to_owned()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let meta = fs::symlink_metadata(&path).unwrap();
+            let link = fs::read_link(&path).ok();
+            found.push(format!(
+                "{} {:?} {} {link:?}",
+                path.display(),
+                meta.file_type(),
+                meta.len()
+            ));
+            if meta.is_dir() {
+                stack.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}

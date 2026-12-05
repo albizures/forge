@@ -4,6 +4,8 @@
 //! Its model is deliberately small: `start` makes an instance enabled and running, `stop`
 //! disabled and stopped, `restart` running with enablement unchanged. Tests set any other state
 //! with [`FakeServiceManager::set_state`].
+//! [`FakeServiceManager::fail_state`] and [`FakeServiceManager::fail_instances`] make the
+//! lookups fail, for the commands that must refuse when they can't tell.
 
 use super::{
     Checks, Installed, Instance, InstanceState, LeftAlone, LogSelection, ServiceError,
@@ -52,6 +54,8 @@ struct Inner {
     templates: BTreeMap<ToolName, TemplateOwner>,
     not_init: bool,
     install_failure: Option<String>,
+    state_failure: Option<String>,
+    instances_failure: Option<String>,
     logs: String,
     checks: Checks,
 }
@@ -67,6 +71,8 @@ impl Default for FakeServiceManager {
                 templates: BTreeMap::new(),
                 not_init: false,
                 install_failure: None,
+                state_failure: None,
+                instances_failure: None,
                 logs: String::new(),
                 checks: Checks {
                     systemd_is_init: true,
@@ -128,6 +134,16 @@ impl FakeServiceManager {
     /// Makes `install_tool` fail with `message`.
     pub fn fail_install_tool(&self, message: &str) {
         self.inner.borrow_mut().install_failure = Some(message.to_owned());
+    }
+
+    /// Makes `state` fail with `message`: the service manager can't tell how an instance is.
+    pub fn fail_state(&self, message: &str) {
+        self.inner.borrow_mut().state_failure = Some(message.to_owned());
+    }
+
+    /// Makes `instances` fail with `message`.
+    pub fn fail_instances(&self, message: &str) {
+        self.inner.borrow_mut().instances_failure = Some(message.to_owned());
     }
 
     /// Makes systemd not init: `check_init`, start, stop, restart and logs fail.
@@ -286,6 +302,9 @@ impl ServiceManager for FakeServiceManager {
         profile: &ProfileName,
     ) -> Result<InstanceState, ServiceError> {
         let inner = self.inner.borrow();
+        if let Some(message) = &inner.state_failure {
+            return Err(ServiceError::Failed(message.clone()));
+        }
         Ok(inner
             .states
             .get(&(tool.clone(), profile.clone()))
@@ -299,6 +318,9 @@ impl ServiceManager for FakeServiceManager {
         profile: Option<&ProfileName>,
     ) -> Result<Vec<Instance>, ServiceError> {
         let inner = self.inner.borrow();
+        if let Some(message) = &inner.instances_failure {
+            return Err(ServiceError::Failed(message.clone()));
+        }
         Ok(inner
             .states
             .iter()

@@ -1,6 +1,12 @@
 //! `forgeup profile`: create (empty or cloned), delete and list Profiles.
 
-use crate::{Context, ProfileName, home::ForgeHome, lock::Lock, service::UnitState};
+use crate::{
+    Context, ProfileName,
+    home::ForgeHome,
+    lock::Lock,
+    refusal::{Live, stop_first},
+    service::UnitState,
+};
 use forge_tool_contract::ToolName;
 use serde_json::{Value, json};
 use std::{
@@ -65,19 +71,18 @@ fn refuse_running_source(
         .service
         .instances(home, Some(source))
         .map_err(|error| format!("could not tell whether Profile {source} runs: {error}"))?;
-    let running: Vec<String> = instances
+    let running: Vec<(String, Live)> = instances
         .iter()
         .filter(|instance| instance.state.state.is_running())
-        .map(|instance| instance.tool.program_name())
+        .map(|instance| (instance.tool.program_name(), Live::Running))
         .collect();
-    let (names, verb, pronoun) = match running.as_slice() {
-        [] => return Ok(()),
-        [one] => (one.clone(), "is", "it"),
-        [rest @ .., last] => (format!("{} and {last}", rest.join(", ")), "are", "them"),
-    };
-    Err(format!(
-        "{names} {verb} running in Profile {source}; \
-         stop {pronoun} first: forgeup stop --profile {source}"
+    if running.is_empty() {
+        return Ok(());
+    }
+    Err(stop_first(
+        &running,
+        &format!("in Profile {source}"),
+        &format!("forgeup stop --profile {source}"),
     ))
 }
 
@@ -187,23 +192,17 @@ pub(crate) fn delete(context: &mut Context<'_>, name: &str) -> Result<(), String
         .service
         .instances(&home, Some(&profile))
         .map_err(|error| format!("could not tell whether Profile {profile} runs: {error}"))?;
-    let live: Vec<String> = instances
+    let live: Vec<(String, Live)> = instances
         .iter()
         .filter_map(|instance| {
-            let how = if instance.state.state.is_running() {
-                "running"
-            } else if instance.state.enabled {
-                "enabled"
-            } else {
-                return None;
-            };
-            Some(format!("{} ({how})", instance.tool.program_name()))
+            Live::of(&instance.state).map(|how| (instance.tool.program_name(), how))
         })
         .collect();
     if !live.is_empty() {
-        return Err(format!(
-            "{} in Profile {profile}; stop them first: forgeup stop --profile {profile}",
-            live.join(", ")
+        return Err(stop_first(
+            &live,
+            &format!("in Profile {profile}"),
+            &format!("forgeup stop --profile {profile}"),
         ));
     }
     for instance in &instances {

@@ -15,6 +15,7 @@ mod pin;
 mod profile;
 mod profiles;
 mod readiness;
+mod refusal;
 mod remove;
 mod rollback;
 pub mod service;

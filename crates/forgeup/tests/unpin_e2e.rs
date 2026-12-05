@@ -34,7 +34,7 @@ fn a_stopped_and_unpinned_tool_in_the_default_profile_can_lose_its_last_build() 
     assert_eq!(refused.code, 1, "{refused:?}");
     assert_eq!(
         refused.stderr,
-        "forgeup: forge-fixture in default is running; stop it first: forgeup stop fixture\n"
+        "forgeup: forge-fixture is running in Profile default; stop it first: forgeup stop fixture\n"
     );
 
     run(&["stop", "fixture"]);

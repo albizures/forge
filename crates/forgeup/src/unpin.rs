@@ -1,6 +1,12 @@
 //! `forgeup unpin`: takes a Tool out of a Profile. Its data stays for a later `pin` to adopt.
 
-use crate::{Context, home::ForgeHome, lock::Lock, readiness::check_pinned};
+use crate::{
+    Context,
+    home::ForgeHome,
+    lock::Lock,
+    readiness::check_pinned,
+    refusal::{Live, stop_first},
+};
 use forge_tool_contract::ToolName;
 
 pub(crate) fn unpin(
@@ -19,17 +25,11 @@ pub(crate) fn unpin(
         .service
         .state(&home, &tool, &profile)
         .map_err(|error| format!("could not tell whether {program} in {profile} runs: {error}"))?;
-    let live = if state.state.is_running() {
-        Some("running")
-    } else if state.enabled {
-        Some("enabled")
-    } else {
-        None
-    };
-    if let Some(live) = live {
-        return Err(format!(
-            "{program} in {profile} is {live}; stop it first: forgeup stop {tool}{}",
-            profile.flag()
+    if let Some(live) = Live::of(&state) {
+        return Err(stop_first(
+            &[(program, live)],
+            &format!("in Profile {profile}"),
+            &format!("forgeup stop {tool}{}", profile.flag()),
         ));
     }
 

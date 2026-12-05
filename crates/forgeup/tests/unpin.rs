@@ -124,7 +124,7 @@ fn a_running_restarting_or_enabled_instance_is_refused_with_the_stop_command() {
         assert_eq!(
             out.stderr,
             format!(
-                "forgeup: forge-fixture in lab is {what}; \
+                "forgeup: forge-fixture is {what} in Profile lab; \
                  stop it first: forgeup stop fixture --profile lab\n"
             ),
             "{state:?}"

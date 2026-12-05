@@ -6,8 +6,8 @@ use forgeup::{
     service::{Checks, TemplateOwner},
 };
 use serde_json::json;
-use std::{ffi::OsString, fs, os::unix::fs::symlink, path::Path};
-use support::world::World;
+use std::{ffi::OsString, fs, os::unix::fs::symlink};
+use support::world::{World, snapshot};
 
 /// A World whose service manager and shell both have `$FORGE_HOME/bin` on PATH.
 fn healthy() -> World {
@@ -208,30 +208,6 @@ fn tool(name: &str) -> forge_tool_contract::ToolName {
 
 fn remove_build(world: &World, key: &str) {
     fs::remove_dir_all(world.forge_home.join("tools/fixture").join(key)).unwrap();
-}
-
-/// Every path under `dir` with its kind, size and link target, to show nothing changed.
-fn snapshot(dir: &Path) -> Vec<String> {
-    let mut found = Vec::new();
-    let mut stack = vec![dir.to_owned()];
-    while let Some(dir) = stack.pop() {
-        for entry in fs::read_dir(&dir).unwrap() {
-            let path = entry.unwrap().path();
-            let meta = fs::symlink_metadata(&path).unwrap();
-            let link = fs::read_link(&path).ok();
-            found.push(format!(
-                "{} {:?} {} {link:?}",
-                path.display(),
-                meta.file_type(),
-                meta.len()
-            ));
-            if meta.is_dir() {
-                stack.push(path);
-            }
-        }
-    }
-    found.sort();
-    found
 }
 
 #[test]

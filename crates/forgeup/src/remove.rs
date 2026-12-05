@@ -1,6 +1,11 @@
 //! `forgeup remove`: deletes an installed build that no Profile pins.
 
-use crate::{Context, home::ForgeHome, lock::Lock};
+use crate::{
+    Context, ProfileName,
+    home::ForgeHome,
+    lock::Lock,
+    refusal::{Live, and_list, stop_first},
+};
 use forge_tool_contract::ToolName;
 
 pub(crate) fn remove(context: &mut Context<'_>, tool: &str, key: &str) -> Result<(), String> {
@@ -12,7 +17,7 @@ pub(crate) fn remove(context: &mut Context<'_>, tool: &str, key: &str) -> Result
     let profiles = home
         .profiles()
         .map_err(|error| format!("could not read the Profiles: {error}"))?;
-    let naming = |link: &dyn Fn(&crate::ProfileName) -> std::path::PathBuf| -> Vec<String> {
+    let naming = |link: &dyn Fn(&ProfileName) -> std::path::PathBuf| -> Vec<String> {
         profiles
             .iter()
             .filter(|profile| ForgeHome::linked_key(&link(profile), &tool).as_deref() == Some(&key))
@@ -73,18 +78,29 @@ fn refuse_enabled(context: &Context<'_>, home: &ForgeHome, tool: &ToolName) -> R
     let instances = context.service.instances(home, None).map_err(|error| {
         format!("could not tell whether {program} is enabled anywhere: {error}")
     })?;
-    let mut enabled: Vec<String> = instances
+    let mut enabled: Vec<ProfileName> = instances
         .into_iter()
         .filter(|instance| instance.tool == *tool && instance.state.enabled)
-        .map(|instance| instance.profile.to_string())
+        .map(|instance| instance.profile)
         .collect();
     enabled.sort();
-    if enabled.is_empty() {
-        return Ok(());
-    }
+    let (place, flag) = match enabled.as_slice() {
+        [] => return Ok(()),
+        [one] => (format!("in Profile {one}"), one.flag()),
+        several => {
+            let names: Vec<String> = several.iter().map(ToString::to_string).collect();
+            (
+                format!("in Profiles {}", and_list(&names)),
+                " --profile <p>".to_owned(),
+            )
+        }
+    };
     Err(format!(
-        "{program} is enabled in {}; stop it there before removing its last build: \
-         forgeup stop {tool} --profile <p>",
-        enabled.join(", ")
+        "can't remove the last build of {program}: {}",
+        stop_first(
+            &[(program.clone(), Live::Enabled)],
+            &place,
+            &format!("forgeup stop {tool}{flag}"),
+        )
     ))
 }
