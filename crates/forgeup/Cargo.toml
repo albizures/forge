@@ -1,5 +1,6 @@
 [package]
 name = "forgeup"
+description = "The optional Forge Tool Manager."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,18 +8,13 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-forge-app = { path = "../app" }
+# The only workspace crate forgeup may know (tests/independence.rs).
+forge-tool-contract = { path = "../tool-contract" }
 clap = { version = "4.5.53", features = ["derive"] }
-fs4 = "0.13.1"
-serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.145"
-sha2 = "0.10.9"
-toml = "0.9.8"
 
 [dev-dependencies]
-forge-store = { path = "../store" }
-rusqlite.workspace = true
-tempfile = "3"
+# The independence test reads `cargo metadata`.
+serde_json = "1.0.145"
 
 [[bin]]
 name = "forgeup"
