@@ -264,7 +264,11 @@ fn read_body(reader: &mut impl BufRead, framing: &Framing) -> Parsed<Vec<u8>> {
                 while read_line(reader, &mut limit)?.is_some_and(|line| !line.is_empty()) {}
                 break;
             }
-            if body.len() as u64 + size > BODY_MAX_BYTES {
+            // A hostile size could overflow the sum, so an overflow counts as too long too.
+            if (body.len() as u64)
+                .checked_add(size)
+                .is_none_or(|total| total > BODY_MAX_BYTES)
+            {
                 return malformed("the body is too long");
             }
             let before = body.len();

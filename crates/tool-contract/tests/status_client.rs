@@ -154,3 +154,15 @@ fn a_200_ended_by_closing_the_connection_parses_into_a_status() {
 
     assert_eq!(status, expected());
 }
+
+#[test]
+fn a_chunk_size_past_any_body_length_is_not_answering_as_malformed() {
+    let server = CannedServer::answering(
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ntransfer-encoding: chunked\r\n\r\n\
+         1\r\n{\r\nffffffffffffffff\r\n",
+    );
+
+    let error = client::status(&server.socket, TIMEOUT).expect_err("huge chunk");
+
+    assert!(matches!(error, NotAnswering::Malformed(_)), "got {error:?}");
+}
