@@ -179,8 +179,10 @@ This section is a convention, not a versioned part of the contract.
 
 Run by hand, without `--dir`, a Tool may default its directory to:
 
-1. `FORGE_<NAME>_DIR`, with the Tool Name uppercased (`FORGE_BROKER_DIR` for `broker`), if set
-2. else `$HOME/.local/share/forge-<name>`. `XDG_DATA_HOME` is ignored.
+1. `FORGE_<NAME>_DIR`, with the Tool Name uppercased (`FORGE_BROKER_DIR` for `broker`), if set and
+   not empty
+2. else `$HOME/.local/share/forge-<name>`. `XDG_DATA_HOME` is ignored, and an empty `HOME` counts
+   as unset.
 
 `FORGE_<NAME>_DIR` is the only Forge variable a Tool reads. It never reads `FORGE_HOME` or
 `FORGE_PROFILE` and never works out a Profile's path: forgeup's Tool Shim does that and sets

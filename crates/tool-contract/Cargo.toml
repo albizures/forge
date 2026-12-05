@@ -1,0 +1,15 @@
+[package]
+name = "forge-tool-contract"
+description = "Values and types of the Forge Tool Contract (docs/tool-contract.md)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.145"
+
+[lints]
+workspace = true
