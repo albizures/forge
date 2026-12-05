@@ -265,6 +265,25 @@ impl ForgeHome {
         Ok(found)
     }
 
+    /// The Tools with a data directory in a Profile but no pin link there ("data without a
+    /// pin"), in name order.
+    ///
+    /// # Errors
+    ///
+    /// A failure to read the Profile's directory, other than its absence.
+    pub fn unpinned_data(&self, profile: &ProfileName) -> io::Result<Vec<ToolName>> {
+        let mut found: Vec<ToolName> = entry_names(&self.profile_dir(profile))?
+            .iter()
+            .filter_map(|name| ToolName::new(name).ok())
+            .filter(|tool| {
+                fs::symlink_metadata(self.data_dir(profile, tool)).is_ok_and(|meta| meta.is_dir())
+                    && fs::symlink_metadata(self.pin_link(profile, tool)).is_err()
+            })
+            .collect();
+        found.sort();
+        Ok(found)
+    }
+
     /// Resolves `given` to one installed key of `tool`: the key itself, or a prefix of exactly
     /// one key.
     ///
