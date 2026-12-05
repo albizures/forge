@@ -5,11 +5,9 @@ use std::fs::{self, DirBuilder};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
-use super::daemon::{Daemon, NotStarted};
-use super::lifecycle::Place;
+use super::daemon::{NotStarted, ToolDir};
 use super::tree::Tree;
-use super::{Evidence, Failure, Rule, Scenarios, restore};
-use crate::client::{self, Exit};
+use super::{Evidence, Failure, Rule, Scenarios, is_ordinary_failure, restore};
 use crate::{NEEDS_OPERATOR_EXIT_CODE, ToolName};
 
 /// Runs the store checks in fresh directories under `scratch`.
@@ -41,13 +39,9 @@ pub(super) fn check(
         scenarios.newer_store_with_backup(dir);
     });
     restore::run(binary, &backup, Rule::RestoreNewerWithBackup)?;
-    let place = Place {
-        binary,
-        dir: &backup,
-        socket: backup.join(name.socket_file_name()),
-    };
-    let (daemon, _) = place.start(Rule::RestoredStoreAnswers)?;
-    place.stop(daemon)
+    let tool = ToolDir::new(binary, name, &backup);
+    let (daemon, _) = tool.start(Rule::RestoredStoreAnswers)?;
+    tool.stop(daemon)
 }
 
 /// A fresh, empty directory at mode 0700 under `scratch`, prepared by `prepare`.
@@ -64,8 +58,8 @@ fn prepared(scratch: &Path, name: &str, prepare: impl FnOnce(&Path)) -> PathBuf 
 /// Fails `rule` unless `daemon run --dir <dir>` exits 8 by itself, without answering, and leaves
 /// no socket.
 fn needs_operator(binary: &Path, name: &ToolName, dir: &Path, rule: Rule) -> Result<(), Failure> {
-    let socket = dir.join(name.socket_file_name());
-    match Daemon::start(binary, dir, socket.clone()) {
+    let tool = ToolDir::new(binary, name, dir);
+    match tool.spawn() {
         Ok((daemon, _)) => {
             drop(daemon);
             Err(Failure::new(
@@ -74,10 +68,10 @@ fn needs_operator(binary: &Path, name: &ToolName, dir: &Path, rule: Rule) -> Res
             ))
         }
         Err(NotStarted::Exited(exit)) if exit.code == Some(NEEDS_OPERATOR_EXIT_CODE) => {
-            if fs::symlink_metadata(&socket).is_ok() {
+            if fs::symlink_metadata(tool.socket()).is_ok() {
                 Err(Failure::new(
                     rule,
-                    Evidence::Other(format!("it exited 8 but made {}", socket.display())),
+                    Evidence::Other(format!("it exited 8 but made {}", tool.socket().display())),
                 ))
             } else {
                 Ok(())
@@ -87,24 +81,14 @@ fn needs_operator(binary: &Path, name: &ToolName, dir: &Path, rule: Rule) -> Res
     }
 }
 
-/// Fails unless `contract restore --dir <dir>` exits nonzero, not 8, and leaves the tree under
+/// Fails unless `contract restore --dir <dir>` exits with an ordinary failure, and leaves the tree under
 /// `dir` byte-identical.
 fn restore_fails_unchanged(binary: &Path, dir: &Path) -> Result<(), Failure> {
     let rule = Rule::RestoreNewerWithoutBackupFails;
     let before = Tree::read(dir);
-    let restored = client::restore(binary, dir, restore::TIMEOUT)
-        .map_err(|error| Failure::new(rule, Evidence::Other(error.to_string())))?;
-    match restored.status.code() {
-        Some(code) if code != 0 && code != NEEDS_OPERATOR_EXIT_CODE => {}
-        code => {
-            return Err(Failure::new(
-                rule,
-                Evidence::Exit(Exit {
-                    code,
-                    stderr_tail: restored.stderr_tail,
-                }),
-            ));
-        }
+    let exit = restore::exit(binary, dir, rule)?;
+    if !is_ordinary_failure(&exit) {
+        return Err(Failure::new(rule, Evidence::Exit(exit)));
     }
     restore::unchanged(&before, dir, Rule::RestoreNewerWithoutBackupChangesNothing)
 }

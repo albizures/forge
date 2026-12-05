@@ -1,6 +1,8 @@
 //! A `daemon run` the helper started: waited on until it answers, stopped with SIGTERM, and
 //! killed when dropped, so no check leaves a daemon behind.
 
+use std::ffi::OsStr;
+use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -11,8 +13,9 @@ use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal, kill_process};
 
-use crate::Status;
+use super::{Evidence, Failure, Rule};
 use crate::client::{self, Exit, NotAnswering, process};
+use crate::{STOP_DEADLINE, Status, ToolName};
 
 /// How long a daemon may take to answer its first status query.
 pub(super) const START_TIMEOUT: Duration = Duration::from_secs(30);
@@ -25,6 +28,75 @@ const POLL: Duration = Duration::from_millis(20);
 
 /// How long to wait, after the daemon exits, for the rest of its stderr.
 const STDERR_GRACE: Duration = Duration::from_secs(1);
+
+/// The arguments of `daemon run --dir <dir>`.
+pub(super) fn run_args(dir: &Path) -> [&OsStr; 4] {
+    [
+        "daemon".as_ref(),
+        "run".as_ref(),
+        "--dir".as_ref(),
+        dir.as_os_str(),
+    ]
+}
+
+/// A Tool binary and one directory its daemons run on, with the socket they bind there.
+pub(super) struct ToolDir<'a> {
+    binary: &'a Path,
+    dir: &'a Path,
+    socket: PathBuf,
+}
+
+impl<'a> ToolDir<'a> {
+    /// The directory `dir` for the binary `binary` of the Tool `name`.
+    pub(super) fn new(binary: &'a Path, name: &ToolName, dir: &'a Path) -> Self {
+        Self {
+            binary,
+            dir,
+            socket: dir.join(name.socket_file_name()),
+        }
+    }
+
+    /// The path of the daemon's socket.
+    pub(super) fn socket(&self) -> &Path {
+        &self.socket
+    }
+
+    /// Runs `daemon run` on the directory and waits until it answers.
+    pub(super) fn spawn(&self) -> Result<(Daemon, Status), NotStarted> {
+        Daemon::start(self.binary, self.dir, self.socket.clone())
+    }
+
+    /// Starts the daemon, failing `rule` if it gives no status answer.
+    pub(super) fn start(&self, rule: Rule) -> Result<(Daemon, Status), Failure> {
+        self.spawn()
+            .map_err(|why| Failure::new(rule, why.into_evidence()))
+    }
+
+    /// Stops the daemon with SIGTERM: it must exit 0 within the deadline and remove its socket.
+    pub(super) fn stop(&self, mut daemon: Daemon) -> Result<(), Failure> {
+        let Some(exit) = daemon.terminate(STOP_DEADLINE) else {
+            return Err(Failure::new(
+                Rule::StopOnSigterm,
+                Evidence::Other(format!(
+                    "`daemon run` was still running {STOP_DEADLINE:?} after SIGTERM and was killed"
+                )),
+            ));
+        };
+        if !exit.success() {
+            return Err(Failure::new(Rule::StopOnSigterm, Evidence::Exit(exit)));
+        }
+        if fs::symlink_metadata(&self.socket).is_ok() {
+            return Err(Failure::new(
+                Rule::StopRemovesSocket,
+                Evidence::Other(format!(
+                    "{} still exists after the stop",
+                    self.socket.display()
+                )),
+            ));
+        }
+        Ok(())
+    }
+}
 
 pub(super) struct Daemon {
     child: Child,
@@ -44,13 +116,11 @@ pub(super) enum NotStarted {
 }
 
 impl NotStarted {
-    pub(super) fn into_evidence(self) -> super::Evidence {
+    pub(super) fn into_evidence(self) -> Evidence {
         match self {
-            Self::Spawn(error) => {
-                super::Evidence::Other(format!("could not run `daemon run`: {error}"))
-            }
-            Self::Exited(exit) => super::Evidence::Exit(exit),
-            Self::Silent(reason) => super::Evidence::Other(format!(
+            Self::Spawn(error) => Evidence::Other(format!("could not run `daemon run`: {error}")),
+            Self::Exited(exit) => Evidence::Exit(exit),
+            Self::Silent(reason) => Evidence::Other(format!(
                 "`daemon run` kept running for {START_TIMEOUT:?} but was {reason}"
             )),
         }
@@ -59,18 +129,9 @@ impl NotStarted {
 
 impl Daemon {
     /// Runs `<binary> daemon run --dir <dir>` and waits until it answers on `socket`.
-    pub(super) fn start(
-        binary: &Path,
-        dir: &Path,
-        socket: PathBuf,
-    ) -> Result<(Self, Status), NotStarted> {
+    fn start(binary: &Path, dir: &Path, socket: PathBuf) -> Result<(Self, Status), NotStarted> {
         let mut child = Command::new(binary)
-            .args([
-                "daemon".as_ref(),
-                "run".as_ref(),
-                "--dir".as_ref(),
-                dir.as_os_str(),
-            ])
+            .args(run_args(dir))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

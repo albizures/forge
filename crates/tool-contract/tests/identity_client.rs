@@ -106,3 +106,19 @@ fn an_identity_of_another_contract_version_is_refused_with_its_version() {
         "got {error:?}"
     );
 }
+
+#[test]
+fn identity_output_keeps_the_exact_text_printed_beside_the_identity() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let printed = r#"{"name":"fixture","version":"1.2.3","commit":"0123456789abcdef0123456789abcdef01234567","dirty":false,"contract":1,"extra":"x"}"#;
+    let binary = support::script(dir.path(), "fixture", &format!("echo '{printed}'"));
+
+    let output = support::when_not_busy(
+        || client::identity_output(&binary, TIMEOUT),
+        |error| matches!(error, IdentityError::Spawn(e) if support::is_busy(e)),
+    )
+    .expect("identity");
+
+    assert_eq!(output.stdout, format!("{printed}\n"));
+    assert_eq!(output.identity.name, "fixture");
+}

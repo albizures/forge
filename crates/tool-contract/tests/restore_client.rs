@@ -28,13 +28,13 @@ exit 3"#,
 
     let restored = restore(&binary, &dir, TIMEOUT).expect("restore ran");
 
-    assert_eq!(restored.status.code(), Some(3));
-    assert!(!restored.status.success());
+    assert_eq!(restored.exit.code, Some(3));
+    assert!(!restored.exit.success());
     assert_eq!(
         restored.line,
         format!("got: contract restore --dir {}", dir.display())
     );
-    assert_eq!(restored.stderr_tail, "no openable backup");
+    assert_eq!(restored.exit.stderr_tail, "no openable backup");
 }
 
 #[test]
@@ -44,7 +44,7 @@ fn a_successful_restore_reports_success() {
 
     let restored = restore(&binary, bin.path(), TIMEOUT).expect("restore ran");
 
-    assert!(restored.status.success());
+    assert!(restored.exit.success());
     assert_eq!(restored.line, "nothing to restore");
 }
 

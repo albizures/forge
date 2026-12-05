@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use super::tree::Tree;
 use super::{Evidence, Failure, Rule};
-use crate::client::{self, Exit, Restored};
+use crate::client::{self, Exit};
 
 /// How long one `contract restore` run may take.
 pub(super) const TIMEOUT: Duration = Duration::from_secs(30);
@@ -64,20 +64,21 @@ pub(super) fn unchanged(before: &Tree, dir: &Path, rule: Rule) -> Result<(), Fai
 }
 
 /// Runs `contract restore --dir <dir>` and fails `rule` unless it exits 0.
-pub(super) fn run(binary: &Path, dir: &Path, rule: Rule) -> Result<Restored, Failure> {
-    let restored = client::restore(binary, dir, TIMEOUT)
-        .map_err(|error| Failure::new(rule, Evidence::Other(error.to_string())))?;
-    if restored.status.success() {
-        Ok(restored)
+pub(super) fn run(binary: &Path, dir: &Path, rule: Rule) -> Result<(), Failure> {
+    let exit = exit(binary, dir, rule)?;
+    if exit.success() {
+        Ok(())
     } else {
-        Err(Failure::new(
-            rule,
-            Evidence::Exit(Exit {
-                code: restored.status.code(),
-                stderr_tail: restored.stderr_tail,
-            }),
-        ))
+        Err(Failure::new(rule, Evidence::Exit(exit)))
     }
+}
+
+/// Runs `contract restore --dir <dir>` and returns how it exited, failing `rule` if it could not
+/// run to its end.
+pub(super) fn exit(binary: &Path, dir: &Path, rule: Rule) -> Result<Exit, Failure> {
+    client::restore(binary, dir, TIMEOUT)
+        .map(|restored| restored.exit)
+        .map_err(|error| Failure::new(rule, Evidence::Other(error.to_string())))
 }
 
 /// The names in `dir`, sorted. A directory that cannot be read lists as its error.

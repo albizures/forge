@@ -36,6 +36,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use crate::NEEDS_OPERATOR_EXIT_CODE;
 use crate::client::Exit;
 
 mod daemon;
@@ -359,4 +360,10 @@ fn file_name(binary: &Path) -> String {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+/// Whether `exit` is an ordinary failure: an exit code other than 0 and 8.
+fn is_ordinary_failure(exit: &Exit) -> bool {
+    exit.code
+        .is_some_and(|code| code != 0 && code != NEEDS_OPERATOR_EXIT_CODE)
 }

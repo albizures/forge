@@ -11,7 +11,6 @@ pub use http::{NotAnswering, status};
 use std::fmt;
 use std::io;
 use std::path::Path;
-use std::process::ExitStatus;
 use std::time::Duration;
 
 use crate::wire::StableIdentity;
@@ -27,11 +26,33 @@ use process::{Finished, RunError};
 /// killed), exits nonzero, prints an identity of a contract version other than
 /// [`CONTRACT_VERSION`], or prints something that is not an identity.
 pub fn identity(binary: &Path, timeout: Duration) -> Result<Identity, IdentityError> {
+    identity_output(binary, timeout).map(|output| output.identity)
+}
+
+/// As [`identity`], and also returns the exact text the binary printed, for a consumer that
+/// compares outputs.
+///
+/// # Errors
+///
+/// As [`identity`].
+pub fn identity_output(binary: &Path, timeout: Duration) -> Result<IdentityOutput, IdentityError> {
     let finished = process::run(binary, &["contract".as_ref(), "identity".as_ref()], timeout)?;
     if !finished.status.success() {
         return Err(IdentityError::Failed(finished.into()));
     }
-    parse_identity(&finished.stdout)
+    Ok(IdentityOutput {
+        identity: parse_identity(&finished.stdout)?,
+        stdout: String::from_utf8_lossy(&finished.stdout).into_owned(),
+    })
+}
+
+/// What `contract identity` printed, and the identity parsed from it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdentityOutput {
+    /// The identity.
+    pub identity: Identity,
+    /// Everything the binary printed on stdout.
+    pub stdout: String,
 }
 
 /// Parses an identity, refusing one of another contract version by the keys every version keeps
@@ -52,7 +73,7 @@ fn parse_identity(stdout: &[u8]) -> Result<Identity, IdentityError> {
 
 /// Runs `<binary> contract restore --dir <dir>` and reports how it ended.
 ///
-/// A nonzero exit is not an error here: it is the answer, in [`Restored::status`].
+/// A nonzero exit is not an error here: it is the answer, in [`Restored::exit`].
 ///
 /// # Errors
 ///
@@ -69,24 +90,22 @@ pub fn restore(binary: &Path, dir: &Path, timeout: Duration) -> Result<Restored,
         RunError::Spawn(error) => RestoreError::Spawn(error),
         RunError::TimedOut(timeout) => RestoreError::TimedOut(timeout),
     })?;
+    let line = String::from_utf8_lossy(&finished.stdout)
+        .trim_end()
+        .to_owned();
     Ok(Restored {
-        status: finished.status,
-        line: String::from_utf8_lossy(&finished.stdout)
-            .trim_end()
-            .to_owned(),
-        stderr_tail: finished.stderr_tail(),
+        exit: finished.into(),
+        line,
     })
 }
 
 /// How a `contract restore` run ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Restored {
-    /// The exit status: success means nothing needed restoring or a backup was put back.
-    pub status: ExitStatus,
+    /// How it exited: success means nothing needed restoring or a backup was put back.
+    pub exit: Exit,
     /// The human line it printed on stdout, without its trailing newline.
     pub line: String,
-    /// The tail of what it wrote to stderr.
-    pub stderr_tail: String,
 }
 
 /// Why [`restore`] could not run `contract restore` to its end.
@@ -152,6 +171,14 @@ pub struct Exit {
     pub code: Option<i32>,
     /// The tail of what the process wrote to stderr.
     pub stderr_tail: String,
+}
+
+impl Exit {
+    /// Whether the process exited 0.
+    #[must_use]
+    pub fn success(&self) -> bool {
+        self.code == Some(0)
+    }
 }
 
 impl From<Finished> for Exit {
