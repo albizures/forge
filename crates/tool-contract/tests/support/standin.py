@@ -1,6 +1,12 @@
-"""A stand-in Tool with no store, for the conformance helper's tests.
+"""A stand-in Tool, for the conformance helper's tests.
 
-Usage: standin.py <name> <flaws> <tool args...>
+Usage: standin.py <name> <store|no-store> <flaws> <tool args...>
+
+With "store", the Tool keeps a toy store in its directory: the file `store` holds the store's
+version as text. This build opens version 1 and creates it in a fresh directory; a higher version
+is newer, and the migration from version 0 always fails. `backups/<n>` hold older stores, each its
+version as text, and the newest one this build can open is the one with the highest <n>. Restore
+sets a newer store aside as `set-aside/store-<version>-<ns>`.
 
 <flaws> is a comma-separated list of the contract rules to break, or "none". Each daemon appends
 its pid to the file named by STANDIN_PIDS, if set.
@@ -9,14 +15,18 @@ its pid to the file named by STANDIN_PIDS, if set.
 import fcntl
 import json
 import os
+import shutil
 import signal
 import socket
 import sys
 import time
 
 name = sys.argv[1]
-flaws = set(sys.argv[2].split(","))
-args = sys.argv[3:]
+has_store = sys.argv[2] == "store"
+flaws = set(sys.argv[3].split(","))
+args = sys.argv[4:]
+
+STORE_VERSION = 1
 
 IDENTITY = json.dumps(
     {
@@ -40,6 +50,28 @@ def lock(directory):
     return handle
 
 
+def store_version(path):
+    with open(path) as handle:
+        return int(handle.read().strip())
+
+
+def open_store(directory, bind):
+    """Opens the toy store, creating it if missing, or exits 8 when it cannot."""
+    path = os.path.join(directory, "store")
+    if not os.path.exists(path):
+        with open(path, "w") as handle:
+            handle.write(str(STORE_VERSION))
+    version = store_version(path)
+    if version > STORE_VERSION:
+        print("the store is newer than this build", file=sys.stderr)
+        sys.exit(1 if "newer-exits-1" in flaws else 8)
+    if version < STORE_VERSION:
+        if "migration-binds-first" in flaws:
+            bind()
+        print("the store's migration failed", file=sys.stderr)
+        sys.exit(8)
+
+
 def daemon(directory):
     pids = os.environ.get("STANDIN_PIDS")
     if pids:
@@ -60,6 +92,8 @@ def daemon(directory):
     if len(path.encode()) > 107:
         print("socket path too long: " + path, file=sys.stderr)
         sys.exit(8 if "long-exits-8" in flaws else 2)
+    if has_store:
+        open_store(directory, lambda: socket.socket(socket.AF_UNIX).bind(path))
     if "keep-stale" not in flaws and os.path.lexists(path):
         os.unlink(path)
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -106,7 +140,41 @@ def restore(directory):
         return
     if "restore-ignores-lock" not in flaws:
         lock(directory)
-    print("nothing to restore")
+    if "restore-writes" in flaws:
+        open(os.path.join(directory, "restored"), "w").close()
+    store = os.path.join(directory, "store")
+    if not has_store or not os.path.exists(store):
+        print("nothing to restore")
+        return
+    version = store_version(store)
+    if version <= STORE_VERSION:
+        print("the store is one this build can open")
+        return
+    backups_dir = os.path.join(directory, "backups")
+    backups = []
+    if os.path.isdir(backups_dir) and "restore-ignores-backup" not in flaws:
+        for entry in os.listdir(backups_dir):
+            backup = os.path.join(backups_dir, entry)
+            if store_version(backup) <= STORE_VERSION:
+                backups.append((int(entry), backup))
+    set_aside = os.path.join(directory, "set-aside")
+    if not backups:
+        if "no-backup-downgrades" in flaws:
+            with open(store, "w") as handle:
+                handle.write(str(STORE_VERSION))
+        if "no-backup-sets-aside" in flaws:
+            os.makedirs(set_aside, exist_ok=True)
+            os.rename(store, os.path.join(set_aside, "store"))
+        print("no backup this build can open")
+        sys.exit(0 if "no-backup-exits-0" in flaws else 1)
+    if "restore-keeps-store" in flaws:
+        print("restored")
+        return
+    number, newest = max(backups)
+    os.makedirs(set_aside, exist_ok=True)
+    os.rename(store, os.path.join(set_aside, "store-%d-%d" % (version, time.time_ns())))
+    shutil.copyfile(newest, store)
+    print("restored backup %d" % number)
 
 
 match args:

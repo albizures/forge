@@ -5,7 +5,7 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::daemon::{Daemon, START_TIMEOUT};
@@ -16,21 +16,21 @@ use crate::{
 };
 
 /// The daemon's directory and socket for one run of the checks.
-struct Place<'a> {
-    binary: &'a Path,
-    dir: &'a Path,
-    socket: std::path::PathBuf,
+pub(super) struct Place<'a> {
+    pub(super) binary: &'a Path,
+    pub(super) dir: &'a Path,
+    pub(super) socket: PathBuf,
 }
 
 impl Place<'_> {
     /// Starts the daemon, failing `rule` if it gives no status answer.
-    fn start(&self, rule: Rule) -> Result<(Daemon, Status), Failure> {
+    pub(super) fn start(&self, rule: Rule) -> Result<(Daemon, Status), Failure> {
         Daemon::start(self.binary, self.dir, self.socket.clone())
             .map_err(|why| Failure::new(rule, why.into_evidence()))
     }
 
     /// Stops the daemon with SIGTERM: it must exit 0 within the deadline and remove its socket.
-    fn stop(&self, mut daemon: Daemon) -> Result<(), Failure> {
+    pub(super) fn stop(&self, mut daemon: Daemon) -> Result<(), Failure> {
         let Some(exit) = daemon.terminate(STOP_DEADLINE) else {
             return Err(Failure::new(
                 Rule::StopOnSigterm,
@@ -55,13 +55,14 @@ impl Place<'_> {
     }
 }
 
-/// Runs the daemon checks in a fresh directory under `scratch`.
+/// Runs the daemon checks in a fresh directory under `scratch`, and returns that directory, where
+/// a daemon has run and stopped.
 pub(super) fn check(
     binary: &Path,
     name: &ToolName,
     identity: &Identity,
     scratch: &Path,
-) -> Result<(), Failure> {
+) -> Result<PathBuf, Failure> {
     let dir = scratch.join("tool");
     let place = Place {
         binary,
@@ -104,7 +105,8 @@ pub(super) fn check(
     let (daemon, _) = place.start(Rule::StaleSocketReplaced)?;
     place.stop(daemon)?;
 
-    long_socket_path_fails(binary, name, scratch)
+    long_socket_path_fails(binary, name, scratch)?;
+    Ok(dir)
 }
 
 /// Fails unless `daemon run` on a directory whose socket path is one byte over the limit exits

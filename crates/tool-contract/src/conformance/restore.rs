@@ -1,9 +1,11 @@
-//! The restore checks that need no store: a missing or an empty directory is left as it was.
+//! The restore no-op checks (a missing, an empty, or a stopped daemon's directory is left as it
+//! was), and the restore runs the store checks share.
 
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
+use super::tree::Tree;
 use super::{Evidence, Failure, Rule};
 use crate::client::{self, Exit, Restored};
 
@@ -43,6 +45,22 @@ pub(super) fn check_no_op(binary: &Path, scratch: &Path) -> Result<(), Failure> 
         ));
     }
     Ok(())
+}
+
+/// Fails `rule` unless `contract restore --dir <dir>` exits 0 and leaves the tree under `dir`
+/// byte-identical.
+pub(super) fn check_unchanged(binary: &Path, dir: &Path, rule: Rule) -> Result<(), Failure> {
+    let before = Tree::read(dir);
+    run(binary, dir, rule)?;
+    unchanged(&before, dir, rule)
+}
+
+/// Fails `rule` unless the tree under `dir` is still `before`.
+pub(super) fn unchanged(before: &Tree, dir: &Path, rule: Rule) -> Result<(), Failure> {
+    match before.changes(&Tree::read(dir)) {
+        Some(evidence) => Err(Failure::new(rule, evidence)),
+        None => Ok(()),
+    }
 }
 
 /// Runs `contract restore --dir <dir>` and fails `rule` unless it exits 0.

@@ -118,6 +118,15 @@ pub fn ready(binary: &Path) {
 /// follows the contract except for `flaws` (see `standin.py`). Each daemon it runs appends its
 /// pid to `dir/pids`.
 pub fn standin(dir: &Path, name: &str, flaws: &[&str]) -> PathBuf {
+    standin_of_kind(dir, name, "no-store", flaws)
+}
+
+/// As [`standin`], with the stand-in's toy store (see `standin.py`).
+pub fn standin_with_store(dir: &Path, name: &str, flaws: &[&str]) -> PathBuf {
+    standin_of_kind(dir, name, "store", flaws)
+}
+
+fn standin_of_kind(dir: &Path, name: &str, kind: &str, flaws: &[&str]) -> PathBuf {
     let flaws = if flaws.is_empty() {
         "none".to_owned()
     } else {
@@ -128,7 +137,7 @@ pub fn standin(dir: &Path, name: &str, flaws: &[&str]) -> PathBuf {
         dir,
         name,
         &format!(
-            "STANDIN_PIDS='{}' exec python3 -I '{program}' {name} {flaws} \"$@\"",
+            "STANDIN_PIDS='{}' exec python3 -I '{program}' {name} {kind} {flaws} \"$@\"",
             dir.join("pids").display()
         ),
     );

@@ -1,14 +1,31 @@
 //! The conformance helper: runs a Tool binary through every rule of the Tool Contract.
 //!
-//! A Tool proves it conforms with one test:
+//! A Tool proves it conforms with one test. The author says whether the Tool has a store: a Tool
+//! with one gives the helper its [`Scenarios`], so the helper can check exit 8 and restore too.
 //!
 //! ```no_run
-//! use forge_tool_contract::conformance::Conformance;
+//! use std::path::Path;
+//!
+//! use forge_tool_contract::conformance::{Conformance, Scenarios, Store};
+//!
+//! struct FixtureStore;
+//!
+//! impl Scenarios for FixtureStore {
+//!     fn newer_store(&self, dir: &Path) {
+//!         // Write a store from a later build into `dir`.
+//! #       let _ = dir;
+//!     }
+//!
+//!     fn newer_store_with_backup(&self, dir: &Path) {
+//!         // The same, plus a backup this build can open.
+//! #       let _ = dir;
+//!     }
+//! }
 //!
 //! // In an integration test of the `fixture` Tool, the path of its built binary is
 //! // `env!("CARGO_BIN_EXE_forge-fixture")`.
 //! # let binary = "target/debug/forge-fixture";
-//! Conformance::new(binary)
+//! Conformance::new(binary, Store::With(&FixtureStore))
 //!     .run()
 //!     .expect("forge-fixture follows the Tool Contract");
 //! ```
@@ -25,18 +42,64 @@ mod daemon;
 mod identity;
 mod lifecycle;
 mod restore;
+mod store;
+mod tree;
 
 /// One conformance run against one Tool binary.
 #[derive(Debug)]
-pub struct Conformance {
+pub struct Conformance<'a> {
     binary: PathBuf,
+    store: Store<'a>,
 }
 
-impl Conformance {
-    /// Prepares a run against the Tool binary at `binary`, named `forge-<name>`.
-    pub fn new(binary: impl Into<PathBuf>) -> Self {
+/// Whether the Tool has a store, which the author must say: with one, the store checks run on the
+/// directories its [`Scenarios`] prepare; without one, `contract restore` must never change
+/// anything.
+#[derive(Clone, Copy)]
+pub enum Store<'a> {
+    /// The Tool keeps a store in its directory, prepared for each check by these scenarios.
+    With(&'a dyn Scenarios),
+    /// The Tool keeps no store: `contract restore` is always a no-op, and `daemon run` has no
+    /// store to refuse.
+    Without,
+}
+
+impl fmt::Debug for Store<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::With(_) => "With(..)",
+            Self::Without => "Without",
+        })
+    }
+}
+
+/// The store states a Tool with a store sets up for the helper, each in a directory it is given.
+///
+/// The directory exists, is empty and has mode 0700. A method leaves it as `daemon run --dir` and
+/// `contract restore --dir` would find it, and panics if it cannot.
+pub trait Scenarios {
+    /// Puts a store from a later build into `dir`, with no backup this build can open.
+    fn newer_store(&self, dir: &Path);
+
+    /// Puts a store from a later build into `dir`, with at least one backup this build can open.
+    fn newer_store_with_backup(&self, dir: &Path);
+
+    /// Puts a store whose migration fails into `dir`, and returns `true`. A Tool that cannot set
+    /// one up keeps this default, which leaves `dir` alone and returns `false`, and the helper
+    /// skips the check.
+    fn failing_migration(&self, dir: &Path) -> bool {
+        let _ = dir;
+        false
+    }
+}
+
+impl<'a> Conformance<'a> {
+    /// Prepares a run against the Tool binary at `binary`, named `forge-<name>`, whose store is
+    /// `store`.
+    pub fn new(binary: impl Into<PathBuf>, store: Store<'a>) -> Self {
         Self {
             binary: binary.into(),
+            store,
         }
     }
 
@@ -53,8 +116,12 @@ impl Conformance {
         let (identity, name) = identity::check(&self.binary)?;
         let scratch = scratch();
         restore::check_no_op(&self.binary, scratch.path())?;
-        lifecycle::check(&self.binary, &name, &identity, scratch.path())?;
-        Ok(())
+        let stopped = lifecycle::check(&self.binary, &name, &identity, scratch.path())?;
+        restore::check_unchanged(&self.binary, &stopped, Rule::RestoreAfterStopIsNoOp)?;
+        match self.store {
+            Store::With(scenarios) => store::check(&self.binary, &name, scenarios, scratch.path()),
+            Store::Without => Ok(()),
+        }
     }
 }
 
@@ -128,6 +195,22 @@ pub enum Rule {
     StaleSocketReplaced,
     /// A socket path over the limit is an ordinary failure before bind, never truncated.
     LongSocketPathFails,
+    /// `contract restore` on the directory of a stopped daemon exits 0 and changes nothing.
+    RestoreAfterStopIsNoOp,
+    /// `daemon run` on a newer store exits 8 without answering and leaves no socket.
+    NewerStoreNeedsOperator,
+    /// `daemon run` on a store whose migration fails exits 8 without answering and leaves no
+    /// socket.
+    FailingMigrationNeedsOperator,
+    /// `contract restore` on a newer store with an openable backup exits 0.
+    RestoreNewerWithBackup,
+    /// After `contract restore` puts a backup back, `daemon run` answers the status query.
+    RestoredStoreAnswers,
+    /// `contract restore` on a newer store with no openable backup exits nonzero, and not 8.
+    RestoreNewerWithoutBackupFails,
+    /// `contract restore` on a newer store with no openable backup leaves the directory
+    /// byte-identical.
+    RestoreNewerWithoutBackupChangesNothing,
 }
 
 impl fmt::Display for Rule {
@@ -169,6 +252,27 @@ impl fmt::Display for Rule {
             Self::LongSocketPathFails => {
                 "an over-long directory fails before bind with a code other than 0 or 8"
             }
+            Self::RestoreAfterStopIsNoOp => {
+                "`contract restore` on a stopped daemon's directory exits 0 and changes nothing"
+            }
+            Self::NewerStoreNeedsOperator => {
+                "`daemon run` on a newer store exits 8 and never creates a socket"
+            }
+            Self::FailingMigrationNeedsOperator => {
+                "`daemon run` on a failing migration exits 8 and never creates a socket"
+            }
+            Self::RestoreNewerWithBackup => {
+                "`contract restore` on a newer store with an openable backup exits 0"
+            }
+            Self::RestoredStoreAnswers => {
+                "after `contract restore` puts a backup back, `daemon run` answers"
+            }
+            Self::RestoreNewerWithoutBackupFails => {
+                "`contract restore` on a newer store without an openable backup exits nonzero, not 8"
+            }
+            Self::RestoreNewerWithoutBackupChangesNothing => {
+                "`contract restore` on a newer store without an openable backup changes nothing"
+            }
         })
     }
 }
@@ -193,6 +297,15 @@ pub enum Evidence {
         /// The permission bits found.
         found: u32,
     },
+    /// A directory changed when nothing in it should have. Paths are relative to the directory.
+    Changed {
+        /// Files and directories that appeared.
+        added: Vec<PathBuf>,
+        /// Files and directories that went away.
+        removed: Vec<PathBuf>,
+        /// Files whose contents, or entries whose kind, changed.
+        modified: Vec<PathBuf>,
+    },
     /// Another failure, as text: a client error, or a command that did not finish in time.
     Other(String),
 }
@@ -205,6 +318,27 @@ impl fmt::Display for Evidence {
                 write!(f, "expected {expected:?}, found {found:?}")
             }
             Self::Mode { path, found } => write!(f, "{} has mode {found:04o}", path.display()),
+            Self::Changed {
+                added,
+                removed,
+                modified,
+            } => {
+                let mut parts = Vec::new();
+                for (what, paths) in [
+                    ("added", added),
+                    ("removed", removed),
+                    ("changed", modified),
+                ] {
+                    if !paths.is_empty() {
+                        let paths: Vec<_> = paths
+                            .iter()
+                            .map(|path| path.display().to_string())
+                            .collect();
+                        parts.push(format!("it {what} {}", paths.join(", ")));
+                    }
+                }
+                f.write_str(&parts.join("; "))
+            }
             Self::Other(what) => f.write_str(what),
         }
     }

@@ -192,17 +192,49 @@ contract.
 
 ## Proving conformance
 
-The crate's conformance helper runs your binary through the rules above that hold for any Tool. It
-does not yet check the rules about a store: exit 8, and restore on a newer store. Enable the crate's
+The crate's conformance helper runs your binary through every rule above. Enable the crate's
 `conformance` feature in your dev-dependencies and add one test that calls the helper with the path
-of your built binary:
+of your built binary and says whether your Tool has a store. The type system makes you pick one:
+`Store::With` your store's `Scenarios`, or `Store::Without`.
+
+A Tool with no store declares it:
 
 ```rust
-use forge_tool_contract::conformance::Conformance;
+use forge_tool_contract::conformance::{Conformance, Store};
 
 #[test]
 fn follows_the_tool_contract() {
-    Conformance::new(env!("CARGO_BIN_EXE_forge-<name>"))
+    Conformance::new(env!("CARGO_BIN_EXE_forge-<name>"), Store::Without)
+        .run()
+        .expect("forge-<name> follows the Tool Contract");
+}
+```
+
+A Tool with a store implements `Scenarios`, whose methods each prepare a directory the helper gives
+them (existing, empty, mode 0700) and panic if they cannot:
+
+- `newer_store`: a store from a later build, with no backup this build can open
+- `newer_store_with_backup`: a store from a later build, with at least one backup this build can
+  open
+- `failing_migration` (optional): a store whose migration fails. It returns `true` once it has set
+  one up. The default leaves the directory alone and returns `false`, and the helper skips that
+  check.
+
+```rust
+use std::path::Path;
+
+use forge_tool_contract::conformance::{Conformance, Scenarios, Store};
+
+struct MyStore;
+
+impl Scenarios for MyStore {
+    fn newer_store(&self, dir: &Path) { /* write a newer store into dir */ }
+    fn newer_store_with_backup(&self, dir: &Path) { /* the same, plus an openable backup */ }
+}
+
+#[test]
+fn follows_the_tool_contract() {
+    Conformance::new(env!("CARGO_BIN_EXE_forge-<name>"), Store::With(&MyStore))
         .run()
         .expect("forge-<name> follows the Tool Contract");
 }
@@ -229,7 +261,23 @@ On any binary, it checks that:
 - a stale socket file is replaced
 - a directory whose socket path is 108 bytes fails with a code other than 0 or 8, and binds nothing
   at the path cut to 107 bytes
+- `contract restore` on the directory of a daemon that ran and stopped exits 0 and leaves the
+  directory byte-identical
+
+With `Store::With`, it also checks, each scenario in a fresh directory, that:
+
+- `daemon run` on `newer_store` exits 8 without answering the status query, and leaves no socket
+- `contract restore` on that same directory, after `daemon run` refused it, exits nonzero (not 8)
+  and leaves the directory byte-identical: every file name and every file's contents, in the whole
+  tree, are as before
+- `daemon run` on `failing_migration`, if supplied, exits 8 without answering, and leaves no socket
+- `contract restore` on `newer_store_with_backup` exits 0, and the next `daemon run` answers the
+  status query and stops cleanly on SIGTERM
+
+With `Store::Without`, it skips these checks: `contract restore` must be a no-op on an empty
+directory and on one where the daemon has run and stopped, which the checks above cover.
 
 A failed check returns a `Failure`: its `rule` names the rule broken, and its `evidence` holds what
-the helper found, such as the exit code and the tail of stderr, or the file mode. Its text, which
+the helper found, such as the exit code and the tail of stderr, the file mode, or the paths a
+command added, removed or changed. Its text, which
 `expect` prints, gives both.
