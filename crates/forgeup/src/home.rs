@@ -224,12 +224,8 @@ impl ForgeHome {
     ///
     /// A failure to read `profiles/`, other than its absence.
     pub fn profiles(&self) -> io::Result<Vec<ProfileName>> {
-        let mut found: Vec<ProfileName> = entry_names(&self.profiles_dir())?
-            .iter()
-            .filter_map(|name| ProfileName::new(name).ok())
-            .filter(|profile| self.profile_dir(profile).is_dir())
-            .collect();
-        found.sort();
+        let mut found = sorted_entries(&self.profiles_dir(), |name| ProfileName::new(name).ok())?;
+        found.retain(|profile| self.profile_dir(profile).is_dir());
         Ok(found)
     }
 
@@ -239,12 +235,8 @@ impl ForgeHome {
     ///
     /// A failure to read `tools/`, other than its absence.
     pub fn tools(&self) -> io::Result<Vec<ToolName>> {
-        let mut found: Vec<ToolName> = entry_names(&self.tools_dir())?
-            .iter()
-            .filter_map(|name| ToolName::new(name).ok())
-            .filter(|tool| self.tool_dir(tool).is_dir())
-            .collect();
-        found.sort();
+        let mut found = sorted_entries(&self.tools_dir(), |name| ToolName::new(name).ok())?;
+        found.retain(|tool| self.tool_dir(tool).is_dir());
         Ok(found)
     }
 
@@ -254,12 +246,10 @@ impl ForgeHome {
     ///
     /// A failure to read `tools/<tool>/`, other than its absence.
     pub fn keys(&self, tool: &ToolName) -> io::Result<Vec<String>> {
-        let mut found: Vec<String> = entry_names(&self.tool_dir(tool))?
-            .into_iter()
-            .filter(|name| !name.starts_with('.'))
-            .filter(|key| self.build_dir(tool, key).is_dir())
-            .collect();
-        found.sort();
+        let mut found = sorted_entries(&self.tool_dir(tool), |name| {
+            (!name.starts_with('.')).then(|| name.to_owned())
+        })?;
+        found.retain(|key| self.build_dir(tool, key).is_dir());
         Ok(found)
     }
 
@@ -269,15 +259,10 @@ impl ForgeHome {
     ///
     /// A failure to read the Profile's directory, other than its absence.
     pub fn pinned_tools(&self, profile: &ProfileName) -> io::Result<Vec<ToolName>> {
-        let mut found: Vec<ToolName> = entry_names(&self.profile_dir(profile))?
-            .iter()
-            .filter_map(|name| ToolName::new(name.strip_prefix("forge-")?).ok())
-            .filter(|tool| {
-                fs::symlink_metadata(self.pin_link(profile, tool))
-                    .is_ok_and(|meta| meta.file_type().is_symlink())
-            })
-            .collect();
-        found.sort();
+        let mut found = sorted_entries(&self.profile_dir(profile), |name| {
+            ToolName::new(name.strip_prefix("forge-")?).ok()
+        })?;
+        found.retain(|tool| is_symlink(&self.pin_link(profile, tool)));
         Ok(found)
     }
 
@@ -287,18 +272,10 @@ impl ForgeHome {
     ///
     /// A failure to read the Profile's directory, other than its absence.
     pub fn previous_tools(&self, profile: &ProfileName) -> io::Result<Vec<ToolName>> {
-        let mut found: Vec<ToolName> = entry_names(&self.profile_dir(profile))?
-            .iter()
-            .filter_map(|name| {
-                let tool = name.strip_prefix("forge-")?.strip_suffix(".previous")?;
-                ToolName::new(tool).ok()
-            })
-            .filter(|tool| {
-                fs::symlink_metadata(self.previous_link(profile, tool))
-                    .is_ok_and(|meta| meta.file_type().is_symlink())
-            })
-            .collect();
-        found.sort();
+        let mut found = sorted_entries(&self.profile_dir(profile), |name| {
+            ToolName::new(name.strip_prefix("forge-")?.strip_suffix(".previous")?).ok()
+        })?;
+        found.retain(|tool| is_symlink(&self.previous_link(profile, tool)));
         Ok(found)
     }
 
@@ -308,12 +285,9 @@ impl ForgeHome {
     ///
     /// A failure to read `bin/`, other than its absence.
     pub fn shim_tools(&self) -> io::Result<Vec<ToolName>> {
-        let mut found: Vec<ToolName> = entry_names(&self.bin_dir())?
-            .iter()
-            .filter_map(|name| ToolName::new(name.strip_prefix("forge-")?).ok())
-            .collect();
-        found.sort();
-        Ok(found)
+        sorted_entries(&self.bin_dir(), |name| {
+            ToolName::new(name.strip_prefix("forge-")?).ok()
+        })
     }
 
     /// The Tools with a data directory in a Profile but no pin link there ("data without a
@@ -324,17 +298,13 @@ impl ForgeHome {
     /// A failure to read the Profile's directory, other than its absence.
     pub fn unpinned_data(&self, profile: &ProfileName) -> io::Result<Vec<ToolName>> {
         let mut found = Vec::new();
-        for tool in entry_names(&self.profile_dir(profile))?
-            .iter()
-            .filter_map(|name| ToolName::new(name).ok())
-        {
+        for tool in sorted_entries(&self.profile_dir(profile), |name| ToolName::new(name).ok())? {
             let data =
                 fs::symlink_metadata(self.data_dir(profile, &tool)).is_ok_and(|meta| meta.is_dir());
             if data && !is_present(&self.pin_link(profile, &tool))? {
                 found.push(tool);
             }
         }
-        found.sort();
         Ok(found)
     }
 
@@ -502,6 +472,23 @@ fn beside(path: &Path) -> Result<(&Path, &str), String> {
         .and_then(|name| name.to_str())
         .unwrap_or("temp");
     Ok((dir, name))
+}
+
+/// What `parse` makes of each UTF-8 name in `dir`, sorted; names it rejects are skipped, and
+/// a missing directory has none.
+fn sorted_entries<T: Ord>(dir: &Path, parse: impl Fn(&str) -> Option<T>) -> io::Result<Vec<T>> {
+    let mut found: Vec<T> = entry_names(dir)?
+        .iter()
+        .filter_map(|name| parse(name))
+        .collect();
+    found.sort();
+    Ok(found)
+}
+
+/// Whether `path` is a symlink. Not being able to look counts as not one; a caller that must
+/// tell absence from failure uses [`is_present`].
+fn is_symlink(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
 }
 
 /// The UTF-8 names in `dir`; none if it is missing or not a directory.
