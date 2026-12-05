@@ -3,7 +3,7 @@
 
 use crate::{
     Context, ProfileName,
-    home::ForgeHome,
+    home::{ForgeHome, is_present},
     service::{LogSelection, UnitState},
 };
 use forge_tool_contract::{Identity, NEEDS_OPERATOR_EXIT_CODE, ToolName, client};
@@ -28,7 +28,7 @@ pub(crate) fn pinned_identity(
 ) -> Result<Identity, String> {
     let program = tool.program_name();
     let link = home.pin_link(profile, tool);
-    if fs::symlink_metadata(&link).is_err() {
+    if !is_present(&link).map_err(|error| format!("could not read {}: {error}", link.display()))? {
         return Err(format!(
             "{program} is not pinned in {profile}; run: forgeup pin {tool} <key>{}",
             profile_flag(profile)

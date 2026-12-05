@@ -193,3 +193,24 @@ fn a_running_but_disabled_instance_is_stopped_and_not_started_again() {
         Some(target(OLD))
     );
 }
+
+#[test]
+fn an_unreadable_profile_is_an_error_not_a_missing_previous_pin() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = upgraded("restored", 0);
+    let dir = profile(&world);
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o400)).unwrap();
+
+    let out = world.forgeup(&["rollback", "alpha"]);
+
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(out.code, 1, "{out:?}");
+    assert!(
+        out.stderr.starts_with(&format!(
+            "forgeup: could not read {}: ",
+            dir.join("forge-alpha.previous").display()
+        )),
+        "{out:?}"
+    );
+    assert_eq!(lifecycle_calls(&world), []);
+}

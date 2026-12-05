@@ -286,3 +286,24 @@ fn without_systemd_start_stop_and_restart_say_to_run_the_daemon() {
         );
     }
 }
+
+#[test]
+fn an_unreadable_profile_is_an_error_not_a_missing_pin() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = pinned(&["alpha"]);
+    let dir = world.forge_home.join("profiles/default");
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o400)).unwrap();
+
+    let out = world.forgeup(&["start", "alpha"]);
+
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(out.code, 1, "{out:?}");
+    assert!(
+        out.stderr.starts_with(&format!(
+            "forgeup: could not read {}: ",
+            dir.join("forge-alpha").display()
+        )),
+        "{out:?}"
+    );
+    assert_eq!(lifecycle_calls(&world), []);
+}

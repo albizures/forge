@@ -3,7 +3,7 @@
 
 use crate::{
     Context, ProfileName,
-    home::ForgeHome,
+    home::{ForgeHome, is_present},
     lock::Lock,
     readiness::{now_ms, pinned_identity, wait_ready},
     service::UnitState,
@@ -94,7 +94,7 @@ fn previous_key(
         )
     };
     let link = home.previous_link(profile, tool);
-    if fs::symlink_metadata(&link).is_err() {
+    if !is_present(&link).map_err(|error| format!("could not read {}: {error}", link.display()))? {
         return Err(unavailable("it has no previous pin"));
     }
     let key = ForgeHome::linked_key(&link, tool).ok_or_else(|| {

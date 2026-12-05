@@ -307,14 +307,17 @@ impl ForgeHome {
     ///
     /// A failure to read the Profile's directory, other than its absence.
     pub fn unpinned_data(&self, profile: &ProfileName) -> io::Result<Vec<ToolName>> {
-        let mut found: Vec<ToolName> = entry_names(&self.profile_dir(profile))?
+        let mut found = Vec::new();
+        for tool in entry_names(&self.profile_dir(profile))?
             .iter()
             .filter_map(|name| ToolName::new(name).ok())
-            .filter(|tool| {
-                fs::symlink_metadata(self.data_dir(profile, tool)).is_ok_and(|meta| meta.is_dir())
-                    && fs::symlink_metadata(self.pin_link(profile, tool)).is_err()
-            })
-            .collect();
+        {
+            let data =
+                fs::symlink_metadata(self.data_dir(profile, &tool)).is_ok_and(|meta| meta.is_dir());
+            if data && !is_present(&self.pin_link(profile, &tool))? {
+                found.push(tool);
+            }
+        }
         found.sort();
         Ok(found)
     }
@@ -447,6 +450,19 @@ fn entry_names(dir: &Path) -> io::Result<Vec<String>> {
         }
     }
     Ok(names)
+}
+
+/// Whether something is at `path`, without following a link. Only its absence is `false`.
+///
+/// # Errors
+///
+/// Any other failure to look, such as a directory that can't be searched.
+pub(crate) fn is_present(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 /// Removes a file, a link or a whole directory, without following links.
