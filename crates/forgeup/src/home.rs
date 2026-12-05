@@ -1,0 +1,336 @@
+//! Forge Home: where it is, which paths are safe to write, and its layout (forgeup ADR 0002).
+
+use crate::profile::ProfileName;
+use forge_tool_contract::{SOCKET_PATH_MAX_BYTES, ToolName};
+use std::{
+    fs::{self, DirBuilder},
+    io::{self, ErrorKind},
+    os::unix::fs::DirBuilderExt,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+/// The prefix of every temp file and directory forgeup makes inside Forge Home. A mutating run
+/// removes the ones a crashed run left.
+pub(crate) const TEMP_PREFIX: &str = ".forgeup-tmp-";
+
+/// The Forge Home a command works on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForgeHome {
+    root: PathBuf,
+}
+
+impl ForgeHome {
+    /// `FORGE_HOME` if it is set and nonempty, else `$HOME/.local/share/forge`. `XDG_DATA_HOME`
+    /// is ignored.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a relative path, and the case where neither variable gives one.
+    pub fn resolve(forge_home: Option<&Path>, home: Option<&Path>) -> Result<Self, String> {
+        fn set(path: Option<&Path>) -> Option<&Path> {
+            path.filter(|path| !path.as_os_str().is_empty())
+        }
+        let root = if let Some(root) = set(forge_home) {
+            if !root.is_absolute() {
+                return Err(format!(
+                    "FORGE_HOME is {}, a relative path; it must be absolute",
+                    root.display()
+                ));
+            }
+            root.to_owned()
+        } else {
+            let home = set(home).ok_or("neither FORGE_HOME nor HOME is set")?;
+            if !home.is_absolute() {
+                return Err(format!(
+                    "HOME is {}, a relative path; it must be absolute",
+                    home.display()
+                ));
+            }
+            home.join(".local/share/forge")
+        };
+        Ok(Self { root })
+    }
+
+    /// A Forge Home at `root`, which must be absolute. For seam implementations and tests.
+    #[must_use]
+    pub fn at(root: PathBuf) -> Self {
+        Self { root }
+    }
+
+    /// Refuses a Forge Home that can't be written safely into a unit or shim: one that isn't
+    /// UTF-8 or holds `%`, `$`, `"`, `\`, `'`, whitespace or control characters. Every command
+    /// that writes calls this before it writes anything.
+    ///
+    /// # Errors
+    ///
+    /// Names the path and the first character it refuses.
+    pub fn check_writable(&self) -> Result<(), String> {
+        let Some(text) = self.root.to_str() else {
+            return Err(format!(
+                "Forge Home {} is not UTF-8; it can't be written into a unit or shim",
+                self.root.display()
+            ));
+        };
+        if let Some(bad) = text.chars().find(|&c| {
+            matches!(c, '%' | '$' | '"' | '\\' | '\'') || c.is_whitespace() || c.is_control()
+        }) {
+            return Err(format!(
+                "Forge Home {text:?} holds {bad:?}, which can't be written safely into a unit or shim; \
+                 choose a FORGE_HOME without %, $, \", \\, ', whitespace or control characters"
+            ));
+        }
+        Ok(())
+    }
+
+    /// The root directory.
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// `forgeup.lock`.
+    #[must_use]
+    pub fn lock_file(&self) -> PathBuf {
+        self.root.join("forgeup.lock")
+    }
+
+    /// `bin/`, the Tool Shims' directory.
+    #[must_use]
+    pub fn bin_dir(&self) -> PathBuf {
+        self.root.join("bin")
+    }
+
+    /// `bin/forge-<tool>`, a Tool Shim.
+    #[must_use]
+    pub fn shim(&self, tool: &ToolName) -> PathBuf {
+        self.bin_dir().join(tool.program_name())
+    }
+
+    /// `tools/`.
+    #[must_use]
+    pub fn tools_dir(&self) -> PathBuf {
+        self.root.join("tools")
+    }
+
+    /// `tools/<tool>/`, holding a Tool's installed builds.
+    #[must_use]
+    pub fn tool_dir(&self, tool: &ToolName) -> PathBuf {
+        self.tools_dir().join(tool.as_str())
+    }
+
+    /// `tools/<tool>/<key>/`, one installed build.
+    #[must_use]
+    pub fn build_dir(&self, tool: &ToolName, key: &str) -> PathBuf {
+        self.tool_dir(tool).join(key)
+    }
+
+    /// `tools/<tool>/<key>/forge-<tool>`, an installed build's immutable binary.
+    #[must_use]
+    pub fn binary(&self, tool: &ToolName, key: &str) -> PathBuf {
+        self.build_dir(tool, key).join(tool.program_name())
+    }
+
+    /// `tools/<tool>/<key>/identity.json`, the identity captured at install.
+    #[must_use]
+    pub fn identity_file(&self, tool: &ToolName, key: &str) -> PathBuf {
+        self.build_dir(tool, key).join("identity.json")
+    }
+
+    /// `profiles/`.
+    #[must_use]
+    pub fn profiles_dir(&self) -> PathBuf {
+        self.root.join("profiles")
+    }
+
+    /// `profiles/<profile>/`.
+    #[must_use]
+    pub fn profile_dir(&self, profile: &ProfileName) -> PathBuf {
+        self.profiles_dir().join(profile.as_str())
+    }
+
+    /// `profiles/<profile>/forge-<tool>`, the stable link that is the pin.
+    #[must_use]
+    pub fn pin_link(&self, profile: &ProfileName, tool: &ToolName) -> PathBuf {
+        self.profile_dir(profile).join(tool.program_name())
+    }
+
+    /// `profiles/<profile>/forge-<tool>.previous`, the previous pin.
+    #[must_use]
+    pub fn previous_link(&self, profile: &ProfileName, tool: &ToolName) -> PathBuf {
+        self.profile_dir(profile)
+            .join(format!("{}.previous", tool.program_name()))
+    }
+
+    /// What a pin link to `key` points at, relative to the Profile's directory.
+    #[must_use]
+    pub fn pin_target(tool: &ToolName, key: &str) -> PathBuf {
+        Path::new("../../tools")
+            .join(tool.as_str())
+            .join(key)
+            .join(tool.program_name())
+    }
+
+    /// `profiles/<profile>/<tool>/`, the Tool's own `FORGE_<NAME>_DIR`.
+    #[must_use]
+    pub fn data_dir(&self, profile: &ProfileName, tool: &ToolName) -> PathBuf {
+        self.profile_dir(profile).join(tool.as_str())
+    }
+
+    /// `profiles/<profile>/<tool>/<tool>.sock`, the Tool's socket in a Profile.
+    #[must_use]
+    pub fn socket(&self, profile: &ProfileName, tool: &ToolName) -> PathBuf {
+        self.data_dir(profile, tool).join(tool.socket_file_name())
+    }
+
+    /// Refuses a socket path over the platform limit, naming it and its length.
+    ///
+    /// # Errors
+    ///
+    /// The refusal message.
+    pub fn check_socket(&self, profile: &ProfileName, tool: &ToolName) -> Result<(), String> {
+        let socket = self.socket(profile, tool);
+        let bytes = socket.as_os_str().len();
+        if bytes > SOCKET_PATH_MAX_BYTES {
+            return Err(format!(
+                "the socket path {} is {bytes} bytes, over the limit of {SOCKET_PATH_MAX_BYTES}; \
+                 choose a shorter FORGE_HOME or Profile name",
+                socket.display()
+            ));
+        }
+        Ok(())
+    }
+
+    /// The Profiles that exist, in name order. A directory whose name isn't a Profile name is
+    /// not a Profile.
+    ///
+    /// # Errors
+    ///
+    /// A failure to read `profiles/`, other than its absence.
+    pub fn profiles(&self) -> io::Result<Vec<ProfileName>> {
+        let mut found: Vec<ProfileName> = entry_names(&self.profiles_dir())?
+            .iter()
+            .filter_map(|name| ProfileName::new(name).ok())
+            .filter(|profile| self.profile_dir(profile).is_dir())
+            .collect();
+        found.sort();
+        Ok(found)
+    }
+
+    /// The Tools with a directory under `tools/`, in name order.
+    ///
+    /// # Errors
+    ///
+    /// A failure to read `tools/`, other than its absence.
+    pub fn tools(&self) -> io::Result<Vec<ToolName>> {
+        let mut found: Vec<ToolName> = entry_names(&self.tools_dir())?
+            .iter()
+            .filter_map(|name| ToolName::new(name).ok())
+            .filter(|tool| self.tool_dir(tool).is_dir())
+            .collect();
+        found.sort();
+        Ok(found)
+    }
+
+    /// A Tool's installed keys, in order.
+    ///
+    /// # Errors
+    ///
+    /// A failure to read `tools/<tool>/`, other than its absence.
+    pub fn keys(&self, tool: &ToolName) -> io::Result<Vec<String>> {
+        let mut found: Vec<String> = entry_names(&self.tool_dir(tool))?
+            .into_iter()
+            .filter(|name| !name.starts_with('.'))
+            .filter(|key| self.build_dir(tool, key).is_dir())
+            .collect();
+        found.sort();
+        Ok(found)
+    }
+
+    /// The key a pin or previous link points at, if it is a link of the shape forgeup writes.
+    #[must_use]
+    pub fn linked_key(link: &Path, tool: &ToolName) -> Option<String> {
+        let target = fs::read_link(link).ok()?;
+        let key = target.parent()?.file_name()?.to_str()?.to_owned();
+        (target == Self::pin_target(tool, &key)).then_some(key)
+    }
+
+    /// Creates `dir` at mode 0700 if it is missing, with its parents inside Forge Home.
+    /// Parents outside Forge Home get the default mode.
+    ///
+    /// # Errors
+    ///
+    /// The failure to create it.
+    pub fn ensure_dir(&self, dir: &Path) -> io::Result<()> {
+        if let Some(parent) = self.root.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        DirBuilder::new().recursive(true).mode(0o700).create(dir)
+    }
+
+    /// A fresh temp path inside `dir`, for something to be renamed into place as `name`.
+    #[must_use]
+    pub fn temp_path(dir: &Path, name: &str) -> PathBuf {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        dir.join(format!("{TEMP_PREFIX}{}-{n}-{name}", std::process::id()))
+    }
+
+    /// Removes the temp files and directories a crashed run left. Only call it under the lock.
+    ///
+    /// # Errors
+    ///
+    /// The first failure to read a directory or remove a leftover.
+    pub fn remove_stale_temps(&self) -> io::Result<Vec<PathBuf>> {
+        let mut dirs = vec![
+            self.root.clone(),
+            self.bin_dir(),
+            self.tools_dir(),
+            self.profiles_dir(),
+        ];
+        for parent in [self.tools_dir(), self.profiles_dir()] {
+            for name in entry_names(&parent)? {
+                if !name.starts_with(TEMP_PREFIX) {
+                    dirs.push(parent.join(name));
+                }
+            }
+        }
+        let mut removed = Vec::new();
+        for dir in dirs {
+            for name in entry_names(&dir)? {
+                if name.starts_with(TEMP_PREFIX) {
+                    let path = dir.join(name);
+                    remove_any(&path)?;
+                    removed.push(path);
+                }
+            }
+        }
+        Ok(removed)
+    }
+}
+
+/// The UTF-8 names in `dir`; none if it is missing or not a directory.
+fn entry_names(dir: &Path) -> io::Result<Vec<String>> {
+    let entries = match fs::read_dir(dir) {
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(Vec::new());
+        }
+        result => result?,
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        if let Ok(name) = entry?.file_name().into_string() {
+            names.push(name);
+        }
+    }
+    Ok(names)
+}
+
+/// Removes a file, a link or a whole directory, without following links.
+fn remove_any(path: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(path)?.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+}

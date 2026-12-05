@@ -3,7 +3,20 @@
 //! [`run`] is the one command entry point. It takes everything a command may
 //! depend on explicitly, so nothing below it reads the process environment.
 
-use clap::Parser;
+mod home;
+mod install;
+mod list;
+mod lock;
+mod profile;
+pub mod service;
+mod shim;
+
+pub use home::ForgeHome;
+pub use profile::ProfileName;
+pub use shim::{SHIM_MARKER, shim_text, write_shim};
+
+use clap::{Parser, Subcommand};
+use service::ServiceManager;
 use std::{ffi::OsString, io::Write, path::PathBuf, time::Duration};
 
 /// The process environment forgeup reads, captured once by the binary.
@@ -58,7 +71,67 @@ pub const USAGE: i32 = 2;
     name = "forgeup",
     about = "The optional Forge Tool Manager: installs Tools and runs them in Profiles"
 )]
-struct Cli {}
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Copy a locally built Tool into Forge Home. Never pins.
+    ///
+    /// The binary must be named `forge-<name>` after the Tool Name its `contract identity`
+    /// reports, and implement Tool Contract 1. The build is keyed `<version>+<commit12>`, or
+    /// `<version>+<commit12>.dirty-<sha256 12>` for a dirty build. Installing a key that is
+    /// already installed changes nothing.
+    Install {
+        /// The Tool's binary.
+        path: PathBuf,
+    },
+    /// List each installed Tool's builds, with the Profiles that pin them or hold them as
+    /// `.previous`.
+    List {
+        /// Print `[{tool, key, identity, pinned_by, previous_in}]`.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+/// What a command runs with.
+struct Context<'a> {
+    environment: &'a Environment,
+    service: &'a dyn ServiceManager,
+    timing: &'a Timing,
+    stdout: &'a mut dyn Write,
+    stderr: &'a mut dyn Write,
+}
+
+impl Context<'_> {
+    /// The Forge Home the environment names.
+    fn home(&self) -> Result<ForgeHome, String> {
+        ForgeHome::resolve(
+            self.environment.forge_home.as_deref(),
+            self.environment.home.as_deref(),
+        )
+    }
+
+    /// The Forge Home, checked safe to write into.
+    fn writable_home(&self) -> Result<ForgeHome, String> {
+        let home = self.home()?;
+        home.check_writable()?;
+        Ok(home)
+    }
+
+    /// Prints a line on stdout.
+    fn say(&mut self, line: &str) -> Result<(), String> {
+        writeln!(self.stdout, "{line}").map_err(|error| format!("could not write output: {error}"))
+    }
+
+    /// Prints a warning on stderr. A warning that can't be written is lost; the command goes on.
+    fn warn(&mut self, line: &str) {
+        let _ = writeln!(self.stderr, "forgeup: warning: {line}");
+    }
+}
 
 /// Runs one forgeup command and returns its exit code.
 ///
@@ -66,6 +139,7 @@ struct Cli {}
 pub fn run<I, T>(
     args: I,
     environment: &Environment,
+    service: &dyn ServiceManager,
     timing: &Timing,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
@@ -74,10 +148,27 @@ where
     I: IntoIterator<Item = T>,
     T: Into<OsString> + Clone,
 {
-    // Commands will read these; the skeleton has none yet.
-    let _ = (environment, timing);
     match Cli::try_parse_from(args) {
-        Ok(Cli {}) => SUCCESS,
+        Ok(Cli { command }) => {
+            let mut context = Context {
+                environment,
+                service,
+                timing,
+                stdout,
+                stderr,
+            };
+            let result = match command {
+                Command::Install { path } => install::install(&mut context, &path),
+                Command::List { json } => list::list(&mut context, json),
+            };
+            match result {
+                Ok(()) => SUCCESS,
+                Err(message) => {
+                    let _ = writeln!(context.stderr, "forgeup: {message}");
+                    FAILURE
+                }
+            }
+        }
         Err(error) => {
             let (out, code): (&mut dyn Write, i32) = if error.use_stderr() {
                 (stderr, USAGE)

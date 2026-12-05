@@ -1,5 +1,5 @@
 //! The command entry point: arguments and an explicit environment in, an exit code out.
-use forgeup::{Environment, Timing, run};
+use forgeup::{Environment, Timing, run, service::fake::FakeServiceManager};
 use std::{process::Command, time::Duration};
 
 fn forgeup(args: &[&str]) -> (i32, String, String) {
@@ -7,6 +7,7 @@ fn forgeup(args: &[&str]) -> (i32, String, String) {
     let code = run(
         std::iter::once("forgeup").chain(args.iter().copied()),
         &Environment::default(),
+        &FakeServiceManager::new(),
         &Timing::default(),
         &mut stdout,
         &mut stderr,

@@ -538,6 +538,8 @@ dependencies = [
  "clap",
  "forge-tool-contract",
  "serde_json",
+ "sha2",
+ "tempfile",
 ]
 
 [[package]]
