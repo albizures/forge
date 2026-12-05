@@ -102,8 +102,7 @@ forge record unrelate 44 --kind waits-for --to 45 --workspace personal
 `builds-on`, `depends-on` and `ordering-only-depends-on` are refused, on the CLI
 and the RPC, with an error naming `waits-for`. Older Update Log entries keep the
 `depends-on` wording they were written with; new entries say `waits-for`. Forge no
-longer posts `forge-dependency` Comments; old ones stay. It does not change daemon
-Management Protocol 1 or offline upgrade interface 2.
+longer posts `forge-dependency` Comments; old ones stay.
 
 An Open Spec is a draft plan: its Tasks cannot start until the Spec starts.
 Starting a Spec validates nothing about its plan. Tasks may be added under an
