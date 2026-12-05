@@ -272,7 +272,7 @@ fn a_clone_refuses_while_the_source_runs_naming_the_tools_and_the_stop_command()
     assert_eq!(out.code, 1, "{out:?}");
     assert_eq!(
         out.stderr,
-        "forgeup: forge-fixture, forge-other run in Profile src; \
+        "forgeup: forge-fixture and forge-other are running in Profile src; \
          stop them first: forgeup stop --profile src\n"
     );
     assert!(!world.forge_home.join("profiles/lab").exists());
@@ -284,6 +284,40 @@ fn a_clone_refuses_while_the_source_runs_naming_the_tools_and_the_stop_command()
             .all(|call| matches!(call, Call::InstallTool(_))),
         "forgeup never stops them itself: {:?}",
         world.fake.calls()
+    );
+}
+
+#[test]
+fn a_clone_refusal_naming_one_running_tool_is_singular() {
+    let world = source();
+    set_state(&world, "fixture", "src", UnitState::Running, true);
+
+    let out = world.forgeup(&["profile", "create", "lab", "--from", "src"]);
+
+    writable(&world, "src");
+    assert_eq!(out.code, 1, "{out:?}");
+    assert_eq!(
+        out.stderr,
+        "forgeup: forge-fixture is running in Profile src; \
+         stop it first: forgeup stop --profile src\n"
+    );
+}
+
+#[test]
+fn a_clone_refusal_naming_three_running_tools_lists_them() {
+    let world = source();
+    for tool in ["fixture", "other", "third"] {
+        set_state(&world, tool, "src", UnitState::Running, true);
+    }
+
+    let out = world.forgeup(&["profile", "create", "lab", "--from", "src"]);
+
+    writable(&world, "src");
+    assert_eq!(out.code, 1, "{out:?}");
+    assert_eq!(
+        out.stderr,
+        "forgeup: forge-fixture, forge-other and forge-third are running in Profile src; \
+         stop them first: forgeup stop --profile src\n"
     );
 }
 

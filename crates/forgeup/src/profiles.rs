@@ -70,12 +70,14 @@ fn refuse_running_source(
         .filter(|instance| instance.state.state.is_running())
         .map(|instance| instance.tool.program_name())
         .collect();
-    if running.is_empty() {
-        return Ok(());
-    }
+    let (names, verb, pronoun) = match running.as_slice() {
+        [] => return Ok(()),
+        [one] => (one.clone(), "is", "it"),
+        [rest @ .., last] => (format!("{} and {last}", rest.join(", ")), "are", "them"),
+    };
     Err(format!(
-        "{} run in Profile {source}; stop them first: forgeup stop --profile {source}",
-        running.join(", ")
+        "{names} {verb} running in Profile {source}; \
+         stop {pronoun} first: forgeup stop --profile {source}"
     ))
 }
 
