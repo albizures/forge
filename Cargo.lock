@@ -524,6 +524,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-tool-contract"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "forgeup"
 version = "0.1.0"
 dependencies = [
