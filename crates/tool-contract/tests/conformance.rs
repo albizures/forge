@@ -26,7 +26,6 @@ fn an_identity_naming_another_tool_breaks_the_name_rule() {
         "fixture",
         &format!("echo '{}'", identity_json("other", 1)),
     );
-    support::ready(&binary);
 
     let failure = Conformance::new(&binary, Store::Without)
         .run()
@@ -50,7 +49,6 @@ fn an_identity_of_another_contract_version_breaks_the_contract_rule() {
         "fixture",
         &format!("echo '{}'", identity_json("fixture", 2)),
     );
-    support::ready(&binary);
 
     let failure = Conformance::new(&binary, Store::Without)
         .run()
@@ -74,7 +72,6 @@ fn an_identity_of_a_future_contract_with_other_fields_changed_breaks_the_contrac
         "fixture",
         r#"echo '{"name":"fixture","version":3,"contract":2}'"#,
     );
-    support::ready(&binary);
 
     let failure = Conformance::new(&binary, Store::Without)
         .run()
@@ -104,7 +101,6 @@ echo '{{"name":"fixture","version":"1.2.3","commit":"{COMMIT}","dirty":false,"co
             counter = counter.display()
         ),
     );
-    support::ready(&binary);
 
     let failure = Conformance::new(&binary, Store::Without)
         .run()
@@ -122,7 +118,6 @@ echo '{{"name":"fixture","version":"1.2.3","commit":"{COMMIT}","dirty":false,"co
 fn identity_output_that_is_not_json_breaks_the_json_rule() {
     let bin = tempfile::tempdir().expect("tempdir");
     let binary = support::script(bin.path(), "fixture", "echo 'not json'");
-    support::ready(&binary);
 
     let failure = Conformance::new(&binary, Store::Without)
         .run()
@@ -139,7 +134,6 @@ fn identity_output_that_is_not_json_breaks_the_json_rule() {
 fn an_identity_command_that_fails_reports_its_exit_code_and_stderr() {
     let bin = tempfile::tempdir().expect("tempdir");
     let binary = support::script(bin.path(), "fixture", "echo 'no such command' >&2\nexit 2");
-    support::ready(&binary);
 
     let failure = Conformance::new(&binary, Store::Without)
         .run()
@@ -158,7 +152,7 @@ fn an_identity_command_that_fails_reports_its_exit_code_and_stderr() {
 /// A stand-in whose identity is right and whose `contract restore` runs `restore`, with the
 /// directory in `$4`.
 fn restoring(bin: &std::path::Path, restore: &str) -> std::path::PathBuf {
-    let binary = support::script(
+    support::script(
         bin,
         "fixture",
         &format!(
@@ -169,9 +163,7 @@ fn restoring(bin: &std::path::Path, restore: &str) -> std::path::PathBuf {
 esac"#,
             identity_json("fixture", 1)
         ),
-    );
-    support::ready(&binary);
-    binary
+    )
 }
 
 #[test]

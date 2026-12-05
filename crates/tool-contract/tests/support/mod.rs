@@ -3,35 +3,27 @@
 #![allow(dead_code)]
 
 use std::fs;
-use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// Writes an executable shell script named `forge-<name>` with `body` into `dir`.
+///
+/// A child process writes the script, and has exited when this returns. Writing it from the test
+/// process would let a parallel test's fork inherit the write descriptor for a moment, and running
+/// the script meanwhile would fail with "text file busy".
 pub fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
     let path = dir.join(format!("forge-{name}"));
-    fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("write script");
+    let source = dir.join(format!(".forge-{name}.source"));
+    fs::write(&source, format!("#!/bin/sh\n{body}\n")).expect("write script source");
+    let copied = std::process::Command::new("cp")
+        .arg(&source)
+        .arg(&path)
+        .status()
+        .expect("run cp");
+    assert!(copied.success(), "cp exited with {copied}");
+    fs::remove_file(&source).expect("remove script source");
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod script");
     path
-}
-
-/// Retries `run` while the kernel reports the freshly written script busy: a parallel test's
-/// fork can briefly hold its write descriptor open.
-pub fn when_not_busy<T, E>(
-    mut run: impl FnMut() -> Result<T, E>,
-    busy: impl Fn(&E) -> bool,
-) -> Result<T, E> {
-    for _ in 0..50 {
-        match run() {
-            Err(error) if busy(&error) => std::thread::sleep(std::time::Duration::from_millis(20)),
-            other => return other,
-        }
-    }
-    run()
-}
-
-pub fn is_busy(error: &io::Error) -> bool {
-    error.kind() == io::ErrorKind::ExecutableFileBusy
 }
 
 /// Asserts the process whose pid a stand-in wrote to `pid_file` no longer exists, not even as
@@ -43,10 +35,12 @@ pub fn assert_gone(pid_file: &Path) {
 }
 
 /// A canned HTTP server on a Unix socket: it accepts one connection, reads the request head,
-/// writes `response` and then holds the connection open until the test ends.
+/// writes `response` and then holds the connection open until the server is dropped.
 pub struct CannedServer {
     pub socket: PathBuf,
     request: std::sync::mpsc::Receiver<String>,
+    /// Dropping it tells the server thread to close the connection.
+    _release: std::sync::mpsc::Sender<()>,
     _dir: tempfile::TempDir,
 }
 
@@ -73,6 +67,7 @@ impl CannedServer {
         let socket = dir.path().join("fixture.sock");
         let listener = UnixListener::bind(&socket).expect("bind");
         let (sender, request) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
         std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().expect("accept");
             let mut head = Vec::new();
@@ -85,13 +80,15 @@ impl CannedServer {
                 stream.write_all(&response).expect("write");
             }
             if !close {
-                std::thread::sleep(std::time::Duration::from_secs(30));
+                // Nothing is ever sent: this returns once the server is dropped.
+                let _ = released.recv();
             }
             drop(stream);
         });
         Self {
             socket,
             request,
+            _release: release,
             _dir: dir,
         }
     }
@@ -102,16 +99,6 @@ impl CannedServer {
             .recv_timeout(std::time::Duration::from_secs(5))
             .expect("the client sent a request")
     }
-}
-
-/// Waits until the freshly written stand-in at `binary` can be run, so the code under test never
-/// meets a busy executable.
-pub fn ready(binary: &Path) {
-    when_not_busy(
-        || std::process::Command::new(binary).arg("ready").output(),
-        is_busy,
-    )
-    .expect("run stand-in");
 }
 
 /// Writes a stand-in Tool named `forge-<name>` into `dir`: a python3 daemon with no store that
@@ -133,14 +120,12 @@ fn standin_of_kind(dir: &Path, name: &str, kind: &str, flaws: &[&str]) -> PathBu
         flaws.join(",")
     };
     let program = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/support/standin.py");
-    let binary = script(
+    script(
         dir,
         name,
         &format!(
             "STANDIN_PIDS='{}' exec python3 -I '{program}' {name} {kind} {flaws} \"$@\"",
             dir.join("pids").display()
         ),
-    );
-    ready(&binary);
-    binary
+    )
 }
