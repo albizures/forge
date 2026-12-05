@@ -43,3 +43,31 @@ _Avoid_: downgrade, revert
 **Tool Shim**:
 The `forge-<Tool Name>` command the **Tool Manager** puts on PATH; it runs the version of that **Tool** pinned in the selected **Profile**, pointed at that Profile's directory.
 _Avoid_: proxy, wrapper
+
+**Build**:
+One compiled binary of a **Tool**, copied into **Forge Home** by `forgeup install` and never changed after; known by its **Build Key**.
+_Avoid_: version, release, Revision
+
+**Build Key**:
+The name of a **Build**: `<version>+<commit12>`, with `.dirty-<12 hex of the binary's sha256>` for a build from a dirty tree. Commands take a full key or a prefix of exactly one.
+_Avoid_: build id, hash
+
+**Pin**:
+The **Build** a **Profile** runs for a **Tool**, recorded as the Profile's stable link `forge-<Tool Name>`; pinning changes it without touching a running daemon.
+_Avoid_: active version, selection
+
+**Previous Pin**:
+The **Pin** a **Profile** had before its last change, kept as `forge-<Tool Name>.previous`; it is what **Rollback** goes back to, and a cloned Profile starts without one.
+_Avoid_: backup, last version
+
+**Instance**:
+One **Tool** running in one **Profile** under the platform's service manager; it can be running, restarting, failed or stopped, and enabled or not.
+_Avoid_: service, daemon (for the managed unit), process
+
+**Service Template**:
+The one service-manager unit per **Tool** that the **Tool Manager** writes, with an ownership marker naming its **Forge Home**; each **Instance** is that template applied to a **Profile**.
+_Avoid_: unit file, service definition
+
+**Foreign**:
+Said of a file where the **Tool Manager** would put a **Tool Shim** or **Service Template** but without its ownership marker; it is never overwritten or removed, only reported.
+_Avoid_: unmanaged, third-party
