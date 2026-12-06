@@ -39,12 +39,7 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
 
 fn run_daemon(args: RunArgs, caller: &Caller<'_>) -> Result<(), Stopped> {
     let directory = match args.dir {
-        Some(directory) => caller
-            .directory
-            .as_ref()
-            .map(|current| current.join(&directory))
-            .or_else(|| directory.is_absolute().then_some(directory))
-            .ok_or_else(|| Failure::refused("the current directory cannot be read."))?,
+        Some(directory) => caller.absolute(directory)?,
         None => paths::default_directory(caller.env)
             .ok_or_else(|| Failure::refused("HOME does not name a directory; give --dir."))?,
     };

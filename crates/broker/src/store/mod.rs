@@ -11,6 +11,7 @@ mod reading;
 mod registration;
 mod registrations;
 mod replying;
+mod restore;
 mod sending;
 mod sightings;
 mod spawning;
@@ -19,6 +20,7 @@ mod waiting;
 
 pub(crate) use open::SCHEMA;
 pub(crate) use registration::Accepted;
+pub(crate) use restore::{Restored, restore};
 pub(crate) use sightings::{Found, InPane, Look, Sought, Whom};
 pub(crate) use spawning::{Begun, NewChild, Step};
 pub(crate) use spawns::{Failed, TabIs};

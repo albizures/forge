@@ -46,6 +46,11 @@ pub(super) fn exists(path: &Path) -> Result<bool, Failure> {
 /// Reads the file's header without `SQLite`, which may write to a database by opening it, and
 /// refuses one that is not a broker's or that this broker does not know.
 pub(super) fn header(path: &Path, newest: u32) -> Result<(), Failure> {
+    known(header_schema(path)?, newest)
+}
+
+/// Reads the file's header as [`header`] does, and returns the schema it names, whatever it is.
+pub(super) fn header_schema(path: &Path) -> Result<u32, Failure> {
     let mut header = [0_u8; 100];
     match File::open(path).and_then(|mut file| file.read_exact(&mut header)) {
         Err(error) if error.kind() == ErrorKind::UnexpectedEof => {
@@ -68,7 +73,7 @@ pub(super) fn header(path: &Path, newest: u32) -> Result<(), Failure> {
             "has a write-ahead log, which a broker database never has",
         ));
     }
-    known(number(60), newest)
+    Ok(number(60))
 }
 
 /// Checks what `SQLite` reads, and returns the schema. It agrees with the header unless `SQLite`
@@ -104,7 +109,7 @@ pub(super) fn pragma(connection: &Connection, name: &str) -> rusqlite::Result<u3
         .map(i32::cast_unsigned)
 }
 
-fn known(schema: u32, newest: u32) -> Result<(), Failure> {
+pub(super) fn known(schema: u32, newest: u32) -> Result<(), Failure> {
     if (1..=newest).contains(&schema) {
         return Ok(());
     }

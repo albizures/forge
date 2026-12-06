@@ -42,6 +42,8 @@ tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.20", default-features = false, features = ["fmt", "registry", "std"] }
 
 [target.'cfg(unix)'.dev-dependencies]
+# The conformance helper proves the broker follows the Tool Contract.
+forge-tool-contract = { path = "../tool-contract", features = ["conformance"] }
 # Opens the terminals of the shells that tests have in panes.
 rustix = { version = "1", features = ["fs", "pty", "termios"] }
 # Temporary directories, already used by the workspace's other tests.
