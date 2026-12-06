@@ -4,8 +4,8 @@ use forge_broker::{Build, Daemon, DaemonConfig};
 use rusqlite::Connection;
 use std::{
     collections::BTreeMap,
-    fs::{self, DirBuilder},
-    os::unix::fs::DirBuilderExt,
+    fs::{self, DirBuilder, Permissions},
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -311,4 +311,41 @@ fn a_damaged_database_this_broker_could_open_is_left_untouched() {
         "{refused}"
     );
     assert_eq!(tree(&directory), before);
+}
+
+#[test]
+fn a_backup_that_cannot_be_read_stops_the_restore_rather_than_being_passed_over() {
+    let world = stopped_with(&["planner"]);
+    let directory = world.daemon_directory();
+    let schema = Build::current().schema;
+    let current = fs::read(database(&directory)).unwrap();
+    fs::write(database(&directory), newer(&current)).unwrap();
+    backup(
+        &directory,
+        &format!("schema-{schema}-20260101T000000.000Z.sqlite3"),
+        &current,
+    );
+    let unreadable = format!("schema-{schema}-20260102T000000.000Z.sqlite3");
+    backup(&directory, &unreadable, &current);
+    let unreadable = directory.join("backups").join(unreadable);
+    fs::set_permissions(&unreadable, Permissions::from_mode(0o000)).unwrap();
+    let before = tree_without(&directory, &unreadable);
+
+    let failed = restore(&world, &directory).failed(6);
+
+    fs::set_permissions(&unreadable, Permissions::from_mode(0o600)).unwrap();
+    assert!(
+        failed.starts_with("storage error: the restore could not read the backup "),
+        "{failed}"
+    );
+    assert_eq!(tree_without(&directory, &unreadable), before);
+}
+
+/// [`tree`] without one file, which it could not read.
+fn tree_without(directory: &Path, unreadable: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let permissions = fs::metadata(unreadable).unwrap().permissions();
+    fs::set_permissions(unreadable, Permissions::from_mode(0o600)).unwrap();
+    let found = tree(directory);
+    fs::set_permissions(unreadable, permissions).unwrap();
+    found
 }

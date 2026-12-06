@@ -1,14 +1,14 @@
 //! Putting back the newest backup this broker can open, in place of a database from a later
 //! broker. The database it replaces is set aside and never deleted, and the backup stays.
 use super::{
-    checks::{self, APPLICATION_ID},
+    checks::{self, APPLICATION_ID, Header},
     open::{self, SCHEMA},
 };
 use crate::{
     failure::{Failure, Word},
     paths::{BACKUPS, DATABASE},
 };
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, ErrorCode, OpenFlags};
 use std::{
     fs::{self, DirBuilder, File},
     io::{self, ErrorKind},
@@ -139,10 +139,12 @@ fn newest_backup(directory: &Path, newest: u32) -> Result<Option<String>, Failur
     }
     // The time in the name has a fixed width, so its text sorts as the time does.
     candidates.sort_unstable_by(|a, b| b.cmp(a));
-    Ok(candidates
-        .into_iter()
-        .find(|(_, schema, name)| opens(&backups.join(name), *schema))
-        .map(|(_, _, name)| name))
+    for (_, schema, name) in candidates {
+        if opens(&backups, &name, schema)? {
+            return Ok(Some(name));
+        }
+    }
+    Ok(None)
 }
 
 /// The schema and time in a backup's name, `schema-<n>-<time>.sqlite3`.
@@ -156,22 +158,45 @@ fn backup_name(name: &str) -> Option<(u32, &str)> {
 }
 
 /// Whether a backup passes the checks of a live database and has the schema its name says. It is
-/// only read.
-fn opens(path: &Path, schema: u32) -> bool {
-    let is_file = fs::symlink_metadata(path).is_ok_and(|found| found.is_file());
-    if !is_file || checks::header_schema(path).ok() != Some(schema) {
-        return false;
+/// only read. A backup that could not be read is an error, not one that fails the checks.
+fn opens(backups: &Path, name: &str, schema: u32) -> Result<bool, Failure> {
+    let path = backups.join(name);
+    let unreadable = |error: &dyn std::error::Error| {
+        Failure::new(
+            Word::StorageError,
+            format!("the restore could not read the backup {BACKUPS}/{name} ({error})."),
+        )
+    };
+    match fs::symlink_metadata(&path) {
+        Ok(found) if found.is_file() => {}
+        Ok(_) => return Ok(false),
+        Err(error) => return Err(unreadable(&error)),
+    }
+    match checks::read_header(&path).map_err(|error| unreadable(&error))? {
+        Header::Schema(found) if found == schema => {}
+        Header::Schema(_) | Header::Not(_) => return Ok(false),
     }
     let sound = || -> rusqlite::Result<bool> {
         let connection = Connection::open_with_flags(
-            path,
+            &path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         Ok(checks::is_sound(&connection, "integrity_check")?
             && checks::pragma(&connection, "application_id")? == APPLICATION_ID
             && checks::pragma(&connection, "user_version")? == schema)
     };
-    sound().unwrap_or(false)
+    match sound() {
+        Ok(sound) => Ok(sound),
+        Err(error)
+            if matches!(
+                error.sqlite_error_code(),
+                Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(unreadable(&error)),
+    }
 }
 
 /// Moves the database, and then its journal if it has one, into `set-aside/`, named by the time
