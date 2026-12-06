@@ -1,5 +1,3 @@
-mod install;
-mod restart;
 mod status;
 
 use super::{Caller, Stopped};
@@ -21,10 +19,6 @@ pub(super) struct Args {
 enum Command {
     /// Run the daemon in the foreground, for development
     Run(RunArgs),
-    /// Install or repair the systemd user service, for the Operator
-    Install,
-    /// Restart the service and wait for a daemon of this build, for the Operator
-    Restart,
     /// Show what is running, or why nothing can be reached
     Status,
 }
@@ -39,8 +33,6 @@ struct RunArgs {
 pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     match args.command {
         Command::Run(args) => run_daemon(args, caller),
-        Command::Install => install::run(caller),
-        Command::Restart => restart::run(caller),
         Command::Status => status::run(caller),
     }
 }

@@ -86,6 +86,6 @@ fn a_daemon_of_another_protocol_is_named_with_its_build() {
     assert_eq!(
         refused,
         "version mismatch: this broker is aaaaaaa (protocol 3), the daemon bbbbbbb (protocol 2).\n\
-         next: tell your user to run forge-broker daemon restart.\n"
+         next: tell your user to restart the daemon.\n"
     );
 }

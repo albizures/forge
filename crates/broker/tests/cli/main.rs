@@ -4,8 +4,7 @@
 mod agents;
 mod calls;
 mod conversations;
-mod daemon_install;
-mod daemon_restart;
+mod daemon;
 mod daemon_status;
 mod ended;
 mod ended_reports;

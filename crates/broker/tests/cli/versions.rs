@@ -21,7 +21,7 @@ fn a_mismatch_names_both_builds_and_who_must_act() {
             3,
             2,
             "version mismatch: this broker is aaaaaaa (protocol 3), the daemon bbbbbbb (protocol 2).\n\
-             next: tell your user to run forge-broker daemon restart.\n",
+             next: tell your user to restart the daemon.\n",
         ),
         (
             2,
