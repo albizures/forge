@@ -51,12 +51,18 @@ forgeup logs broker
 ```
 
 `FORGE_BROKER_LOG` sets how much is logged: `off`, `error`, `warn`, `info` (the default), `debug` or
-`trace`. Under forgeup, add it with `systemctl --user edit forge-broker@default`, which writes a
-drop-in beside the unit that forgeup owns, then run `forgeup restart broker`:
+`trace`. Under forgeup, add it to `~/.config/environment.d/forge.conf`, where forgeup's setup puts
+the service manager's `PATH` (see [Tool Manager: forgeup](../../README.md#tool-manager-forgeup)):
 
 ```ini
-[Service]
-Environment=FORGE_BROKER_LOG=debug
+FORGE_BROKER_LOG=debug
+```
+
+Then have the service manager read that file again, and restart the broker:
+
+```sh
+systemctl --user daemon-reload
+forgeup restart broker
 ```
 
 ## Look and Spawn
@@ -133,8 +139,8 @@ forgeup list
 forgeup remove broker 0.1.0+3333333
 ```
 
-Then remove what you want of the rest: drop-ins in `~/.config/systemd/user/forge-broker@.service.d/`
-or `forge-broker@default.service.d/`, the copies of the skill, and the broker's directory, which
+Then remove what you want of the rest: a `FORGE_BROKER_LOG` line in
+`~/.config/environment.d/forge.conf`, the copies of the skill, and the broker's directory, which
 holds all mail and its backups. A later `pin` picks that directory up again.
 
 ## Standalone
