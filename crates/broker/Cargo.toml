@@ -6,9 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
-# Every dependency was already in the workspace lockfile. The crate depends on no Forge crate.
-# On Windows it is a stub and needs none of them.
+# Every dependency was already in the workspace lockfile. The crate depends on no Forge crate
+# except the Tool Contract's. On Windows it is a stub and needs none of them.
 [target.'cfg(unix)'.dependencies]
+# The Tool Contract's values: the exit code that stops a supervisor, the longest socket path.
+forge-tool-contract = { path = "../tool-contract" }
 # Serves the socket's HTTP requests; std has no HTTP server.
 axum = { version = "0.8.8", default-features = false, features = ["http1", "json", "tokio"] }
 # Parses the commands and flags and prints their help; `string` for a version made at run time.
