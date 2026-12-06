@@ -30,14 +30,13 @@ pub(crate) struct Spawn {
 }
 
 /// A variable that a Child gets from whoever spawns it, so that it reaches the same broker. The
-/// broker interprets only `FORGE_BROKER_DIR`, and that only as any client does.
+/// broker interprets only `FORGE_BROKER_DIR`, and that only as any client does. On the wire it is
+/// the variable's name.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(into = "&str", try_from = "String")]
 pub(crate) enum Forwarded {
-    #[serde(rename = "FORGE_HOME")]
     Home,
-    #[serde(rename = "FORGE_PROFILE")]
     Profile,
-    #[serde(rename = "FORGE_BROKER_DIR")]
     BrokerDirectory,
 }
 
@@ -50,6 +49,23 @@ impl Forwarded {
             Self::Profile => "FORGE_PROFILE",
             Self::BrokerDirectory => "FORGE_BROKER_DIR",
         }
+    }
+}
+
+impl From<Forwarded> for &str {
+    fn from(forwarded: Forwarded) -> Self {
+        forwarded.variable()
+    }
+}
+
+impl TryFrom<String> for Forwarded {
+    type Error = String;
+
+    fn try_from(variable: String) -> Result<Self, String> {
+        Self::ALL
+            .into_iter()
+            .find(|forwarded| forwarded.variable() == variable)
+            .ok_or_else(|| format!("{variable} is not a variable that a Child gets"))
     }
 }
 

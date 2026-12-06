@@ -106,10 +106,10 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         vendor,
         name: args.name,
         replace: args.replace,
-        directory: text("the directory", &directory)?,
+        directory: utf8("the directory", &directory)?,
         arguments: args.native,
         account: spawn::Account {
-            directory: text("the account directory", &account.directory)?,
+            directory: utf8("the account directory", &account.directory)?,
             said: account.said,
         },
         forwarded,
@@ -238,10 +238,9 @@ fn herdr(args: &Args, here: &Path, caller: &Caller<'_>) -> Result<(String, Strin
                 Failure::refused("no workspace of this herdr is known. Give --workspace.")
             })?,
     };
-    Ok((text("the herdr socket", &socket)?, workspace))
+    Ok((utf8("the herdr socket", &socket)?, workspace))
 }
 
-/// A path that goes into a message to herdr, which takes text.
 /// Whichever Forge variables the caller has, as it has them, but for a relative broker directory,
 /// which is made absolute so that it names the same one in the Child's directory.
 fn forwarded(env: &Env, here: &Path) -> Result<BTreeMap<Forwarded, String>, Failure> {
@@ -254,12 +253,13 @@ fn forwarded(env: &Env, here: &Path) -> Result<BTreeMap<Forwarded, String>, Fail
         if variable == Forwarded::BrokerDirectory && !value.as_os_str().is_empty() {
             value = here.join(value);
         }
-        forwarded.insert(variable, text(variable.variable(), &value)?);
+        forwarded.insert(variable, utf8(variable.variable(), &value)?);
     }
     Ok(forwarded)
 }
 
-fn text(what: &str, path: &Path) -> Result<String, Failure> {
+/// A path as the UTF-8 text that goes into a message to herdr, which takes text.
+fn utf8(what: &str, path: &Path) -> Result<String, Failure> {
     path.to_str()
         .map(str::to_owned)
         .ok_or_else(|| Failure::refused(format!("{what} is not UTF-8 text.")))
