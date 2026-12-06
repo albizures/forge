@@ -67,7 +67,7 @@ fn senders_are_told_whether_the_recipient_waits_for_it() {
     world.until_waiting("reviewer", true);
     assert_eq!(
         planner.run_input(&["reply", "c1.2"], "feat/x.").ok(),
-        format!("replied c1.8 to c1.2 (ok); this is final\n{waiting}next: broker inbox\n")
+        format!("replied c1.8 to c1.2 (ok); this is final\n{waiting}next: forge-broker inbox\n")
     );
     assert!(wait.end().ok().starts_with("reply: c1.8 "));
 }

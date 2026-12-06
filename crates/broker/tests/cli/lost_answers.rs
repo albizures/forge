@@ -2,7 +2,7 @@
 use crate::support::{
     Proxy, Ran, World, body, herdr::claude, post, record, refused_as_other_content, short,
 };
-use broker::{Build, Limits};
+use forge_broker::{Build, Limits};
 use std::{os::unix::net::UnixListener, path::Path};
 
 #[test]
@@ -27,7 +27,7 @@ fn a_change_whose_answer_is_lost_is_unknown_and_never_failed() {
             .run_with(short(), &["register", "--name", "planner"])
             .failed(7),
         "unknown: the answer to this register was lost; it may have been done.\n\
-         next: broker inbox; it says who you are now. Do this before registering again.\n"
+         next: forge-broker inbox; it says who you are now. Do this before registering again.\n"
     );
     world.person().run(&["agents", "planner"]).ok();
 }
@@ -116,7 +116,7 @@ fn a_takeover_that_comes_again_takes_nothing_from_a_later_holder() {
                 .ok();
             let ran = register_twice(&world, "mine", &again, meanwhile).ok();
             assert!(ran.starts_with(said), "{ran}");
-            let kept = "mine keeps its Name and has no current Session\nnext: broker inbox\n";
+            let kept = "mine keeps its Name and has no current Session\nnext: forge-broker inbox\n";
             assert!(ran.ends_with(kept), "{ran}");
             world.claude("later").run(&["inbox"]).ok();
             let lost = world.claude("mine").run(&["inbox"]).failed(5);
@@ -145,10 +145,10 @@ fn a_takeover_that_changed_nothing_changes_nothing_later() {
 fn a_registration_that_comes_again_is_told_the_same() {
     let world = World::new();
     let ran = register_twice(&world, "s1", &["register", "--name", "planner"], vec![]).ok();
-    assert_eq!(ran, "registered as planner\nnext: broker inbox\n");
+    assert_eq!(ran, "registered as planner\nnext: forge-broker inbox\n");
     let continued = vec!["register", "--continue", "fixer"];
     let ran = register_twice(&world, "s2", &["register", "--name", "fixer"], continued).ok();
-    assert_eq!(ran, "registered as fixer\nnext: broker inbox\n");
+    assert_eq!(ran, "registered as fixer\nnext: forge-broker inbox\n");
     let ran = register_twice(&world, "s3", &["register"], vec![]).ok();
     assert!(ran.starts_with("registered as claude-"), "{ran}");
     let listed = world.person().run(&["agents"]).ok();
@@ -226,7 +226,7 @@ fn check_of<'a>(command: &str, doing: &str, failed: &'a str) -> Vec<&'a str> {
         format!("unknown: the answer to this {command} was lost; it may have been done.")
     );
     let (command, rest) = next
-        .strip_prefix("next: broker ")
+        .strip_prefix("next: forge-broker ")
         .unwrap()
         .split_once(';')
         .unwrap();
@@ -292,7 +292,7 @@ fn what_happens_after_the_first_attempt_changes_nothing_in_its_result() {
         sent.ok(),
         "sent c1.2 to planner\n\
          unknown whether planner was waiting for this.\n\
-         next: broker read c1 (1 unread)\n"
+         next: forge-broker read c1 (1 unread)\n"
     );
     assert_eq!(proxy.requests(), 2);
 }
@@ -478,7 +478,7 @@ fn a_reply_is_stored_once_and_its_original_result_returned() {
         replied.ok(),
         "replied c1.2 to c1.1 (ok); this is final\n\
          unknown whether planner was waiting for this.\n\
-         next: broker inbox\n"
+         next: forge-broker inbox\n"
     );
     assert_eq!(proxy.requests(), 2);
     let printed = planner.run(&["read", "c1", "--from", "1"]).ok();

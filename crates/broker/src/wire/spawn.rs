@@ -148,7 +148,7 @@ impl Operation for Spawn {
 
     fn check_if_lost(&self) -> Option<String> {
         Some(format!(
-            "broker agents {}; it says what became of this Spawn, if there was one. Do this before spawning again.",
+            "forge-broker agents {}; it says what became of this Spawn, if there was one. Do this before spawning again.",
             self.id
         ))
     }

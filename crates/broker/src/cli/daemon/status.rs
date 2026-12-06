@@ -1,4 +1,4 @@
-//! `broker daemon status`.
+//! `forge-broker daemon status`.
 use super::{Caller, Stopped};
 use crate::{
     client::Client,

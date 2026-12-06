@@ -20,8 +20,8 @@ fn a_child_of_the_operator_prints_its_instructions() {
     let started = herdr.params("agent.start").pop().unwrap();
     assert_eq!(
         started["args"].as_array().unwrap().last().unwrap(),
-        "You are the broker Agent fixer, spawned by the Operator. Run: broker guide. Then run: \
-         broker instructions, and do what it says. If the broker refuses either command, stop \
+        "You are the broker Agent fixer, spawned by the Operator. Run: forge-broker guide. Then run: \
+         forge-broker instructions, and do what it says. If the broker refuses either command, stop \
          and say so here; do not register."
     );
     let child = world.child(&herdr);
@@ -53,7 +53,7 @@ fn instructions_are_for_an_operators_child_only() {
         .ok();
     assert_eq!(
         world.child(&herdr).run(&["instructions"]).failed(1),
-        "refused: the Instructions of fixer are c1.1.\nnext: broker read c1\n"
+        "refused: the Instructions of fixer are c1.1.\nnext: forge-broker read c1\n"
     );
     assert_eq!(
         planner.run(&["instructions"]).failed(1),

@@ -1,6 +1,6 @@
 //! A database that fails while an Agent is being spawned.
 use crate::support::{Caller, FakeHerdr, Shell, World, brief};
-use broker::Limits;
+use forge_broker::Limits;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::{
@@ -128,7 +128,7 @@ fn an_accepted_start_that_cannot_be_stored_is_unknown_and_not_hidden_for_long() 
     let check = unknown
         .strip_prefix(
             "unknown: the daemon could not store what became of fixer, which may be running.\n\
-             next: broker agents ",
+             next: forge-broker agents ",
         )
         .unwrap_or_else(|| panic!("{unknown}"));
     let id = check.split(';').next().unwrap().to_owned();

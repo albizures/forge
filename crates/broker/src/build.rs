@@ -24,7 +24,7 @@ impl Build {
     #[must_use]
     pub fn current() -> Self {
         Self {
-            commit: env!("BROKER_BUILD_COMMIT").to_owned(),
+            commit: env!("FORGE_BROKER_BUILD_COMMIT").to_owned(),
             protocol: PROTOCOL,
             schema: crate::store::SCHEMA,
         }

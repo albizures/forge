@@ -8,7 +8,10 @@ fn a_registered_agent_is_listed() {
         .claude("session-1")
         .run(&["register", "--name", "planner"])
         .ok();
-    assert_eq!(registered, "registered as planner\nnext: broker inbox\n");
+    assert_eq!(
+        registered,
+        "registered as planner\nnext: forge-broker inbox\n"
+    );
     let listed = world.person().run(&["agents"]).ok();
     let rows: Vec<Vec<&str>> = listed
         .lines()
@@ -178,7 +181,7 @@ fn a_resumed_session_is_the_same_agent_after_a_daemon_restart() {
         .run(&["register", "--name", "planner"])
         .ok();
     world.stop();
-    world.start(broker::Limits::default());
+    world.start(forge_broker::Limits::default());
     assert_eq!(
         world.claude("s1").run(&["register"]).ok(),
         "registered as planner (already)\n"

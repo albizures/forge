@@ -1,6 +1,6 @@
 [package]
-name = "broker"
-version.workspace = true
+name = "forge-broker"
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -46,7 +46,7 @@ rustix = { version = "1", features = ["fs", "pty", "termios"] }
 tempfile = "3"
 
 [[bin]]
-name = "broker"
+name = "forge-broker"
 path = "src/main.rs"
 
 [lints]

@@ -63,7 +63,7 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     if let Some(left) = registered.left {
         writeln!(out, "{left} keeps its Name and has no current Session")?;
     }
-    writeln!(out, "next: broker inbox")?;
+    writeln!(out, "next: forge-broker inbox")?;
     Ok(())
 }
 

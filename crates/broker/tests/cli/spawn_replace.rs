@@ -1,6 +1,6 @@
 //! Spawning an Agent under a Name that is taken.
 use crate::support::{Caller, FakeHerdr, Shell, Started, World, brief, herdr::claude};
-use broker::Limits;
+use forge_broker::Limits;
 
 const REPLACE: [&str; 5] = ["spawn", "claude", "--name", "fixer", "--replace"];
 

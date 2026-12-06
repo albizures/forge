@@ -1,6 +1,6 @@
-//! `broker daemon status`: what is running, or why nothing can be reached.
+//! `forge-broker daemon status`: what is running, or why nothing can be reached.
 use crate::support::{World, short};
-use broker::{Build, Limits};
+use forge_broker::{Build, Limits};
 use std::{os::unix::net::UnixListener, time::Duration};
 
 fn build(commit: &str, protocol: u32) -> Build {
@@ -86,6 +86,6 @@ fn a_daemon_of_another_protocol_is_named_with_its_build() {
     assert_eq!(
         refused,
         "version mismatch: this broker is aaaaaaa (protocol 3), the daemon bbbbbbb (protocol 2).\n\
-         next: tell your user to run broker daemon restart.\n"
+         next: tell your user to run forge-broker daemon restart.\n"
     );
 }

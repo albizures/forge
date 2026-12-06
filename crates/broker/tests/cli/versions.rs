@@ -1,6 +1,6 @@
 //! CLI and daemon must speak the same protocol.
 use crate::support::{World, short};
-use broker::{Build, Limits};
+use forge_broker::{Build, Limits};
 use std::{
     io::{Read, Write},
     os::unix::net::UnixStream,
@@ -21,7 +21,7 @@ fn a_mismatch_names_both_builds_and_who_must_act() {
             3,
             2,
             "version mismatch: this broker is aaaaaaa (protocol 3), the daemon bbbbbbb (protocol 2).\n\
-             next: tell your user to run broker daemon restart.\n",
+             next: tell your user to run forge-broker daemon restart.\n",
         ),
         (
             2,

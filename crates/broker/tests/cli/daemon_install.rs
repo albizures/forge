@@ -1,4 +1,4 @@
-//! `broker daemon install`: the systemd user service, with a fake `systemctl`.
+//! `forge-broker daemon install`: the systemd user service, with a fake `systemctl`.
 use crate::support::{Systemctl, World};
 use std::{fs, path::PathBuf};
 
@@ -33,7 +33,7 @@ mod linux {
             said,
             "installed: ~/.config/systemd/user/broker.service, enabled and started.\n\
              It starts at boot if lingering is on for this user (loginctl enable-linger), else at login.\n\
-             next: broker daemon status\n"
+             next: forge-broker daemon status\n"
         );
         assert_eq!(
             systemctl.calls(),
@@ -46,8 +46,11 @@ mod linux {
 
         let text = fs::read_to_string(unit(&world)).unwrap();
         let has = |line: &str| text.lines().any(|found| found == line);
-        let start = format!("ExecStart=\"{}\" daemon run", env!("CARGO_BIN_EXE_broker"));
-        assert!(Path::new(env!("CARGO_BIN_EXE_broker")).is_absolute());
+        let start = format!(
+            "ExecStart=\"{}\" daemon run",
+            env!("CARGO_BIN_EXE_forge-broker")
+        );
+        assert!(Path::new(env!("CARGO_BIN_EXE_forge-broker")).is_absolute());
         for line in [
             start.as_str(),
             "[Unit]",
@@ -74,7 +77,7 @@ mod linux {
         assert_eq!(
             failed,
             "failed: the unit is written, but systemctl --user daemon-reload failed (exit status: 1: no bus).\n\
-             next: run broker daemon install again once that is solved; it is safe to rerun.\n"
+             next: run forge-broker daemon install again once that is solved; it is safe to rerun.\n"
         );
         let first = fs::read_to_string(unit(&world)).unwrap();
 
@@ -91,7 +94,7 @@ mod linux {
         .unwrap();
         let said = world.person().run(INSTALL).ok();
         assert!(
-            said.ends_with("next: broker daemon restart, if it was already running\n"),
+            said.ends_with("next: forge-broker daemon restart, if it was already running\n"),
             "{said}"
         );
         assert_eq!(fs::read_to_string(unit(&world)).unwrap(), first);
@@ -111,9 +114,9 @@ mod linux {
             let refused = world.person().run(INSTALL).failed(1);
             assert_eq!(
                 refused,
-                "refused: ~/.config/systemd/user/broker.service was not written by broker daemon install. \
+                "refused: ~/.config/systemd/user/broker.service was not written by forge-broker daemon install. \
                  Nothing was changed.\n\
-                 next: move it away, then run broker daemon install again.\n",
+                 next: move it away, then run forge-broker daemon install again.\n",
                 "{what}"
             );
             assert_eq!(systemctl.calls(), before, "{what}");
@@ -215,7 +218,7 @@ fn agents_are_refused() {
                 agent.run(&["daemon", command]).failed(1),
                 format!(
                     "refused: AI_AGENT is set, and only the Operator may {command} the daemon.\n\
-                     next: tell your user to run broker daemon {command} in a shell of their own.\n"
+                     next: tell your user to run forge-broker daemon {command} in a shell of their own.\n"
                 )
             );
         }

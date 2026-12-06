@@ -100,6 +100,8 @@ impl Operation for Register {
     type Answer = Registered;
 
     fn check_if_lost(&self) -> Option<String> {
-        Some("broker inbox; it says who you are now. Do this before registering again.".into())
+        Some(
+            "forge-broker inbox; it says who you are now. Do this before registering again.".into(),
+        )
     }
 }

@@ -1,8 +1,8 @@
-//! Records the commit, because the workspace version cannot tell two builds apart.
+//! Records the commit, because the version cannot tell two builds apart.
 use std::{env, path::Path, process::Command};
 
 fn main() {
-    println!("cargo:rerun-if-env-changed=BROKER_BUILD_COMMIT");
+    println!("cargo:rerun-if-env-changed=FORGE_BROKER_BUILD_COMMIT");
     // HEAD changes on a checkout, and its log on every commit. A path that does not exist would
     // make Cargo rerun this script on every build.
     for name in ["HEAD", "logs/HEAD"] {
@@ -13,12 +13,12 @@ fn main() {
         }
     }
     println!("cargo:rerun-if-changed=build.rs");
-    let commit = env::var("BROKER_BUILD_COMMIT")
+    let commit = env::var("FORGE_BROKER_BUILD_COMMIT")
         .ok()
         .or_else(|| git(&["rev-parse", "HEAD"]))
         .filter(|commit| !commit.is_empty())
         .unwrap_or_else(|| "unknown".to_owned());
-    println!("cargo:rustc-env=BROKER_BUILD_COMMIT={commit}");
+    println!("cargo:rustc-env=FORGE_BROKER_BUILD_COMMIT={commit}");
 }
 
 fn git(arguments: &[&str]) -> Option<String> {

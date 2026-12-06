@@ -1,6 +1,6 @@
 //! What is stored, and what the daemon refuses to touch.
 use crate::support::{DaemonProcess, World, short};
-use broker::{Daemon, DaemonConfig, Failure, Limits, Word};
+use forge_broker::{Daemon, DaemonConfig, Failure, Limits, Word};
 use rusqlite::Connection;
 use std::{
     fs::{self, File},
@@ -18,7 +18,7 @@ fn refused_start(world: &World) -> Failure {
     Daemon::start(DaemonConfig {
         directory: world.daemon_directory(),
         limits: short(),
-        build: broker::Build::current(),
+        build: forge_broker::Build::current(),
     })
     .err()
     .expect("a refusal")

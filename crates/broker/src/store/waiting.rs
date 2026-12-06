@@ -177,7 +177,7 @@ fn check_target(
     };
     Err(Failure::refused(refusal)
         .next(format!(
-            "to wait for mail in {conversation}, broker wait {conversation}"
+            "to wait for mail in {conversation}, forge-broker wait {conversation}"
         ))
         .into())
 }

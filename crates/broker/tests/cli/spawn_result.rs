@@ -3,7 +3,7 @@ use crate::support::{
     Caller, Proxy, Ran, Shell, World, body, brief, herdr::claude, post, record,
     refused_as_other_content, short,
 };
-use broker::Limits;
+use forge_broker::Limits;
 use std::{
     os::unix::net::UnixListener,
     path::Path,
@@ -23,7 +23,7 @@ fn a_child_that_is_not_seen_is_uncertain() {
         format!(
             "uncertain: fixer (claude, account ~/.claude) in {} may be running, but its Session was not seen. \
              Its Instructions are c1.1.\n\
-             next: look at pane w1:p7 of {}. broker agents fixer shows whether it was seen later.\n",
+             next: look at pane w1:p7 of {}. forge-broker agents fixer shows whether it was seen later.\n",
             world.work(),
             world.herdr_socket().display()
         )
@@ -149,11 +149,11 @@ fn lost(world: &World, planner: &Caller, daemon: &Path, limits: Limits) -> Vec<S
     let unknown = planner
         .clone()
         .env("BROKER_SOCKET", &socket)
-        .run_build_input(limits, broker::Build::current(), &spawn, "Fix it.")
+        .run_build_input(limits, forge_broker::Build::current(), &spawn, "Fix it.")
         .failed(7);
     let check = unknown
         .strip_prefix(
-            "unknown: the answer to this spawn was lost; it may have been done.\nnext: broker ",
+            "unknown: the answer to this spawn was lost; it may have been done.\nnext: forge-broker ",
         )
         .and_then(|check| {
             check.strip_suffix(

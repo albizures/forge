@@ -1,8 +1,8 @@
-//! `broker daemon restart`: the Operator's way to a daemon of this CLI's build.
+//! `forge-broker daemon restart`: the Operator's way to a daemon of this CLI's build.
 #![cfg(target_os = "linux")]
 
 use crate::support::{Ran, Systemctl, World, short};
-use broker::{Build, Limits};
+use forge_broker::{Build, Limits};
 use std::{thread, time::Duration};
 
 const RESTART: &[&str] = &["daemon", "restart"];

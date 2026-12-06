@@ -40,7 +40,7 @@ fn it_is_not_listed_and_takes_no_mail() {
     let other = world.agent("other");
     let listed = world.person().run(&["agents"]).ok();
     assert!(!listed.contains("fixer"), "{listed}");
-    let nobody = "refused: nobody is called fixer. broker agents lists Names.\n";
+    let nobody = "refused: nobody is called fixer. forge-broker agents lists Names.\n";
     assert_eq!(world.person().run(&["agents", "fixer"]).failed(1), nobody);
     let refused = "refused: fixer is being spawned, and cannot be used yet.\n";
     assert_eq!(

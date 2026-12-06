@@ -20,7 +20,7 @@ fn a_request_returns_on_its_reply() {
         .run_input(&["reply", "c1.1", "--failed"], "Secret answer.")
         .ok();
     let expected = "reply: c1.2 from reviewer answers c1.1 (failed)\n\
-                    next: broker read c1\n";
+                    next: forge-broker read c1\n";
     assert_eq!(wait.end().ok(), expected);
     // It moved nothing, so it returns the same again.
     assert_eq!(planner.run(&["wait", "c1.1"]).ok(), expected);
@@ -44,14 +44,14 @@ fn a_request_returns_on_any_mail_in_its_conversation() {
     planner.send("c1", "Soon?");
     world.until_waiting("planner", true);
     reviewer.request("c1", "Which branch?");
-    let expected = "mail: c1.3 from reviewer (Request)\nnext: broker read c1\n";
+    let expected = "mail: c1.3 from reviewer (Request)\nnext: forge-broker read c1\n";
     assert_eq!(wait.end().ok(), expected);
     reviewer.send("c1", "I mean it.");
     assert_eq!(
         planner.run(&["wait", "c1.1"]).ok(),
         "mail: c1.3 from reviewer (Request)\n\
          mail: c1.4 from reviewer\n\
-         next: broker read c1\n"
+         next: forge-broker read c1\n"
     );
 }
 
@@ -70,13 +70,13 @@ fn a_conversation_returns_only_on_unread_messages() {
     let [planners, reviewers] = waits;
     assert_eq!(
         reviewers.end().ok(),
-        "mail: c1.3 from planner\nnext: broker read c1\n"
+        "mail: c1.3 from planner\nnext: forge-broker read c1\n"
     );
     world.until_waiting("planner", true);
     reviewer.send("c1", "Welcome.");
     assert_eq!(
         planners.end().ok(),
-        "mail: c1.4 from reviewer\nnext: broker read c1\n"
+        "mail: c1.4 from reviewer\nnext: forge-broker read c1\n"
     );
 }
 
@@ -89,14 +89,14 @@ fn no_target_returns_on_any_mail() {
     world.agent("fixer").send("planner", "Hello.");
     assert_eq!(
         wait.end().ok(),
-        "mail: c2.1 from fixer\nnext: broker read c2\n"
+        "mail: c2.1 from fixer\nnext: forge-broker read c2\n"
     );
     reviewer.run_input(&["reply", "c1.1"], "Done.").ok();
     assert_eq!(
         planner.run(&["wait"]).ok(),
         "reply: c1.2 from reviewer answers c1.1 (ok)\n\
          mail: c2.1 from fixer\n\
-         next: broker read c1, then broker read c2\n"
+         next: forge-broker read c1, then forge-broker read c2\n"
     );
 }
 
@@ -121,7 +121,7 @@ fn several_targets_are_shown_in_the_order_given() {
         "reply: c3.2 from reviewer answers c3.1 (ok)\n\
          settled: c2.1 was answered by c2.2 (ok), already read\n\
          reply: c1.2 from reviewer answers c1.1 (ok)\n\
-         next: broker read c3, then broker read c1\n"
+         next: forge-broker read c3, then forge-broker read c1\n"
     );
     // One that has nothing yet does not keep the others from returning.
     assert_eq!(
@@ -140,7 +140,7 @@ fn a_long_list_is_cut() {
     let waited = planner.run(&["wait"]).ok();
     assert_eq!(waited.lines().count(), 22, "{waited}");
     assert!(
-        waited.ends_with("mail: c1.21 from reviewer\nand 2 more\nnext: broker read c1\n"),
+        waited.ends_with("mail: c1.21 from reviewer\nand 2 more\nnext: forge-broker read c1\n"),
         "{waited}"
     );
 }
@@ -151,7 +151,7 @@ fn only_a_requests_sender_waits_on_it() {
     let (planner, reviewer) = asked(&world);
     world.agent("other");
     planner.send("c1", "A plain Message.");
-    let to_wait = "next: to wait for mail in c1, broker wait c1\n";
+    let to_wait = "next: to wait for mail in c1, forge-broker wait c1\n";
     for (caller, target, refusal) in [
         (
             &reviewer,

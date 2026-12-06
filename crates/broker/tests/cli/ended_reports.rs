@@ -50,7 +50,7 @@ fn send_stores_first_and_then_looks_once() {
         "sent c1.1 to reviewer as a Request, opening Conversation c1\n\
          reviewer is not waiting right now; it will see this when it next checks.\n\
          note: reviewer was not found in herdr at TIME; unknown whether it has Ended.\n\
-         next: broker wait c1.1 --timeout 12h (run in the background)\n"
+         next: forge-broker wait c1.1 --timeout 12h (run in the background)\n"
     );
     let sent = planner
         .run_input(&["send", "c1", "--request"], "And that.")
@@ -131,7 +131,7 @@ fn inbox_lists_requests_whose_recipients_ended_apart() {
     assert_eq!(herdr.requests(), before + 1);
     assert!(
         listed.ends_with(
-            "\nyou await a Reply, with: broker wait <request> --timeout 12h (run in the background)\n\
+            "\nyou await a Reply, with: forge-broker wait <request> --timeout 12h (run in the background)\n\
              \u{20} c1.1  reviewer  TIME  \"Review it.\"  [not found in herdr at TIME]\n\
              \u{20} c2.1  writer    TIME  \"Write it.\"\n\
              \u{20} c3.1  fixer     TIME  \"Fix it.\"\n"
@@ -144,7 +144,7 @@ fn inbox_lists_requests_whose_recipients_ended_apart() {
             "\n\
              \u{20} c2.1  writer  TIME  \"Write it.\"\n\
              \u{20} c3.1  fixer   TIME  \"Fix it.\"\n\
-             \nwill not be answered unless the Session returns; the full text: broker read <request>\n\
+             \nwill not be answered unless the Session returns; the full text: forge-broker read <request>\n\
              \u{20} c1.1  reviewer  TIME  \"Review it.\"  [ended-without-reply, last seen TIME]\n"
         ),
         "{listed}"

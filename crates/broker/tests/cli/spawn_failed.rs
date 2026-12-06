@@ -1,6 +1,6 @@
 //! A Spawn that certainly started nothing.
 use crate::support::{Caller, FakeHerdr, Proxy, Shell, World, brief};
-use broker::Limits;
+use forge_broker::Limits;
 use rustix::termios::LocalModes;
 use serde_json::{Value, json};
 use std::sync::{
@@ -14,7 +14,7 @@ const SPAWN: [&str; 4] = ["spawn", "claude", "--name", "fixer"];
 /// Asserts that nothing is left of the Spawn of `fixer`.
 #[track_caller]
 fn assert_nothing_kept(world: &World, planner: &Caller) {
-    let nobody = "refused: nobody is called fixer. broker agents lists Names.\n";
+    let nobody = "refused: nobody is called fixer. forge-broker agents lists Names.\n";
     assert_eq!(world.person().run(&["agents", "fixer"]).failed(1), nobody);
     let listed = world.person().run(&["agents", "--retired"]).ok();
     assert!(!listed.contains("fixer"), "{listed}");

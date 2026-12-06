@@ -1,6 +1,6 @@
 //! A `wait` on an Agent that cannot answer.
 use crate::support::{Caller, Ran, World};
-use broker::Limits;
+use forge_broker::Limits;
 use std::thread;
 
 /// Registers the Agents, and has the first send each other a Request, which it reads.
@@ -98,7 +98,7 @@ fn a_continued_recipient_is_waited_for_on_its_new_session() {
     new.run_input(&["reply", "c1.1"], "Done.").ok();
     assert_eq!(
         wait.end().ok(),
-        "reply: c1.2 from reviewer answers c1.1 (ok)\nnext: broker read c1\n"
+        "reply: c1.2 from reviewer answers c1.1 (ok)\nnext: forge-broker read c1\n"
     );
 }
 
@@ -152,12 +152,12 @@ fn mail_wins_over_every_problem() {
             .run(&["register", "--replace", name])
             .ok();
     }
-    let reply = "reply: c1.2 from reviewer answers c1.1 (ok)\nnext: broker read c1\n";
+    let reply = "reply: c1.2 from reviewer answers c1.1 (ok)\nnext: forge-broker read c1\n";
     assert_eq!(planner.run(&["wait", "c1.1"]).ok(), reply);
     assert_eq!(planner.run(&["wait", "c3.1", "c1.1"]).ok(), reply);
     assert_eq!(
         planner.run(&["wait", "c2.1"]).ok(),
-        "mail: c2.2 from writer\nnext: broker read c2\n"
+        "mail: c2.2 from writer\nnext: forge-broker read c2\n"
     );
     // Read, a Reply still wins, and a mere Message no longer does.
     planner.run(&["read", "c1"]).ok();
@@ -210,7 +210,7 @@ fn what_is_stored_before_a_problem_wins_however_late_it_is_seen() {
             if said.code == 0 {
                 assert!(
                     ran.ok()
-                        .ends_with(&format!("\nnext: broker read {conversation}\n"))
+                        .ends_with(&format!("\nnext: forge-broker read {conversation}\n"))
                 );
             } else {
                 assert!(problem(&ran).starts_with("recipient has no session: "));

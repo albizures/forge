@@ -1,6 +1,6 @@
 //! The socket, the directory and the lock.
 use crate::support::{DaemonProcess, World, short};
-use broker::{Daemon, DaemonConfig, Limits, Word};
+use forge_broker::{Daemon, DaemonConfig, Limits, Word};
 use std::{
     fs::{self, Permissions},
     os::unix::{
@@ -74,7 +74,7 @@ fn a_daemon_that_does_not_hold_the_lock_leaves_a_stale_socket() {
     let refused = Daemon::start(DaemonConfig {
         directory,
         limits: Limits::default(),
-        build: broker::Build::current(),
+        build: forge_broker::Build::current(),
     })
     .err()
     .unwrap();

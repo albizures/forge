@@ -1,6 +1,6 @@
 //! A `wait` while daemons come and go.
 use crate::support::{Caller, Ran, World, short};
-use broker::{Build, Limits};
+use forge_broker::{Build, Limits};
 use std::{
     io::{Read, Write},
     os::unix::net::UnixListener,
@@ -51,7 +51,7 @@ fn a_pending_wait_does_not_delay_a_stop_and_goes_on_with_the_next_daemon() {
     for wait in waits {
         assert_eq!(
             wait.end().ok(),
-            "reply: c1.2 from reviewer answers c1.1 (ok)\nnext: broker read c1\n"
+            "reply: c1.2 from reviewer answers c1.1 (ok)\nnext: forge-broker read c1\n"
         );
     }
 }
@@ -80,7 +80,7 @@ fn mail_that_came_while_no_daemon_answered_is_found() {
     let aside = world.root().join("aside");
     std::fs::rename(&directory, &aside).unwrap();
     let socket = aside.join("broker.sock");
-    let daemon = broker::Daemon::start(broker::DaemonConfig {
+    let daemon = forge_broker::Daemon::start(forge_broker::DaemonConfig {
         directory: aside.clone(),
         limits: Limits::default(),
         build: Build::current(),
@@ -127,7 +127,7 @@ fn it_is_the_same_agent_that_goes_on_waiting() {
     let directory = world.daemon_directory();
     let aside = world.root().join("aside");
     std::fs::rename(&directory, &aside).unwrap();
-    let daemon = broker::Daemon::start(broker::DaemonConfig {
+    let daemon = forge_broker::Daemon::start(forge_broker::DaemonConfig {
         directory: aside.clone(),
         limits: Limits::default(),
         build: Build::current(),

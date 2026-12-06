@@ -209,27 +209,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "broker"
-version = "0.1.0"
-dependencies = [
- "axum",
- "clap",
- "getrandom 0.3.4",
- "http-body-util",
- "hyper",
- "hyper-util",
- "rusqlite",
- "rustix",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "tokio",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "bumpalo"
 version = "3.20.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -444,6 +423,27 @@ dependencies = [
  "tempfile",
  "tracing",
  "yaml-rust2",
+]
+
+[[package]]
+name = "forge-broker"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "clap",
+ "getrandom 0.3.4",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rusqlite",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

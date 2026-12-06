@@ -122,7 +122,7 @@ fn taken_over(name: &str, acts: Option<String>) -> Failure {
 
 fn not_registered() -> Failure {
     Failure::new(Word::NotRegistered, "this Session has no Name.")
-        .next("broker register --name <name>")
+        .next("forge-broker register --name <name>")
 }
 
 /// Fails unless a Session still acts as the Agent it did, and says who acts as that now. Records
@@ -378,7 +378,7 @@ pub(super) fn being_spawned(name: &str) -> Failure {
 
 fn nobody(name: &str) -> Failure {
     Failure::refused(format!(
-        "nobody is called {}. broker agents lists Names.",
+        "nobody is called {}. forge-broker agents lists Names.",
         crate::paths::printable(name)
     ))
 }

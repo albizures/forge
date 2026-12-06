@@ -16,7 +16,7 @@ use std::{
 
 #[derive(clap::Args)]
 #[command(
-    override_usage = "broker spawn <claude|pi> [OPTIONS] -- <claude or pi flags>   (Instructions on standard input)"
+    override_usage = "forge-broker spawn <claude|pi> [OPTIONS] -- <claude or pi flags>   (Instructions on standard input)"
 )]
 #[expect(clippy::struct_excessive_bools, reason = "each is a flag of its own")]
 pub(super) struct Args {
@@ -185,7 +185,7 @@ fn print(
                 format!("{child} may be running, but {}.{instructions}", why.told()),
             )
             .next(format!(
-                "{look} of {}. broker agents {name} shows whether it was seen later.",
+                "{look} of {}. forge-broker agents {name} shows whether it was seen later.",
                 printable(&request.herdr)
             ))
             .into())

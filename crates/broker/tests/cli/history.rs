@@ -152,7 +152,7 @@ fn a_history_stops_at_20_sessions() {
     assert_eq!(rows.len(), 21, "{listed}");
     assert_eq!(
         rows[20],
-        "and 1 more; broker agents one --retired lists all"
+        "and 1 more; forge-broker agents one --retired lists all"
     );
     let all = world.person().run(&["agents", "one", "--retired"]).ok();
     let rows = history(&all, heading);

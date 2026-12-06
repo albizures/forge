@@ -41,7 +41,7 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         if let What::Unread(conversation) = what {
             writeln!(
                 caller.stdout,
-                "nothing unread in {conversation} (broker read {conversation} --from 1 reprints all)"
+                "nothing unread in {conversation} (forge-broker read {conversation} --from 1 reprints all)"
             )?;
         }
         print_owed(&found.owed, &reader, caller.stdout)?;
@@ -55,11 +55,11 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         match what {
             What::Unread(_) => writeln!(
                 caller.stdout,
-                "next: {rest} more unread, broker read {conversation}"
+                "next: {rest} more unread, forge-broker read {conversation}"
             )?,
             What::From(_) | What::Message(_) | What::Stored(_) => writeln!(
                 caller.stdout,
-                "next: {rest} more, broker read {conversation} --from {}{}",
+                "next: {rest} more, forge-broker read {conversation} --from {}{}",
                 number + 1,
                 match reader {
                     Reader::Session(_) => "",
@@ -137,7 +137,7 @@ fn print_owed(owed: &[MessageRef], reader: &Reader, out: &mut dyn Write) -> io::
     }
     writeln!(
         out,
-        "\nnext: do it, then broker reply {first}; to ask first, broker send {}, then {}",
+        "\nnext: do it, then forge-broker reply {first}; to ask first, forge-broker send {}, then {}",
         first.conversation,
         wait::long(session.vendor, &first.conversation.to_string())
     )

@@ -1,4 +1,4 @@
-//! `broker guide`: the shipped skill, for agents that do not have it.
+//! `forge-broker guide`: the shipped skill, for agents that do not have it.
 use crate::support::World;
 use std::path::Path;
 
@@ -49,5 +49,8 @@ fn it_needs_neither_a_daemon_nor_an_identity_nor_a_home() {
 #[test]
 fn help_points_agents_to_it() {
     let help = World::without_daemon().person().run(&["--help"]).ok();
-    assert!(help.contains("Agents: run broker guide first."), "{help}");
+    assert!(
+        help.contains("Agents: run forge-broker guide first."),
+        "{help}"
+    );
 }

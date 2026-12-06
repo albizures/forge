@@ -82,7 +82,7 @@ fn what_a_retired_agent_sent_is_still_read() {
     );
     assert_eq!(
         planner.run(&["read", "c1"]).ok(),
-        "nothing unread in c1 (broker read c1 --from 1 reprints all)\n"
+        "nothing unread in c1 (forge-broker read c1 --from 1 reprints all)\n"
     );
 }
 
@@ -105,7 +105,7 @@ fn the_lists_leave_out_what_cannot_be_settled_and_count_what_will_not_be() {
          unread: none\n\n\
          you owe a Reply: none\n\n\
          you await a Reply: none\n\n\
-         will not be answered, as the Recipient is Retired; the full text: broker read <request>"
+         will not be answered, as the Recipient is Retired; the full text: forge-broker read <request>"
     );
     assert!(row.ends_with("  \"Review it.\"\n"), "{row}");
     // The new Agent has nothing to do with it, and the Retired one's Session is no Agent.
@@ -124,13 +124,13 @@ fn the_lists_leave_out_what_cannot_be_settled_and_count_what_will_not_be() {
     for args in [&["inbox"][..], &["inbox", "--retired"]] {
         let listed = planner.run(args).ok();
         assert!(
-            listed.contains("\nyou await a Reply, with: broker wait <request> --timeout 12h (run in the background)\n  c2.1  reviewer  "),
+            listed.contains("\nyou await a Reply, with: forge-broker wait <request> --timeout 12h (run in the background)\n  c2.1  reviewer  "),
             "{listed}"
         );
     }
     let listed = new.run(&["inbox"]).ok();
     assert!(
-        listed.contains("\nyou owe a Reply, with: broker reply <request>\n  c2.1  planner  "),
+        listed.contains("\nyou owe a Reply, with: forge-broker reply <request>\n  c2.1  planner  "),
         "{listed}"
     );
 }
@@ -167,7 +167,7 @@ fn what_was_stored_before_its_recipient_retired_is_not_refused_by_the_retry() {
             &["reply", "c1.1"],
             "replied c1.2 to c1.1 (ok); this is final\n\
              unknown whether planner was waiting for this.\n\
-             next: broker inbox\n",
+             next: forge-broker inbox\n",
         ),
     ] {
         let world = World::new();

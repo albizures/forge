@@ -24,7 +24,7 @@ pub(crate) fn check_caller(command: &str, env: &Env) -> Result<(), Failure> {
             "AI_AGENT is set, and only the Operator may {command} the daemon."
         ))
         .next(format!(
-            "tell your user to run broker daemon {command} in a shell of their own."
+            "tell your user to run forge-broker daemon {command} in a shell of their own."
         )));
     }
     check_system(command, std::env::consts::OS)
@@ -36,9 +36,9 @@ fn check_system(command: &str, system: &str) -> Result<(), Failure> {
     }
     Err(Failure::new(
         Word::Unsupported,
-        format!("broker daemon {command} needs systemd, which {system} does not have."),
+        format!("forge-broker daemon {command} needs systemd, which {system} does not have."),
     )
-    .next("run the daemon in the foreground with broker daemon run."))
+    .next("run the daemon in the foreground with forge-broker daemon run."))
 }
 
 #[cfg(test)]
@@ -51,8 +51,8 @@ mod tests {
         let refused = check_system("restart", "macos").unwrap_err();
         assert_eq!(
             refused.to_string(),
-            "unsupported: broker daemon restart needs systemd, which macos does not have.\n\
-             next: run the daemon in the foreground with broker daemon run."
+            "unsupported: forge-broker daemon restart needs systemd, which macos does not have.\n\
+             next: run the daemon in the foreground with forge-broker daemon run."
         );
         assert_eq!(refused.word.exit_code(), 6);
     }

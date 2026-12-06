@@ -362,8 +362,8 @@ impl Spawning {
         } = &self.child;
         let parent = parent.as_deref().unwrap_or("the Operator");
         let read = match message {
-            Some(message) => format!("broker read {}", message.conversation),
-            None => "broker instructions".to_owned(),
+            Some(message) => format!("forge-broker read {}", message.conversation),
+            None => "forge-broker instructions".to_owned(),
         };
         let mut arguments = self.request.arguments.clone();
         let own = [
@@ -372,7 +372,7 @@ impl Spawning {
             "--name",
             name,
             &format!(
-                "You are the broker Agent {name}, spawned by {parent}. Run: broker guide. \
+                "You are the broker Agent {name}, spawned by {parent}. Run: forge-broker guide. \
                  Then run: {read}, and do what it says. If the broker refuses either command, \
                  stop and say so here; do not register."
             ),

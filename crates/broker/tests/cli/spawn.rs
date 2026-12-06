@@ -23,7 +23,7 @@ fn a_child_reads_its_instructions_and_replies() {
             "started fixer (claude, account ~/.claude) in {work}, tab w1:t7, pane w1:p7\n\
              its Session was seen; that is no proof that it read its Instructions.\n\
              Instructions are c1.1 (Request)\n\
-             next: broker wait c1.1 --timeout 12h (run in the background)\n",
+             next: forge-broker wait c1.1 --timeout 12h (run in the background)\n",
         )
     );
     assert_eq!(
@@ -40,8 +40,8 @@ fn a_child_reads_its_instructions_and_replies() {
             "name": format!("broker-{}", &session[..8]), "kind": "claude", "pane_id": "w1:p7",
             "timeout_ms": 30000,
             "args": ["--model", "haiku", "--session-id", session, "--name", "fixer",
-                "You are the broker Agent fixer, spawned by planner. Run: broker guide. Then run: \
-                 broker read c1, and do what it says. If the broker refuses either command, stop \
+                "You are the broker Agent fixer, spawned by planner. Run: forge-broker guide. Then run: \
+                 forge-broker read c1, and do what it says. If the broker refuses either command, stop \
                  and say so here; do not register."]
         })]
     );

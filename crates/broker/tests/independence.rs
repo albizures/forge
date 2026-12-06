@@ -10,14 +10,17 @@ fn dependencies_across(metadata: &Value) -> Vec<String> {
         .iter()
         .map(|package| package["name"].as_str().unwrap())
         .collect();
-    assert!(names.contains(&"broker") && names.len() > 1, "{names:?}");
+    assert!(
+        names.contains(&"forge-broker") && names.len() > 1,
+        "{names:?}"
+    );
     let mut found = Vec::new();
     for package in packages {
         let dependent = package["name"].as_str().unwrap();
         for dependency in package["dependencies"].as_array().unwrap() {
             // A package's own name, whatever it is renamed to and whatever target it is for.
             let name = dependency["name"].as_str().unwrap();
-            let crosses = (dependent == "broker") != (name == "broker");
+            let crosses = (dependent == "forge-broker") != (name == "forge-broker");
             if crosses && names.contains(&name) {
                 found.push(format!("{dependent} depends on {name}"));
             }
@@ -42,7 +45,7 @@ fn the_broker_and_forge_do_not_depend_on_each_other() {
 fn a_dependency_in_either_direction_is_found() {
     let workspace = |broker: &str, forge: &str| {
         json!({"packages": [
-            {"name": "broker", "dependencies": [{"name": broker}]},
+            {"name": "forge-broker", "dependencies": [{"name": broker}]},
             {"name": "forge-app", "dependencies": [{"name": forge}]},
             {"name": "forge-cli", "dependencies": [{"name": "forge-app"}]},
         ]})
@@ -50,10 +53,10 @@ fn a_dependency_in_either_direction_is_found() {
     assert!(dependencies_across(&workspace("serde", "serde")).is_empty());
     assert_eq!(
         dependencies_across(&workspace("forge-app", "serde")),
-        ["broker depends on forge-app"]
+        ["forge-broker depends on forge-app"]
     );
     assert_eq!(
-        dependencies_across(&workspace("serde", "broker")),
-        ["forge-app depends on broker"]
+        dependencies_across(&workspace("serde", "forge-broker")),
+        ["forge-app depends on forge-broker"]
     );
 }

@@ -12,7 +12,7 @@ fn a_request_is_marked_and_may_open_or_continue_a_conversation() {
             .ok(),
         "sent c1.1 to reviewer as a Request, opening Conversation c1\n\
          reviewer is not waiting right now; it will see this when it next checks.\n\
-         next: broker wait c1.1 --timeout 12h (run in the background)\n"
+         next: forge-broker wait c1.1 --timeout 12h (run in the background)\n"
     );
     assert_eq!(
         planner
@@ -20,7 +20,7 @@ fn a_request_is_marked_and_may_open_or_continue_a_conversation() {
             .ok(),
         "sent c1.2 to reviewer as a Request\n\
          reviewer is not waiting right now; it will see this when it next checks.\n\
-         next: broker wait c1.2 --timeout 12h (run in the background)\n"
+         next: forge-broker wait c1.2 --timeout 12h (run in the background)\n"
     );
     reviewer.send("c1", "Both?");
     assert_eq!(
@@ -29,7 +29,7 @@ fn a_request_is_marked_and_may_open_or_continue_a_conversation() {
             .ok(),
         "sent c1.4 to planner as a Request\n\
          planner is not waiting right now; it will see this when it next checks.\n\
-         next: broker read c1 (2 unread), then broker wait c1.4 --timeout 12h (run in the background)\n"
+         next: forge-broker read c1 (2 unread), then forge-broker wait c1.4 --timeout 12h (run in the background)\n"
     );
     let printed = untimed(&world.person().run(&["read", "c1", "--operator"]).ok());
     assert_eq!(
@@ -54,7 +54,7 @@ fn a_reply_settles_its_call_with_an_outcome() {
         reviewer.run_input(&["reply", "c1.1"], "None found.").ok(),
         "replied c1.3 to c1.1 (ok); this is final\n\
          planner is not waiting right now; it will see this when it next checks.\n\
-         next: broker inbox\n"
+         next: forge-broker inbox\n"
     );
     std::fs::write(world.root().join("work/why.md"), "No access.\n").unwrap();
     assert_eq!(
@@ -63,7 +63,7 @@ fn a_reply_settles_its_call_with_an_outcome() {
             .ok(),
         "replied c1.4 to c1.2 (failed); this is final\n\
          planner is not waiting right now; it will see this when it next checks.\n\
-         next: broker inbox\n"
+         next: forge-broker inbox\n"
     );
     assert_eq!(
         untimed(&planner.run(&["read", "c1"]).ok()),
@@ -105,7 +105,7 @@ fn a_question_may_come_before_the_reply_which_waits_for_the_answer_to_be_read() 
     let unread = |count: usize| {
         format!(
             "refused: you have {count} unread in c1, which may change your Reply.\n\
-             next: broker read c1\n"
+             next: forge-broker read c1\n"
         )
     };
     // Not even the Request was read.
@@ -147,7 +147,7 @@ fn only_the_recipient_replies_and_only_to_a_request() {
         |caller: &Caller, target: &str| caller.run_input(&["reply", target], "Done.").failed(1);
     assert_eq!(
         refused(&reviewer, "c1.2"),
-        "refused: c1.2 is not a Request.\nnext: to answer it, broker send c1\n"
+        "refused: c1.2 is not a Request.\nnext: to answer it, forge-broker send c1\n"
     );
     assert_eq!(
         refused(&planner, "c1.1"),
@@ -172,7 +172,7 @@ fn only_the_recipient_replies_and_only_to_a_request() {
     planner.run(&["read", "c1"]).ok();
     assert_eq!(
         refused(&planner, "c1.3"),
-        "refused: c1.3 is not a Request.\nnext: to answer it, broker send c1\n"
+        "refused: c1.3 is not a Request.\nnext: to answer it, forge-broker send c1\n"
     );
     for args in [
         &["reply", "c1.1", "--request"][..],
@@ -201,7 +201,7 @@ fn a_second_reply_is_refused_and_shows_the_first() {
     assert_eq!(
         reviewer.run_input(&["reply", "c1.1"], "Done.").failed(1),
         "refused: c1.1 already has its Reply, c1.2 (failed): \"No\\taccess.\"\n\
-         next: broker read c1.2 prints it; to correct it, broker send c1\n"
+         next: forge-broker read c1.2 prints it; to correct it, forge-broker send c1\n"
     );
     assert_eq!(reviewer.send("c1", "Done after all."), "c1.4");
 }
@@ -339,8 +339,8 @@ fn reading_names_the_replies_owed() {
     planner.send("c1", "Not urgent.");
     planner.request("reviewer", "Elsewhere.");
     let owed = "you owe a Reply to c1.1\n\
-                next: do it, then broker reply c1.1; to ask first, broker send c1, \
-         then broker wait c1 --timeout 12h (run in the background)\n";
+                next: do it, then forge-broker reply c1.1; to ask first, forge-broker send c1, \
+         then forge-broker wait c1 --timeout 12h (run in the background)\n";
     let message = "--- c1.1  Request from planner  TIME\n  Review it.\n\n";
     let rest = "--- c1.3  Message from planner  TIME\n  Not urgent.\n\n";
     assert_eq!(
@@ -350,7 +350,7 @@ fn reading_names_the_replies_owed() {
     // Until it is answered, whether anything is unread or not.
     assert_eq!(
         reviewer.run(&["read", "c1"]).ok(),
-        format!("nothing unread in c1 (broker read c1 --from 1 reprints all)\n{owed}")
+        format!("nothing unread in c1 (forge-broker read c1 --from 1 reprints all)\n{owed}")
     );
     assert_eq!(
         untimed(&reviewer.run(&["read", "c1", "--from", "3"]).ok()),
@@ -365,8 +365,8 @@ fn reading_names_the_replies_owed() {
     assert!(
         printed.ends_with(
             "you owe a Reply to c1.1, c1.4\n\
-             next: do it, then broker reply c1.1; to ask first, broker send c1, \
-         then broker wait c1 --timeout 12h (run in the background)\n"
+             next: do it, then forge-broker reply c1.1; to ask first, forge-broker send c1, \
+         then forge-broker wait c1 --timeout 12h (run in the background)\n"
         ),
         "{printed}"
     );
@@ -375,7 +375,7 @@ fn reading_names_the_replies_owed() {
     }
     assert_eq!(
         reviewer.run(&["read", "c1"]).ok(),
-        "nothing unread in c1 (broker read c1 --from 1 reprints all)\n"
+        "nothing unread in c1 (forge-broker read c1 --from 1 reprints all)\n"
     );
 }
 
@@ -392,13 +392,14 @@ fn the_replies_owed_are_named_once_nothing_more_is_unread() {
     planner.send("c1", &"b".repeat(16 * 1024));
     let first = reviewer.run(&["read", "c1"]).ok();
     assert!(
-        first.ends_with("\n\nnext: 1 more unread, broker read c1\n") && !first.contains("owe"),
+        first.ends_with("\n\nnext: 1 more unread, forge-broker read c1\n")
+            && !first.contains("owe"),
         "{first}"
     );
     let last = reviewer.run(&["read", "c1"]).ok();
     assert!(
         last.contains("\nyou owe a Reply to c1.1, c1.2, ")
-            && last.contains(", c1.20 and 1 more\nnext: do it, then broker reply c1.1;"),
+            && last.contains(", c1.20 and 1 more\nnext: do it, then forge-broker reply c1.1;"),
         "{last}"
     );
 }

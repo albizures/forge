@@ -14,7 +14,7 @@ pub use recorder::{body, post, record, refused_as_other_content};
 pub use shell::Shell;
 pub use systemctl::Systemctl;
 
-use broker::{Build, Daemon, DaemonConfig, Invocation, Limits};
+use forge_broker::{Build, Daemon, DaemonConfig, Invocation, Limits};
 use serde_json::json;
 use std::{
     collections::BTreeMap,
@@ -266,7 +266,7 @@ impl Caller {
 
     /// The real binary, ready to run as this caller.
     pub fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_broker"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_forge-broker"));
         command
             .args(args)
             .env_clear()
@@ -356,9 +356,9 @@ impl Caller {
         stdout: &mut dyn Write,
     ) -> (i32, String) {
         let mut stderr = Vec::new();
-        let code = broker::run(
+        let code = forge_broker::run(
             Invocation {
-                args: std::iter::once("broker")
+                args: std::iter::once("forge-broker")
                     .chain(args.iter().copied())
                     .map(Into::into)
                     .collect(),

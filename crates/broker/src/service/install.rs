@@ -42,9 +42,9 @@ pub(crate) fn install(env: &Env, systemctl: &Systemctl<'_>) -> Result<Installed,
     let replaced = match &found {
         Found::Foreign => {
             return Err(Failure::refused(format!(
-                "{shown} was not written by broker daemon install. Nothing was changed."
+                "{shown} was not written by forge-broker daemon install. Nothing was changed."
             ))
-            .next("move it away, then run broker daemon install again."));
+            .next("move it away, then run forge-broker daemon install again."));
         }
         Found::Ours(text) => *text != wanted,
         Found::Nothing => false,
@@ -62,7 +62,7 @@ pub(crate) fn install(env: &Env, systemctl: &Systemctl<'_>) -> Result<Installed,
             Word::Failed,
             format!("the unit is written, but {failed}.{left}"),
         )
-        .next("run broker daemon install again once that is solved; it is safe to rerun.")
+        .next("run forge-broker daemon install again once that is solved; it is safe to rerun.")
     })?;
     Ok(Installed {
         unit: path,

@@ -356,7 +356,7 @@ pub(super) fn replaceable(
 fn taken(name: &Name, holder: &Holder) -> Failure {
     Failure::refused(format!(
         "{name} is taken, last seen {} in {}. Choose another Name. \
-         If you were {name} before /clear: broker register --continue {name}",
+         If you were {name} before /clear: forge-broker register --continue {name}",
         clock::local(holder.last_seen),
         printable(&holder.directory)
     ))
@@ -364,7 +364,7 @@ fn taken(name: &Name, holder: &Holder) -> Failure {
 
 fn free(name: &Name) -> Failure {
     Failure::refused(format!(
-        "nobody is called {name}. To take it: broker register --name {name}"
+        "nobody is called {name}. To take it: forge-broker register --name {name}"
     ))
 }
 

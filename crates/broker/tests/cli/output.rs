@@ -26,13 +26,24 @@ fn help_is_not_a_failure() {
 }
 
 #[test]
+fn help_and_usage_name_the_program_forge_broker() {
+    let world = World::without_daemon();
+    let help = world.person().run(&["--help"]).ok();
+    assert!(help.contains("Usage: forge-broker <COMMAND>"), "{help}");
+    let help = world.person().run(&["daemon", "run", "--help"]).ok();
+    assert!(help.contains("Usage: forge-broker daemon run"), "{help}");
+    let usage = world.person().run(&["nonsense"]).failed(2);
+    assert!(usage.contains("Usage: forge-broker <COMMAND>"), "{usage}");
+}
+
+#[test]
 fn the_version_names_commit_protocol_and_schema() {
     let world = World::without_daemon();
     let version = world.person().run(&["--version"]).ok();
     let words: Vec<&str> = version.split_whitespace().collect();
     assert_eq!(
         [words[0], words[2], words[4]],
-        ["broker", "protocol", "schema"]
+        ["forge-broker", "protocol", "schema"]
     );
     assert_eq!([words[3], words[5]], ["1", "1"]);
     assert_eq!(words.len(), 6, "{version}");

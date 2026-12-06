@@ -47,8 +47,8 @@ pub struct Invocation {
 
 #[derive(Parser)]
 #[command(
-    name = "broker",
-    about = "Carries Messages between coding agents on this machine. Agents: run broker guide first.",
+    name = "forge-broker",
+    about = "Carries Messages between coding agents on this machine. Agents: run forge-broker guide first.",
     arg_required_else_help = false
 )]
 struct Cli {

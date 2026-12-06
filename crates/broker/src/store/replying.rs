@@ -46,7 +46,7 @@ impl Store {
                 return Err(Failure::refused(format!(
                     "you have {unread} unread in {conversation}, which may change your Reply."
                 ))
-                .next(format!("broker read {conversation}"))
+                .next(format!("forge-broker read {conversation}"))
                 .into());
             }
             let message = MessageRef {
@@ -94,7 +94,7 @@ fn check_open(
     let found = messages::find(transaction, request)?;
     if found.kind != Kind::Request {
         return Err(Failure::refused(format!("{request} is not a Request."))
-            .next(format!("to answer it, broker send {conversation}"))
+            .next(format!("to answer it, forge-broker send {conversation}"))
             .into());
     }
     if found.sender == replier {
@@ -119,7 +119,7 @@ fn check_open(
             printable(&preview(&body))
         ))
         .next(format!(
-            "broker read {conversation}.{number} prints it; to correct it, broker send {conversation}"
+            "forge-broker read {conversation}.{number} prints it; to correct it, forge-broker send {conversation}"
         ))
         .into()),
         None => Ok(()),

@@ -1,4 +1,4 @@
-//! `broker daemon restart`.
+//! `forge-broker daemon restart`.
 use super::{Caller, Stopped, status};
 use crate::{
     build::{UNKNOWN, short},

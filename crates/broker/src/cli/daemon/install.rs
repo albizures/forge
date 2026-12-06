@@ -1,4 +1,4 @@
-//! `broker daemon install`.
+//! `forge-broker daemon install`.
 use super::{Caller, Stopped};
 use crate::{
     paths,
@@ -19,9 +19,9 @@ pub(super) fn run(caller: &mut Caller<'_>) -> Result<(), Stopped> {
             .left
             .map_or_else(String::new, |left| format!("note: {left}.\n")),
         if installed.replaced {
-            "broker daemon restart, if it was already running"
+            "forge-broker daemon restart, if it was already running"
         } else {
-            "broker daemon status"
+            "forge-broker daemon status"
         }
     )?;
     Ok(())

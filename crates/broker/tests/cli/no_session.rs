@@ -34,12 +34,12 @@ fn mail_to_an_agent_with_no_current_session_is_stored_and_the_sender_told() {
     );
     assert_eq!(
         planner.run_input(&["reply", "c1.1"], "feat/x.").ok(),
-        format!("replied c1.2 to c1.1 (ok); this is final\n{NOTE}next: broker inbox\n")
+        format!("replied c1.2 to c1.1 (ok); this is final\n{NOTE}next: forge-broker inbox\n")
     );
     // It awaits the Reply like any other, and the Session that left is shown none of it.
     let listed = planner.run(&["inbox"]).ok();
     assert!(
-        listed.contains("\nyou await a Reply, with: broker wait <request> --timeout 12h (run in the background)\n  c2.1  fixer  "),
+        listed.contains("\nyou await a Reply, with: forge-broker wait <request> --timeout 12h (run in the background)\n  c2.1  fixer  "),
         "{listed}"
     );
     assert!(!listed.contains("Retired"), "{listed}");
@@ -109,7 +109,7 @@ fn a_repeated_send_is_told_what_the_first_was() {
             "reply",
             &["reply", "c1.1"],
             "replied c1.3 to c1.1 (ok); this is final\n",
-            "next: broker inbox\n",
+            "next: forge-broker inbox\n",
         ),
     ] {
         let socket = world.root().join(format!("{name}.sock"));

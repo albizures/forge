@@ -1,6 +1,6 @@
 //! A `wait` on an Agent that Ended, or may have.
 use crate::support::{Caller, FakeHerdr, Ran, World, herdr::claude};
-use broker::Limits;
+use forge_broker::Limits;
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     thread,
@@ -150,7 +150,7 @@ fn a_reply_that_comes_as_it_is_found_wins() {
     });
     assert_eq!(
         planner.run(&["wait", "c1.1"]).ok(),
-        "reply: c1.2 from reviewer answers c1.1 (ok)\nnext: broker read c1\n"
+        "reply: c1.2 from reviewer answers c1.1 (ok)\nnext: forge-broker read c1\n"
     );
 }
 
@@ -167,7 +167,7 @@ fn mail_wins_over_it_and_a_late_reply_settles_the_call() {
     world.assert_state("reviewer", "Ended");
     assert_eq!(
         planner.run(&["wait", "c1.1"]).ok(),
-        "mail: c1.2 from reviewer\nnext: broker read c1\n"
+        "mail: c1.2 from reviewer\nnext: forge-broker read c1\n"
     );
     planner.run(&["read", "c1"]).ok();
     assert_ended(&planner.run(&["wait", "c1.1"]));
