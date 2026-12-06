@@ -12,17 +12,22 @@ fn build(commit: &str, protocol: u32) -> Build {
 }
 
 #[test]
-fn it_shows_both_builds_the_schema_the_directory_and_the_uptime_without_an_identity() {
+fn it_shows_both_builds_with_their_versions_the_directory_and_the_uptime_without_an_identity() {
     let mut world = World::without_daemon();
-    world.start_build(Limits::default(), build("bbbbbbbbbbbb", 1));
+    let daemon = Build {
+        version: "0.2.0".into(),
+        ..build("bbbbbbbbbbbb", 1)
+    };
+    world.start_build(Limits::default(), daemon);
     let shown = world
         .person()
         .run_build(short(), build("aaaaaaaaaaaa", 1), &["daemon", "status"])
         .ok();
     let lines: Vec<&str> = shown.lines().collect();
-    assert_eq!(lines[0], "cli     aaaaaaa  protocol 1  schema 1");
-    let (start, rest) = lines[1].split_at("daemon  bbbbbbb  protocol 1  schema 1  up ".len());
-    assert_eq!(start, "daemon  bbbbbbb  protocol 1  schema 1  up ");
+    assert_eq!(lines[0], "cli     0.1.0  aaaaaaa  protocol 1  schema 1");
+    let (start, rest) =
+        lines[1].split_at("daemon  0.2.0  bbbbbbb  protocol 1  schema 1  up ".len());
+    assert_eq!(start, "daemon  0.2.0  bbbbbbb  protocol 1  schema 1  up ");
     let (uptime, directory) = rest.split_once("  ").unwrap();
     assert!(
         uptime.strip_suffix('s').unwrap().parse::<u8>().unwrap() < 60,

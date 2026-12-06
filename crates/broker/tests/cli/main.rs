@@ -3,6 +3,7 @@
 
 mod agents;
 mod calls;
+mod contract;
 mod conversations;
 mod daemon;
 mod daemon_status;

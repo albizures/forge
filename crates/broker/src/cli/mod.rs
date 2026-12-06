@@ -1,5 +1,6 @@
 //! The commands, as agents and the Operator run them.
 mod agents;
+mod contract;
 mod daemon;
 #[cfg(test)]
 mod documents;
@@ -80,6 +81,8 @@ enum Command {
     Instructions(instructions::Args),
     /// Run the daemon
     Daemon(daemon::Args),
+    /// The Tool Contract's commands, for forgeup
+    Contract(contract::Args),
 }
 
 /// Rows a list shows before it only counts the rest.
@@ -158,6 +161,7 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
                 Command::Spawn(args) => spawn::run(args, &mut caller),
                 Command::Instructions(args) => instructions::run(&args, &mut caller),
                 Command::Daemon(args) => daemon::run(args, &mut caller),
+                Command::Contract(args) => contract::run(&args, &mut caller),
             };
             match done {
                 Ok(()) | Err(Stopped::Printed(_)) => {

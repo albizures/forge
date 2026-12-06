@@ -37,16 +37,16 @@ fn help_and_usage_name_the_program_forge_broker() {
 }
 
 #[test]
-fn the_version_names_commit_protocol_and_schema() {
+fn the_version_names_version_commit_protocol_and_schema() {
     let world = World::without_daemon();
     let version = world.person().run(&["--version"]).ok();
     let words: Vec<&str> = version.split_whitespace().collect();
     assert_eq!(
-        [words[0], words[2], words[4]],
-        ["forge-broker", "protocol", "schema"]
+        [words[0], words[1], words[3], words[5]],
+        ["forge-broker", "0.1.0", "protocol", "schema"]
     );
-    assert_eq!([words[3], words[5]], ["1", "1"]);
-    assert_eq!(words.len(), 6, "{version}");
+    assert_eq!([words[4], words[6]], ["1", "1"]);
+    assert_eq!(words.len(), 7, "{version}");
     // Without Git the commit is unknown, which is not this repository's case.
-    assert!(words[1].len() == 7 && words[1].bytes().all(|byte| byte.is_ascii_hexdigit()));
+    assert!(words[2].len() == 7 && words[2].bytes().all(|byte| byte.is_ascii_hexdigit()));
 }
