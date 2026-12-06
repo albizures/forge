@@ -6,14 +6,14 @@ For the Operator: the person who runs the broker on a machine. Agents learn it f
 
 The broker carries Messages between the Claude Code and Pi sessions of one user on one machine, and
 starts new ones in herdr tabs. It is one binary and one daemon, independent of Forge and Forgeup.
-The daemon runs as a systemd user service on Linux. No other command starts it, and it starts no
+The daemon is `broker daemon run`, kept running by a supervisor of your choice, such as forgeup or a
+systemd user service you write. No other command starts it, and it starts no
 work, prompts nobody and runs no loop of its own.
 
 Everything is kept in `~/.local/share/broker/`: the socket, a lock, the database `broker.sqlite3`
 and `backups/`. `XDG_DATA_HOME` is ignored.
 
-Run the commands here in a shell of your own. `broker daemon install` and `broker daemon restart`
-refuse when `AI_AGENT` is set, as it is in an agent's shell.
+Run the commands here in a shell of your own.
 
 ## Install
 
@@ -24,17 +24,13 @@ From a clean checkout of `main` of the Forge repository, with the Rust version i
 git status --short --branch
 cargo install --locked --path crates/broker --root ~/.local
 command -v broker
-broker daemon install
 broker daemon status
 ```
 
-- The first command must show `main` and no changed files. The binary records its commit, by which
-  `broker daemon restart` later recognizes its own daemon, so build it from a Git checkout.
-- The third must print `~/.local/bin/broker` in full, since the unit gets the absolute path of the
-  binary that runs `broker daemon install`. Otherwise put `~/.local/bin` first on the `PATH`.
-- `broker daemon install` writes `~/.config/systemd/user/broker.service`, enables and starts it. It
-  is safe to rerun. It refuses a unit it did not write: look at that file, move it away, and install
-  again.
+- The first command must show `main` and no changed files. The binary records its commit, so build it
+  from a Git checkout.
+- The third must print `~/.local/bin/broker` in full. Otherwise put `~/.local/bin` first on the `PATH`.
+- Before `broker daemon status`, have your supervisor run the daemon; the service below is one way.
 - A user service starts at login. To have it start at boot, turn lingering on once, with
   `loginctl enable-linger`.
 - `broker daemon status` shows the build of the command and of the daemon, or why none is reached.
@@ -103,12 +99,10 @@ In a clean checkout of `main`:
 ```sh
 git pull --ff-only
 cargo install --locked --path crates/broker --root ~/.local
-broker daemon install
-broker daemon restart
+systemctl --user restart broker
 ```
 
-- `broker daemon restart` succeeds once a daemon with the commit of this binary answers. Otherwise it
-  fails after 30 s and points to the journal.
+- `broker daemon status` then shows whether the daemon has the commit of this binary.
 - A pending `wait` goes on through a restart. If the new version has another protocol number, the
   wait ends with `version mismatch`, and the agent runs it again.
 - Between the installation and the restart, commands fail with `version mismatch` if the protocol
@@ -206,8 +200,7 @@ Build the older commit, here `1111111`, and start it:
 ```sh
 git switch --detach 1111111
 cargo install --locked --path crates/broker --root ~/.local
-broker daemon install
-broker daemon restart
+systemctl --user restart broker
 ```
 
 An older binary refuses a database of a newer schema. Rolling back **across a migration** therefore
