@@ -45,7 +45,7 @@ fn it_waits_for_a_daemon_of_its_own_commit() {
         world.start_build(Limits::default(), build(OURS, 1));
         let said = restarting.join().unwrap().ok();
         assert!(
-            said.starts_with("restarted\ndaemon  aaaaaaa  protocol 1  schema 1  up "),
+            said.starts_with("restarted\ndaemon  0.1.0  aaaaaaa  protocol 1  schema 1  up "),
             "{said}"
         );
     });

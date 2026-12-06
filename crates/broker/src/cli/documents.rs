@@ -127,7 +127,11 @@ fn documented_commands_parse() {
             covered.insert(words[1].clone());
         }
     }
-    for command in Cli::command().get_subcommands() {
+    // The Tool Contract's commands are forgeup's, and docs/tool-contract.md describes them.
+    for command in Cli::command()
+        .get_subcommands()
+        .filter(|command| command.get_name() != "contract")
+    {
         assert!(
             covered.contains(command.get_name()),
             "{}",
