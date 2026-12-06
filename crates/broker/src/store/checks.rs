@@ -16,7 +16,11 @@ pub(super) const APPLICATION_ID: u32 = 0x4252_4b52;
 /// Refuses to take a missing database for one that never was.
 pub(super) fn nothing_remains(directory: &Path) -> Result<(), Failure> {
     let missing = |what: &str| {
-        Err(Failure::refused(format!("{DATABASE} is missing, but {what}.")).next(INSTRUCTIONS))
+        Err(Failure::new(
+            Word::StoreRefused,
+            format!("{DATABASE} is missing, but {what}."),
+        )
+        .next(INSTRUCTIONS))
     };
     // `SQLite` would undo it in the new database.
     if exists(&directory.join(format!("{DATABASE}-journal")))? {
@@ -110,7 +114,11 @@ fn known(schema: u32, newest: u32) -> Result<(), Failure> {
 }
 
 fn refused(what: &str) -> Failure {
-    Failure::refused(format!("{DATABASE} {what}. It was left untouched.")).next(INSTRUCTIONS)
+    Failure::new(
+        Word::StoreRefused,
+        format!("{DATABASE} {what}. It was left untouched."),
+    )
+    .next(INSTRUCTIONS)
 }
 
 /// Where the Operator learns what to do about a database that cannot be used.
