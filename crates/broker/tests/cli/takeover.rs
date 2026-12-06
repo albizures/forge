@@ -367,9 +367,9 @@ fn a_takeover_and_a_displacement_survive_a_daemon_restart() {
 fn a_takeover_whose_answer_was_lost_is_done_once() {
     for flag in ["--continue", "--replace"] {
         let world = planner();
-        let socket = world.root().join("proxy.sock");
+        let socket = world.side_socket("proxy");
         let _proxy = Proxy::start(&socket, &world.socket(), 1);
-        let agent = world.claude("s2").env("BROKER_SOCKET", &socket);
+        let agent = world.claude("s2").through(&socket);
         let output = agent.run(&["register", flag, "planner"]).ok();
         assert!(output.starts_with("registered as planner"), "{output}");
         let all = world.person().run(&["agents", "planner", "--retired"]).ok();

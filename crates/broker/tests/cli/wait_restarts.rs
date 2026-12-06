@@ -88,7 +88,7 @@ fn mail_that_came_while_no_daemon_answered_is_found() {
     .unwrap();
     world
         .claude("session-of-reviewer")
-        .env("BROKER_SOCKET", socket)
+        .through(&socket)
         .run_input(&["reply", "c1.1"], "Done.")
         .ok();
     daemon.stop();
@@ -133,11 +133,7 @@ fn it_is_the_same_agent_that_goes_on_waiting() {
         build: Build::current(),
     })
     .unwrap();
-    let there = |caller: &Caller| {
-        caller
-            .clone()
-            .env("BROKER_SOCKET", aside.join("broker.sock"))
-    };
+    let there = |caller: &Caller| caller.clone().through(&aside.join("broker.sock"));
     there(&planner)
         .run(&["register", "--continue", "fixer"])
         .ok();

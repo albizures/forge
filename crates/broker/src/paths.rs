@@ -18,17 +18,21 @@ pub(crate) fn home(env: &Env) -> Option<PathBuf> {
     Path::new(home).is_absolute().then(|| home.into())
 }
 
-/// The daemon's directory, unless it is told another.
-pub(crate) fn default_directory(env: &Env) -> Option<PathBuf> {
-    Some(home(env)?.join(".local/share/broker"))
+/// The directory: `FORGE_BROKER_DIR` unless it is empty, else in the home directory. A relative
+/// one is relative to the current directory.
+pub(crate) fn directory(env: &Env) -> Option<PathBuf> {
+    match env.get(OsStr::new("FORGE_BROKER_DIR")) {
+        Some(directory) if !directory.is_empty() => Some(directory.into()),
+        _ => Some(home(env)?.join(".local/share/forge-broker")),
+    }
 }
 
-/// The socket a client uses. `BROKER_SOCKET` wins, with no fallback, even if it is empty.
+/// Why there is no [`directory`].
+pub(crate) const NO_DIRECTORY: &str = "neither FORGE_BROKER_DIR nor HOME names a directory.";
+
+/// The socket a client uses.
 pub(crate) fn client_socket(env: &Env) -> Option<PathBuf> {
-    match env.get(OsStr::new("BROKER_SOCKET")) {
-        Some(socket) => Some(socket.into()),
-        None => Some(default_directory(env)?.join(SOCKET)),
-    }
+    Some(directory(env)?.join(SOCKET))
 }
 
 /// Shows a path with the home directory as `~`.

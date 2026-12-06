@@ -77,11 +77,11 @@ fn a_repeated_send_does_not_know_whether_the_recipient_waited() {
     let world = World::new();
     let planner = world.agent("planner");
     world.agent("reviewer");
-    let socket = world.root().join("proxy.sock");
+    let socket = world.side_socket("proxy");
     let _proxy = Proxy::start(&socket, &world.socket(), 1);
     assert_eq!(
         planner
-            .env("BROKER_SOCKET", &socket)
+            .through(&socket)
             .run_input(&["send", "reviewer"], "Hello.")
             .ok(),
         "sent c1.1 to reviewer, opening Conversation c1\n\

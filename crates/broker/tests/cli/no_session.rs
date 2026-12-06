@@ -112,7 +112,7 @@ fn a_repeated_send_is_told_what_the_first_was() {
             "next: forge-broker inbox\n",
         ),
     ] {
-        let socket = world.root().join(format!("{name}.sock"));
+        let socket = world.side_socket(name);
         let daemon = world.socket();
         let new = world.claude(&format!("for-{name}"));
         let fixer = fixer.clone();
@@ -122,10 +122,7 @@ fn a_repeated_send_is_told_what_the_first_was() {
             }
             daemon.clone()
         });
-        let ran = planner
-            .clone()
-            .env("BROKER_SOCKET", &socket)
-            .run_input(args, "Hello.");
+        let ran = planner.clone().through(&socket).run_input(args, "Hello.");
         assert_eq!(ran.ok(), format!("{done}{NOTE}{next}"));
         assert_eq!(proxy.requests(), 2);
         // Takes the Name, and leaves it again.

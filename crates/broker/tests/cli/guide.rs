@@ -36,7 +36,7 @@ fn it_needs_neither_a_daemon_nor_an_identity_nor_a_home() {
     let nobody = world
         .person()
         .without_env("HOME")
-        .without_env("BROKER_SOCKET");
+        .without_env("FORGE_BROKER_DIR");
     for args in [&["guide"][..], &["guide", "spawn"]] {
         let guide = nobody.run(args).ok();
         assert_eq!(world.claude("s1").run(args).ok(), guide);

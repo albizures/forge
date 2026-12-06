@@ -10,7 +10,7 @@ fn it_logs_names_and_results_and_no_environment_value() {
     let args = ["--dir", directory.to_str().unwrap()];
     let person = world
         .person()
-        .env("BROKER_LOG", "trace")
+        .env("FORGE_BROKER_LOG", "trace")
         .env("SECRET", "daemon-environment-value");
     let daemon = DaemonProcess::start(&person, &args);
     let agent = world
@@ -36,22 +36,29 @@ fn it_logs_names_and_results_and_no_environment_value() {
 }
 
 #[test]
-fn the_level_is_set_by_broker_log() {
+fn the_level_is_set_by_forge_broker_log() {
     let world = World::without_daemon();
     let directory = world.daemon_directory();
     let args = ["daemon", "run", "--dir", directory.to_str().unwrap()];
     let refused = world
         .person()
-        .env("BROKER_LOG", "secret-value")
+        .env("FORGE_BROKER_LOG", "secret-value")
         .run(&args)
         .failed(2);
-    assert!(refused.starts_with("usage: BROKER_LOG "), "{refused}");
+    assert!(refused.starts_with("usage: FORGE_BROKER_LOG "), "{refused}");
     assert!(!refused.contains("secret-value"), "{refused}");
+    // The old name is not read.
+    let ignored = DaemonProcess::start(
+        &world.person().env("BROKER_LOG", "secret-value"),
+        &args[2..],
+    );
+    world.person().run(&["agents"]).ok();
+    ignored.terminate().failed(0);
 
     // At `error` nothing is said, so the daemon is found by a command that waits for it.
     let mut quiet = world
         .person()
-        .env("BROKER_LOG", "error")
+        .env("FORGE_BROKER_LOG", "error")
         .command(&args)
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -97,7 +104,7 @@ fn it_has_no_tcp_listener() {
 fn it_logs_references_and_sizes_and_no_body() {
     let world = World::without_daemon();
     let directory = world.daemon_directory();
-    let person = world.person().env("BROKER_LOG", "trace");
+    let person = world.person().env("FORGE_BROKER_LOG", "trace");
     let daemon = DaemonProcess::start(&person, &["--dir", directory.to_str().unwrap()]);
     let planner = world.agent("planner");
     let reviewer = world.agent("reviewer");
@@ -145,7 +152,7 @@ fn it_logs_references_and_sizes_and_no_body() {
 fn it_logs_spawns_and_neither_instructions_nor_arguments() {
     let world = World::without_daemon();
     let directory = world.daemon_directory();
-    let person = world.person().env("BROKER_LOG", "trace");
+    let person = world.person().env("FORGE_BROKER_LOG", "trace");
     let daemon = DaemonProcess::start(&person, &["--dir", directory.to_str().unwrap()]);
     let shell = Shell::at_prompt();
     let herdr = world.herdr_with(&shell);

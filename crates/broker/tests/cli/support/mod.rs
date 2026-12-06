@@ -140,6 +140,14 @@ impl World {
         self.daemon_directory().join("broker.sock")
     }
 
+    /// A socket at `broker.sock` in a new directory of this name, for something that stands in for
+    /// the daemon. A caller reaches it [`through`](Caller::through) that directory.
+    pub fn side_socket(&self, name: &str) -> PathBuf {
+        let directory = self.root.path().join(name);
+        std::fs::create_dir(&directory).unwrap();
+        directory.join("broker.sock")
+    }
+
     /// Starts the daemon as its own process instead, with the real time limits.
     pub fn daemon_process(&self) -> DaemonProcess {
         let directory = self.daemon_directory();
@@ -153,7 +161,7 @@ impl World {
                 ("HOME".into(), self.root.path().into()),
                 // Holds nothing that a test does not put there, so no test reaches a real program.
                 ("PATH".into(), self.root.path().join("bin").into()),
-                ("BROKER_SOCKET".into(), self.socket().into()),
+                ("FORGE_BROKER_DIR".into(), self.daemon_directory().into()),
                 ("TZ".into(), "UTC".into()),
             ]),
             directory: self.root.path().join("work"),
@@ -250,6 +258,17 @@ impl Caller {
     pub fn in_herdr(self, socket: &Path) -> Self {
         self.env("HERDR_SOCKET_PATH", socket)
             .env("HERDR_PANE_ID", "w9:p9")
+    }
+
+    /// Points `FORGE_BROKER_DIR` at the directory of this socket, which must be `broker.sock`.
+    pub fn through(self, socket: &Path) -> Self {
+        assert_eq!(
+            socket.file_name().unwrap(),
+            "broker.sock",
+            "{}",
+            socket.display()
+        );
+        self.env("FORGE_BROKER_DIR", socket.parent().unwrap())
     }
 
     pub fn without_env(mut self, name: &str) -> Self {

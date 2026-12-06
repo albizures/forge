@@ -25,8 +25,12 @@ enum Command {
 
 #[derive(clap::Args)]
 struct RunArgs {
-    /// Where to keep the socket, lock and database [default: ~/.local/share/broker]
-    #[arg(long, value_name = "PATH")]
+    #[arg(
+        long,
+        value_name = "PATH",
+        help = "Where to keep the socket, lock and database \
+                [default: $FORGE_BROKER_DIR, else ~/.local/share/forge-broker]"
+    )]
     dir: Option<PathBuf>,
 }
 
@@ -39,10 +43,11 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
 
 fn run_daemon(args: RunArgs, caller: &Caller<'_>) -> Result<(), Stopped> {
     let directory = match args.dir {
-        Some(directory) => caller.absolute(directory)?,
-        None => paths::default_directory(caller.env)
-            .ok_or_else(|| Failure::refused("HOME does not name a directory; give --dir."))?,
+        Some(directory) => directory,
+        None => paths::directory(caller.env)
+            .ok_or_else(|| Failure::refused(format!("{} Give --dir.", paths::NO_DIRECTORY)))?,
     };
+    let directory = caller.absolute(directory)?;
     daemon::log::start(caller.env)?;
     daemon::run_until_signalled(DaemonConfig {
         directory,

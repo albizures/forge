@@ -328,12 +328,12 @@ fn a_failure_after_printing_prints_it_again() {
     let reviewer = world.agent("reviewer");
     world.agent("planner").send("reviewer", "Hello.");
     // Only the first request reaches the daemon.
-    let socket = world.root().join("proxy.sock");
+    let socket = world.side_socket("proxy");
     let daemons = [world.socket(), world.root().join("nobody.sock")];
     let _proxy = Proxy::route(&socket, 0, move |before| daemons[before.min(1)].clone());
     let ran = reviewer
         .clone()
-        .env("BROKER_SOCKET", &socket)
+        .through(&socket)
         .run_with(short(), &["read", "c1"]);
     assert_eq!(ran.code, 7, "{ran:?}");
     assert_eq!(references(&ran.stdout), ["c1.1"]);
@@ -350,10 +350,10 @@ fn marking_read_is_retried() {
     let world = World::new();
     let reviewer = world.agent("reviewer");
     world.agent("planner").send("reviewer", "Hello.");
-    let socket = world.root().join("proxy.sock");
+    let socket = world.side_socket("proxy");
     // The first answer is lost.
     let proxy = Proxy::start(&socket, &world.socket(), 1);
-    let through_proxy = reviewer.clone().env("BROKER_SOCKET", &socket);
+    let through_proxy = reviewer.clone().through(&socket);
     assert_eq!(
         references(&through_proxy.run(&["read", "c1"]).ok()),
         ["c1.1"]
@@ -427,7 +427,7 @@ fn a_position_passed_by_another_reader_of_the_same_session_does_not_move_back() 
     let planner = world.agent("planner");
     let reviewer = world.agent("reviewer");
     planner.send("reviewer", "One.");
-    let socket = world.root().join("proxy.sock");
+    let socket = world.side_socket("proxy");
     let daemon = world.socket();
     let other = reviewer.clone();
     let _proxy = Proxy::route(&socket, 0, move |before| {
@@ -438,7 +438,7 @@ fn a_position_passed_by_another_reader_of_the_same_session_does_not_move_back() 
         }
         daemon.clone()
     });
-    let slow = reviewer.clone().env("BROKER_SOCKET", &socket);
+    let slow = reviewer.clone().through(&socket);
     assert_eq!(references(&slow.run(&["read", "c1"]).ok()), ["c1.1"]);
     assert!(
         reviewer
