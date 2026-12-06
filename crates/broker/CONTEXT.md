@@ -1,6 +1,6 @@
 # Broker
 
-The Broker context covers how coding agents exchange Messages and start one another. It exists independently of Forge Runtime and has no knowledge of Forge's Records.
+The Broker context covers how coding agents exchange Messages and start one another. It exists independently of the Records context and has no knowledge of its Records.
 
 ## Language
 

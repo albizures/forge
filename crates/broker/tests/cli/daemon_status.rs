@@ -45,12 +45,12 @@ fn an_unreachable_daemon_is_explained() {
     let world = World::without_daemon();
     let status =
         |caller: crate::support::Caller| caller.run_with(short(), &["daemon", "status"]).failed(6);
-    let journal = "next: journalctl --user -u broker\n";
+    let log = "next: forgeup logs broker, or the log of the supervisor that runs it\n";
     assert_eq!(
         status(world.person()),
         format!(
             "broker unavailable: no answer on ~/broker/broker.sock for 300ms. \
-             There is no such socket, so no daemon runs there.\n{journal}"
+             There is no such socket, so no daemon runs there.\n{log}"
         )
     );
 
@@ -62,7 +62,7 @@ fn an_unreachable_daemon_is_explained() {
         "{refused}"
     );
 
-    // An agent has no business in the journal.
+    // An agent has no business in the log.
     let agent = status(world.claude("s1"));
     assert!(
         agent.ends_with("next: tell your user. Do not start a daemon.\n"),

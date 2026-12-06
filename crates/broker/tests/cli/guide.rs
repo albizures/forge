@@ -4,7 +4,7 @@ use std::path::Path;
 
 /// A file of the shipped skill, as it is on disk.
 fn shipped(file: &str) -> String {
-    let skill = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/broker");
+    let skill = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/forge-broker");
     std::fs::read_to_string(skill.join(file)).unwrap()
 }
 
@@ -15,7 +15,7 @@ fn it_prints_the_skill_without_its_frontmatter() {
     let skill = shipped("SKILL.md");
     let frontmatter = skill.strip_suffix(&guide).expect("the rest of the skill");
     let lines: Vec<&str> = frontmatter.lines().collect();
-    assert_eq!(lines[..2], ["---", "name: broker"]);
+    assert_eq!(lines[..2], ["---", "name: forge-broker"]);
     assert!(lines[2].starts_with("description: "), "{frontmatter}");
     assert_eq!(lines[3..], ["---", ""]);
 }

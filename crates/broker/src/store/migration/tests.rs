@@ -80,7 +80,7 @@ impl Directory {
         assert_eq!(failure.word, Word::MigrationFailed, "{failure}");
         assert_eq!(
             failure.next.as_deref(),
-            Some("see Restore a backup in docs/broker.md of the Forge repository.")
+            Some("see Restore a backup in crates/broker/README.md of the Forge repository.")
         );
         failure
     }

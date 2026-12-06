@@ -128,7 +128,7 @@ fn refused(what: &str) -> Failure {
 
 /// Where the Operator learns what to do about a database that cannot be used.
 pub(super) const INSTRUCTIONS: &str =
-    "see Restore a backup in docs/broker.md of the Forge repository.";
+    "see Restore a backup in crates/broker/README.md of the Forge repository.";
 
 pub(super) fn unusable(error: &dyn std::error::Error) -> Failure {
     Failure::new(

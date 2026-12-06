@@ -203,7 +203,7 @@ fn a_database_that_is_not_the_brokers_own_is_refused_untouched() {
         assert!(refused.message.contains("left untouched"), "{refused}");
         assert_eq!(
             refused.next.as_deref(),
-            Some("see Restore a backup in docs/broker.md of the Forge repository."),
+            Some("see Restore a backup in crates/broker/README.md of the Forge repository."),
             "{case}"
         );
         assert_eq!(fs::read(database(&world)).unwrap(), bytes, "{case}");
@@ -227,7 +227,7 @@ fn an_interrupted_creation_is_done_again() {
 
 #[test]
 fn a_missing_database_is_not_replaced_when_something_remains_of_it() {
-    let instructions = "see Restore a backup in docs/broker.md of the Forge repository.";
+    let instructions = "see Restore a backup in crates/broker/README.md of the Forge repository.";
     let remains = [
         ("backups/made-by-hand", "backups exist"),
         ("broker.sqlite3-journal", "unfinished transaction"),

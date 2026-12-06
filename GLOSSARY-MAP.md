@@ -4,7 +4,7 @@
 
 - [Skills](./skills/CONTEXT.md) — defines reusable agent workflows
 - [Records](./crates/CONTEXT.md) — tracks specs, tasks and other Records (`forge-records`)
-- [Broker](./crates/broker/CONTEXT.md) — carries Messages between coding agents and Spawns them
+- [Broker](./crates/broker/CONTEXT.md) — carries Messages between coding agents and Spawns them (`forge-broker`)
 - [Forgeup](./crates/forgeup/CONTEXT.md) — the Forge family as a whole: Tools, the Tool Manager and Profiles
 
 ## Relationships

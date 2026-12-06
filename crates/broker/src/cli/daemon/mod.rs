@@ -17,7 +17,7 @@ pub(super) struct Args {
 
 #[derive(clap::Subcommand)]
 enum Command {
-    /// Run the daemon in the foreground, for development
+    /// Run the daemon in the foreground, as a supervisor does
     Run(RunArgs),
     /// Show what is running, or why nothing can be reached
     Status,

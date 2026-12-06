@@ -10,8 +10,8 @@ use crate::{
 };
 use std::io;
 
-/// Shows the daemon's log, where systemd keeps it.
-const JOURNAL: &str = "journalctl --user -u broker";
+/// Where the daemon's log is: forgeup's, or that of whatever else supervises it.
+const LOG: &str = "forgeup logs broker, or the log of the supervisor that runs it";
 
 pub(super) fn run(caller: &mut Caller<'_>) -> Result<(), Stopped> {
     let client = caller.client()?;
@@ -48,7 +48,7 @@ fn explained(mut failure: Failure, client: &Client, caller: &Caller<'_>) -> Fail
     if identity::is_agent(caller.env) {
         failure
     } else {
-        failure.next(JOURNAL)
+        failure.next(LOG)
     }
 }
 
