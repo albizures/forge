@@ -108,7 +108,8 @@ For listener exposure, consult [Security](README.md#security).
     fields don't.
   - The identity fields `name` and `contract` never change.
   - A Tool never depends on forgeup or another Tool.
-  - A Tool reads only `FORGE_<NAME>_DIR`.
+  - A Tool uses only `FORGE_<NAME>_DIR`; it may forward `FORGE_HOME` and
+    `FORGE_PROFILE` unchanged to a process started at its request.
 - **CONTRACT-4 — Tool migrations.** Every Tool's daemon migrates its own store at
   start: automatically, forward only, after a checked backup, and in one
   transaction with integrity and foreign-key checks. Add a step, which raises the

@@ -67,7 +67,7 @@ impl ToolName {
         format!("{}.sock", self.0)
     }
 
-    /// The one environment variable the Tool reads, `FORGE_<NAME>_DIR`.
+    /// The one environment variable the Tool uses to find its directory, `FORGE_<NAME>_DIR`.
     #[must_use]
     pub fn dir_variable(&self) -> String {
         format!("FORGE_{}_DIR", self.0.to_ascii_uppercase())
