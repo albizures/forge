@@ -312,7 +312,7 @@ fn a_message_that_arrives_once_the_reply_is_on_its_way_refuses_it() {
     let reviewer = world.agent("reviewer");
     let target = planner.request("reviewer", "Review it.");
     reviewer.run(&["read", "c1"]).ok();
-    let socket = world.root().join("proxy.sock");
+    let socket = world.side_socket("proxy");
     let daemon = world.socket();
     // The CLI has done all it does before its one request to the daemon.
     let _proxy = Proxy::route(&socket, 0, move |_| {
@@ -320,7 +320,7 @@ fn a_message_that_arrives_once_the_reply_is_on_its_way_refuses_it() {
         daemon.clone()
     });
     let refused = reviewer
-        .env("BROKER_SOCKET", &socket)
+        .through(&socket)
         .run_input(&["reply", &target], "Done.")
         .failed(1);
     assert!(

@@ -30,7 +30,7 @@ fn a_child_reads_its_instructions_and_replies() {
         herdr.params("tab.create"),
         [json!({
             "workspace_id": "w1", "cwd": work, "label": "fixer", "focus": false,
-            "env": {"BROKER_SOCKET": world.socket()}
+            "env": {}
         })]
     );
     let session = herdr.chosen_session();
@@ -96,10 +96,7 @@ fn a_pi_child_in_an_account_of_its_own() {
     );
     // Nothing to wait for.
     assert!(spawned.ends_with("\nInstructions are c1.1\n"), "{spawned}");
-    assert_eq!(
-        environment(&herdr),
-        json!({"PI_CODING_AGENT_DIR": account, "BROKER_SOCKET": world.socket()})
-    );
+    assert_eq!(environment(&herdr), json!({"PI_CODING_AGENT_DIR": account}));
     let started = herdr.params("agent.start").pop().unwrap();
     assert_eq!(started["kind"], "pi");
     let arguments: Vec<&str> = started["args"]
@@ -123,7 +120,7 @@ fn a_pi_child_in_an_account_of_its_own() {
 }
 
 #[test]
-fn the_tab_gets_the_callers_account_and_socket_and_nothing_else() {
+fn the_tab_gets_the_callers_account_and_nothing_else() {
     let world = World::new();
     let shell = Shell::at_prompt();
     let herdr = world.herdr_with(&shell);
@@ -139,15 +136,10 @@ fn the_tab_gets_the_callers_account_and_socket_and_nothing_else() {
     );
     assert_eq!(
         environment(&herdr),
-        json!({"CLAUDE_CONFIG_DIR": world.root(), "BROKER_SOCKET": world.socket()})
+        json!({"CLAUDE_CONFIG_DIR": world.root()})
     );
-    // Without either, the tab gets nothing.
-    let usual = world.root().join(".local/share");
-    std::fs::create_dir_all(&usual).unwrap();
-    std::os::unix::fs::symlink(world.daemon_directory(), usual.join("broker")).unwrap();
-    let plain = planner
-        .without_env("CLAUDE_CONFIG_DIR")
-        .without_env("BROKER_SOCKET");
+    // Without it, the tab gets nothing.
+    let plain = planner.without_env("CLAUDE_CONFIG_DIR");
     plain.run_input(&["spawn", "claude"], "Look.").ok();
     assert_eq!(environment(&herdr), json!({}));
 }

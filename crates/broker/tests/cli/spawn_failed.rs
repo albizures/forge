@@ -312,7 +312,7 @@ fn a_retry_is_told_the_same_and_starts_nothing() {
         let herdr = world.herdr_with(&shell);
         herdr.refuse("agent.start", "agent_name_taken");
         let planner = world.parent("planner");
-        let socket = world.root().join("proxy.sock");
+        let socket = world.side_socket("proxy");
         let gone = world.root().join("gone.sock");
         // The answer to the first attempt is lost, and the second reaches no daemon.
         let daemon = world.socket();
@@ -329,7 +329,7 @@ fn a_retry_is_told_the_same_and_starts_nothing() {
         });
         let spawning = planner
             .clone()
-            .env("BROKER_SOCKET", &socket)
+            .through(&socket)
             .start_input(&SPAWN, "Fix it.");
         herdr.until_asked("tab.close");
         if restarts {

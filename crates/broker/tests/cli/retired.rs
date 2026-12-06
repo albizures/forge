@@ -175,7 +175,7 @@ fn what_was_stored_before_its_recipient_retired_is_not_refused_by_the_retry() {
         let reviewer = world.agent("reviewer");
         planner.request("reviewer", "Review it.");
         reviewer.run(&["read", "c1"]).ok();
-        let socket = world.root().join(format!("{name}.sock"));
+        let socket = world.side_socket(name);
         let daemon = world.socket();
         let new = world.claude("new");
         let proxy = Proxy::route(&socket, 1, move |before| {
@@ -184,9 +184,7 @@ fn what_was_stored_before_its_recipient_retired_is_not_refused_by_the_retry() {
             }
             daemon.clone()
         });
-        let done = reviewer
-            .env("BROKER_SOCKET", &socket)
-            .run_input(args, "Done.");
+        let done = reviewer.through(&socket).run_input(args, "Done.");
         assert_eq!(done.ok(), expected);
         assert_eq!(proxy.requests(), 2);
     }

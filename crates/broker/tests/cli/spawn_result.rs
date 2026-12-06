@@ -101,10 +101,10 @@ fn a_retry_finds_the_first_attempt_and_starts_nothing() {
     let shell = Shell::at_prompt();
     let herdr = world.herdr_with(&shell);
     let planner = world.parent("planner");
-    let socket = world.root().join("proxy.sock");
+    let socket = world.side_socket("proxy");
     let proxy = Proxy::start(&socket, &world.socket(), 1);
     let spawned = planner
-        .env("BROKER_SOCKET", &socket)
+        .through(&socket)
         .run_input(&["spawn", "claude", "--name", "fixer"], "Fix it.")
         .ok();
     assert!(spawned.starts_with("started fixer "), "{spawned}");
@@ -123,10 +123,10 @@ fn a_repeated_spawn_with_the_name_that_was_made_up_is_another() {
             herdr.refuse("agent.start", "agent_name_taken");
         }
         let planner = world.parent("planner");
-        let socket = world.root().join("recorder.sock");
+        let socket = world.side_socket("recorder");
         let listener = UnixListener::bind(&socket).unwrap();
         let spawning = planner
-            .env("BROKER_SOCKET", &socket)
+            .through(&socket)
             .start_input(&["spawn", "claude"], "Fix it.");
         let (request, _) = record(&listener, &world.socket());
         spawning.end();
@@ -143,12 +143,12 @@ fn a_repeated_spawn_with_the_name_that_was_made_up_is_another() {
 /// Spawns `fixer` with every answer lost, long before the daemon gives up. Returns the check that
 /// it prints, as arguments.
 fn lost(world: &World, planner: &Caller, daemon: &Path, limits: Limits) -> Vec<String> {
-    let socket = world.root().join("proxy.sock");
+    let socket = world.side_socket("proxy");
     let _proxy = Proxy::start(&socket, daemon, usize::MAX);
     let spawn = ["spawn", "claude", "--name", "fixer"];
     let unknown = planner
         .clone()
-        .env("BROKER_SOCKET", &socket)
+        .through(&socket)
         .run_build_input(limits, forge_broker::Build::current(), &spawn, "Fix it.")
         .failed(7);
     let check = unknown
@@ -306,9 +306,11 @@ fn a_repeated_spawn_must_be_the_same() {
         }
         let planner = world.parent("planner");
         world.parent("another");
-        let socket = world.root().join("recorder.sock");
+        let socket = world.side_socket("recorder");
         let listener = UnixListener::bind(&socket).unwrap();
-        let spawning = planner.env("BROKER_SOCKET", &socket).start_input(
+        // Spawn still passes on a BROKER_SOCKET that is set, as the socket it uses.
+        let planner = planner.through(&socket).env("BROKER_SOCKET", "set");
+        let spawning = planner.start_input(
             &[
                 "spawn", "claude", "--name", "fixer", "--", "--model", "haiku",
             ],
@@ -335,7 +337,7 @@ fn a_repeated_spawn_must_be_the_same() {
             ("\"said\":false", "\"said\": true"),
             ("\"replace\":false", "\"replace\": true"),
             ("\"name\":\"fixer\"", "\"name\":null   "),
-            ("/recorder.sock\"", "/recordes.sock\""),
+            ("/recorder/broker.sock\"", "/recordes/broker.sock\""),
         ];
         // With a header that fits.
         let header = |text: &str| format!("content-length: {}", body(text).len());

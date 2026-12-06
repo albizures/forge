@@ -252,9 +252,9 @@ fn a_child_of_an_older_spawn_that_comes_alive_is_unregistered() {
 #[test]
 fn a_retry_replaces_once() {
     let taken = Taken::new(Limits::default(), Shell::at_prompt());
-    let socket = taken.world.root().join("proxy.sock");
+    let socket = taken.world.side_socket("proxy");
     let _proxy = crate::support::Proxy::start(&socket, &taken.world.socket(), 1);
-    let spawner = taken.planner.clone().env("BROKER_SOCKET", &socket);
+    let spawner = taken.planner.clone().through(&socket);
     spawner.run_input(&REPLACE, "Fix it.").ok();
     taken.assert_replaced();
     assert_eq!(taken.herdr.params("agent.start").len(), 1);

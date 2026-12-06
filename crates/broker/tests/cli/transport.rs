@@ -108,30 +108,78 @@ fn a_stopped_daemon_leaves_no_socket_and_another_can_start() {
 #[test]
 fn the_default_directory_is_in_the_home_directory_whatever_the_environment() {
     let world = World::without_daemon();
+    let elsewhere = World::new();
+    for unset in [None, Some("")] {
+        let mut person = world
+            .person()
+            .without_env("FORGE_BROKER_DIR")
+            .env("XDG_DATA_HOME", world.root().join("xdg"))
+            .env("BROKER_SOCKET", elsewhere.socket());
+        if let Some(empty) = unset {
+            person = person.env("FORGE_BROKER_DIR", empty);
+        }
+        let daemon = DaemonProcess::start(&person, &[]);
+        let directory = world.root().join(".local/share/forge-broker");
+        assert_eq!(mode(&directory), 0o700);
+        assert!(directory.join("broker.sock").exists());
+        assert!(!world.root().join("xdg").exists());
+        // A client ignores XDG_DATA_HOME and BROKER_SOCKET as well.
+        if unset.is_none() {
+            let planner = person.clone().env("AI_AGENT", "claude-code_2-1-333_agent");
+            let planner = planner.env("CLAUDE_CODE_SESSION_ID", "s1");
+            planner.run(&["register", "--name", "planner"]).ok();
+        }
+        assert!(person.run(&["agents"]).ok().contains("planner"));
+        daemon.terminate().failed(0);
+    }
+    assert!(!elsewhere.person().run(&["agents"]).ok().contains("planner"));
+}
+
+#[test]
+fn forge_broker_dir_chooses_the_directory_of_every_command_and_the_daemon() {
+    let world = World::without_daemon();
+    let elsewhere = World::new();
+    let chosen = world.root().join("chosen");
     let person = world
         .person()
-        .env("XDG_DATA_HOME", world.root().join("xdg"))
-        .env("BROKER_SOCKET", world.root().join("elsewhere.sock"));
+        .env("FORGE_BROKER_DIR", &chosen)
+        .env("BROKER_SOCKET", elsewhere.socket());
     let _daemon = DaemonProcess::start(&person, &[]);
-    let directory = world.root().join(".local/share/broker");
-    assert_eq!(mode(&directory), 0o700);
-    assert!(directory.join("broker.sock").exists());
-    assert!(!world.root().join("xdg").exists());
-    assert!(!world.root().join("elsewhere.sock").exists());
-    // A client ignores XDG_DATA_HOME as well.
-    person
-        .clone()
-        .without_env("BROKER_SOCKET")
+    assert_eq!(mode(&chosen), 0o700);
+    assert!(chosen.join("broker.sock").exists());
+    assert!(!world.root().join(".local/share/forge-broker").exists());
+    let planner = world
+        .claude("s1")
+        .env("FORGE_BROKER_DIR", &chosen)
+        .env("BROKER_SOCKET", elsewhere.socket());
+    planner.run(&["register", "--name", "planner"]).ok();
+    assert!(person.run(&["agents"]).ok().contains("planner"));
+    assert!(!elsewhere.person().run(&["agents"]).ok().contains("planner"));
+    // A relative one is taken from the current directory, as any path is.
+    let relative = world
+        .claude("s1")
+        .env("FORGE_BROKER_DIR", "../chosen")
         .run(&["agents"])
         .ok();
-    // And there is no fallback from BROKER_SOCKET to the daemon that runs.
-    for socket in [world.root().join("elsewhere.sock"), "".into()] {
-        let failed = person
-            .clone()
-            .env("BROKER_SOCKET", socket)
-            .run_with(short(), &["agents"])
-            .failed(6);
-        assert!(failed.starts_with("broker unavailable: "), "{failed}");
+    assert!(relative.contains("planner"), "{relative}");
+}
+
+#[test]
+fn without_forge_broker_dir_or_home_nothing_says_where_the_daemon_is() {
+    let world = World::new();
+    for unset in [None, Some("")] {
+        let mut nobody = world
+            .claude("s1")
+            .without_env("HOME")
+            .without_env("FORGE_BROKER_DIR")
+            .env("BROKER_SOCKET", world.socket());
+        if let Some(empty) = unset {
+            nobody = nobody.env("FORGE_BROKER_DIR", empty);
+        }
+        let failed = nobody.run(&["agents"]).failed(6);
+        assert!(failed.contains("FORGE_BROKER_DIR"), "{failed}");
+        let refused = nobody.run(&["daemon", "run"]).failed(1);
+        assert!(refused.contains("FORGE_BROKER_DIR"), "{refused}");
     }
 }
 
@@ -165,7 +213,7 @@ fn why_a_socket_cannot_be_used_is_told() {
     let world = World::without_daemon();
     let file = world.root().join("file");
     fs::write(&file, "").unwrap();
-    let person = world.claude("s1").env("BROKER_SOCKET", file.join("socket"));
+    let person = world.claude("s1").env("FORGE_BROKER_DIR", &file);
     let limits = Limits {
         silence: Duration::from_millis(300),
         ..short()
@@ -173,7 +221,7 @@ fn why_a_socket_cannot_be_used_is_told() {
     for args in [&["agents"][..], &["wait"]] {
         assert_eq!(
             person.run_with(limits, args).failed(6),
-            "broker unavailable: no answer on ~/file/socket for 300ms (Not a directory (os error 20)).\n\
+            "broker unavailable: no answer on ~/file/broker.sock for 300ms (Not a directory (os error 20)).\n\
              next: tell your user. Do not start a daemon.\n"
         );
     }
@@ -182,17 +230,17 @@ fn why_a_socket_cannot_be_used_is_told() {
 #[test]
 fn a_daemon_that_never_answers_is_unavailable() {
     let world = World::without_daemon();
-    let socket = world.root().join("silent.sock");
+    let socket = world.side_socket("silent");
     let _silent = UnixListener::bind(&socket).unwrap();
     let failed = world
         .person()
-        .env("BROKER_SOCKET", &socket)
+        .through(&socket)
         .run_with(short(), &["agents"])
         .failed(6);
     // As long as its answer was waited for, and not only until it was reached.
     assert_eq!(
         failed,
-        "broker unavailable: no answer on ~/silent.sock for 600ms.\n\
+        "broker unavailable: no answer on ~/silent/broker.sock for 600ms.\n\
          next: tell your user. Do not start a daemon.\n"
     );
 }
