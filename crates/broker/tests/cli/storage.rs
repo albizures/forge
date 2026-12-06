@@ -24,6 +24,14 @@ fn refused_start(world: &World) -> Failure {
     .expect("a refusal")
 }
 
+/// Runs the built binary's `daemon run`, which must stop by itself, and returns its exit code.
+fn run_daemon(world: &World, directory: &Path) -> i32 {
+    world
+        .person()
+        .run(&["daemon", "run", "--dir", directory.to_str().unwrap()])
+        .code
+}
+
 fn files(directory: &Path) -> Vec<String> {
     let mut files: Vec<_> = fs::read_dir(directory)
         .unwrap()
@@ -190,7 +198,8 @@ fn a_database_that_is_not_the_brokers_own_is_refused_untouched() {
         let directory = world.daemon_directory();
         fs::write(database(&world), &bytes).unwrap();
         let refused = refused_start(&world);
-        assert_eq!(refused.word, Word::Refused, "{case}: {refused}");
+        assert_eq!(refused.word, Word::StoreRefused, "{case}: {refused}");
+        assert_eq!(run_daemon(&world, &directory), 8, "{case}");
         assert!(refused.message.contains("left untouched"), "{refused}");
         assert_eq!(
             refused.next.as_deref(),
@@ -237,7 +246,8 @@ fn a_missing_database_is_not_replaced_when_something_remains_of_it() {
         let before = files(&directory);
 
         let refused = refused_start(&world);
-        assert_eq!(refused.word, Word::Refused, "{refused}");
+        assert_eq!(refused.word, Word::StoreRefused, "{refused}");
+        assert_eq!(run_daemon(&world, &directory), 8, "{reason}");
         assert!(refused.message.contains(reason), "{refused}");
         assert_eq!(refused.next.as_deref(), Some(instructions));
         assert_eq!(files(&directory), before);

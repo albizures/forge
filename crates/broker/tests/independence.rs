@@ -1,5 +1,5 @@
-//! The broker and Forge are independent: neither depends on the other. The broker depends on
-//! the Tool Contract's crate, which every Tool shares.
+//! The broker and Forge are independent: neither depends on the other. The broker depends only
+//! on the Tool Contract's crate.
 #![cfg(unix)]
 use serde_json::{Value, json};
 use std::process::Command;
@@ -7,8 +7,7 @@ use std::process::Command;
 /// The one workspace member the broker may depend on.
 const CONTRACT: &str = "forge-tool-contract";
 
-/// Dependencies, in either direction, between the broker and another workspace member other than
-/// the Tool Contract's crate.
+/// Dependencies, in either direction, between the broker and another workspace member.
 fn dependencies_across(metadata: &Value) -> Vec<String> {
     let packages = metadata["packages"].as_array().unwrap();
     let names: Vec<&str> = packages
@@ -26,8 +25,8 @@ fn dependencies_across(metadata: &Value) -> Vec<String> {
             // A package's own name, whatever it is renamed to and whatever target it is for.
             let name = dependency["name"].as_str().unwrap();
             let crosses = (dependent == "forge-broker") != (name == "forge-broker");
-            let contract = dependent == CONTRACT || name == CONTRACT;
-            if crosses && !contract && names.contains(&name) {
+            let allowed = dependent == "forge-broker" && name == CONTRACT;
+            if crosses && !allowed && names.contains(&name) {
                 found.push(format!("{dependent} depends on {name}"));
             }
         }
@@ -54,10 +53,10 @@ fn a_dependency_in_either_direction_is_found() {
             {"name": "forge-broker", "dependencies": [{"name": broker}]},
             {"name": "forge-app", "dependencies": [{"name": forge}]},
             {"name": "forge-cli", "dependencies": [{"name": "forge-app"}]},
-            {"name": "forge-tool-contract", "dependencies": [{"name": "serde"}]},
         ]})
     };
     assert!(dependencies_across(&workspace("serde", "serde")).is_empty());
+    assert!(dependencies_across(&workspace(CONTRACT, "serde")).is_empty());
     assert_eq!(
         dependencies_across(&workspace("forge-app", "serde")),
         ["forge-broker depends on forge-app"]
@@ -66,5 +65,4 @@ fn a_dependency_in_either_direction_is_found() {
         dependencies_across(&workspace("serde", "forge-broker")),
         ["forge-app depends on forge-broker"]
     );
-    assert!(dependencies_across(&workspace(CONTRACT, "serde")).is_empty());
 }

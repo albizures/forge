@@ -4,6 +4,7 @@ use crate::{
     failure::Failure,
     paths::{LOCK, SOCKET},
 };
+use forge_tool_contract::SOCKET_PATH_MAX_BYTES;
 use std::{
     fs::{self, DirBuilder, File, OpenOptions, Permissions, TryLockError},
     io::{self, ErrorKind},
@@ -22,6 +23,8 @@ pub(super) struct LockedDirectory {
 
 impl LockedDirectory {
     pub(super) fn lock(directory: &Path) -> Result<Self, Failure> {
+        let socket = directory.join(SOCKET);
+        fits(&socket)?;
         prepare(directory)?;
         let lock = OpenOptions::new()
             .create(true)
@@ -31,10 +34,7 @@ impl LockedDirectory {
             .open(directory.join(LOCK))
             .map_err(|error| cannot("open its lock", &error))?;
         match lock.try_lock() {
-            Ok(()) => Ok(Self {
-                socket: directory.join(SOCKET),
-                lock,
-            }),
+            Ok(()) => Ok(Self { socket, lock }),
             Err(TryLockError::WouldBlock) => {
                 Err(Failure::refused("a daemon already runs in this directory."))
             }
@@ -84,6 +84,17 @@ impl Drop for LockedDirectory {
             tracing::warn!(%error, "the lock could not be released");
         }
     }
+}
+
+/// Refuses a socket path too long to bind whole, before anything is made.
+fn fits(socket: &Path) -> Result<(), Failure> {
+    let bytes = socket.as_os_str().len();
+    if bytes > SOCKET_PATH_MAX_BYTES {
+        return Err(Failure::refused(format!(
+            "the socket's path would be {bytes} bytes long, and the longest that can be bound is {SOCKET_PATH_MAX_BYTES}. Choose a shorter directory."
+        )));
+    }
+    Ok(())
 }
 
 /// Creates the directory if needed. One that others can enter is refused rather than changed,
