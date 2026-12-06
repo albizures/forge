@@ -5,11 +5,12 @@ use crate::{
     failure::{Failure, Word},
     identity::{Session, Vendor, check_operator},
     ids, native,
-    paths::{client_socket, printable, shown},
+    paths::{Env, printable, shown},
     trust::{self, Untrusted},
-    wire::spawn::{self, Parent, Place, Spawn, SpawnResult, Spawned},
+    wire::spawn::{self, Forwarded, Parent, Place, Spawn, SpawnResult, Spawned},
 };
 use std::{
+    collections::BTreeMap,
     ffi::OsStr,
     path::{Path, PathBuf},
 };
@@ -97,12 +98,7 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         trust::check(vendor, &account, &directory)
             .map_err(|untrusted| refusal(vendor, untrusted, &account, &directory, caller))?;
     }
-    let broker_socket = match caller.env.get(OsStr::new("BROKER_SOCKET")) {
-        Some(_) => client_socket(caller.env)
-            .map(|socket| text("BROKER_SOCKET", &here.join(socket)))
-            .transpose()?,
-        None => None,
-    };
+    let forwarded = forwarded(caller.env, &here)?;
     let instructions = args.text.read(body::INSTRUCTIONS, caller)?;
     let request = Spawn {
         id: ids::make()?,
@@ -116,7 +112,7 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
             directory: text("the account directory", &account.directory)?,
             said: account.said,
         },
-        broker_socket,
+        forwarded,
         herdr,
         workspace,
         instructions,
@@ -246,6 +242,23 @@ fn herdr(args: &Args, here: &Path, caller: &Caller<'_>) -> Result<(String, Strin
 }
 
 /// A path that goes into a message to herdr, which takes text.
+/// Whichever Forge variables the caller has, as it has them, but for a relative broker directory,
+/// which is made absolute so that it names the same one in the Child's directory.
+fn forwarded(env: &Env, here: &Path) -> Result<BTreeMap<Forwarded, String>, Failure> {
+    let mut forwarded = BTreeMap::new();
+    for variable in Forwarded::ALL {
+        let Some(value) = env.get(OsStr::new(variable.variable())) else {
+            continue;
+        };
+        let mut value = PathBuf::from(value);
+        if variable == Forwarded::BrokerDirectory && !value.as_os_str().is_empty() {
+            value = here.join(value);
+        }
+        forwarded.insert(variable, text(variable.variable(), &value)?);
+    }
+    Ok(forwarded)
+}
+
 fn text(what: &str, path: &Path) -> Result<String, Failure> {
     path.to_str()
         .map(str::to_owned)

@@ -39,7 +39,7 @@ fn a_retry_that_meets_another_protocol_leaves_the_result_unknown() {
     upgraded.start_build(
         Limits::default(),
         Build {
-            protocol: 2,
+            protocol: Build::current().protocol + 1,
             ..Build::current()
         },
     );
@@ -342,7 +342,7 @@ fn a_send_whose_retry_meets_another_protocol_is_unknown() {
     upgraded.start_build(
         Limits::default(),
         Build {
-            protocol: 2,
+            protocol: Build::current().protocol + 1,
             ..Build::current()
         },
     );

@@ -30,7 +30,7 @@ fn a_child_reads_its_instructions_and_replies() {
         herdr.params("tab.create"),
         [json!({
             "workspace_id": "w1", "cwd": work, "label": "fixer", "focus": false,
-            "env": {}
+            "env": {"FORGE_BROKER_DIR": world.daemon_directory()}
         })]
     );
     let session = herdr.chosen_session();
@@ -96,7 +96,10 @@ fn a_pi_child_in_an_account_of_its_own() {
     );
     // Nothing to wait for.
     assert!(spawned.ends_with("\nInstructions are c1.1\n"), "{spawned}");
-    assert_eq!(environment(&herdr), json!({"PI_CODING_AGENT_DIR": account}));
+    assert_eq!(
+        environment(&herdr),
+        json!({"PI_CODING_AGENT_DIR": account, "FORGE_BROKER_DIR": world.daemon_directory()})
+    );
     let started = herdr.params("agent.start").pop().unwrap();
     assert_eq!(started["kind"], "pi");
     let arguments: Vec<&str> = started["args"]
@@ -124,11 +127,18 @@ fn the_tab_gets_the_callers_account_and_nothing_else() {
     let world = World::new();
     let shell = Shell::at_prompt();
     let herdr = world.herdr_with(&shell);
+    // It reaches the daemon in the default directory, with no Forge variable set.
+    let default = world.root().join(".local/share");
+    std::fs::create_dir_all(&default).unwrap();
+    std::os::unix::fs::symlink(world.daemon_directory(), default.join("forge-broker")).unwrap();
     let planner = world
         .parent("planner")
+        .without_env("FORGE_BROKER_DIR")
         .env("CLAUDE_CONFIG_DIR", world.root())
         .env("PI_CODING_AGENT_DIR", "/elsewhere")
-        .env("ANTHROPIC_API_KEY", "key");
+        .env("ANTHROPIC_API_KEY", "key")
+        .env("BROKER_SOCKET", world.socket())
+        .env("FORGE_BROKER_LOG", "debug");
     let spawned = planner.run_input(&["spawn", "claude"], "Look.").ok();
     assert!(
         spawned.contains(&format!("(claude, account {})", "~/")),
@@ -142,6 +152,10 @@ fn the_tab_gets_the_callers_account_and_nothing_else() {
     let plain = planner.without_env("CLAUDE_CONFIG_DIR");
     plain.run_input(&["spawn", "claude"], "Look.").ok();
     assert_eq!(environment(&herdr), json!({}));
+    // An empty broker directory is the default one for the Child as well, so it stays empty.
+    let empty = plain.env("FORGE_BROKER_DIR", "");
+    empty.run_input(&["spawn", "claude"], "Look.").ok();
+    assert_eq!(environment(&herdr), json!({"FORGE_BROKER_DIR": ""}));
 }
 
 #[test]
@@ -296,4 +310,42 @@ fn a_session_that_was_not_chosen_is_unregistered() {
     let pi = world.pi(&herdr.chosen_session());
     let refused = pi.run(&["instructions"]).failed(5);
     assert!(refused.starts_with("not registered: "), "{refused}");
+}
+
+#[test]
+fn the_tab_gets_the_callers_forge_variables_as_they_are() {
+    let world = World::new();
+    let shell = Shell::at_prompt();
+    let herdr = world.herdr_with(&shell);
+    // The broker reads neither FORGE_HOME nor FORGE_PROFILE, so any value is passed on as it is.
+    let planner = world
+        .parent("planner")
+        .env("FORGE_HOME", "relative/home")
+        .env("FORGE_PROFILE", "");
+    planner.run_input(&["spawn", "claude"], "Look.").ok();
+    assert_eq!(
+        environment(&herdr),
+        json!({
+            "FORGE_HOME": "relative/home",
+            "FORGE_PROFILE": "",
+            "FORGE_BROKER_DIR": world.daemon_directory(),
+        })
+    );
+}
+
+#[test]
+fn a_relative_broker_directory_arrives_joined_to_the_callers_directory() {
+    let world = World::new();
+    let shell = Shell::at_prompt();
+    let herdr = world.herdr_with(&shell);
+    let inner = world.root().join("work/inner");
+    std::fs::create_dir(&inner).unwrap();
+    let planner = world
+        .parent("planner")
+        .env("FORGE_BROKER_DIR", "../../broker")
+        .in_directory(&inner);
+    let arguments = ["spawn", "claude", "--cwd", ".."];
+    planner.run_input(&arguments, "Look.").ok();
+    let joined = format!("{}/inner/../../broker", world.work());
+    assert_eq!(environment(&herdr), json!({"FORGE_BROKER_DIR": joined}));
 }

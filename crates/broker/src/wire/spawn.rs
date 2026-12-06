@@ -5,6 +5,7 @@ use crate::{
     reference::MessageRef,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Starts an Agent. Not `Debug`, so that its arguments stay out of logs.
 #[derive(Deserialize, Serialize)]
@@ -21,11 +22,35 @@ pub(crate) struct Spawn {
     /// The vendor's own arguments.
     pub(crate) arguments: Vec<String>,
     pub(crate) account: Account,
-    /// The `BROKER_SOCKET` of whoever spawns.
-    pub(crate) broker_socket: Option<String>,
+    /// The variables of whoever spawns that the Child gets too, those that are set.
+    pub(crate) forwarded: BTreeMap<Forwarded, String>,
     pub(crate) herdr: String,
     pub(crate) workspace: String,
     pub(crate) instructions: Body,
+}
+
+/// A variable that a Child gets from whoever spawns it, so that it reaches the same broker. The
+/// broker interprets only `FORGE_BROKER_DIR`, and that only as any client does.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub(crate) enum Forwarded {
+    #[serde(rename = "FORGE_HOME")]
+    Home,
+    #[serde(rename = "FORGE_PROFILE")]
+    Profile,
+    #[serde(rename = "FORGE_BROKER_DIR")]
+    BrokerDirectory,
+}
+
+impl Forwarded {
+    pub(crate) const ALL: [Self; 3] = [Self::Home, Self::Profile, Self::BrokerDirectory];
+
+    pub(crate) fn variable(self) -> &'static str {
+        match self {
+            Self::Home => "FORGE_HOME",
+            Self::Profile => "FORGE_PROFILE",
+            Self::BrokerDirectory => "FORGE_BROKER_DIR",
+        }
+    }
 }
 
 /// Who commands a Spawn.

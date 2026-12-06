@@ -308,8 +308,7 @@ fn a_repeated_spawn_must_be_the_same() {
         world.parent("another");
         let socket = world.side_socket("recorder");
         let listener = UnixListener::bind(&socket).unwrap();
-        // Spawn still passes on a BROKER_SOCKET that is set, as the socket it uses.
-        let planner = planner.through(&socket).env("BROKER_SOCKET", "set");
+        let planner = planner.through(&socket);
         let spawning = planner.start_input(
             &[
                 "spawn", "claude", "--name", "fixer", "--", "--model", "haiku",
@@ -337,7 +336,7 @@ fn a_repeated_spawn_must_be_the_same() {
             ("\"said\":false", "\"said\": true"),
             ("\"replace\":false", "\"replace\": true"),
             ("\"name\":\"fixer\"", "\"name\":null   "),
-            ("/recorder/broker.sock\"", "/recordes/broker.sock\""),
+            ("/recorder\"", "/recordes\""),
         ];
         // With a header that fits.
         let header = |text: &str| format!("content-length: {}", body(text).len());
@@ -354,6 +353,12 @@ fn a_repeated_spawn_must_be_the_same() {
         for (from, to) in kept.iter().chain(&compared) {
             refused_as_other_content(&world, &request, from, to);
         }
+        // Nothing but the Forge variables is forwarded.
+        let foreign = request.replace("\"FORGE_BROKER_DIR\":", "\"LD_LIBRARY_PATH\" :");
+        assert_ne!(foreign, request);
+        let refused = post(&world.socket(), &foreign);
+        assert!(refused.starts_with("HTTP/1.1 4"), "{refused}");
+        assert!(refused.contains("LD_LIBRARY_PATH"), "{refused}");
         let asked = ["tab.create", "agent.start"].map(|method| herdr.params(method).len());
         assert_eq!(asked, [1, 1]);
     }

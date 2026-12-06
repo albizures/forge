@@ -389,8 +389,8 @@ fn environment(request: &Spawn) -> Value {
         let variable = request.vendor.account_variable();
         environment.insert(variable.into(), request.account.directory.clone().into());
     }
-    if let Some(socket) = &request.broker_socket {
-        environment.insert("BROKER_SOCKET".into(), socket.clone().into());
+    for (variable, value) in &request.forwarded {
+        environment.insert(variable.variable().into(), value.clone().into());
     }
     environment.into()
 }

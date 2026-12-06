@@ -45,7 +45,7 @@ fn the_version_names_version_commit_protocol_and_schema() {
         [words[0], words[1], words[3], words[5]],
         ["forge-broker", "0.1.0", "protocol", "schema"]
     );
-    assert_eq!([words[4], words[6]], ["1", "1"]);
+    assert_eq!([words[4], words[6]], ["2", "1"]);
     assert_eq!(words.len(), 7, "{version}");
     // Without Git the commit is unknown, which is not this repository's case.
     assert!(words[2].len() == 7 && words[2].bytes().all(|byte| byte.is_ascii_hexdigit()));
