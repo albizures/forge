@@ -40,19 +40,25 @@ pub(crate) enum Restored {
     },
 }
 
-/// Restores the directory, whose lock the caller holds. A failure changed nothing, and is never
-/// one of the words that stop a supervisor.
+/// Restores the directory, whose lock the caller holds. A failure puts back whatever the
+/// restore had moved, or else says what to move back by hand, and is never one of the words that
+/// stop a supervisor.
 pub(crate) fn restore(directory: &Path) -> Result<Restored, Failure> {
-    restore_as(directory, SCHEMA).map_err(|failure| match failure.word {
-        Word::StoreRefused | Word::MigrationFailed => Failure {
-            word: Word::Refused,
-            ..failure
-        },
-        _ => failure,
+    restore_as(directory, SCHEMA, &mut |from, to| fs::rename(from, to)).map_err(|failure| {
+        match failure.word {
+            Word::StoreRefused | Word::MigrationFailed => Failure {
+                word: Word::Refused,
+                ..failure
+            },
+            _ => failure,
+        }
     })
 }
 
-fn restore_as(directory: &Path, newest: u32) -> Result<Restored, Failure> {
+/// Renames a file: `fs::rename`, unless a test makes it fail.
+type Rename<'a> = &'a mut dyn FnMut(&Path, &Path) -> io::Result<()>;
+
+fn restore_as(directory: &Path, newest: u32, rename: Rename<'_>) -> Result<Restored, Failure> {
     let database = directory.join(DATABASE);
     if !checks::exists(&database)? {
         return Ok(Restored::NoDatabase);
@@ -72,18 +78,118 @@ fn restore_as(directory: &Path, newest: u32) -> Result<Restored, Failure> {
     // A copy that was not finished never looks like a database.
     let unfinished = directory.join(format!("{DATABASE}.new"));
     open::discard(&unfinished).map_err(|error| cannot("remove an unfinished database", &error))?;
-    fs::copy(directory.join(&backup), &unfinished)
-        .and_then(|_| File::open(&unfinished)?.sync_all())
-        .map_err(|error| cannot("copy the backup", &error))?;
-    let set_aside = set_aside(directory, schema)?;
-    fs::rename(&unfinished, &database)
-        .and_then(|()| File::open(directory)?.sync_all())
-        .map_err(|error| cannot("put the backup in place", &error))?;
-    Ok(Restored::Replaced {
-        schema,
-        backup,
-        set_aside,
-    })
+    let mut moves = Moves {
+        directory,
+        rename,
+        done: Vec::new(),
+        made_folder: false,
+    };
+    let replaced = (|| {
+        fs::copy(directory.join(&backup), &unfinished)
+            .and_then(|_| File::open(&unfinished)?.sync_all())
+            .map_err(|error| ("copy the backup", error))?;
+        let set_aside = set_aside(&mut moves, schema)?;
+        moves
+            .rename(&format!("{DATABASE}.new"), DATABASE)
+            .and_then(|()| File::open(directory)?.sync_all())
+            .map_err(|error| ("put the backup in place", error))?;
+        Ok(set_aside)
+    })();
+    match replaced {
+        Ok(set_aside) => Ok(Restored::Replaced {
+            schema,
+            backup,
+            set_aside,
+        }),
+        Err(Stop::Failed(what, error)) => Err(moves.undo(what, &error)),
+        Err(Stop::Before(failure)) => Err(moves.undo_before(failure)),
+    }
+}
+
+/// Why a restore stopped after it began to change the directory.
+enum Stop {
+    /// A step failed.
+    Failed(&'static str, io::Error),
+    /// It stopped with this failure before it moved anything.
+    Before(Failure),
+}
+
+impl From<(&'static str, io::Error)> for Stop {
+    fn from((what, error): (&'static str, io::Error)) -> Self {
+        Self::Failed(what, error)
+    }
+}
+
+/// What a restore has moved, by paths inside the directory, so that a failure can move it back.
+struct Moves<'a> {
+    directory: &'a Path,
+    rename: Rename<'a>,
+    done: Vec<(String, String)>,
+    /// Whether the restore made `set-aside/`.
+    made_folder: bool,
+}
+
+impl Moves<'_> {
+    fn rename(&mut self, from: &str, to: &str) -> io::Result<()> {
+        (self.rename)(&self.directory.join(from), &self.directory.join(to))?;
+        self.done.push((from.to_owned(), to.to_owned()));
+        Ok(())
+    }
+
+    /// Moves everything back after a step failed, and removes the unfinished copy.
+    fn undo(self, what: &str, error: &io::Error) -> Failure {
+        let failed = format!("the restore could not {what} ({error})");
+        match self.put_back() {
+            Ok(()) => Failure::new(
+                Word::StorageError,
+                format!("{failed}. Nothing was changed."),
+            ),
+            Err(by_hand) => Failure::new(Word::StorageError, format!("{failed}, {by_hand}")),
+        }
+    }
+
+    /// Tidies up after a failure that came before anything was moved.
+    fn undo_before(self, failure: Failure) -> Failure {
+        debug_assert!(self.done.is_empty());
+        if let Err(by_hand) = self.put_back() {
+            tracing::warn!(by_hand, "a failed restore could not tidy up after itself");
+        }
+        failure
+    }
+
+    /// Undoes the moves, newest first, then removes `set-aside/` if the restore made it and the
+    /// unfinished copy. What could not be undone is returned as what to do by hand.
+    fn put_back(mut self) -> Result<(), String> {
+        let unfinished = self.directory.join(format!("{DATABASE}.new"));
+        while let Some((from, to)) = self.done.pop() {
+            if let Err(error) = fs::rename(self.directory.join(&to), self.directory.join(&from)) {
+                self.done.push((from, to));
+                let by_hand: Vec<_> = self
+                    .done
+                    .iter()
+                    .rev()
+                    .map(|(from, to)| format!("{to} back to {from}"))
+                    .collect();
+                return Err(format!(
+                    "and could not undo it ({error}). Move {} by hand, and then remove {DATABASE}.new.",
+                    by_hand.join(", then ")
+                ));
+            }
+        }
+        let folder = self.directory.join(SET_ASIDE);
+        let tidied = (|| {
+            if self.made_folder {
+                fs::remove_dir(&folder)?;
+            }
+            open::discard(&unfinished)?;
+            File::open(self.directory)?.sync_all()
+        })();
+        if let Err(error) = tidied {
+            // Everything is back where it was; only leftovers no broker reads may remain.
+            tracing::warn!(%error, "a failed restore could not tidy up after itself");
+        }
+        Ok(())
+    }
 }
 
 /// Runs a live database's checks on a copy of the database and its journal, so that `SQLite`
@@ -201,13 +307,12 @@ fn opens(backups: &Path, name: &str, schema: u32) -> Result<bool, Failure> {
 
 /// Moves the database, and then its journal if it has one, into `set-aside/`, named by the time
 /// and its schema, and returns its new path inside the directory.
-fn set_aside(directory: &Path, schema: u32) -> Result<String, Failure> {
-    let folder = directory.join(SET_ASIDE);
+fn set_aside(moves: &mut Moves<'_>, schema: u32) -> Result<String, Stop> {
+    let folder = moves.directory.join(SET_ASIDE);
     match DirBuilder::new().mode(0o700).create(&folder) {
-        Err(error) if error.kind() != ErrorKind::AlreadyExists => {
-            return Err(cannot("make the folder for set-aside databases", &error));
-        }
-        _ => {}
+        Ok(()) => moves.made_folder = true,
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(("make the folder for set-aside databases", error).into()),
     }
     let time = Connection::open_in_memory()
         .and_then(|sqlite| {
@@ -215,32 +320,28 @@ fn set_aside(directory: &Path, schema: u32) -> Result<String, Failure> {
                 row.get::<_, String>(0)
             })
         })
-        .map_err(|error| cannot("read the time", &io::Error::other(error)))?;
-    let name = format!("schema-{schema}-{time}.sqlite3");
+        .map_err(|error| ("read the time", io::Error::other(error)))?;
+    let name = format!("{SET_ASIDE}/schema-{schema}-{time}.sqlite3");
     let journal = |name: &str| format!("{name}-journal");
-    for taken in [folder.join(&name), folder.join(journal(&name))] {
-        if checks::exists(&taken)? {
-            return Err(Failure::refused(format!(
-                "{SET_ASIDE}/{} already exists. Nothing was changed.",
-                taken.file_name().unwrap_or_default().to_string_lossy()
-            )));
+    for taken in [name.clone(), journal(&name)] {
+        if checks::exists(&moves.directory.join(&taken)).map_err(Stop::Before)? {
+            return Err(Stop::Before(Failure::refused(format!(
+                "{taken} already exists. Nothing was changed."
+            ))));
         }
     }
     // The database first: a journal left alone is refused, while a database without its journal
     // could be read as if its unfinished transaction had been made.
-    let moved = || {
-        fs::rename(directory.join(DATABASE), folder.join(&name))?;
-        match fs::rename(
-            directory.join(journal(DATABASE)),
-            folder.join(journal(&name)),
-        ) {
+    let mut move_both = || {
+        moves.rename(DATABASE, &name)?;
+        match moves.rename(&journal(DATABASE), &journal(&name)) {
             Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
             _ => {}
         }
         File::open(&folder)?.sync_all()
     };
-    moved().map_err(|error| cannot("set the database aside", &error))?;
-    Ok(format!("{SET_ASIDE}/{name}"))
+    move_both().map_err(|error| ("set the database aside", error))?;
+    Ok(name)
 }
 
 fn cannot(what: &str, error: &io::Error) -> Failure {
@@ -248,4 +349,82 @@ fn cannot(what: &str, error: &io::Error) -> Failure {
         Word::StorageError,
         format!("the restore could not {what} ({error})."),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SCHEMA, restore_as};
+    use crate::{
+        failure::Word,
+        paths::{BACKUPS, DATABASE},
+        store::Store,
+    };
+    use rusqlite::Connection;
+    use std::{
+        collections::BTreeMap,
+        fs, io,
+        path::{Path, PathBuf},
+        time::Duration,
+    };
+
+    /// Every entry under `directory`, by its path inside it, with a file's contents.
+    fn tree(directory: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut found = BTreeMap::new();
+        let mut pending = vec![directory.to_owned()];
+        while let Some(next) = pending.pop() {
+            for entry in fs::read_dir(&next).unwrap() {
+                let path = entry.unwrap().path();
+                let inside = path.strip_prefix(directory).unwrap().to_owned();
+                if path.is_dir() {
+                    pending.push(path);
+                    found.insert(inside, Vec::new());
+                } else {
+                    found.insert(inside, fs::read(&path).unwrap());
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn a_restore_that_fails_halfway_puts_everything_back() {
+        for failing in 1..=3 {
+            let directory = tempfile::tempdir().unwrap();
+            let directory = directory.path();
+            drop(Store::open(directory, Duration::from_secs(5)).unwrap());
+            fs::create_dir(directory.join(BACKUPS)).unwrap();
+            fs::copy(
+                directory.join(DATABASE),
+                directory
+                    .join(BACKUPS)
+                    .join(format!("schema-{SCHEMA}-20260101T000000.000Z.sqlite3")),
+            )
+            .unwrap();
+            Connection::open(directory.join(DATABASE))
+                .unwrap()
+                .pragma_update(None, "user_version", SCHEMA + 1)
+                .unwrap();
+            fs::write(directory.join(format!("{DATABASE}-journal")), "unfinished").unwrap();
+            let before = tree(directory);
+            let mut renames = 0;
+            let mut rename = |from: &Path, to: &Path| {
+                renames += 1;
+                if renames == failing {
+                    return Err(io::Error::other("injected"));
+                }
+                fs::rename(from, to)
+            };
+
+            let failure = restore_as(directory, SCHEMA, &mut rename).unwrap_err();
+
+            assert_eq!(failure.word, Word::StorageError, "{failing}: {failure}");
+            assert!(
+                failure
+                    .message
+                    .ends_with("(injected). Nothing was changed."),
+                "{failing}: {failure}"
+            );
+            assert_eq!(tree(directory), before, "{failing}");
+        }
+    }
 }
