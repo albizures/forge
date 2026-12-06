@@ -14,6 +14,7 @@ use std::{
     io::{self, ErrorKind},
     os::unix::fs::DirBuilderExt,
     path::Path,
+    time::Duration,
 };
 
 /// Where a database that a restore replaced is kept. It is never read, and never counts as a
@@ -25,7 +26,8 @@ pub(crate) const SET_ASIDE: &str = "set-aside";
 pub(crate) enum Restored {
     /// There is no database to replace.
     NoDatabase,
-    /// The database has this schema, which this broker can open, and was left as it is.
+    /// The database has this schema, which this broker can open, passes the checks of a live
+    /// database, and was left as it is.
     Openable(u32),
     /// The database, of a later schema, was set aside and a backup put in its place.
     Replaced {
@@ -58,7 +60,7 @@ fn restore_as(directory: &Path, newest: u32) -> Result<Restored, Failure> {
     let schema = checks::header_schema(&database)?;
     if schema <= newest {
         checks::known(schema, newest)?;
-        return Ok(Restored::Openable(schema));
+        return Ok(Restored::Openable(contents(directory, newest)?));
     }
     let Some(backup) = newest_backup(directory, newest)? else {
         return Err(Failure::refused(format!(
@@ -83,6 +85,36 @@ fn restore_as(directory: &Path, newest: u32) -> Result<Restored, Failure> {
         set_aside,
     })
 }
+
+/// Runs a live database's checks on a copy of the database and its journal, so that `SQLite`
+/// undoes an unfinished transaction in the copy and never in the database, and returns the
+/// schema. The copy is removed.
+fn contents(directory: &Path, newest: u32) -> Result<u32, Failure> {
+    let copy = directory.join(format!("{DATABASE}.check"));
+    open::discard(&copy).map_err(|error| cannot("remove an unfinished check", &error))?;
+    let checked = (|| {
+        fs::copy(directory.join(DATABASE), &copy)
+            .map_err(|error| cannot("copy the database to check it", &error))?;
+        let mut journal = copy.clone().into_os_string();
+        journal.push("-journal");
+        match fs::copy(directory.join(format!("{DATABASE}-journal")), &journal) {
+            Err(error) if error.kind() != ErrorKind::NotFound => {
+                return Err(cannot("copy the database's journal to check it", &error));
+            }
+            _ => {}
+        }
+        let connection =
+            open::connect(&copy, CHECKING).map_err(|error| checks::unusable(&error))?;
+        checks::contents(&connection, newest)
+    })();
+    if let Err(error) = open::discard(&copy) {
+        tracing::warn!(%error, "the copy of a checked database could not be removed");
+    }
+    checked
+}
+
+/// How long checking a copy waits for a lock, which nobody else takes.
+const CHECKING: Duration = Duration::from_secs(5);
 
 /// The name in `backups/` of the newest backup with a schema from 1 to `newest` that passes the
 /// checks of a database, if there is one.

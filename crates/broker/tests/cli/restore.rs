@@ -294,3 +294,21 @@ fn a_restore_is_refused_while_a_daemon_runs() {
     assert_eq!(tree(&directory), before);
     daemon.terminate().failed(0);
 }
+
+#[test]
+fn a_damaged_database_this_broker_could_open_is_left_untouched() {
+    let world = stopped_with(&["planner"]);
+    let directory = world.daemon_directory();
+    let mut damaged = fs::read(database(&directory)).unwrap();
+    damaged[4096..4196].fill(0xff);
+    fs::write(database(&directory), &damaged).unwrap();
+    let before = tree(&directory);
+
+    let refused = restore(&world, &directory).failed(1);
+
+    assert!(
+        refused.starts_with("refused: broker.sqlite3 is damaged. It was left untouched.\n"),
+        "{refused}"
+    );
+    assert_eq!(tree(&directory), before);
+}
