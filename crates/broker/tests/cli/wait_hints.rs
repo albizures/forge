@@ -19,18 +19,20 @@ fn send_suggests_to_wait_for_the_reply() {
             .run_input(&["send", "reviewer", "--request"], "Review it.")
             .ok();
         assert!(
-            sent.ends_with(&format!("\nnext: broker wait {conversation}.1 {how}\n")),
+            sent.ends_with(&format!(
+                "\nnext: forge-broker wait {conversation}.1 {how}\n"
+            )),
             "{sent}"
         );
         let sent = caller.run_input(&["send", conversation], "And that.").ok();
-        assert!(!sent.contains("broker wait"), "{sent}");
+        assert!(!sent.contains("forge-broker wait"), "{sent}");
         reviewer.send(conversation, "Later.");
         let sent = caller
             .run_input(&["send", conversation, "--request"], "Another.")
             .ok();
         assert!(
             sent.ends_with(&format!(
-                "\nnext: broker read {conversation} (1 unread), then broker wait {conversation}.4 {how}\n"
+                "\nnext: forge-broker read {conversation} (1 unread), then forge-broker wait {conversation}.4 {how}\n"
             )),
             "{sent}"
         );
@@ -47,7 +49,7 @@ fn send_suggests_no_wait_that_would_end_at_once() {
     let sent = planner
         .run_input(&["send", "reviewer", "--request"], "Review it.")
         .ok();
-    assert!(!sent.contains("broker wait"), "{sent}");
+    assert!(!sent.contains("forge-broker wait"), "{sent}");
 }
 
 #[test]
@@ -60,7 +62,7 @@ fn inbox_suggests_to_wait_for_replies() {
         let listed = caller.run(&["inbox"]).ok();
         assert!(
             listed.contains(&format!(
-                "\nyou await a Reply, with: broker wait <request> {how}\n  c"
+                "\nyou await a Reply, with: forge-broker wait <request> {how}\n  c"
             )),
             "{listed}"
         );
@@ -79,8 +81,8 @@ fn read_suggests_to_wait_for_the_answer_to_a_question() {
         let read = caller.run(&["read", &format!("c{number}")]).ok();
         assert!(
             read.ends_with(&format!(
-                "next: do it, then broker reply c{number}.1; to ask first, broker send c{number}, \
-                 then broker wait c{number} {how}\n"
+                "next: do it, then forge-broker reply c{number}.1; to ask first, forge-broker send c{number}, \
+                 then forge-broker wait c{number} {how}\n"
             )),
             "{read}"
         );

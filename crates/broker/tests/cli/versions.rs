@@ -1,6 +1,6 @@
 //! CLI and daemon must speak the same protocol.
 use crate::support::{World, short};
-use broker::{Build, Limits};
+use forge_broker::{Build, Limits};
 use std::{
     io::{Read, Write},
     os::unix::net::UnixStream,
@@ -21,7 +21,7 @@ fn a_mismatch_names_both_builds_and_who_must_act() {
             3,
             2,
             "version mismatch: this broker is aaaaaaa (protocol 3), the daemon bbbbbbb (protocol 2).\n\
-             next: tell your user to run broker daemon restart.\n",
+             next: tell your user to restart the daemon.\n",
         ),
         (
             2,
@@ -73,6 +73,6 @@ fn the_protocol_is_checked_before_the_path_and_the_body() {
             "{head}host: broker\r\nconnection: close\r\ncontent-length: 8\r\n\r\nnot json"
         ));
         assert!(answer.starts_with("HTTP/1.1 426 "), "{head}: {answer}");
-        assert!(answer.contains("x-broker-protocol: 1\r\n"), "{answer}");
+        assert!(answer.contains("x-broker-protocol: 2\r\n"), "{answer}");
     }
 }

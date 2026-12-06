@@ -80,7 +80,7 @@ impl Directory {
         assert_eq!(failure.word, Word::MigrationFailed, "{failure}");
         assert_eq!(
             failure.next.as_deref(),
-            Some("see Restore a backup in docs/broker.md of the Forge repository.")
+            Some("see Restore a backup in crates/broker/README.md of the Forge repository.")
         );
         failure
     }
@@ -252,7 +252,7 @@ fn a_damaged_older_database_is_refused_before_it_is_backed_up() {
 
     let refused = directory.open(&schema(&[ADD_AGES])).err().unwrap();
 
-    assert_eq!(refused.word, Word::Refused, "{refused}");
+    assert_eq!(refused.word, Word::StoreRefused, "{refused}");
     assert_eq!(directory.bytes(), bytes);
     assert!(!directory.0.path().join("backups").exists());
 }

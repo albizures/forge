@@ -3,7 +3,7 @@ use crate::support::{
     Caller, Proxy, Ran, Shell, World, body, brief, herdr::claude, post, record,
     refused_as_other_content, short,
 };
-use broker::Limits;
+use forge_broker::Limits;
 use std::{
     os::unix::net::UnixListener,
     path::Path,
@@ -23,7 +23,7 @@ fn a_child_that_is_not_seen_is_uncertain() {
         format!(
             "uncertain: fixer (claude, account ~/.claude) in {} may be running, but its Session was not seen. \
              Its Instructions are c1.1.\n\
-             next: look at pane w1:p7 of {}. broker agents fixer shows whether it was seen later.\n",
+             next: look at pane w1:p7 of {}. forge-broker agents fixer shows whether it was seen later.\n",
             world.work(),
             world.herdr_socket().display()
         )
@@ -101,10 +101,10 @@ fn a_retry_finds_the_first_attempt_and_starts_nothing() {
     let shell = Shell::at_prompt();
     let herdr = world.herdr_with(&shell);
     let planner = world.parent("planner");
-    let socket = world.root().join("proxy.sock");
+    let socket = world.side_socket("proxy");
     let proxy = Proxy::start(&socket, &world.socket(), 1);
     let spawned = planner
-        .env("BROKER_SOCKET", &socket)
+        .through(&socket)
         .run_input(&["spawn", "claude", "--name", "fixer"], "Fix it.")
         .ok();
     assert!(spawned.starts_with("started fixer "), "{spawned}");
@@ -123,10 +123,10 @@ fn a_repeated_spawn_with_the_name_that_was_made_up_is_another() {
             herdr.refuse("agent.start", "agent_name_taken");
         }
         let planner = world.parent("planner");
-        let socket = world.root().join("recorder.sock");
+        let socket = world.side_socket("recorder");
         let listener = UnixListener::bind(&socket).unwrap();
         let spawning = planner
-            .env("BROKER_SOCKET", &socket)
+            .through(&socket)
             .start_input(&["spawn", "claude"], "Fix it.");
         let (request, _) = record(&listener, &world.socket());
         spawning.end();
@@ -143,17 +143,17 @@ fn a_repeated_spawn_with_the_name_that_was_made_up_is_another() {
 /// Spawns `fixer` with every answer lost, long before the daemon gives up. Returns the check that
 /// it prints, as arguments.
 fn lost(world: &World, planner: &Caller, daemon: &Path, limits: Limits) -> Vec<String> {
-    let socket = world.root().join("proxy.sock");
+    let socket = world.side_socket("proxy");
     let _proxy = Proxy::start(&socket, daemon, usize::MAX);
     let spawn = ["spawn", "claude", "--name", "fixer"];
     let unknown = planner
         .clone()
-        .env("BROKER_SOCKET", &socket)
-        .run_build_input(limits, broker::Build::current(), &spawn, "Fix it.")
+        .through(&socket)
+        .run_build_input(limits, forge_broker::Build::current(), &spawn, "Fix it.")
         .failed(7);
     let check = unknown
         .strip_prefix(
-            "unknown: the answer to this spawn was lost; it may have been done.\nnext: broker ",
+            "unknown: the answer to this spawn was lost; it may have been done.\nnext: forge-broker ",
         )
         .and_then(|check| {
             check.strip_suffix(
@@ -306,9 +306,10 @@ fn a_repeated_spawn_must_be_the_same() {
         }
         let planner = world.parent("planner");
         world.parent("another");
-        let socket = world.root().join("recorder.sock");
+        let socket = world.side_socket("recorder");
         let listener = UnixListener::bind(&socket).unwrap();
-        let spawning = planner.env("BROKER_SOCKET", &socket).start_input(
+        let planner = planner.through(&socket);
+        let spawning = planner.start_input(
             &[
                 "spawn", "claude", "--name", "fixer", "--", "--model", "haiku",
             ],
@@ -335,7 +336,7 @@ fn a_repeated_spawn_must_be_the_same() {
             ("\"said\":false", "\"said\": true"),
             ("\"replace\":false", "\"replace\": true"),
             ("\"name\":\"fixer\"", "\"name\":null   "),
-            ("/recorder.sock\"", "/recordes.sock\""),
+            ("/recorder\"", "/recordes\""),
         ];
         // With a header that fits.
         let header = |text: &str| format!("content-length: {}", body(text).len());
@@ -352,6 +353,12 @@ fn a_repeated_spawn_must_be_the_same() {
         for (from, to) in kept.iter().chain(&compared) {
             refused_as_other_content(&world, &request, from, to);
         }
+        // Nothing but the Forge variables is forwarded.
+        let foreign = request.replace("\"FORGE_BROKER_DIR\":", "\"LD_LIBRARY_PATH\" :");
+        assert_ne!(foreign, request);
+        let refused = post(&world.socket(), &foreign);
+        assert!(refused.starts_with("HTTP/1.1 4"), "{refused}");
+        assert!(refused.contains("LD_LIBRARY_PATH"), "{refused}");
         let asked = ["tab.create", "agent.start"].map(|method| herdr.params(method).len());
         assert_eq!(asked, [1, 1]);
     }

@@ -17,7 +17,7 @@ pub struct DaemonProcess {
 }
 
 impl DaemonProcess {
-    /// Runs `broker daemon run` with these further arguments, and returns once it has started.
+    /// Runs `forge-broker daemon run` with these further arguments, and returns once it has started.
     pub fn start(caller: &Caller, args: &[&str]) -> Self {
         Self::spawn(caller.command(&[&["daemon", "run"], args].concat()))
     }

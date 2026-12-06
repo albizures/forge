@@ -26,7 +26,7 @@ fn an_unknown_name_is_refused() {
     let world = World::new();
     assert_eq!(
         world.person().run(&["agents", "nobody"]).failed(1),
-        "refused: nobody is called nobody. broker agents lists Names.\n"
+        "refused: nobody is called nobody. forge-broker agents lists Names.\n"
     );
 }
 
@@ -68,7 +68,7 @@ fn the_list_stops_at_20_agents() {
         (lines.pop().unwrap(), lines)
     };
     assert_eq!(rows.len(), 20, "{listed}");
-    assert_eq!(rest, "and 1 more; broker agents --retired lists all");
+    assert_eq!(rest, "and 1 more; forge-broker agents --retired lists all");
     // The one not seen for longest is left out.
     assert!(!names(&listed).contains(&"agent-0"), "{listed}");
     let all = world.person().run(&["agents", "--retired"]).ok();

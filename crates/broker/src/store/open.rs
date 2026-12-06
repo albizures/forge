@@ -122,7 +122,7 @@ fn build(path: &Path, busy: Duration, schema: &Schema) -> rusqlite::Result<()> {
 }
 
 /// Opens a file without reading it.
-fn connect(path: &Path, busy: Duration) -> rusqlite::Result<Connection> {
+pub(super) fn connect(path: &Path, busy: Duration) -> rusqlite::Result<Connection> {
     let connection = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,

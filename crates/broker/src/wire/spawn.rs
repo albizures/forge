@@ -5,6 +5,7 @@ use crate::{
     reference::MessageRef,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Starts an Agent. Not `Debug`, so that its arguments stay out of logs.
 #[derive(Deserialize, Serialize)]
@@ -21,11 +22,51 @@ pub(crate) struct Spawn {
     /// The vendor's own arguments.
     pub(crate) arguments: Vec<String>,
     pub(crate) account: Account,
-    /// The `BROKER_SOCKET` of whoever spawns.
-    pub(crate) broker_socket: Option<String>,
+    /// The variables of whoever spawns that the Child gets too, those that are set.
+    pub(crate) forwarded: BTreeMap<Forwarded, String>,
     pub(crate) herdr: String,
     pub(crate) workspace: String,
     pub(crate) instructions: Body,
+}
+
+/// A variable that a Child gets from whoever spawns it, so that it reaches the same broker. The
+/// broker interprets only `FORGE_BROKER_DIR`, and that only as any client does. On the wire it is
+/// the variable's name.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(into = "&str", try_from = "String")]
+pub(crate) enum Forwarded {
+    Home,
+    Profile,
+    BrokerDirectory,
+}
+
+impl Forwarded {
+    pub(crate) const ALL: [Self; 3] = [Self::Home, Self::Profile, Self::BrokerDirectory];
+
+    pub(crate) fn variable(self) -> &'static str {
+        match self {
+            Self::Home => "FORGE_HOME",
+            Self::Profile => "FORGE_PROFILE",
+            Self::BrokerDirectory => "FORGE_BROKER_DIR",
+        }
+    }
+}
+
+impl From<Forwarded> for &str {
+    fn from(forwarded: Forwarded) -> Self {
+        forwarded.variable()
+    }
+}
+
+impl TryFrom<String> for Forwarded {
+    type Error = String;
+
+    fn try_from(variable: String) -> Result<Self, String> {
+        Self::ALL
+            .into_iter()
+            .find(|forwarded| forwarded.variable() == variable)
+            .ok_or_else(|| format!("{variable} is not a variable that a Child gets"))
+    }
 }
 
 /// Who commands a Spawn.
@@ -148,7 +189,7 @@ impl Operation for Spawn {
 
     fn check_if_lost(&self) -> Option<String> {
         Some(format!(
-            "broker agents {}; it says what became of this Spawn, if there was one. Do this before spawning again.",
+            "forge-broker agents {}; it says what became of this Spawn, if there was one. Do this before spawning again.",
             self.id
         ))
     }

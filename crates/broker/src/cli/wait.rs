@@ -65,7 +65,7 @@ pub(super) fn long(vendor: Vendor, targets: &str) -> String {
         Vendor::Claude => "run in the background",
         Vendor::Pi => "in the foreground",
     };
-    format!("broker wait{space}{targets} --timeout 12h ({how})")
+    format!("forge-broker wait{space}{targets} --timeout 12h ({how})")
 }
 
 pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
@@ -165,7 +165,7 @@ fn print_arrivals(arrivals: &[Arrival], out: &mut dyn Write) -> io::Result<()> {
                     Kind::Request => writeln!(out, "mail: {message} from {sender} (Request)")?,
                     Kind::Message => writeln!(out, "mail: {message} from {sender}")?,
                 }
-                let read = format!("broker read {}", message.conversation);
+                let read = format!("forge-broker read {}", message.conversation);
                 if !reads.contains(&read) {
                     reads.push(read);
                 }

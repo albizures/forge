@@ -196,10 +196,15 @@ Run by hand, without `--dir`, a Tool may default its directory to:
 2. else `$HOME/.local/share/forge-<name>`. `XDG_DATA_HOME` is ignored, and an empty `HOME` counts
    as unset.
 
-`FORGE_<NAME>_DIR` is the only Forge variable a Tool reads. It never reads `FORGE_HOME` or
-`FORGE_PROFILE` and never works out a Profile's path: forgeup's Tool Shim does that and sets
-`FORGE_<NAME>_DIR`. Profiles and the Forge Home layout belong to forgeup and are not part of the
-contract.
+`FORGE_<NAME>_DIR` is the only Forge variable a Tool uses. A Tool never looks at `FORGE_HOME` or
+`FORGE_PROFILE` to find its data or a Profile, and never works out a Profile's path: forgeup's Tool
+Shim does that and sets `FORGE_<NAME>_DIR`. Profiles and the Forge Home layout belong to forgeup and
+are not part of the contract.
+
+A Tool may copy `FORGE_HOME` and `FORGE_PROFILE` unchanged, and its own `FORGE_<NAME>_DIR` made
+absolute, into the environment of a process started at its request, so that the process reaches the
+same Profile. The broker does this when it spawns an agent. The Tool does nothing else with those
+values.
 
 ## Proving conformance
 

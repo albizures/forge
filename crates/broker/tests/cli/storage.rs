@@ -1,6 +1,6 @@
 //! What is stored, and what the daemon refuses to touch.
 use crate::support::{DaemonProcess, World, short};
-use broker::{Daemon, DaemonConfig, Failure, Limits, Word};
+use forge_broker::{Daemon, DaemonConfig, Failure, Limits, Word};
 use rusqlite::Connection;
 use std::{
     fs::{self, File},
@@ -18,10 +18,18 @@ fn refused_start(world: &World) -> Failure {
     Daemon::start(DaemonConfig {
         directory: world.daemon_directory(),
         limits: short(),
-        build: broker::Build::current(),
+        build: forge_broker::Build::current(),
     })
     .err()
     .expect("a refusal")
+}
+
+/// Runs the built binary's `daemon run`, which must stop by itself, and returns its exit code.
+fn run_daemon(world: &World, directory: &Path) -> i32 {
+    world
+        .person()
+        .run(&["daemon", "run", "--dir", directory.to_str().unwrap()])
+        .code
 }
 
 fn files(directory: &Path) -> Vec<String> {
@@ -190,11 +198,12 @@ fn a_database_that_is_not_the_brokers_own_is_refused_untouched() {
         let directory = world.daemon_directory();
         fs::write(database(&world), &bytes).unwrap();
         let refused = refused_start(&world);
-        assert_eq!(refused.word, Word::Refused, "{case}: {refused}");
+        assert_eq!(refused.word, Word::StoreRefused, "{case}: {refused}");
+        assert_eq!(run_daemon(&world, &directory), 8, "{case}");
         assert!(refused.message.contains("left untouched"), "{refused}");
         assert_eq!(
             refused.next.as_deref(),
-            Some("see Restore a backup in docs/broker.md of the Forge repository."),
+            Some("see Restore a backup in crates/broker/README.md of the Forge repository."),
             "{case}"
         );
         assert_eq!(fs::read(database(&world)).unwrap(), bytes, "{case}");
@@ -218,7 +227,7 @@ fn an_interrupted_creation_is_done_again() {
 
 #[test]
 fn a_missing_database_is_not_replaced_when_something_remains_of_it() {
-    let instructions = "see Restore a backup in docs/broker.md of the Forge repository.";
+    let instructions = "see Restore a backup in crates/broker/README.md of the Forge repository.";
     let remains = [
         ("backups/made-by-hand", "backups exist"),
         ("broker.sqlite3-journal", "unfinished transaction"),
@@ -237,7 +246,8 @@ fn a_missing_database_is_not_replaced_when_something_remains_of_it() {
         let before = files(&directory);
 
         let refused = refused_start(&world);
-        assert_eq!(refused.word, Word::Refused, "{refused}");
+        assert_eq!(refused.word, Word::StoreRefused, "{refused}");
+        assert_eq!(run_daemon(&world, &directory), 8, "{reason}");
         assert!(refused.message.contains(reason), "{refused}");
         assert_eq!(refused.next.as_deref(), Some(instructions));
         assert_eq!(files(&directory), before);

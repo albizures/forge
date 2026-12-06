@@ -5,16 +5,14 @@ mod process;
 mod proxy;
 mod recorder;
 mod shell;
-mod systemctl;
 
 pub use herdr::FakeHerdr;
 pub use process::DaemonProcess;
 pub use proxy::Proxy;
 pub use recorder::{body, post, record, refused_as_other_content};
 pub use shell::Shell;
-pub use systemctl::Systemctl;
 
-use broker::{Build, Daemon, DaemonConfig, Invocation, Limits};
+use forge_broker::{Build, Daemon, DaemonConfig, Invocation, Limits};
 use serde_json::json;
 use std::{
     collections::BTreeMap,
@@ -142,6 +140,14 @@ impl World {
         self.daemon_directory().join("broker.sock")
     }
 
+    /// A socket at `broker.sock` in a new directory of this name, for something that stands in for
+    /// the daemon. A caller reaches it [`through`](Caller::through) that directory.
+    pub fn side_socket(&self, name: &str) -> PathBuf {
+        let directory = self.root.path().join(name);
+        std::fs::create_dir(&directory).unwrap();
+        directory.join("broker.sock")
+    }
+
     /// Starts the daemon as its own process instead, with the real time limits.
     pub fn daemon_process(&self) -> DaemonProcess {
         let directory = self.daemon_directory();
@@ -153,9 +159,9 @@ impl World {
         Caller {
             env: BTreeMap::from([
                 ("HOME".into(), self.root.path().into()),
-                // Holds nothing that a test does not put there, so no test reaches a real systemctl.
+                // Holds nothing that a test does not put there, so no test reaches a real program.
                 ("PATH".into(), self.root.path().join("bin").into()),
-                ("BROKER_SOCKET".into(), self.socket().into()),
+                ("FORGE_BROKER_DIR".into(), self.daemon_directory().into()),
                 ("TZ".into(), "UTC".into()),
             ]),
             directory: self.root.path().join("work"),
@@ -254,6 +260,17 @@ impl Caller {
             .env("HERDR_PANE_ID", "w9:p9")
     }
 
+    /// Points `FORGE_BROKER_DIR` at the directory of this socket, which must be `broker.sock`.
+    pub fn through(self, socket: &Path) -> Self {
+        assert_eq!(
+            socket.file_name().unwrap(),
+            "broker.sock",
+            "{}",
+            socket.display()
+        );
+        self.env("FORGE_BROKER_DIR", socket.parent().unwrap())
+    }
+
     pub fn without_env(mut self, name: &str) -> Self {
         self.env.remove(&OsString::from(name));
         self
@@ -266,7 +283,7 @@ impl Caller {
 
     /// The real binary, ready to run as this caller.
     pub fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_broker"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_forge-broker"));
         command
             .args(args)
             .env_clear()
@@ -356,9 +373,9 @@ impl Caller {
         stdout: &mut dyn Write,
     ) -> (i32, String) {
         let mut stderr = Vec::new();
-        let code = broker::run(
+        let code = forge_broker::run(
             Invocation {
-                args: std::iter::once("broker")
+                args: std::iter::once("forge-broker")
                     .chain(args.iter().copied())
                     .map(Into::into)
                     .collect(),

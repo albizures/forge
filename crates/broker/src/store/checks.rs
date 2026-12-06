@@ -6,7 +6,7 @@ use crate::{
 use rusqlite::{Connection, ErrorCode};
 use std::{
     fs::{self, File},
-    io::{ErrorKind, Read},
+    io::{self, ErrorKind, Read},
     path::Path,
 };
 
@@ -16,7 +16,11 @@ pub(super) const APPLICATION_ID: u32 = 0x4252_4b52;
 /// Refuses to take a missing database for one that never was.
 pub(super) fn nothing_remains(directory: &Path) -> Result<(), Failure> {
     let missing = |what: &str| {
-        Err(Failure::refused(format!("{DATABASE} is missing, but {what}.")).next(INSTRUCTIONS))
+        Err(Failure::new(
+            Word::StoreRefused,
+            format!("{DATABASE} is missing, but {what}."),
+        )
+        .next(INSTRUCTIONS))
     };
     // `SQLite` would undo it in the new database.
     if exists(&directory.join(format!("{DATABASE}-journal")))? {
@@ -42,29 +46,50 @@ pub(super) fn exists(path: &Path) -> Result<bool, Failure> {
 /// Reads the file's header without `SQLite`, which may write to a database by opening it, and
 /// refuses one that is not a broker's or that this broker does not know.
 pub(super) fn header(path: &Path, newest: u32) -> Result<(), Failure> {
+    known(header_schema(path)?, newest)
+}
+
+/// Reads the file's header as [`header`] does, and returns the schema it names, whatever it is.
+pub(super) fn header_schema(path: &Path) -> Result<u32, Failure> {
+    match read_header(path).map_err(|error| unusable(&error))? {
+        Header::Schema(schema) => Ok(schema),
+        Header::Not(what) => Err(refused(what)),
+    }
+}
+
+/// What a file's header says.
+pub(super) enum Header {
+    /// It is a broker's database of this schema, whatever the schema is.
+    Schema(u32),
+    /// It is not a database a broker could use, for this reason.
+    Not(&'static str),
+}
+
+/// Reads the file's header without `SQLite`. Only a file that could not be read is an error.
+pub(super) fn read_header(path: &Path) -> io::Result<Header> {
     let mut header = [0_u8; 100];
     match File::open(path).and_then(|mut file| file.read_exact(&mut header)) {
         Err(error) if error.kind() == ErrorKind::UnexpectedEof => {
-            return Err(refused("is not a database"));
+            return Ok(Header::Not("is not a database"));
         }
-        result => result.map_err(|error| unusable(&error))?,
+        result => result?,
     }
     let number = |at: usize| {
         u32::from_be_bytes([header[at], header[at + 1], header[at + 2], header[at + 3]])
     };
     if !header.starts_with(b"SQLite format 3\0") {
-        return Err(refused("is not a database"));
+        return Ok(Header::Not("is not a database"));
     }
     if number(68) != APPLICATION_ID {
-        return Err(refused("is not a broker database"));
+        return Ok(Header::Not("is not a broker database"));
     }
     // What the header says would not be the whole truth.
     if header[18..20] != [1, 1] {
-        return Err(refused(
+        return Ok(Header::Not(
             "has a write-ahead log, which a broker database never has",
         ));
     }
-    known(number(60), newest)
+    Ok(Header::Schema(number(60)))
 }
 
 /// Checks what `SQLite` reads, and returns the schema. It agrees with the header unless `SQLite`
@@ -100,7 +125,7 @@ pub(super) fn pragma(connection: &Connection, name: &str) -> rusqlite::Result<u3
         .map(i32::cast_unsigned)
 }
 
-fn known(schema: u32, newest: u32) -> Result<(), Failure> {
+pub(super) fn known(schema: u32, newest: u32) -> Result<(), Failure> {
     if (1..=newest).contains(&schema) {
         return Ok(());
     }
@@ -110,12 +135,16 @@ fn known(schema: u32, newest: u32) -> Result<(), Failure> {
 }
 
 fn refused(what: &str) -> Failure {
-    Failure::refused(format!("{DATABASE} {what}. It was left untouched.")).next(INSTRUCTIONS)
+    Failure::new(
+        Word::StoreRefused,
+        format!("{DATABASE} {what}. It was left untouched."),
+    )
+    .next(INSTRUCTIONS)
 }
 
 /// Where the Operator learns what to do about a database that cannot be used.
 pub(super) const INSTRUCTIONS: &str =
-    "see Restore a backup in docs/broker.md of the Forge repository.";
+    "see Restore a backup in crates/broker/README.md of the Forge repository.";
 
 pub(super) fn unusable(error: &dyn std::error::Error) -> Failure {
     Failure::new(

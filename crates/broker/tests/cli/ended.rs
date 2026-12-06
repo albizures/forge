@@ -3,7 +3,7 @@ use crate::support::{
     Caller, FakeHerdr, World, hasty,
     herdr::{claude, unidentified},
 };
-use broker::Limits;
+use forge_broker::Limits;
 use std::time::Duration;
 
 const SESSION: &str = "session-of-reviewer";

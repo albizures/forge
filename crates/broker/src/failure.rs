@@ -2,6 +2,12 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the contract's exit code is 8"
+)]
+const NEEDS_OPERATOR: u8 = forge_tool_contract::NEEDS_OPERATOR_EXIT_CODE as u8;
+
 /// The fixed word a failure starts with.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -25,6 +31,9 @@ pub enum Word {
     Uncertain,
     /// The daemon's database could not be moved to its schema. Only starting a daemon ends so.
     MigrationFailed,
+    /// The daemon's database is not one it may use, and was left untouched. Only starting a
+    /// daemon ends so.
+    StoreRefused,
 }
 
 impl Word {
@@ -40,8 +49,9 @@ impl Word {
             | Self::StorageError
             | Self::Unsupported => 6,
             Self::Unknown | Self::Uncertain => 7,
-            // Its own code, so that the service manager can tell it from what a restart may cure.
-            Self::MigrationFailed => 8,
+            // The contract's own code, so that a supervisor can tell them from what a restart may
+            // cure.
+            Self::MigrationFailed | Self::StoreRefused => NEEDS_OPERATOR,
         }
     }
 
@@ -63,7 +73,8 @@ impl Word {
             | Self::Usage
             | Self::Unknown
             | Self::Uncertain
-            | Self::MigrationFailed => false,
+            | Self::MigrationFailed
+            | Self::StoreRefused => false,
         }
     }
 
@@ -84,6 +95,7 @@ impl Word {
             Self::Unknown => "unknown",
             Self::Uncertain => "uncertain",
             Self::MigrationFailed => "migration failed",
+            Self::StoreRefused => "store refused",
         }
     }
 }

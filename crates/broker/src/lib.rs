@@ -20,7 +20,6 @@ mod name;
 mod native;
 mod paths;
 mod reference;
-mod service;
 mod store;
 mod trust;
 mod waits;

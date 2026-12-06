@@ -1,5 +1,3 @@
-mod install;
-mod restart;
 mod status;
 
 use super::{Caller, Stopped};
@@ -19,43 +17,37 @@ pub(super) struct Args {
 
 #[derive(clap::Subcommand)]
 enum Command {
-    /// Run the daemon in the foreground, for development
+    /// Run the daemon in the foreground, as a supervisor does
     Run(RunArgs),
-    /// Install or repair the systemd user service, for the Operator
-    Install,
-    /// Restart the service and wait for a daemon of this build, for the Operator
-    Restart,
     /// Show what is running, or why nothing can be reached
     Status,
 }
 
 #[derive(clap::Args)]
 struct RunArgs {
-    /// Where to keep the socket, lock and database [default: ~/.local/share/broker]
-    #[arg(long, value_name = "PATH")]
+    #[arg(
+        long,
+        value_name = "PATH",
+        help = "Where to keep the socket, lock and database \
+                [default: $FORGE_BROKER_DIR, else ~/.local/share/forge-broker]"
+    )]
     dir: Option<PathBuf>,
 }
 
 pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     match args.command {
         Command::Run(args) => run_daemon(args, caller),
-        Command::Install => install::run(caller),
-        Command::Restart => restart::run(caller),
         Command::Status => status::run(caller),
     }
 }
 
 fn run_daemon(args: RunArgs, caller: &Caller<'_>) -> Result<(), Stopped> {
     let directory = match args.dir {
-        Some(directory) => caller
-            .directory
-            .as_ref()
-            .map(|current| current.join(&directory))
-            .or_else(|| directory.is_absolute().then_some(directory))
-            .ok_or_else(|| Failure::refused("the current directory cannot be read."))?,
-        None => paths::default_directory(caller.env)
-            .ok_or_else(|| Failure::refused("HOME does not name a directory; give --dir."))?,
+        Some(directory) => directory,
+        None => paths::directory(caller.env)
+            .ok_or_else(|| Failure::refused(format!("{} Give --dir.", paths::NO_DIRECTORY)))?,
     };
+    let directory = caller.absolute(directory)?;
     daemon::log::start(caller.env)?;
     daemon::run_until_signalled(DaemonConfig {
         directory,

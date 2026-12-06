@@ -89,9 +89,8 @@ automatically: each step is an explicit command.
 `forgeup` is optional and Linux-only for now; it runs daemons as systemd user
 services. Every command's details are in `forgeup <command> --help`.
 
-No Tool runs under `forgeup` yet: the first one will be the broker, when it
-joins the family. Until then the broker installs itself ([Broker](docs/broker.md))
-and records runs by hand as in the Quickstart.
+The broker is the first Tool that `forgeup` manages ([forge-broker](crates/broker/README.md)).
+Records runs by hand as in the Quickstart until it joins the family.
 
 One-time setup, from the repository root. Forge Home is `$FORGE_HOME`, by
 default `~/.local/share/forge`:
@@ -118,6 +117,16 @@ forgeup pin <tool> <key>
 forgeup start <tool>
 forgeup status
 forge-<tool> <command>
+```
+
+For the broker, build it and use the key that `install` prints:
+
+```sh
+cargo build --release --locked -p forge-broker
+forgeup install target/release/forge-broker
+forgeup pin broker <key>
+forgeup start broker
+forge-broker daemon status
 ```
 
 `forge-<tool>` is the Tool Shim: it runs the build pinned in the selected
@@ -166,7 +175,7 @@ npx skills add mattpocock/skills --skill grill-me writing-for-agents improve-cod
 | [forge](skills/forge/SKILL.md) | Track work in Forge: Records, claiming and completing Tasks, ready work, Checks and Findings, and worktrees. |
 | [spec](skills/spec/SKILL.md) | Publish a Spec and plan it into a linear chain of Tasks, or add missing Tasks to its plan. Requires the `forge` skill. |
 | [grilling](skills/grilling/SKILL.md) | Stress-test a plan or idea through structured questions and explicit decisions. |
-| [broker](skills/broker/SKILL.md) | Exchange Messages with other running coding agents and spawn new ones. Requires an installed [broker](docs/broker.md). |
+| [forge-broker](skills/forge-broker/SKILL.md) | Exchange Messages with other running coding agents and spawn new ones. Requires an installed [forge-broker](crates/broker/README.md). |
 | [domain-modeling](skills/domain-modeling/SKILL.md) | Clarify domain terminology, maintain a glossary, and record architectural decisions. |
 | [review-implementation](skills/review-implementation/SKILL.md) | Review a Task's changes against what the Task and its Spec asked for. |
 | [review-coding-standards](skills/review-coding-standards/SKILL.md) | Review code changes against the project's coding standards. |
@@ -192,7 +201,7 @@ uses installed CLI help; no Forge source checkout or online manual is required.
 | [Records](docs/records.md) | Scope, lifecycle, relationships, Checks and Findings, and readiness |
 | [Managed worktrees](docs/worktrees.md) | Checkout creation, setup hooks, safety checks, and recovery |
 | [Tool Contract](docs/tool-contract.md) | What a Tool provides so `forgeup` can install, identify, start, stop, check and roll it back |
-| [Broker](docs/broker.md) | Messages between coding agents, independent of Forge: installation, upgrades, backups, rollback, and accepted limits |
+| [forge-broker](crates/broker/README.md) | Messages between coding agents, a Tool under `forgeup` or standalone: installation, upgrades, backups, rollback, and accepted limits |
 | [Development](docs/development.md) | Source setup, running the daemon, endpoints, browser/RPC, and verification |
 | [Database structure](crates/store/README.md) | SQLite tables, relationships, constraints, indexes, and initialization |
 

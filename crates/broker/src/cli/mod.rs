@@ -1,5 +1,6 @@
 //! The commands, as agents and the Operator run them.
 mod agents;
+mod contract;
 mod daemon;
 #[cfg(test)]
 mod documents;
@@ -47,8 +48,8 @@ pub struct Invocation {
 
 #[derive(Parser)]
 #[command(
-    name = "broker",
-    about = "Carries Messages between coding agents on this machine. Agents: run broker guide first.",
+    name = "forge-broker",
+    about = "Carries Messages between coding agents on this machine. Agents: run forge-broker guide first.",
     arg_required_else_help = false
 )]
 struct Cli {
@@ -80,6 +81,8 @@ enum Command {
     Instructions(instructions::Args),
     /// Run the daemon
     Daemon(daemon::Args),
+    /// The Tool Contract's commands, for forgeup
+    Contract(contract::Args),
 }
 
 /// Rows a list shows before it only counts the rest.
@@ -124,6 +127,15 @@ impl Caller<'_> {
     fn client_with(&self, limits: Limits) -> Result<Client, Failure> {
         Client::new(self.env, limits, self.build)
     }
+
+    /// A directory given with `--dir`: a relative one is inside the working directory.
+    fn absolute(&self, directory: PathBuf) -> Result<PathBuf, Failure> {
+        self.directory
+            .as_ref()
+            .map(|current| current.join(&directory))
+            .or_else(|| directory.is_absolute().then_some(directory))
+            .ok_or_else(|| Failure::refused("the current directory cannot be read."))
+    }
 }
 
 /// Runs one command and returns its exit code.
@@ -158,6 +170,7 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
                 Command::Spawn(args) => spawn::run(args, &mut caller),
                 Command::Instructions(args) => instructions::run(&args, &mut caller),
                 Command::Daemon(args) => daemon::run(args, &mut caller),
+                Command::Contract(args) => contract::run(args, &mut caller),
             };
             match done {
                 Ok(()) | Err(Stopped::Printed(_)) => {

@@ -2,15 +2,15 @@
 use crate::support::{
     Proxy, Ran, World, body, herdr::claude, post, record, refused_as_other_content, short,
 };
-use broker::{Build, Limits};
+use forge_broker::{Build, Limits};
 use std::{os::unix::net::UnixListener, path::Path};
 
 #[test]
 fn a_retry_finds_what_the_first_attempt_did() {
     let world = World::new();
-    let socket = world.root().join("proxy.sock");
+    let socket = world.side_socket("proxy");
     let proxy = Proxy::start(&socket, &world.socket(), 1);
-    let agent = world.claude("s1").env("BROKER_SOCKET", &socket);
+    let agent = world.claude("s1").through(&socket);
     let output = agent.run(&["register", "--name", "planner"]).ok();
     assert!(output.starts_with("registered as planner"), "{output}");
     assert_eq!(proxy.requests(), 2);
@@ -19,15 +19,15 @@ fn a_retry_finds_what_the_first_attempt_did() {
 #[test]
 fn a_change_whose_answer_is_lost_is_unknown_and_never_failed() {
     let world = World::new();
-    let socket = world.root().join("proxy.sock");
+    let socket = world.side_socket("proxy");
     let _proxy = Proxy::start(&socket, &world.socket(), usize::MAX);
-    let agent = world.claude("s1").env("BROKER_SOCKET", &socket);
+    let agent = world.claude("s1").through(&socket);
     assert_eq!(
         agent
             .run_with(short(), &["register", "--name", "planner"])
             .failed(7),
         "unknown: the answer to this register was lost; it may have been done.\n\
-         next: broker inbox; it says who you are now. Do this before registering again.\n"
+         next: forge-broker inbox; it says who you are now. Do this before registering again.\n"
     );
     world.person().run(&["agents", "planner"]).ok();
 }
@@ -39,16 +39,16 @@ fn a_retry_that_meets_another_protocol_leaves_the_result_unknown() {
     upgraded.start_build(
         Limits::default(),
         Build {
-            protocol: 2,
+            protocol: Build::current().protocol + 1,
             ..Build::current()
         },
     );
-    let socket = world.root().join("proxy.sock");
+    let socket = world.side_socket("proxy");
     let daemons = [world.socket(), upgraded.socket()];
     let _proxy = Proxy::route(&socket, 1, move |before| daemons[before.min(1)].clone());
     let failed = world
         .claude("s1")
-        .env("BROKER_SOCKET", &socket)
+        .through(&socket)
         .run(&["register", "--name", "planner"])
         .failed(7);
     assert!(failed.starts_with("unknown: "), "{failed}");
@@ -58,11 +58,11 @@ fn a_retry_that_meets_another_protocol_leaves_the_result_unknown() {
 #[test]
 fn a_listing_whose_answer_is_lost_is_only_unavailable() {
     let world = World::new();
-    let socket = world.root().join("proxy.sock");
+    let socket = world.side_socket("proxy");
     let _proxy = Proxy::start(&socket, &world.socket(), usize::MAX);
     let failed = world
         .person()
-        .env("BROKER_SOCKET", &socket)
+        .through(&socket)
         .run_with(short(), &["agents"])
         .failed(6);
     assert!(failed.starts_with("broker unavailable: "), "{failed}");
@@ -71,7 +71,7 @@ fn a_listing_whose_answer_is_lost_is_only_unavailable() {
 /// Registers through a proxy that loses the first answer, and has another Session do this before
 /// the second attempt.
 fn register_twice(world: &World, session: &str, args: &[&str], meanwhile: Vec<&str>) -> Ran {
-    let socket = world.root().join(format!("proxy-{session}.sock"));
+    let socket = world.side_socket(&format!("proxy-{session}"));
     let daemon = world.socket();
     let later = world.claude("later");
     let meanwhile: Vec<String> = meanwhile.into_iter().map(str::to_owned).collect();
@@ -82,10 +82,7 @@ fn register_twice(world: &World, session: &str, args: &[&str], meanwhile: Vec<&s
         }
         daemon.clone()
     });
-    let ran = world
-        .claude(session)
-        .env("BROKER_SOCKET", &socket)
-        .run(args);
+    let ran = world.claude(session).through(&socket).run(args);
     assert!(proxy.requests() >= 2, "{ran:?}");
     ran
 }
@@ -116,7 +113,7 @@ fn a_takeover_that_comes_again_takes_nothing_from_a_later_holder() {
                 .ok();
             let ran = register_twice(&world, "mine", &again, meanwhile).ok();
             assert!(ran.starts_with(said), "{ran}");
-            let kept = "mine keeps its Name and has no current Session\nnext: broker inbox\n";
+            let kept = "mine keeps its Name and has no current Session\nnext: forge-broker inbox\n";
             assert!(ran.ends_with(kept), "{ran}");
             world.claude("later").run(&["inbox"]).ok();
             let lost = world.claude("mine").run(&["inbox"]).failed(5);
@@ -145,10 +142,10 @@ fn a_takeover_that_changed_nothing_changes_nothing_later() {
 fn a_registration_that_comes_again_is_told_the_same() {
     let world = World::new();
     let ran = register_twice(&world, "s1", &["register", "--name", "planner"], vec![]).ok();
-    assert_eq!(ran, "registered as planner\nnext: broker inbox\n");
+    assert_eq!(ran, "registered as planner\nnext: forge-broker inbox\n");
     let continued = vec!["register", "--continue", "fixer"];
     let ran = register_twice(&world, "s2", &["register", "--name", "fixer"], continued).ok();
-    assert_eq!(ran, "registered as fixer\nnext: broker inbox\n");
+    assert_eq!(ran, "registered as fixer\nnext: forge-broker inbox\n");
     let ran = register_twice(&world, "s3", &["register"], vec![]).ok();
     assert!(ran.starts_with("registered as claude-"), "{ran}");
     let listed = world.person().run(&["agents"]).ok();
@@ -176,11 +173,9 @@ fn a_stored_registration_with_other_content_is_refused() {
         world.agent("another");
         world.agent("painter1");
         world.agent("painter2");
-        let socket = world.root().join("recorder.sock");
+        let socket = world.side_socket("recorder");
         let listener = UnixListener::bind(&socket).unwrap();
-        let caller = world
-            .claude("session-of-nobody11")
-            .env("BROKER_SOCKET", &socket);
+        let caller = world.claude("session-of-nobody11").through(&socket);
         let args = if takeover {
             ["register", "--continue", "painter1"]
         } else {
@@ -226,7 +221,7 @@ fn check_of<'a>(command: &str, doing: &str, failed: &'a str) -> Vec<&'a str> {
         format!("unknown: the answer to this {command} was lost; it may have been done.")
     );
     let (command, rest) = next
-        .strip_prefix("next: broker ")
+        .strip_prefix("next: forge-broker ")
         .unwrap()
         .split_once(';')
         .unwrap();
@@ -255,11 +250,11 @@ fn a_message_is_stored_once_and_its_original_result_returned() {
     .into_iter()
     .enumerate()
     {
-        let socket = world.root().join(format!("proxy-{number}.sock"));
+        let socket = world.side_socket(&format!("proxy-{number}"));
         let proxy = Proxy::start(&socket, &world.socket(), 2);
         let sent = planner
             .clone()
-            .env("BROKER_SOCKET", &socket)
+            .through(&socket)
             .run_input(&["send", target], "Hello.");
         assert_eq!(sent.ok(), expected);
         assert_eq!(proxy.requests(), 3);
@@ -274,7 +269,7 @@ fn what_happens_after_the_first_attempt_changes_nothing_in_its_result() {
     let planner = world.agent("planner");
     let reviewer = world.agent("reviewer");
     planner.send("reviewer", "First.");
-    let socket = world.root().join("proxy.sock");
+    let socket = world.side_socket("proxy");
     let daemon = world.socket();
     let (reads, writes) = (reviewer.clone(), planner.clone());
     let proxy = Proxy::route(&socket, 1, move |before| {
@@ -286,13 +281,13 @@ fn what_happens_after_the_first_attempt_changes_nothing_in_its_result() {
         daemon.clone()
     });
     let sent = reviewer
-        .env("BROKER_SOCKET", &socket)
+        .through(&socket)
         .run_input(&["send", "c1"], "Second.");
     assert_eq!(
         sent.ok(),
         "sent c1.2 to planner\n\
          unknown whether planner was waiting for this.\n\
-         next: broker read c1 (1 unread)\n"
+         next: forge-broker read c1 (1 unread)\n"
     );
     assert_eq!(proxy.requests(), 2);
 }
@@ -302,9 +297,9 @@ fn a_send_whose_answer_is_lost_is_unknown_and_says_how_to_check() {
     let world = World::new();
     let planner = world.agent("planner");
     world.agent("reviewer");
-    let socket = world.root().join("proxy.sock");
+    let socket = world.side_socket("proxy");
     let _proxy = Proxy::start(&socket, &world.socket(), usize::MAX);
-    let through_proxy = planner.clone().env("BROKER_SOCKET", &socket);
+    let through_proxy = planner.clone().through(&socket);
     for (target, reference) in [("reviewer", "c1.1"), ("c1", "c1.2")] {
         let failed = through_proxy
             .run_build_input(short(), Build::current(), &["send", target], "Hello.")
@@ -323,12 +318,12 @@ fn a_send_that_may_never_have_arrived_is_unknown_too_and_the_check_tells() {
     let world = World::new();
     let planner = world.agent("planner");
     world.agent("reviewer");
-    let socket = world.root().join("proxy.sock");
+    let socket = world.side_socket("proxy");
     // It takes the request, and nothing is behind it.
     let _proxy = Proxy::start(&socket, &world.root().join("nobody.sock"), 0);
     let failed = planner
         .clone()
-        .env("BROKER_SOCKET", &socket)
+        .through(&socket)
         .run_build_input(short(), Build::current(), &["send", "reviewer"], "Hello.")
         .failed(7);
     let refused = planner.run(&check(&failed)).failed(1);
@@ -347,16 +342,16 @@ fn a_send_whose_retry_meets_another_protocol_is_unknown() {
     upgraded.start_build(
         Limits::default(),
         Build {
-            protocol: 2,
+            protocol: Build::current().protocol + 1,
             ..Build::current()
         },
     );
-    let socket = world.root().join("proxy.sock");
+    let socket = world.side_socket("proxy");
     let daemons = [world.socket(), upgraded.socket()];
     let _proxy = Proxy::route(&socket, 1, move |before| daemons[before.min(1)].clone());
     let failed = planner
         .clone()
-        .env("BROKER_SOCKET", &socket)
+        .through(&socket)
         .run_input(&["send", "reviewer"], "Hello.")
         .failed(7);
     let printed = planner.run(&check(&failed)).ok();
@@ -370,11 +365,11 @@ fn a_send_whose_retry_is_refused_as_someone_else_is_unknown() {
     world.agent("reviewer");
     // On the retry a daemon answers that does not know this Session.
     let other = World::new();
-    let socket = world.root().join("proxy.sock");
+    let socket = world.side_socket("proxy");
     let daemons = [world.socket(), other.socket()];
     let _proxy = Proxy::route(&socket, 1, move |before| daemons[before.min(1)].clone());
     let failed = planner
-        .env("BROKER_SOCKET", &socket)
+        .through(&socket)
         .run_input(&["send", "reviewer"], "Hello.")
         .failed(7);
     check(&failed);
@@ -388,9 +383,9 @@ fn a_stored_uuid_with_other_content_is_refused() {
     world.agent("another");
     world.agent("painter1");
     world.agent("painter2");
-    let socket = world.root().join("recorder.sock");
+    let socket = world.side_socket("recorder");
     let listener = UnixListener::bind(&socket).unwrap();
-    let sender = planner.clone().env("BROKER_SOCKET", &socket);
+    let sender = planner.clone().through(&socket);
     let sending = std::thread::spawn(move || sender.run_input(&["send", "painter1"], "The body."));
     let (request, answer) = record(&listener, &world.socket());
     sending.join().unwrap().ok();
@@ -423,9 +418,9 @@ fn a_stored_reply_is_returned_again_and_refused_with_other_content() {
     }
     planner.request("c1", "Three.");
     another.run(&["read", "c1"]).ok();
-    let socket = world.root().join("recorder.sock");
+    let socket = world.side_socket("recorder");
     let listener = UnixListener::bind(&socket).unwrap();
-    let replier = another.env("BROKER_SOCKET", &socket);
+    let replier = another.through(&socket);
     let replying =
         std::thread::spawn(move || replier.run_input(&["reply", "c1.1", "--failed"], "The body."));
     let (request, answer) = record(&listener, &world.socket());
@@ -461,7 +456,7 @@ fn a_reply_is_stored_once_and_its_original_result_returned() {
     let reviewer = world.agent("reviewer");
     planner.request("reviewer", "Review it.");
     reviewer.run(&["read", "c1"]).ok();
-    let socket = world.root().join("proxy.sock");
+    let socket = world.side_socket("proxy");
     let daemon = world.socket();
     let writes = planner.clone();
     let proxy = Proxy::route(&socket, 1, move |before| {
@@ -472,13 +467,13 @@ fn a_reply_is_stored_once_and_its_original_result_returned() {
         daemon.clone()
     });
     let replied = reviewer
-        .env("BROKER_SOCKET", &socket)
+        .through(&socket)
         .run_input(&["reply", "c1.1"], "Done.");
     assert_eq!(
         replied.ok(),
         "replied c1.2 to c1.1 (ok); this is final\n\
          unknown whether planner was waiting for this.\n\
-         next: broker inbox\n"
+         next: forge-broker inbox\n"
     );
     assert_eq!(proxy.requests(), 2);
     let printed = planner.run(&["read", "c1", "--from", "1"]).ok();
@@ -495,16 +490,16 @@ fn a_reply_whose_answer_is_lost_is_unknown_and_says_how_to_check() {
     let reply = |socket: &Path| {
         let failed = reviewer
             .clone()
-            .env("BROKER_SOCKET", socket)
+            .through(socket)
             .run_build_input(short(), Build::current(), &["reply", "c1.1"], "Done.")
             .failed(7);
         reviewer.run(&check_of("reply", "replying", &failed))
     };
-    let nowhere = world.root().join("nowhere.sock");
+    let nowhere = world.side_socket("nowhere");
     let _proxy = Proxy::start(&nowhere, &world.root().join("nobody.sock"), 0);
     let refused = reply(&nowhere).failed(1);
     assert!(refused.ends_with(" was stored.\n"), "{refused}");
-    let lossy = world.root().join("lossy.sock");
+    let lossy = world.side_socket("lossy");
     let _proxy = Proxy::start(&lossy, &world.socket(), usize::MAX);
     let printed = reply(&lossy).ok();
     assert!(
@@ -515,12 +510,12 @@ fn a_reply_whose_answer_is_lost_is_unknown_and_says_how_to_check() {
     let other = World::new();
     planner.request("c1", "Again.");
     reviewer.run(&["read", "c1"]).ok();
-    let socket = world.root().join("other.sock");
+    let socket = world.side_socket("other");
     let daemons = [world.socket(), other.socket()];
     let _proxy = Proxy::route(&socket, 1, move |before| daemons[before.min(1)].clone());
     let failed = reviewer
         .clone()
-        .env("BROKER_SOCKET", &socket)
+        .through(&socket)
         .run_input(&["reply", "c1.3"], "Done.")
         .failed(7);
     let printed = reviewer.run(&check_of("reply", "replying", &failed)).ok();

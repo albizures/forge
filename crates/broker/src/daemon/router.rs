@@ -17,11 +17,12 @@ use crate::{
 use axum::{
     Json, Router,
     extract::{Request, State},
-    http::{HeaderMap, HeaderValue, StatusCode},
+    http::{HeaderMap, HeaderValue, Method, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{get, post},
 };
+use forge_tool_contract::STATUS_PATH;
 use std::sync::Arc;
 use tokio::task::JoinError;
 
@@ -97,7 +98,13 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
         post(move |Json(request): Json<Wait>| async move { waiting.answer(request) }),
     );
     let build = status.build.clone();
-    // Without the store, so that it answers whatever the database does.
+    let contract = forge_tool_contract::Status {
+        identity: build.identity(),
+        // The clock gave a time since the epoch, which is never negative.
+        started: status.started.unsigned_abs(),
+    };
+    // Without the store, so that they answer whatever the database does.
+    let routes = routes.route(STATUS_PATH, get(move || async move { Json(contract) }));
     let routes = routes.route(
         Status::PATH,
         post(move |Json(Status {}): Json<Status>| async move { Json(status) }),
@@ -174,8 +181,12 @@ impl IntoResponse for Refusal {
 
 /// Refuses a client that speaks another protocol before looking at what it asks. Each answer says
 /// which daemon this is, so the client can tell who must act.
+///
+/// The Tool Contract's status query is let through without the header: it is the same request on
+/// every Tool.
 async fn check_protocol(State(build): State<Arc<Build>>, request: Request, next: Next) -> Response {
-    let mut response = if speaks(request.headers(), build.protocol) {
+    let contract = request.method() == Method::GET && request.uri().path() == STATUS_PATH;
+    let mut response = if contract || speaks(request.headers(), build.protocol) {
         next.run(request).await
     } else {
         tracing::warn!("refused a client of another protocol");

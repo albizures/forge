@@ -3,9 +3,9 @@
 
 mod agents;
 mod calls;
+mod contract;
 mod conversations;
-mod daemon_install;
-mod daemon_restart;
+mod daemon;
 mod daemon_status;
 mod ended;
 mod ended_reports;
@@ -19,6 +19,7 @@ mod no_session;
 mod output;
 mod read;
 mod register;
+mod restore;
 mod retired;
 mod route;
 mod running_daemon;

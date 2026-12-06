@@ -18,7 +18,7 @@ fn it_lists_unread_conversations_and_never_advances() {
     fixer.send("planner", &"é".repeat(60));
     let expected = format!(
         "you are planner\n\n\
-         unread, see with: broker read <conversation>\n\
+         unread, see with: forge-broker read <conversation>\n\
          \u{20} c1  reviewer  2 unread  \"First line.\"\n\
          \u{20} c3  fixer     1 unread  \"{}…\"\n\
          \u{20} c4  fixer     1 unread  \"{}\"\n\n\
@@ -85,12 +85,12 @@ fn it_lists_requests_owed_and_awaited() {
     reviewer.send("c1", "No Request.");
     let expected = format!(
         "you are reviewer\n\n\
-         unread, see with: broker read <conversation>\n\
+         unread, see with: forge-broker read <conversation>\n\
          \u{20} c2  fixer  1 unread  \"Fix\\r  c9.9  it.\"\n\n\
-         you owe a Reply, with: broker reply <request>\n\
+         you owe a Reply, with: forge-broker reply <request>\n\
          \u{20} c1.1  planner  TIME  \"Review it.\"\n\
          \u{20} c2.1  fixer    TIME  \"Fix\\r  c9.9  it.\"  [unread]\n\n\
-         you await a Reply, with: broker wait <request> --timeout 12h (run in the background)\n\
+         you await a Reply, with: forge-broker wait <request> --timeout 12h (run in the background)\n\
          \u{20} c1.2  planner  TIME  \"{}…\"\n",
         "é".repeat(59)
     );
@@ -164,7 +164,7 @@ fn it_needs_an_agent() {
     assert_eq!(
         world.claude("s1").run(&["inbox"]).failed(5),
         "not registered: this Session has no Name.\n\
-         next: broker register --name <name>\n"
+         next: forge-broker register --name <name>\n"
     );
     let failed = world.person().run(&["inbox"]).failed(5);
     assert!(failed.starts_with("no identity: "), "{failed}");

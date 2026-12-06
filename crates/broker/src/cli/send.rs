@@ -32,7 +32,7 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         Some(Reference::Conversation(conversation)) => Target::Conversation(conversation),
         Some(Reference::Message(message)) => {
             return Err(Failure::refused(format!(
-                "{message} is a Message. To continue its Conversation: broker send {}",
+                "{message} is a Message. To continue its Conversation: forge-broker send {}",
                 message.conversation
             ))
             .into());
@@ -75,7 +75,7 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     let mut next = Vec::new();
     if sent.unread > 0 {
         next.push(format!(
-            "broker read {conversation} ({} unread)",
+            "forge-broker read {conversation} ({} unread)",
             sent.unread
         ));
     }

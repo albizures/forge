@@ -80,7 +80,7 @@ fn print_agents(
     if !rest.is_empty() {
         writeln!(
             out,
-            "and {} more; broker agents --retired lists all",
+            "and {} more; forge-broker agents --retired lists all",
             rest.len()
         )?;
     }
@@ -200,7 +200,7 @@ fn print_history(agent: &AgentRow, limit: usize, out: &mut dyn Write) -> io::Res
     if !rest.is_empty() {
         writeln!(
             out,
-            "and {} more; broker agents {name} --retired lists all",
+            "and {} more; forge-broker agents {name} --retired lists all",
             rest.len()
         )?;
     }

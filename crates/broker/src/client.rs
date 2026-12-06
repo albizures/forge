@@ -64,9 +64,7 @@ impl Drop for Connection {
 
 impl Client {
     pub(crate) fn new(env: &Env, limits: Limits, build: &Build) -> Result<Self, Failure> {
-        let socket = paths::client_socket(env).ok_or_else(|| {
-            unavailable("neither BROKER_SOCKET nor HOME says where its socket is.")
-        })?;
+        let socket = paths::client_socket(env).ok_or_else(|| unavailable(paths::NO_DIRECTORY))?;
         Ok(Self {
             shown_socket: paths::shown(&socket, env),
             socket,
@@ -218,7 +216,7 @@ impl Client {
         );
         Err(Attempt::Definite(
             Failure::new(Word::VersionMismatch, message).next(if ours > theirs {
-                "tell your user to run broker daemon restart."
+                "tell your user to restart the daemon."
             } else {
                 "run the command again."
             }),

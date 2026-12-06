@@ -52,6 +52,6 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         &replied.sighting,
         caller.stdout,
     )?;
-    writeln!(caller.stdout, "next: broker inbox")?;
+    writeln!(caller.stdout, "next: forge-broker inbox")?;
     Ok(())
 }

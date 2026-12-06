@@ -4,6 +4,7 @@ use crate::{
     failure::Failure,
     paths::{LOCK, SOCKET},
 };
+use forge_tool_contract::SOCKET_PATH_MAX_BYTES;
 use std::{
     fs::{self, DirBuilder, File, OpenOptions, Permissions, TryLockError},
     io::{self, ErrorKind},
@@ -14,15 +15,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// A directory whose lock this process holds. Only such a holder touches the socket.
-pub(super) struct LockedDirectory {
-    socket: PathBuf,
-    lock: File,
-}
+/// A directory's lock, which this process holds until it drops it. The daemon holds it while it
+/// runs, and a restore while it changes the directory.
+pub(crate) struct Lock(File);
 
-impl LockedDirectory {
-    pub(super) fn lock(directory: &Path) -> Result<Self, Failure> {
-        prepare(directory)?;
+impl Lock {
+    /// Takes the lock of a directory that exists, creating its file if needed.
+    pub(crate) fn take(directory: &Path) -> Result<Self, Failure> {
         let lock = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -31,15 +30,40 @@ impl LockedDirectory {
             .open(directory.join(LOCK))
             .map_err(|error| cannot("open its lock", &error))?;
         match lock.try_lock() {
-            Ok(()) => Ok(Self {
-                socket: directory.join(SOCKET),
-                lock,
-            }),
+            Ok(()) => Ok(Self(lock)),
             Err(TryLockError::WouldBlock) => {
                 Err(Failure::refused("a daemon already runs in this directory."))
             }
             Err(TryLockError::Error(error)) => Err(cannot("take its lock", &error)),
         }
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // Unlocked explicitly, because a process being started may briefly share the open file.
+        if let Err(error) = self.0.unlock() {
+            tracing::warn!(%error, "the lock could not be released");
+        }
+    }
+}
+
+/// A directory whose lock this process holds. Only such a holder touches the socket.
+pub(super) struct LockedDirectory {
+    socket: PathBuf,
+    // Dropped after the socket is removed.
+    _lock: Lock,
+}
+
+impl LockedDirectory {
+    pub(super) fn lock(directory: &Path) -> Result<Self, Failure> {
+        let socket = directory.join(SOCKET);
+        fits(&socket)?;
+        prepare(directory)?;
+        Ok(Self {
+            socket,
+            _lock: Lock::take(directory)?,
+        })
     }
 
     /// Makes the socket, in place of one a dead daemon left.
@@ -79,11 +103,18 @@ impl Drop for LockedDirectory {
             }
             _ => {}
         }
-        // Unlocked explicitly, because a process being started may briefly share the open file.
-        if let Err(error) = self.lock.unlock() {
-            tracing::warn!(%error, "the lock could not be released");
-        }
     }
+}
+
+/// Refuses a socket path too long to bind whole, before anything is made.
+fn fits(socket: &Path) -> Result<(), Failure> {
+    let bytes = socket.as_os_str().len();
+    if bytes > SOCKET_PATH_MAX_BYTES {
+        return Err(Failure::refused(format!(
+            "the socket's path would be {bytes} bytes long, and the longest that can be bound is {SOCKET_PATH_MAX_BYTES}. Choose a shorter directory."
+        )));
+    }
+    Ok(())
 }
 
 /// Creates the directory if needed. One that others can enter is refused rather than changed,

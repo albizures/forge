@@ -1,6 +1,6 @@
 //! Waiting for the shell of a new pane to be at its prompt.
 use crate::support::{FakeHerdr, Shell, World};
-use broker::Limits;
+use forge_broker::Limits;
 use rustix::termios::LocalModes;
 use serde_json::{Value, json};
 use std::{

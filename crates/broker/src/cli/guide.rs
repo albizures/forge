@@ -1,8 +1,8 @@
 //! The skill that Forge ships, for agents that do not have it installed.
 use super::{Caller, Stopped};
 
-const SKILL: &str = include_str!("../../../../skills/broker/SKILL.md");
-const SPAWN: &str = include_str!("../../../../skills/broker/SPAWN.md");
+const SKILL: &str = include_str!("../../../../skills/forge-broker/SKILL.md");
+const SPAWN: &str = include_str!("../../../../skills/forge-broker/SPAWN.md");
 
 #[derive(clap::Args)]
 pub(super) struct Args {

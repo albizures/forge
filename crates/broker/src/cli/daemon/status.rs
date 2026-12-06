@@ -1,4 +1,4 @@
-//! `broker daemon status`.
+//! `forge-broker daemon status`.
 use super::{Caller, Stopped};
 use crate::{
     client::Client,
@@ -6,10 +6,12 @@ use crate::{
     failure::{Failure, Word},
     identity,
     paths::printable,
-    service,
     wire::status::{DaemonStatus, Status},
 };
 use std::io;
+
+/// Where the daemon's log is: forgeup's, or that of whatever else supervises it.
+const LOG: &str = "forgeup logs broker, or the log of the supervisor that runs it";
 
 pub(super) fn run(caller: &mut Caller<'_>) -> Result<(), Stopped> {
     let client = caller.client()?;
@@ -46,7 +48,7 @@ fn explained(mut failure: Failure, client: &Client, caller: &Caller<'_>) -> Fail
     if identity::is_agent(caller.env) {
         failure
     } else {
-        failure.next(service::JOURNAL)
+        failure.next(LOG)
     }
 }
 

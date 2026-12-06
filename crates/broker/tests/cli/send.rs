@@ -45,7 +45,7 @@ fn sending_to_oneself_or_to_nobody_is_refused() {
     );
     assert_eq!(
         planner.run_input(&["send", "nobody"], "Hello.").failed(1),
-        "refused: nobody is called nobody. broker agents lists Names.\n"
+        "refused: nobody is called nobody. forge-broker agents lists Names.\n"
     );
     world.agent("reviewer");
     assert_eq!(planner.send("reviewer", "Hello."), "c1.1");
@@ -61,7 +61,7 @@ fn a_session_without_a_name_is_told_to_register() {
             .run_input(&["send", "reviewer"], "Hello.")
             .failed(5),
         "not registered: this Session has no Name.\n\
-         next: broker register --name <name>\n"
+         next: forge-broker register --name <name>\n"
     );
     let failed = world
         .person()

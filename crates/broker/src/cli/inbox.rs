@@ -36,7 +36,7 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     let rows: Vec<Cells> = unread.iter().map(unread_row).collect();
     print(
         "unread",
-        ", see with: broker read <conversation>",
+        ", see with: forge-broker read <conversation>",
         &rows,
         args.all,
         out,
@@ -45,7 +45,7 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     let rows: Vec<Cells> = owed.iter().map(owed_row).collect();
     print(
         "you owe a Reply",
-        ", with: broker reply <request>",
+        ", with: forge-broker reply <request>",
         &rows,
         args.all,
         out,
@@ -71,7 +71,7 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         writeln!(out)?;
         print(
             "will not be answered unless the Session returns",
-            "; the full text: broker read <request>",
+            "; the full text: forge-broker read <request>",
             &rows,
             args.all,
             out,
@@ -84,7 +84,7 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     writeln!(out)?;
     print(
         "will not be answered, as the Recipient is Retired",
-        "; the full text: broker read <request>",
+        "; the full text: forge-broker read <request>",
         &rows,
         true,
         out,

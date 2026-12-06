@@ -67,7 +67,7 @@ fn senders_are_told_whether_the_recipient_waits_for_it() {
     world.until_waiting("reviewer", true);
     assert_eq!(
         planner.run_input(&["reply", "c1.2"], "feat/x.").ok(),
-        format!("replied c1.8 to c1.2 (ok); this is final\n{waiting}next: broker inbox\n")
+        format!("replied c1.8 to c1.2 (ok); this is final\n{waiting}next: forge-broker inbox\n")
     );
     assert!(wait.end().ok().starts_with("reply: c1.8 "));
 }
@@ -77,11 +77,11 @@ fn a_repeated_send_does_not_know_whether_the_recipient_waited() {
     let world = World::new();
     let planner = world.agent("planner");
     world.agent("reviewer");
-    let socket = world.root().join("proxy.sock");
+    let socket = world.side_socket("proxy");
     let _proxy = Proxy::start(&socket, &world.socket(), 1);
     assert_eq!(
         planner
-            .env("BROKER_SOCKET", &socket)
+            .through(&socket)
             .run_input(&["send", "reviewer"], "Hello.")
             .ok(),
         "sent c1.1 to reviewer, opening Conversation c1\n\

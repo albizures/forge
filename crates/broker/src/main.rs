@@ -11,16 +11,16 @@ fn main() -> ExitCode {
     } else {
         Box::new(std::io::stdin())
     };
-    let invocation = broker::Invocation {
+    let invocation = forge_broker::Invocation {
         args: std::env::args_os().collect(),
         env: std::env::vars_os().collect(),
         directory: std::env::current_dir().ok(),
         stdin,
-        limits: broker::Limits::default(),
-        build: broker::Build::current(),
+        limits: forge_broker::Limits::default(),
+        build: forge_broker::Build::current(),
     };
     let (mut stdout, mut stderr) = (std::io::stdout().lock(), std::io::stderr());
-    ExitCode::from(broker::run(invocation, &mut stdout, &mut stderr))
+    ExitCode::from(forge_broker::run(invocation, &mut stdout, &mut stderr))
 }
 
 #[cfg(not(unix))]

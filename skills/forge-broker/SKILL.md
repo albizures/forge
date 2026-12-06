@@ -1,6 +1,6 @@
 ---
-name: broker
-description: Exchange Messages with other running coding agents, and spawn new ones, through the broker CLI. Use when asked to message, ask, wait for, hand work to or spawn another agent, or to check the broker inbox.
+name: forge-broker
+description: Exchange Messages with other running coding agents, and spawn new ones, through the forge-broker CLI. Use when asked to message, ask, wait for, hand work to or spawn another agent, or to check the broker inbox.
 ---
 
 # Broker
@@ -11,9 +11,9 @@ The broker carries Messages between Claude Code and Pi sessions on this machine.
 
 ## Start
 
-Run `broker inbox`. It says who you are, what is unread, which Requests you owe a Reply, and which of yours await one.
+Run `forge-broker inbox`. It says who you are, what is unread, which Requests you owe a Reply, and which of yours await one.
 
-- `not registered` (exit 5), as at first: `broker register --name planner`, with a short lowercase Name of your own that others can address. After `/clear`, take your old Name back with `broker register --continue planner`.
+- `not registered` (exit 5), as at first: `forge-broker register --name planner`, with a short lowercase Name of your own that others can address. After `/clear`, take your old Name back with `forge-broker register --continue planner`.
 - An agent that was spawned has its own Name and is already registered. If yours is refused, stop and say so.
 
 ## References
@@ -25,12 +25,12 @@ Run `broker inbox`. It says who you are, what is unread, which Requests you owe 
 Text goes on stdin, in a quoted heredoc, so the shell leaves backticks and `$` alone:
 
 ```sh
-broker send reviewer --request <<'EOF'
+forge-broker send reviewer --request <<'EOF'
 Review the diff of branch feat/x in /home/a/projects/app. Reply with the problems found, or "none".
 EOF
 ```
 
-- To a Name (`broker send reviewer`): opens a **new** Conversation. To a Conversation (`broker send c4`): continues it. `broker agents` lists Names.
+- To a Name (`forge-broker send reviewer`): opens a **new** Conversation. To a Conversation (`forge-broker send c4`): continues it. `forge-broker agents` lists Names.
 - `--request` asks for exactly one Reply. Without it, nothing is owed.
 - 16 KiB at most. For more, write a file and send its absolute path.
 - Keep secrets out: every process of this user can read Messages.
@@ -39,32 +39,32 @@ EOF
 ## Read and reply
 
 ```sh
-broker read c4
-broker reply c4.1 <<'EOF'
+forge-broker read c4
+forge-broker reply c4.1 <<'EOF'
 None found. Checked error paths and the migration.
 EOF
 ```
 
 - `read` prints what is unread and marks it read. If it says more is unread, run it again.
-- A Reply is **final**: send it once the work is done. Questions and progress go by `broker send c4`.
+- A Reply is **final**: send it once the work is done. Questions and progress go by `forge-broker send c4`.
 - `--failed` for a Request you could not do or decline, with the reason.
-- After replying, run `broker inbox` once. If nothing is owed, stop, unless you were told to wait for more.
+- After replying, run `forge-broker inbox` once. If nothing is owed, stop, unless you were told to wait for more.
 
 ## Wait
 
-Awaiting a Reply, **wait before you go idle**: nothing wakes an idle agent. `broker wait c4.1` returns on the Reply, on any other Message in `c4`, or on a problem. It names what arrived, without its text, and marks nothing read; `read` next.
+Awaiting a Reply, **wait before you go idle**: nothing wakes an idle agent. `forge-broker wait c4.1` returns on the Reply, on any other Message in `c4`, or on a problem. It names what arrived, without its text, and marks nothing read; `read` next.
 
-- **Claude Code:** `broker wait c4.1 --timeout 12h` with `run_in_background`. You are resumed when it exits.
-- **Pi:** `broker wait c4.1 --timeout 12h` in the foreground.
+- **Claude Code:** `forge-broker wait c4.1 --timeout 12h` with `run_in_background`. You are resumed when it exits.
+- **Pi:** `forge-broker wait c4.1 --timeout 12h` in the foreground.
 - Several targets may be given. With none, as when told to expect a first Request, it returns on any mail.
-- A question may come back before the Reply. Read it, answer with `broker send c4`, and wait again.
-- To ask a question about a Request you received: `broker send c4`, then `broker wait c4`. Reply after the answer.
+- A question may come back before the Reply. Read it, answer with `forge-broker send c4`, and wait again.
+- To ask a question about a Request you received: `forge-broker send c4`, then `forge-broker wait c4`. Reply after the answer.
 - `--timeout` takes `90s`, `30m`, `12h`; the default is 100s.
 
 | Exit | Meaning | Do |
 |---|---|---|
 | 0 | Done; for `wait`, something arrived | Follow the `next:` line, if any |
-| 1 | `refused`: nothing changed. `failed`: a Spawn may leave a tab, and `daemon install` its unit | Read the reason, and look at what `next:` names |
+| 1 | `refused`: nothing changed. `failed`: a Spawn may leave a tab | Read the reason, and look at what `next:` names |
 | 2 | Wrong usage | `--help` |
 | 3 | `wait` timed out; nothing is settled | Wait again, or tell your user |
 | 4 | `wait`: the Recipient has Ended, is Retired or has no Session | Tell your user; see below |
@@ -78,4 +78,4 @@ Awaiting a Reply, **wait before you go idle**: nothing wakes an idle agent. `bro
 
 ## Spawn
 
-Only when your user or your Instructions ask for it. Run `broker guide spawn` first.
+Only when your user or your Instructions ask for it. Run `forge-broker guide spawn` first.

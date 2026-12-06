@@ -1,6 +1,6 @@
 //! Reading Conversations.
 use crate::support::{Proxy, World, short, untimed};
-use broker::Build;
+use forge_broker::Build;
 use std::io::{self, ErrorKind, Write};
 
 #[test]
@@ -15,7 +15,7 @@ fn unread_messages_are_printed_once_and_answered_in_the_same_conversation() {
     );
     assert_eq!(
         reviewer.run(&["read", "c1"]).ok(),
-        "nothing unread in c1 (broker read c1 --from 1 reprints all)\n"
+        "nothing unread in c1 (forge-broker read c1 --from 1 reprints all)\n"
     );
     assert_eq!(
         reviewer.run_input(&["send", "c1"], "Almost.").ok(),
@@ -45,7 +45,7 @@ fn sending_moves_no_position_past_anothers_message_and_reports_the_unread() {
         reviewer.run_input(&["send", "c1"], "Three.").ok(),
         "sent c1.3 to planner\n\
          planner is not waiting right now; it will see this when it next checks.\n\
-         next: broker read c1 (2 unread)\n"
+         next: forge-broker read c1 (2 unread)\n"
     );
     assert_eq!(
         untimed(&reviewer.run(&["read", "c1"]).ok()),
@@ -129,7 +129,7 @@ fn what_is_no_conversation_or_message_is_refused() {
     }
     assert_eq!(
         planner.run_input(&["send", "c1.1"], "Hello.").failed(1),
-        "refused: c1.1 is a Message. To continue its Conversation: broker send c1\n"
+        "refused: c1.1 is a Message. To continue its Conversation: forge-broker send c1\n"
     );
 }
 
@@ -154,7 +154,7 @@ fn long_mail_is_split_into_whole_messages() {
     let first = reviewer.run(&["read", "c1"]).ok();
     assert_eq!(references(&first), ["c1.1", "c1.2"]);
     assert!(
-        first.ends_with("\nnext: 3 more unread, broker read c1\n"),
+        first.ends_with("\nnext: 3 more unread, forge-broker read c1\n"),
         "{first}"
     );
     assert!(first.len() < 24 * 1024 + 100);
@@ -162,7 +162,7 @@ fn long_mail_is_split_into_whole_messages() {
     let second = reviewer.run(&["read", "c1"]).ok();
     assert_eq!(references(&second), ["c1.3", "c1.4"]);
     assert!(
-        second.ends_with("\nnext: 1 more unread, broker read c1\n"),
+        second.ends_with("\nnext: 1 more unread, forge-broker read c1\n"),
         "{second}"
     );
     let third = reviewer.run(&["read", "c1"]).ok();
@@ -183,11 +183,11 @@ fn the_limit_counts_what_is_printed_and_one_message_is_always_printed_whole() {
     let printed = || reviewer.run(&["read", "c1"]).ok();
     let first = printed();
     assert_eq!(references(&first), ["c1.1"]);
-    assert!(first.ends_with("next: 2 more unread, broker read c1\n"));
+    assert!(first.ends_with("next: 2 more unread, forge-broker read c1\n"));
     let second = printed();
     assert_eq!(references(&second), ["c1.2"]);
     assert_eq!(second.matches("  x\n").count(), 8 * 1024);
-    assert!(second.ends_with("next: 1 more unread, broker read c1\n"));
+    assert!(second.ends_with("next: 1 more unread, forge-broker read c1\n"));
     assert_eq!(references(&printed()), ["c1.3"]);
 }
 
@@ -235,7 +235,7 @@ fn a_long_reprint_says_how_to_go_on() {
     let reprinted = planner.run(&["read", "c1", "--from", "1"]).ok();
     assert_eq!(references(&reprinted), ["c1.1", "c1.2"]);
     assert!(
-        reprinted.ends_with("\nnext: 2 more, broker read c1 --from 3\n"),
+        reprinted.ends_with("\nnext: 2 more, forge-broker read c1 --from 3\n"),
         "{reprinted}"
     );
 }
@@ -328,19 +328,19 @@ fn a_failure_after_printing_prints_it_again() {
     let reviewer = world.agent("reviewer");
     world.agent("planner").send("reviewer", "Hello.");
     // Only the first request reaches the daemon.
-    let socket = world.root().join("proxy.sock");
+    let socket = world.side_socket("proxy");
     let daemons = [world.socket(), world.root().join("nobody.sock")];
     let _proxy = Proxy::route(&socket, 0, move |before| daemons[before.min(1)].clone());
     let ran = reviewer
         .clone()
-        .env("BROKER_SOCKET", &socket)
+        .through(&socket)
         .run_with(short(), &["read", "c1"]);
     assert_eq!(ran.code, 7, "{ran:?}");
     assert_eq!(references(&ran.stdout), ["c1.1"]);
     assert_eq!(
         ran.stderr,
         "unknown: the answer to this mark-read was lost; it may have been done.\n\
-         next: broker read c1; it prints again what is not marked read.\n"
+         next: forge-broker read c1; it prints again what is not marked read.\n"
     );
     assert_eq!(references(&reviewer.run(&["read", "c1"]).ok()), ["c1.1"]);
 }
@@ -350,10 +350,10 @@ fn marking_read_is_retried() {
     let world = World::new();
     let reviewer = world.agent("reviewer");
     world.agent("planner").send("reviewer", "Hello.");
-    let socket = world.root().join("proxy.sock");
+    let socket = world.side_socket("proxy");
     // The first answer is lost.
     let proxy = Proxy::start(&socket, &world.socket(), 1);
-    let through_proxy = reviewer.clone().env("BROKER_SOCKET", &socket);
+    let through_proxy = reviewer.clone().through(&socket);
     assert_eq!(
         references(&through_proxy.run(&["read", "c1"]).ok()),
         ["c1.1"]
@@ -384,7 +384,7 @@ fn the_operator_reads_any_conversation_and_moves_nothing() {
     let all = operator(&["c1"]).ok();
     assert_eq!(references(&all), ["c1.1", "c1.2"]);
     assert!(
-        all.ends_with("\nnext: 1 more, broker read c1 --from 3 --operator\n"),
+        all.ends_with("\nnext: 1 more, forge-broker read c1 --from 3 --operator\n"),
         "{all}"
     );
     assert_eq!(references(&operator(&["c1", "--from", "3"]).ok()), ["c1.3"]);
@@ -427,7 +427,7 @@ fn a_position_passed_by_another_reader_of_the_same_session_does_not_move_back() 
     let planner = world.agent("planner");
     let reviewer = world.agent("reviewer");
     planner.send("reviewer", "One.");
-    let socket = world.root().join("proxy.sock");
+    let socket = world.side_socket("proxy");
     let daemon = world.socket();
     let other = reviewer.clone();
     let _proxy = Proxy::route(&socket, 0, move |before| {
@@ -438,7 +438,7 @@ fn a_position_passed_by_another_reader_of_the_same_session_does_not_move_back() 
         }
         daemon.clone()
     });
-    let slow = reviewer.clone().env("BROKER_SOCKET", &socket);
+    let slow = reviewer.clone().through(&socket);
     assert_eq!(references(&slow.run(&["read", "c1"]).ok()), ["c1.1"]);
     assert!(
         reviewer

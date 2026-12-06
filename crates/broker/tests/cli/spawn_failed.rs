@@ -1,6 +1,6 @@
 //! A Spawn that certainly started nothing.
 use crate::support::{Caller, FakeHerdr, Proxy, Shell, World, brief};
-use broker::Limits;
+use forge_broker::Limits;
 use rustix::termios::LocalModes;
 use serde_json::{Value, json};
 use std::sync::{
@@ -14,7 +14,7 @@ const SPAWN: [&str; 4] = ["spawn", "claude", "--name", "fixer"];
 /// Asserts that nothing is left of the Spawn of `fixer`.
 #[track_caller]
 fn assert_nothing_kept(world: &World, planner: &Caller) {
-    let nobody = "refused: nobody is called fixer. broker agents lists Names.\n";
+    let nobody = "refused: nobody is called fixer. forge-broker agents lists Names.\n";
     assert_eq!(world.person().run(&["agents", "fixer"]).failed(1), nobody);
     let listed = world.person().run(&["agents", "--retired"]).ok();
     assert!(!listed.contains("fixer"), "{listed}");
@@ -312,7 +312,7 @@ fn a_retry_is_told_the_same_and_starts_nothing() {
         let herdr = world.herdr_with(&shell);
         herdr.refuse("agent.start", "agent_name_taken");
         let planner = world.parent("planner");
-        let socket = world.root().join("proxy.sock");
+        let socket = world.side_socket("proxy");
         let gone = world.root().join("gone.sock");
         // The answer to the first attempt is lost, and the second reaches no daemon.
         let daemon = world.socket();
@@ -329,7 +329,7 @@ fn a_retry_is_told_the_same_and_starts_nothing() {
         });
         let spawning = planner
             .clone()
-            .env("BROKER_SOCKET", &socket)
+            .through(&socket)
             .start_input(&SPAWN, "Fix it.");
         herdr.until_asked("tab.close");
         if restarts {

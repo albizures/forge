@@ -1,4 +1,4 @@
-//! Every command in the skill and the Operator's document is one that this broker has. They are
+//! Every command in the skill and the Operator's README is one that this broker has. They are
 //! parsed and never run.
 use super::{Cli, Unparsed, parse};
 use crate::build::Build;
@@ -7,15 +7,18 @@ use std::collections::BTreeSet;
 
 const DOCUMENTS: [(&str, &str); 3] = [
     (
-        "skills/broker/SKILL.md",
-        include_str!("../../../../skills/broker/SKILL.md"),
+        "skills/forge-broker/SKILL.md",
+        include_str!("../../../../skills/forge-broker/SKILL.md"),
     ),
     (
-        "skills/broker/SPAWN.md",
-        include_str!("../../../../skills/broker/SPAWN.md"),
+        "skills/forge-broker/SPAWN.md",
+        include_str!("../../../../skills/forge-broker/SPAWN.md"),
     ),
-    ("docs/broker.md", include_str!("../../../../docs/broker.md")),
+    ("crates/broker/README.md", include_str!("../../README.md")),
 ];
+
+/// Why a command that begins with the broker's name before it joined the Forge family is refused.
+const OLD_NAME: &str = "a command of the old name, which is now forge-broker";
 
 /// A command as a document has it.
 #[derive(Debug, Eq, PartialEq)]
@@ -25,7 +28,7 @@ struct Example {
 }
 
 /// Finds the commands of a document: the lines of its `sh` blocks, and code in its text that
-/// begins with the broker.
+/// begins with `forge-broker`. One that begins with the old name `broker` is refused.
 fn examples(document: &str) -> Result<Vec<Example>, String> {
     let mut found = Vec::new();
     let mut fence: Option<bool> = None;
@@ -63,8 +66,10 @@ fn examples(document: &str) -> Result<Vec<Example>, String> {
                     continue;
                 }
                 let words = words(command).ok_or_else(|| at("not one plain command"))?;
-                if words[0] == "broker" {
+                if words[0] == "forge-broker" {
                     found.push(Example { line, words });
+                } else if words[0] == "broker" {
+                    return Err(at(OLD_NAME));
                 } else if end.is_some() {
                     return Err(at("not a broker command"));
                 }
@@ -72,9 +77,11 @@ fn examples(document: &str) -> Result<Vec<Example>, String> {
             Some(false) => {}
             None => {
                 for code in text.split('`').skip(1).step_by(2) {
-                    if code.starts_with("broker ") {
+                    if code.starts_with("forge-broker ") {
                         let words = words(code).ok_or_else(|| at("not one plain command"))?;
                         found.push(Example { line, words });
+                    } else if code.starts_with("broker ") {
+                        return Err(at(OLD_NAME));
                     }
                 }
                 if !text.matches('`').count().is_multiple_of(2) {
@@ -137,29 +144,32 @@ fn documented_commands_parse() {
 }
 
 #[test]
-fn the_daemon_commands_are_documented() {
+fn the_daemon_and_contract_commands_are_documented() {
     let documented = examples(DOCUMENTS[2].1).unwrap();
-    for command in Cli::command()
-        .find_subcommand("daemon")
-        .unwrap()
-        .get_subcommands()
-    {
-        assert!(
-            documented
-                .iter()
-                .any(|example| example.words[1..] == ["daemon", command.get_name()]),
-            "{}",
-            command.get_name()
-        );
+    for group in ["daemon", "contract"] {
+        for command in Cli::command()
+            .find_subcommand(group)
+            .unwrap()
+            .get_subcommands()
+        {
+            assert!(
+                documented.iter().any(|example| example
+                    .words
+                    .get(1..3)
+                    .is_some_and(|words| words == [group, command.get_name()])),
+                "{group} {}",
+                command.get_name()
+            );
+        }
     }
 }
 
 #[test]
 fn commands_are_found_and_a_document_that_hides_some_is_refused() {
     let found = examples(
-        "Run `broker inbox`, or `broker read c4`.\n```sh\nbroker send a --request <<'EOF'\n\
-         broker nonsense\nEOF\nsystemctl --user stop broker\nbroker send 'two words'\n```\n\
-         ```text\nbroker nonsense\n```\n",
+        "Run `forge-broker inbox`, or `forge-broker read c4`.\n```sh\nforge-broker send a --request <<'EOF'\n\
+         broker nonsense\nEOF\nforgeup stop broker\nforge-broker send 'two words'\n```\n\
+         ```text\nforge-broker nonsense\n```\n",
     )
     .unwrap();
     let found: Vec<(usize, String)> = found
@@ -169,24 +179,26 @@ fn commands_are_found_and_a_document_that_hides_some_is_refused() {
     assert_eq!(
         found,
         [
-            (1, "broker+inbox".to_owned()),
-            (1, "broker+read+c4".to_owned()),
-            (3, "broker+send+a+--request".to_owned()),
-            (7, "broker+send+two words".to_owned()),
+            (1, "forge-broker+inbox".to_owned()),
+            (1, "forge-broker+read+c4".to_owned()),
+            (3, "forge-broker+send+a+--request".to_owned()),
+            (7, "forge-broker+send+two words".to_owned()),
         ]
     );
     for document in [
         "none",
-        "```sh\nbroker inbox\n",
-        "```sh\nbroker send a <<'EOF'\n```\n",
-        "```sh\nbroker send a <<EOF\nEOF\n```\n",
-        "```sh\ntrue && broker inbox\n```\n",
-        "```sh\nbroker send 'unclosed\n```\n",
-        "Run `broker\ninbox`, or `broker inbox`.\n",
+        "Run `forge-broker inbox`, not `broker inbox`.\n",
+        "```sh\nforge-broker inbox\nbroker inbox\n```\n",
+        "```sh\nforge-broker inbox\n",
+        "```sh\nforge-broker send a <<'EOF'\n```\n",
+        "```sh\nforge-broker send a <<EOF\nEOF\n```\n",
+        "```sh\ntrue && forge-broker inbox\n```\n",
+        "```sh\nforge-broker send 'unclosed\n```\n",
+        "Run `forge-broker\ninbox`, or `forge-broker inbox`.\n",
     ] {
         assert!(examples(document).is_err(), "{document}");
     }
-    let nonsense = ["broker", "nonsense"].map(str::to_owned);
+    let nonsense = ["forge-broker", "nonsense"].map(str::to_owned);
     assert!(is_command(&nonsense).is_err());
-    assert!(is_command(&["broker", "spawn", "--help"].map(str::to_owned)).is_ok());
+    assert!(is_command(&["forge-broker", "spawn", "--help"].map(str::to_owned)).is_ok());
 }

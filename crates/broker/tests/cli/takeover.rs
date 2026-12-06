@@ -30,7 +30,7 @@ fn a_new_session_continues_an_agent() {
         timeless(&continued),
         "registered as planner, continuing it\n\
          Session s1 is displaced (last seen TIME; unknown whether it is still running)\n\
-         next: broker inbox\n"
+         next: forge-broker inbox\n"
     );
     assert_eq!(
         world.claude("s2").run(&["register"]).ok(),
@@ -110,7 +110,7 @@ fn continuing_another_name_leaves_an_agent_without_a_session() {
         "registered as planner, continuing it\n\
          Session s1 is displaced (last seen TIME; unknown whether it is still running)\n\
          fixer keeps its Name and has no current Session\n\
-         next: broker inbox\n"
+         next: forge-broker inbox\n"
     );
     let left = world.person().run(&["agents", "fixer"]).ok();
     assert!(left.contains("fixer  claude"), "{left}");
@@ -128,7 +128,7 @@ fn continuing_another_name_leaves_an_agent_without_a_session() {
             .pi("s3")
             .run(&["register", "--continue", "fixer"])
             .ok(),
-        "registered as fixer, continuing it\nnext: broker inbox\n"
+        "registered as fixer, continuing it\nnext: forge-broker inbox\n"
     );
     assert_eq!(
         world.claude("s2").run(&["register"]).ok(),
@@ -167,7 +167,7 @@ fn replacing_makes_a_new_agent_and_retires_the_old_one() {
         timeless(&replaced),
         "registered as planner, a new Agent; the old planner is Retired\n\
          Session s1 is unregistered (last seen TIME; unknown whether it is still running)\n\
-         next: broker inbox\n"
+         next: forge-broker inbox\n"
     );
     assert_eq!(
         world.pi("s2").run(&["register"]).ok(),
@@ -179,7 +179,7 @@ fn replacing_makes_a_new_agent_and_retires_the_old_one() {
             .claude("s1")
             .run(&["register", "--name", "fixer"])
             .ok(),
-        "registered as fixer\nnext: broker inbox\n"
+        "registered as fixer\nnext: forge-broker inbox\n"
     );
     assert_eq!(
         world
@@ -207,7 +207,7 @@ fn replacing_another_name_leaves_an_agent_without_a_session() {
     );
     assert_eq!(
         world.pi("s3").run(&["register", "--replace", "fixer"]).ok(),
-        "registered as fixer, a new Agent; the old fixer is Retired\nnext: broker inbox\n"
+        "registered as fixer, a new Agent; the old fixer is Retired\nnext: forge-broker inbox\n"
     );
 }
 
@@ -240,7 +240,7 @@ fn taking_over_a_free_name_is_refused() {
                     .claude(session)
                     .run(&["register", flag, "fixer"])
                     .failed(1),
-                "refused: nobody is called fixer. To take it: broker register --name fixer\n"
+                "refused: nobody is called fixer. To take it: forge-broker register --name fixer\n"
             );
         }
         let refused = world.claude("s2").run(&["register", flag, "c4"]).failed(1);
@@ -264,7 +264,7 @@ fn a_taken_name_is_refused_with_how_to_continue_it() {
     assert!(
         refused.ends_with(
             ". Choose another Name. \
-             If you were planner before /clear: broker register --continue planner\n"
+             If you were planner before /clear: forge-broker register --continue planner\n"
         ),
         "{refused}"
     );
@@ -355,7 +355,7 @@ fn a_takeover_and_a_displacement_survive_a_daemon_restart() {
         .run(&["register", "--continue", "planner"])
         .ok();
     world.stop();
-    world.start(broker::Limits::default());
+    world.start(forge_broker::Limits::default());
     assert_eq!(
         world.claude("s2").run(&["register"]).ok(),
         "registered as planner (already)\n"
@@ -367,9 +367,9 @@ fn a_takeover_and_a_displacement_survive_a_daemon_restart() {
 fn a_takeover_whose_answer_was_lost_is_done_once() {
     for flag in ["--continue", "--replace"] {
         let world = planner();
-        let socket = world.root().join("proxy.sock");
+        let socket = world.side_socket("proxy");
         let _proxy = Proxy::start(&socket, &world.socket(), 1);
-        let agent = world.claude("s2").env("BROKER_SOCKET", &socket);
+        let agent = world.claude("s2").through(&socket);
         let output = agent.run(&["register", flag, "planner"]).ok();
         assert!(output.starts_with("registered as planner"), "{output}");
         let all = world.person().run(&["agents", "planner", "--retired"]).ok();
