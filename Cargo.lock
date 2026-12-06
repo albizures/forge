@@ -431,6 +431,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "clap",
+ "forge-tool-contract",
  "getrandom 0.3.4",
  "http-body-util",
  "hyper",

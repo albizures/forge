@@ -6,9 +6,12 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
-# Every dependency was already in the workspace lockfile. The crate depends on no Forge crate.
-# On Windows it is a stub and needs none of them.
+# Every dependency was already in the workspace lockfile. The crate depends on no Forge crate
+# except the Tool Contract's. On Windows it is a stub and needs none of them.
 [target.'cfg(unix)'.dependencies]
+# The Tool Contract's values and types: the identity, the status answer and its path, the exit
+# code that stops a supervisor, the longest socket path.
+forge-tool-contract = { path = "../tool-contract" }
 # Serves the socket's HTTP requests; std has no HTTP server.
 axum = { version = "0.8.8", default-features = false, features = ["http1", "json", "tokio"] }
 # Parses the commands and flags and prints their help; `string` for a version made at run time.
@@ -32,9 +35,8 @@ serde_json = "1.0.145"
 # The digest by which a repeated Spawn is compared, so that what a failed one said is not kept; std's
 # hashes are not stable across versions.
 sha2 = "0.10.9"
-# Unix socket with peer credentials, timers and stop signals, which axum and hyper run on;
-# `process` runs systemctl with a time limit, which std cannot.
-tokio = { version = "1.48.0", features = ["io-util", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+# Unix socket with peer credentials, timers and stop signals, which axum and hyper run on.
+tokio = { version = "1.48.0", features = ["io-util", "net", "rt-multi-thread", "signal", "sync", "time"] }
 # The daemon's log, and its writer with a level.
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.20", default-features = false, features = ["fmt", "registry", "std"] }

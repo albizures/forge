@@ -5,7 +5,7 @@ use std::{
     fs::{self, Permissions},
     os::unix::{
         fs::{FileTypeExt, PermissionsExt},
-        net::UnixListener,
+        net::{UnixListener, UnixStream},
     },
     path::Path,
     time::{Duration, Instant},
@@ -48,6 +48,46 @@ fn a_second_daemon_is_refused_and_the_first_goes_on() {
         "refused: a daemon already runs in this directory.\n"
     );
     world.person().run(&["agents"]).ok();
+}
+
+/// A daemon directory, in the World's root, whose socket path is this many bytes long.
+fn directory_with_socket_of(world: &World, bytes: usize) -> std::path::PathBuf {
+    let fixed = world.root().as_os_str().len() + "/".len() + "/broker.sock".len();
+    let directory = world.root().join("d".repeat(bytes - fixed));
+    assert_eq!(directory.join("broker.sock").as_os_str().len(), bytes);
+    directory
+}
+
+#[test]
+fn a_socket_path_over_107_bytes_is_refused_before_anything_is_made() {
+    let world = World::without_daemon();
+    let directory = directory_with_socket_of(&world, 108);
+    let ran = world
+        .person()
+        .run(&["daemon", "run", "--dir", directory.to_str().unwrap()]);
+    let refused = ran.failed(1);
+    assert!(
+        refused.starts_with("refused: the socket's path would be 108 bytes long"),
+        "{refused}"
+    );
+    assert!(refused.contains("107"), "{refused}");
+    assert!(!directory.exists());
+}
+
+#[test]
+fn a_socket_path_of_107_bytes_is_bound_whole() {
+    let world = World::without_daemon();
+    let directory = directory_with_socket_of(&world, 107);
+    let daemon = DaemonProcess::start(&world.person(), &["--dir", directory.to_str().unwrap()]);
+    let socket = directory.join("broker.sock");
+    assert!(
+        fs::symlink_metadata(&socket)
+            .unwrap()
+            .file_type()
+            .is_socket()
+    );
+    UnixStream::connect(&socket).unwrap();
+    daemon.kill();
 }
 
 #[test]

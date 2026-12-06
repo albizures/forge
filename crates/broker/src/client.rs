@@ -216,7 +216,7 @@ impl Client {
         );
         Err(Attempt::Definite(
             Failure::new(Word::VersionMismatch, message).next(if ours > theirs {
-                "tell your user to run forge-broker daemon restart."
+                "tell your user to restart the daemon."
             } else {
                 "run the command again."
             }),

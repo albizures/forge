@@ -6,10 +6,12 @@ use crate::{
     failure::{Failure, Word},
     identity,
     paths::printable,
-    service,
     wire::status::{DaemonStatus, Status},
 };
 use std::io;
+
+/// Shows the daemon's log, where systemd keeps it.
+const JOURNAL: &str = "journalctl --user -u broker";
 
 pub(super) fn run(caller: &mut Caller<'_>) -> Result<(), Stopped> {
     let client = caller.client()?;
@@ -46,7 +48,7 @@ fn explained(mut failure: Failure, client: &Client, caller: &Caller<'_>) -> Fail
     if identity::is_agent(caller.env) {
         failure
     } else {
-        failure.next(service::JOURNAL)
+        failure.next(JOURNAL)
     }
 }
 

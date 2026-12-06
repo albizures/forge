@@ -5,14 +5,12 @@ mod process;
 mod proxy;
 mod recorder;
 mod shell;
-mod systemctl;
 
 pub use herdr::FakeHerdr;
 pub use process::DaemonProcess;
 pub use proxy::Proxy;
 pub use recorder::{body, post, record, refused_as_other_content};
 pub use shell::Shell;
-pub use systemctl::Systemctl;
 
 use forge_broker::{Build, Daemon, DaemonConfig, Invocation, Limits};
 use serde_json::json;
@@ -161,7 +159,7 @@ impl World {
         Caller {
             env: BTreeMap::from([
                 ("HOME".into(), self.root.path().into()),
-                // Holds nothing that a test does not put there, so no test reaches a real systemctl.
+                // Holds nothing that a test does not put there, so no test reaches a real program.
                 ("PATH".into(), self.root.path().join("bin").into()),
                 ("FORGE_BROKER_DIR".into(), self.daemon_directory().into()),
                 ("TZ".into(), "UTC".into()),
