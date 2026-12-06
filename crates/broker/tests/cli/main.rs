@@ -19,6 +19,7 @@ mod no_session;
 mod output;
 mod read;
 mod register;
+mod restore;
 mod retired;
 mod route;
 mod running_daemon;

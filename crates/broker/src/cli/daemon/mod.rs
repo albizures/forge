@@ -47,12 +47,7 @@ fn run_daemon(args: RunArgs, caller: &Caller<'_>) -> Result<(), Stopped> {
         None => paths::directory(caller.env)
             .ok_or_else(|| Failure::refused(format!("{} Give --dir.", paths::NO_DIRECTORY)))?,
     };
-    let directory = caller
-        .directory
-        .as_ref()
-        .map(|current| current.join(&directory))
-        .or_else(|| directory.is_absolute().then_some(directory))
-        .ok_or_else(|| Failure::refused("the current directory cannot be read."))?;
+    let directory = caller.absolute(directory)?;
     daemon::log::start(caller.env)?;
     daemon::run_until_signalled(DaemonConfig {
         directory,

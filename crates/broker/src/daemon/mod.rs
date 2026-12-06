@@ -19,6 +19,7 @@ use crate::{
     waits::Waits,
     wire::status::DaemonStatus,
 };
+pub(crate) use directory::Lock;
 use directory::LockedDirectory;
 use std::{path::PathBuf, sync::Arc};
 use tokio::{
