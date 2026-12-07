@@ -22,7 +22,8 @@ fn a_project_is_added_with_or_without_a_remote_url_and_listed() {
     let (_world, caller) = world();
     assert_eq!(
         caller.json(&["project", "add", "api", "--workspace", "one"]),
-        json!({"reference": "one/api", "workspace": "one", "slug": "api", "remote_url": null})
+        json!({"reference": "one/api", "workspace": "one", "slug": "api", "remote_url": null,
+            "added": true})
     );
     assert_eq!(
         caller.json(&[
@@ -35,7 +36,7 @@ fn a_project_is_added_with_or_without_a_remote_url_and_listed() {
             "one"
         ]),
         json!({"reference": "one/web", "workspace": "one", "slug": "web",
-            "remote_url": "git@example.test:Web.git "})
+            "remote_url": "git@example.test:Web.git ", "added": true})
     );
     // The same Slug in another Workspace is another Project, and Remote URLs need not differ.
     caller.json(&[
@@ -92,15 +93,67 @@ fn a_slug_breaking_the_id_rule_or_taken_in_its_workspace_is_refused() {
         assert!(message.contains("Slug"), "{message}");
     }
     caller.json(&["project", "add", &"a".repeat(64), "--workspace", "one"]);
-    caller.json(&["project", "add", "api", "--workspace", "one"]);
-    let message = caller
-        .run(&["project", "add", "api", "--workspace", "one", "--json"])
-        .refused_json(1, "project-exists");
-    assert!(message.contains("one/api"), "{message}");
-    let hint = caller
-        .run(&["project", "add", "api", "--workspace", "one"])
-        .refused(1, "project-exists");
-    assert!(hint.contains("forge-records project list"), "{hint}");
+    caller.json(&[
+        "project",
+        "add",
+        "api",
+        "--remote-url",
+        "git@example.test:Api.git",
+        "--workspace",
+        "one",
+    ]);
+    // The same Slug with other facts is refused, whether the Remote URL differs or is missing.
+    for extra in [&["--remote-url", "git@example.test:Other.git"][..], &[]] {
+        let mut args = vec!["project", "add", "api", "--workspace", "one"];
+        args.extend_from_slice(extra);
+        let hint = caller.run(&args).refused(1, "project-exists");
+        assert!(hint.contains("forge-records project list"), "{hint}");
+        args.push("--json");
+        let message = caller.run(&args).refused_json(1, "project-exists");
+        assert!(message.contains("one/api"), "{message}");
+    }
+    assert_eq!(
+        caller.json(&["project", "list", "--workspace", "one"])["projects"][1]["remote_url"],
+        "git@example.test:Api.git"
+    );
+}
+
+#[test]
+fn an_exact_repeat_of_project_add_changes_nothing() {
+    let (_world, caller) = world();
+    let url = "git@example.test:Api.git";
+    let args = [
+        "project",
+        "add",
+        "api",
+        "--remote-url",
+        url,
+        "--workspace",
+        "one",
+    ];
+    assert_eq!(caller.json(&args)["added"], true);
+    assert_eq!(
+        caller.json(&args),
+        json!({"reference": "one/api", "workspace": "one", "slug": "api", "remote_url": url,
+            "added": false})
+    );
+    assert_eq!(caller.run(&args).ok(), "one/api (already registered)\n");
+    // Without a Remote URL, a repeat without one is the same.
+    caller.json(&["project", "add", "web", "--workspace", "one"]);
+    assert_eq!(
+        caller.json(&["project", "add", "web", "--workspace", "one"])["added"],
+        false
+    );
+    assert_eq!(
+        caller.json(&["project", "list", "--workspace", "one"])["projects"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    caller
+        .run(&["project", "remove", "nope", "--workspace", "one"])
+        .refused(1, "project-not-found");
 }
 
 #[test]

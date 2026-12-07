@@ -8,12 +8,21 @@ pub struct Workspace {
     pub id: String,
 }
 
+/// What registering did: `added` is false when the same facts were registered already, as by an
+/// earlier attempt, and nothing changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Added<T> {
+    pub item: T,
+    pub added: bool,
+}
+
 /// Durable Workspace registrations. Ids are unique and immutable.
 pub trait WorkspaceRepository: Send + Sync {
-    /// Registers an id.
+    /// Registers an id. An id registered already is the same Workspace, since an id is all of
+    /// one: that changes nothing and answers `added: false`.
     /// # Errors
-    /// Returns `workspace-exists` or storage errors.
-    fn create_workspace(&self, id: &str) -> Result<Workspace, RegistrationError>;
+    /// Returns storage errors.
+    fn create_workspace(&self, id: &str) -> Result<Added<Workspace>, RegistrationError>;
     /// Returns a registered Workspace.
     /// # Errors
     /// Returns `unknown-workspace` or storage errors.
@@ -45,10 +54,10 @@ impl Application {
         })
     }
 
-    /// Registers a Workspace by its id.
+    /// Registers a Workspace by its id; a repeat is a no-op.
     /// # Errors
-    /// Returns `invalid-id`, `workspace-exists` or storage errors.
-    pub fn create_workspace(&self, id: &str) -> Result<Workspace, RegistrationError> {
+    /// Returns `invalid-id` or storage errors.
+    pub fn create_workspace(&self, id: &str) -> Result<Added<Workspace>, RegistrationError> {
         ids::check_workspace_id(id)?;
         self.workspace_repository()?.create_workspace(id)
     }

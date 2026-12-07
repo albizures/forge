@@ -8,7 +8,7 @@ fn a_workspace_is_added_by_id_alone_listed_and_removed() {
     let person = world.person();
     assert_eq!(
         person.json(&["workspace", "add", "personal"]),
-        json!({"id": "personal"})
+        json!({"id": "personal", "added": true})
     );
     assert_eq!(
         person.run(&["workspace", "add", "factory"]).ok(),
@@ -40,6 +40,32 @@ fn a_workspace_is_added_by_id_alone_listed_and_removed() {
 }
 
 #[test]
+fn an_exact_repeat_of_workspace_add_changes_nothing() {
+    let world = World::new();
+    let person = world.person();
+    assert_eq!(
+        person.json(&["workspace", "add", "personal"]),
+        json!({"id": "personal", "added": true})
+    );
+    assert_eq!(
+        person.json(&["workspace", "add", "personal"]),
+        json!({"id": "personal", "added": false})
+    );
+    assert_eq!(
+        person.run(&["workspace", "add", "personal"]).ok(),
+        "personal (already registered)\n"
+    );
+    assert_eq!(
+        person.json(&["workspace", "list"]),
+        json!({"workspaces": [{"id": "personal"}]})
+    );
+    // A remove cannot tell a resend from a typo, so an unknown id stays refused.
+    person
+        .run(&["workspace", "remove", "persona"])
+        .refused(1, "unknown-workspace");
+}
+
+#[test]
 fn an_id_breaking_the_rule_or_taken_is_refused() {
     let world = World::new();
     let person = world.person();
@@ -51,11 +77,6 @@ fn an_id_breaking_the_rule_or_taken_is_refused() {
         assert!(message.contains("Workspace Id"), "{message}");
     }
     person.json(&["workspace", "add", &"a".repeat(64)]);
-    person.json(&["workspace", "add", "personal"]);
-    let message = person
-        .run(&["workspace", "add", "personal", "--json"])
-        .refused_json(1, "workspace-exists");
-    assert!(message.contains("personal"), "{message}");
     // Display names and roots are gone, and so are `show` and `rename`.
     for args in [
         &["workspace", "add", "other", "--root", "/"][..],

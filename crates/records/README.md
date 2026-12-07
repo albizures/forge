@@ -84,12 +84,14 @@ forge-records workspace remove factory
 
 - Workspace Ids and Slugs follow one rule: 1 to 64 ASCII letters, digits, `-` and `_`, starting
   with a letter or digit. An id never changes, and a Workspace has no other name.
-- Adding an id that is registered already is refused with `workspace-exists`.
+- Adding an id that is registered already changes nothing and answers `added: false`, so a resend
+  is safe. A Workspace is its id alone, so there are no other facts to differ. Removing an unknown
+  id is still refused with `unknown-workspace`: a remove cannot tell a resend from a typo.
 - `workspace remove` removes the Workspace's Projects with it, and is refused with
   `workspace-in-use` while any Record belongs to it. Records are never deleted, so a Workspace that
   ever held one stays. Removing touches no file and no marker.
 
-With `--json`, `workspace add` answers `{"id":"factory"}`, `workspace list`
+With `--json`, `workspace add` answers `{"id":"factory","added":true}` (`false` on a repeat), `workspace list`
 `{"workspaces":[{"id":"factory"}]}` and `workspace remove` `{"id":"factory","removed":true}`.
 
 ### The Workspace Marker
@@ -163,18 +165,21 @@ forge-records project edit factory/life-engine --clear-remote-url
 forge-records project remove life-engine
 ```
 
-- Slugs are unique in a Workspace and never change. Adding a Slug that is registered already is
-  refused with `project-exists`.
+- Slugs are unique in a Workspace and never change. Adding a Slug that is registered already with
+  the same Remote URL (compared exactly, as typed; none equals none) changes nothing and answers
+  `added: false`, so a resend is safe. Adding it with another Remote URL is refused with
+  `project-exists`; use `project edit` to change one. Removing an unknown Project is still refused
+  with `project-not-found`.
 - The Remote URL is a label for the repository, stored as typed. Records never checks it against
   git, and two Projects may share one.
 - `project remove` is refused with `project-in-use` while any Record has the Project in its Project
   Scope, which never changes.
 
-With `--json`, `project add` and `project edit` answer with the Project, and `project list` with
-`{"projects":[…]}`:
+With `--json`, `project add` answers with the Project and `added` (`false` on a repeat),
+`project edit` with the Project alone, and `project list` with `{"projects":[…]}`:
 
 ```json
-{"reference":"factory/forge","workspace":"factory","slug":"forge","remote_url":"git@github.com:albizures/forge.git"}
+{"reference":"factory/forge","workspace":"factory","slug":"forge","remote_url":"git@github.com:albizures/forge.git","added":true}
 ```
 
 The same `factory/forge` names the Project in forge-workspaces when you register it there alike.
@@ -370,7 +375,6 @@ The failure words are stable, and skills may test for them:
 | `usage` | 2 | the arguments are not a command, or `FORGE_RECORDS_LOG` is no level |
 | `refused` | 1 | another rule refused it, such as a daemon running during `contract restore`, a second daemon on one directory, or a directory others may enter |
 | `invalid-id` | 1 | a Workspace Id or Slug breaks the id rule |
-| `workspace-exists` | 1 | the Workspace Id is registered already |
 | `unknown-workspace` | 1 | no Workspace has this id |
 | `workspace-in-use` | 1 | `workspace remove` of a Workspace that holds Records |
 | `workspace-selection-required` | 1 | no `--workspace`, Project Reference or Workspace Marker selects a Workspace |
@@ -381,7 +385,7 @@ The failure words are stable, and skills may test for them:
 | `marker-invalid` | 1 | a `.forge-records` that is not exactly `workspace = "<id>"` |
 | `no-marker` | 1 | `workspace unlink` where there is no marker |
 | `invalid-folder` | 1 | the current directory, or a Checkout's folder, is missing, no directory, or can't be carried as text |
-| `project-exists` | 1 | the Slug is registered already |
+| `project-exists` | 1 | the Slug is registered with another Remote URL |
 | `project-not-found` | 1 | the Workspace has no Project with this Slug |
 | `project-in-use` | 1 | `project remove` of a Project in some Record's Project Scope |
 | `invalid-project-reference` | 1 | a Project is neither a Slug nor `<workspace>/<slug>` |

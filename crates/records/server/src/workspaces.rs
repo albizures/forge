@@ -1,13 +1,14 @@
 use super::{Service, rpc_error};
 use forge_records_rpc::{
-    WorkspaceApiServer, WorkspaceIdRequest, WorkspaceListResponse, WorkspaceResponse,
+    WorkspaceAddedResponse, WorkspaceApiServer, WorkspaceIdRequest, WorkspaceListResponse,
+    WorkspaceResponse,
 };
 use jsonrpsee::core::RpcResult;
 use jsonrpsee::core::async_trait;
 
 #[async_trait]
 impl WorkspaceApiServer for Service {
-    async fn add(&self, request: WorkspaceIdRequest) -> RpcResult<WorkspaceResponse> {
+    async fn add(&self, request: WorkspaceIdRequest) -> RpcResult<WorkspaceAddedResponse> {
         self.application
             .create_workspace(&request.id)
             .map(Into::into)

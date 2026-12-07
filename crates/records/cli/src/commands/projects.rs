@@ -55,7 +55,13 @@ pub(super) async fn run(args: ProjectArgs, caller: &mut Caller<'_>) -> Result<()
             )
             .await
             .map_err(|failure| failure.hint_on("project-exists", "forge-records project list"))?;
-            caller.show(&project, || project.reference.clone())
+            caller.show(&project, || {
+                if project.added {
+                    project.project.reference.clone()
+                } else {
+                    format!("{} (already registered)", project.project.reference)
+                }
+            })
         }
         ProjectCommand::List => {
             let endpoint = caller.endpoint()?;

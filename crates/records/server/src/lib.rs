@@ -19,9 +19,10 @@ use forge_records_rpc::{
     DoneRecordRequest, EditRecordRequest, ListRecordCommentsResponse, ListRecordUpdatesResponse,
     ListRecordsRequest, ListRecordsResponse, OpenGrillingUnderWayfinderRequest, OpenRecordRequest,
     OpenSpecRequest, OpenTaskRequest, OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest,
-    OpenWayfinderRequest, ProjectAddRequest, ProjectApiServer, ProjectEditRequest,
-    ProjectListRequest, ProjectListResponse, ProjectRemoveRequest, ProjectRemoved, ProjectResponse,
-    RecordApiServer, RecordIdRequest, RecordResponse, RelateRecordRequest, WorkspaceRequest,
+    OpenWayfinderRequest, ProjectAddRequest, ProjectAddedResponse, ProjectApiServer,
+    ProjectEditRequest, ProjectListRequest, ProjectListResponse, ProjectRemoveRequest,
+    ProjectRemoved, ProjectResponse, RecordApiServer, RecordIdRequest, RecordResponse,
+    RelateRecordRequest, WorkspaceRequest,
 };
 use forge_records_store::SqliteStore;
 use jsonrpsee::core::{RpcResult, async_trait};
@@ -576,7 +577,7 @@ impl ProjectApiServer for Service {
     async fn add(
         &self,
         request: WorkspaceRequest<ProjectAddRequest>,
-    ) -> RpcResult<ProjectResponse> {
+    ) -> RpcResult<ProjectAddedResponse> {
         let WorkspaceRequest { workspace, payload } = request;
         self.application
             .add_project(&workspace, &payload.slug, payload.remote_url.as_deref())

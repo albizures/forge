@@ -1,7 +1,7 @@
 //! Workspaces: an id each, unique and immutable.
 use super::{SqliteStore, storage_error};
-use forge_records_app::{RegistrationError, Workspace, WorkspaceRepository};
-use rusqlite::{Connection, ErrorCode, OptionalExtension};
+use forge_records_app::{Added, RegistrationError, Workspace, WorkspaceRepository};
+use rusqlite::{Connection, OptionalExtension};
 
 pub(super) fn get(connection: &Connection, id: &str) -> Result<Workspace, RegistrationError> {
     connection
@@ -19,22 +19,18 @@ pub(super) fn get(connection: &Connection, id: &str) -> Result<Workspace, Regist
 }
 
 impl WorkspaceRepository for SqliteStore {
-    fn create_workspace(&self, id: &str) -> Result<Workspace, RegistrationError> {
+    fn create_workspace(&self, id: &str) -> Result<Added<Workspace>, RegistrationError> {
         forge_records_app::check_workspace_id(id)?;
         self.immediate_writer(|transaction| {
-            transaction
-                .execute("INSERT INTO workspaces (id) VALUES (?1)", [id])
-                .map_err(|error| {
-                    if error.sqlite_error_code() == Some(ErrorCode::ConstraintViolation) {
-                        RegistrationError::new(
-                            "workspace-exists",
-                            format!("Workspace '{id}' is already registered"),
-                        )
-                    } else {
-                        storage_error(error)
-                    }
-                })?;
-            Ok(Workspace { id: id.into() })
+            // An id is all of a Workspace, so a registered id is the same facts again.
+            let added = transaction
+                .execute("INSERT OR IGNORE INTO workspaces (id) VALUES (?1)", [id])
+                .map_err(storage_error)?
+                == 1;
+            Ok(Added {
+                item: Workspace { id: id.into() },
+                added,
+            })
         })
     }
 

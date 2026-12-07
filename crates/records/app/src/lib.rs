@@ -6,7 +6,7 @@ pub mod completion;
 pub mod findings;
 pub mod prerequisites;
 mod workspaces;
-pub use workspaces::{Workspace, WorkspaceRepository};
+pub use workspaces::{Added, Workspace, WorkspaceRepository};
 mod ids;
 pub use ids::{check_slug, check_workspace_id, is_valid_id};
 mod projects;
