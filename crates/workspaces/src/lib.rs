@@ -14,6 +14,7 @@ mod git;
 mod ids;
 mod layout;
 mod limits;
+mod linked;
 mod paths;
 mod repositories;
 mod roots;

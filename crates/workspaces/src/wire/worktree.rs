@@ -1,0 +1,116 @@
+//! Creating, inspecting and listing Managed Worktrees.
+use super::{Operation, scope::Scope};
+use crate::ids::Id;
+use serde::{Deserialize, Serialize};
+
+/// Where a Managed Worktree is in its life, as the store holds it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum State {
+    /// Its row is committed and git may not have made it yet, or a crash stopped it.
+    Creating,
+    /// git made it, and its Project's Setup Hook has not yet succeeded in it.
+    HookPending,
+    /// It is ready for work.
+    Ready,
+    /// A step failed, and a rerun of `create` repairs it.
+    CleanupRequired,
+}
+
+impl State {
+    /// The state as it is printed and stored.
+    pub(crate) fn text(self) -> &'static str {
+        match self {
+            Self::Creating => "creating",
+            Self::HookPending => "hook-pending",
+            Self::Ready => "ready",
+            Self::CleanupRequired => "cleanup-required",
+        }
+    }
+
+    /// The state a stored text names, if it names one.
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        [
+            Self::Creating,
+            Self::HookPending,
+            Self::Ready,
+            Self::CleanupRequired,
+        ]
+        .into_iter()
+        .find(|state| state.text() == text)
+    }
+}
+
+/// A Managed Worktree as the caller sees it. A part added later, such as its safety, comes as a
+/// new field, so the existing ones keep their meaning.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct Worktree {
+    /// Its Project's Reference, `<workspace-id>/<slug>`.
+    pub(crate) project: String,
+    pub(crate) workspace: Id,
+    pub(crate) slug: Id,
+    /// The Worktree Id.
+    pub(crate) id: Id,
+    /// Absolute: `<workspace-root>/.forge-workspaces/<slug>/<worktree-id>`.
+    pub(crate) path: String,
+    pub(crate) state: State,
+    /// The branch checked out, read from its HEAD when the daemon answered: none when HEAD is
+    /// detached or cannot be read.
+    pub(crate) branch: Option<String>,
+}
+
+/// Creates a Managed Worktree, or returns it unchanged when it already exists on that branch.
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct CreateWorktree {
+    pub(crate) scope: Scope,
+    /// The Project's selector: a Slug or a Project Reference.
+    pub(crate) project: String,
+    pub(crate) id: String,
+    pub(crate) branch: String,
+    /// What a new branch starts from. Refused for a branch that exists.
+    pub(crate) base: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct WorktreeCreated {
+    pub(crate) worktree: Worktree,
+    /// False when it already existed, as made by an earlier attempt.
+    pub(crate) new: bool,
+}
+
+impl Operation for CreateWorktree {
+    const PATH: &'static str = "/worktree/create";
+    type Answer = WorktreeCreated;
+}
+
+/// Shows one Managed Worktree.
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct ShowWorktree {
+    pub(crate) scope: Scope,
+    pub(crate) project: String,
+    pub(crate) id: String,
+}
+
+impl Operation for ShowWorktree {
+    const PATH: &'static str = "/worktree/info";
+    type Answer = Worktree;
+}
+
+/// Lists the selected Workspace's Managed Worktrees, or one Project's.
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct ListWorktrees {
+    pub(crate) scope: Scope,
+    /// Only this Project's, by its selector.
+    pub(crate) project: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct WorktreeList {
+    pub(crate) workspace: Id,
+    pub(crate) worktrees: Vec<Worktree>,
+}
+
+impl Operation for ListWorktrees {
+    const PATH: &'static str = "/worktree/list";
+    type Answer = WorktreeList;
+}

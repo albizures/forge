@@ -1,0 +1,176 @@
+//! `forge-workspaces worktree`: Managed Worktrees of a Project's Repository, at fixed paths.
+use super::{Caller, Stopped};
+use crate::{
+    paths::printable,
+    wire::worktree::{CreateWorktree, ListWorktrees, ShowWorktree, State, Worktree},
+};
+use serde_json::json;
+use std::fmt::Write as _;
+
+#[derive(clap::Args)]
+#[command(arg_required_else_help = false)]
+pub(super) struct Args {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(clap::Subcommand)]
+enum Command {
+    /// Create a Managed Worktree at <workspace-root>/.forge-workspaces/<slug>/<worktree-id>
+    Create(CreateArgs),
+    /// Show one Managed Worktree, with the branch at its HEAD
+    Info(InfoArgs),
+    /// List the Workspace's Managed Worktrees, with the branch at each HEAD
+    List(ListArgs),
+}
+
+#[derive(clap::Args)]
+struct CreateArgs {
+    /// The Project: a Slug, or a Project Reference <workspace-id>/<slug>
+    project: String,
+    /// The Worktree Id, unique in the Project: 1 to 64 ASCII letters, digits, '-' and '_',
+    /// starting with a letter or digit
+    worktree_id: String,
+    /// The branch to check out. An existing one is checked out as it is; a new one needs --base
+    #[arg(long, required = true)]
+    branch: String,
+    /// What a new branch starts from. Refused for a branch that exists
+    #[arg(long, value_name = "REV")]
+    base: Option<String>,
+}
+
+#[derive(clap::Args)]
+struct InfoArgs {
+    /// The Project: a Slug, or a Project Reference <workspace-id>/<slug>
+    project: String,
+    /// The Worktree Id
+    worktree_id: String,
+}
+
+#[derive(clap::Args)]
+struct ListArgs {
+    /// Only this Project's: a Slug, or a Project Reference <workspace-id>/<slug>
+    #[arg(long)]
+    project: Option<String>,
+}
+
+pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    match args.command {
+        Command::Create(args) => create(args, caller),
+        Command::Info(args) => info(args, caller),
+        Command::List(args) => list(args, caller),
+    }
+}
+
+fn create(args: CreateArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    let created = caller.client()?.call(&CreateWorktree {
+        scope: caller.scope()?,
+        project: args.project,
+        id: args.worktree_id,
+        branch: args.branch,
+        base: args.base,
+    })?;
+    let worktree = created.worktree;
+    let json = json!({"worktree": worktree, "created": created.new});
+    caller.show(&json, || {
+        let done = if created.new {
+            "created Managed Worktree"
+        } else {
+            "Managed Worktree"
+        };
+        let already = if created.new { "" } else { " already exists" };
+        let state = match worktree.state {
+            State::Ready => String::new(),
+            state => format!(" ({})", state.text()),
+        };
+        format!(
+            "{done} {} {}{already} at {} on branch {}{state}\n",
+            worktree.project,
+            worktree.id,
+            printable(&worktree.path),
+            branch(&worktree),
+        )
+    })
+}
+
+fn info(args: InfoArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    let worktree = caller.client()?.call(&ShowWorktree {
+        scope: caller.scope()?,
+        project: args.project,
+        id: args.worktree_id,
+    })?;
+    let json = json!({"worktree": worktree});
+    caller.show(&json, || {
+        format!(
+            "project      {}\nworktree id  {}\npath         {}\nstate        {}\nbranch       {}\n",
+            worktree.project,
+            worktree.id,
+            printable(&worktree.path),
+            worktree.state.text(),
+            branch(&worktree),
+        )
+    })
+}
+
+fn list(args: ListArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    let listed = caller.client()?.call(&ListWorktrees {
+        scope: caller.scope()?,
+        project: args.project,
+    })?;
+    let json = json!({"workspace": listed.workspace, "worktrees": listed.worktrees});
+    caller.show(&json, || {
+        if listed.worktrees.is_empty() {
+            return format!(
+                "Workspace {} has no Managed Worktrees here. Create one with forge-workspaces worktree create <project> <worktree-id> --branch <branch>.\n",
+                listed.workspace
+            );
+        }
+        let rows: Vec<[String; 5]> = listed
+            .worktrees
+            .iter()
+            .map(|worktree| {
+                [
+                    worktree.project.clone(),
+                    worktree.id.to_string(),
+                    worktree.state.text().to_owned(),
+                    branch(worktree),
+                    printable(&worktree.path),
+                ]
+            })
+            .collect();
+        let heading = ["PROJECT", "WORKTREE", "STATE", "BRANCH", "PATH"].map(str::to_owned);
+        let width = |column: usize| {
+            std::iter::once(&heading)
+                .chain(&rows)
+                .map(|row| row[column].chars().count())
+                .max()
+                .unwrap_or_default()
+        };
+        let widths = [width(0), width(1), width(2), width(3)];
+        let mut shown = String::new();
+        for row in std::iter::once(&heading).chain(&rows) {
+            let _ = writeln!(
+                shown,
+                "{:w0$}  {:w1$}  {:w2$}  {:w3$}  {}",
+                row[0],
+                row[1],
+                row[2],
+                row[3],
+                row[4],
+                w0 = widths[0],
+                w1 = widths[1],
+                w2 = widths[2],
+                w3 = widths[3],
+            );
+        }
+        shown
+    })
+}
+
+/// The branch at HEAD, or what stands for none.
+fn branch(worktree: &Worktree) -> String {
+    worktree
+        .branch
+        .as_deref()
+        .map_or_else(|| "(none)".to_owned(), printable)
+}

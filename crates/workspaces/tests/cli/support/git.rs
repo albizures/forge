@@ -65,4 +65,29 @@ impl World {
             .ok();
         root
     }
+
+    /// A local bare repository outside every Workspace Root, added to a repository as its
+    /// `origin` with the current branch pushed, so that remote-tracking branches exist without a
+    /// network. Returns the bare repository's path.
+    pub fn remote(&self, repository: &Path) -> PathBuf {
+        let remotes = self.root().join("remotes");
+        std::fs::create_dir_all(&remotes).unwrap();
+        let bare = tempfile::Builder::new()
+            .suffix(".git")
+            .tempdir_in(&remotes)
+            .unwrap()
+            .keep();
+        git(&bare, &["init", "-q", "--bare"]);
+        git(
+            repository,
+            &["remote", "add", "origin", bare.to_str().unwrap()],
+        );
+        git(repository, &["push", "-q", "-u", "origin", "HEAD"]);
+        bare
+    }
+}
+
+/// The branch checked out in a worktree.
+pub fn branch(worktree: &Path) -> String {
+    git(worktree, &["symbolic-ref", "--short", "HEAD"])
 }

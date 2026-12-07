@@ -129,7 +129,7 @@ impl Store {
 }
 
 /// Refuses a Workspace that is gone or has another root since it was selected.
-fn current(transaction: &Transaction<'_>, workspace: &Workspace) -> Result<(), Abort> {
+pub(super) fn current(transaction: &Transaction<'_>, workspace: &Workspace) -> Result<(), Abort> {
     match workspaces::find(transaction, &workspace.id)? {
         Some(now) if now.root == workspace.root => Ok(()),
         Some(_) => Err(Failure::refused(format!(
@@ -149,7 +149,7 @@ fn current(transaction: &Transaction<'_>, workspace: &Workspace) -> Result<(), A
     }
 }
 
-fn find(
+pub(super) fn find(
     transaction: &Transaction<'_>,
     workspace: &Workspace,
     slug: &Id,

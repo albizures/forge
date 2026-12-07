@@ -16,3 +16,4 @@ mod transport;
 mod unavailable;
 mod versions;
 mod workspaces;
+mod worktrees;

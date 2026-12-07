@@ -1,0 +1,288 @@
+//! Creating, inspecting and listing Managed Worktrees. A create runs in the mutation lane: its
+//! row is committed before git runs, git runs outside every transaction, and the row then moves
+//! on with what git did.
+use super::{Shared, select};
+use crate::{
+    failure::{Failure, Word},
+    ids::{Id, Kind},
+    layout, linked,
+    paths::printable,
+    repositories,
+    store::{Begun, Registration, Stored},
+    wire::{
+        workspace::Workspace,
+        worktree::{
+            CreateWorktree, ListWorktrees, ShowWorktree, State, Worktree, WorktreeCreated,
+            WorktreeList,
+        },
+    },
+};
+use std::path::{Path, PathBuf};
+
+pub(super) fn create(
+    shared: &Shared,
+    request: &CreateWorktree,
+) -> Result<WorktreeCreated, Failure> {
+    let id = Id::parse(Kind::Worktree, &request.id)?;
+    let project = select::project(shared, &request.scope, &request.project)?;
+    let repository = repository(&project)?;
+    linked::check_branch(&shared.git, &repository, &request.branch)?;
+    if let Some(base) = &request.base {
+        linked::check_base(base)?;
+    }
+    let _lane = shared.mutation_lane();
+    let root = PathBuf::from(&project.workspace.root);
+    let path = layout::check(&root, &project.slug, &id)?;
+    let wanted = Wanted {
+        branch: &request.branch,
+        base: request.base.as_deref(),
+    };
+    match shared
+        .store
+        .worktree(&project.workspace, &project.slug, &id)?
+    {
+        None => make(shared, &project, &id, &repository, &path, &wanted),
+        Some(state @ (State::Ready | State::HookPending)) => {
+            existing(shared, &project, &id, state, &path, &wanted)
+        }
+        Some(state @ (State::Creating | State::CleanupRequired)) => Err(Failure::refused(format!(
+            "the Managed Worktree {} {id} is {}: an earlier create did not finish, and it cannot be repaired yet.",
+            reference(&project.workspace, &project.slug),
+            state.text()
+        ))),
+    }
+}
+
+pub(super) fn info(shared: &Shared, request: &ShowWorktree) -> Result<Worktree, Failure> {
+    let id = Id::parse(Kind::Worktree, &request.id)?;
+    let project = select::project(shared, &request.scope, &request.project)?;
+    let Some(state) = shared
+        .store
+        .worktree(&project.workspace, &project.slug, &id)?
+    else {
+        let reference = reference(&project.workspace, &project.slug);
+        return Err(Failure::new(
+            Word::UnknownWorktree,
+            format!("the Project {reference} has no Managed Worktree {id}."),
+        )
+        .hint(format!(
+            "forge-workspaces worktree list --project {reference}"
+        )));
+    };
+    Ok(shown(
+        shared,
+        &Stored {
+            workspace: project.workspace,
+            slug: project.slug,
+            id,
+            state,
+        },
+    ))
+}
+
+pub(super) fn list(shared: &Shared, request: &ListWorktrees) -> Result<WorktreeList, Failure> {
+    let (workspace, slug) = match &request.project {
+        Some(selector) => {
+            let project = select::project(shared, &request.scope, selector)?;
+            (project.workspace, Some(project.slug))
+        }
+        None => (select::workspace(shared, &request.scope)?, None),
+    };
+    let worktrees = shared
+        .store
+        .worktrees(&workspace, slug.as_ref())?
+        .iter()
+        .map(|stored| shown(shared, stored))
+        .collect();
+    Ok(WorktreeList {
+        workspace: workspace.id,
+        worktrees,
+    })
+}
+
+/// What a create asks for.
+struct Wanted<'a> {
+    branch: &'a str,
+    base: Option<&'a str>,
+}
+
+/// Makes a Managed Worktree that has no row: the branch and base rules, the layout, a committed
+/// `creating` row, then git.
+fn make(
+    shared: &Shared,
+    project: &Registration,
+    id: &Id,
+    repository: &Path,
+    path: &Path,
+    wanted: &Wanted<'_>,
+) -> Result<WorktreeCreated, Failure> {
+    let reference = reference(&project.workspace, &project.slug);
+    if std::fs::symlink_metadata(path).is_ok() {
+        return Err(Failure::new(
+            Word::WorktreePathOccupied,
+            format!(
+                "{} already holds something, and the Project {reference} has no Managed Worktree {id} there.",
+                printable(&path.display().to_string())
+            ),
+        ));
+    }
+    let exists = linked::branch_exists(&shared.git, repository, wanted.branch)?;
+    match (exists, wanted.base) {
+        (true, Some(_)) => return Err(base_for_existing(wanted.branch)),
+        (false, None) => {
+            return Err(Failure::new(
+                Word::BaseRequired,
+                format!(
+                    "the branch {} does not exist, so --base must say what it starts from.",
+                    printable(wanted.branch)
+                ),
+            ));
+        }
+        _ => {}
+    }
+    let root = Path::new(&project.workspace.root);
+    layout::prepare(root, &project.slug)?;
+    // What was just made is checked as what was there.
+    layout::check(root, &project.slug, id)?;
+    if shared.store.begin_worktree(project, id)? != Begun::New {
+        return Err(Failure::refused(format!(
+            "the Managed Worktree {reference} {id} appeared while this ran. Run it again."
+        )));
+    }
+    let added = linked::add(&shared.git, repository, path, wanted.branch, wanted.base);
+    let said = match added {
+        Ok(Ok(())) => None,
+        Ok(Err(said)) => Some(said),
+        Err(failure) => Some(failure.message),
+    };
+    let (workspace, slug) = (&project.workspace, &project.slug);
+    if let Some(said) = said {
+        if let Err(failure) =
+            shared
+                .store
+                .move_worktree(workspace, slug, id, State::Creating, State::CleanupRequired)
+        {
+            tracing::error!(
+                result = failure.word.text(),
+                "a failed create was not recorded"
+            );
+        }
+        return Err(Failure::new(
+            Word::GitFailed,
+            format!(
+                "git could not make the Managed Worktree {reference} {id}. git said: {}",
+                printable(&said)
+            ),
+        ));
+    }
+    let state = if project.setup_hook.is_some() {
+        State::HookPending
+    } else {
+        State::Ready
+    };
+    shared
+        .store
+        .move_worktree(workspace, slug, id, State::Creating, state)?;
+    tracing::info!(workspace = %workspace.id, project = %slug, worktree = %id, "worktree created");
+    Ok(WorktreeCreated {
+        worktree: shown(
+            shared,
+            &Stored {
+                workspace: workspace.clone(),
+                slug: slug.clone(),
+                id: id.clone(),
+                state,
+            },
+        ),
+        new: true,
+    })
+}
+
+/// A rerun on a Managed Worktree git has made: unchanged if it has the branch at its HEAD.
+fn existing(
+    shared: &Shared,
+    project: &Registration,
+    id: &Id,
+    state: State,
+    path: &Path,
+    wanted: &Wanted<'_>,
+) -> Result<WorktreeCreated, Failure> {
+    let root = Path::new(&project.workspace.root);
+    // Rewrites the `.gitignore` if it went missing.
+    layout::prepare(root, &project.slug)?;
+    let head = linked::branch(&shared.git, path);
+    if head.as_deref() != Some(wanted.branch) {
+        let has = head.map_or_else(
+            || "no branch".to_owned(),
+            |head| format!("the branch {}", printable(&head)),
+        );
+        let reference = reference(&project.workspace, &project.slug);
+        return Err(Failure::new(
+            Word::BranchMismatch,
+            format!(
+                "the Managed Worktree {reference} {id} has {has} at its HEAD, not {}.",
+                printable(wanted.branch)
+            ),
+        )
+        .hint(format!("forge-workspaces worktree info {reference} {id}")));
+    }
+    if wanted.base.is_some() {
+        return Err(base_for_existing(wanted.branch));
+    }
+    Ok(WorktreeCreated {
+        worktree: shown(
+            shared,
+            &Stored {
+                workspace: project.workspace.clone(),
+                slug: project.slug.clone(),
+                id: id.clone(),
+                state,
+            },
+        ),
+        new: false,
+    })
+}
+
+fn base_for_existing(branch: &str) -> Failure {
+    Failure::new(
+        Word::BranchExists,
+        format!(
+            "the branch {} exists and is checked out as it is, so --base cannot be given. Leave out --base.",
+            printable(branch)
+        ),
+    )
+}
+
+/// The Project's Repository, refused if it is gone.
+fn repository(project: &Registration) -> Result<PathBuf, Failure> {
+    let path = repositories::absolute(&project.workspace.root, &project.repository);
+    if !repositories::is_present(Path::new(&path)) {
+        return Err(Failure::new(
+            Word::RepositoryMissing,
+            format!(
+                "the Repository of the Project {} is missing from {}, so no Managed Worktree can be made from it.",
+                reference(&project.workspace, &project.slug),
+                printable(&path)
+            ),
+        ));
+    }
+    Ok(PathBuf::from(path))
+}
+
+fn reference(workspace: &Workspace, slug: &Id) -> String {
+    format!("{}/{slug}", workspace.id)
+}
+
+/// A Managed Worktree as its caller sees it, with its branch read now.
+fn shown(shared: &Shared, stored: &Stored) -> Worktree {
+    let path = layout::worktree_path(Path::new(&stored.workspace.root), &stored.slug, &stored.id);
+    Worktree {
+        project: reference(&stored.workspace, &stored.slug),
+        workspace: stored.workspace.id.clone(),
+        slug: stored.slug.clone(),
+        id: stored.id.clone(),
+        branch: linked::branch(&shared.git, &path),
+        path: path.to_string_lossy().into_owned(),
+        state: stored.state,
+    }
+}

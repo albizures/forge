@@ -1,4 +1,5 @@
-//! `forge-workspaces here`: which Workspace, and which Project in it, the working directory is in.
+//! `forge-workspaces here`: which Workspace, and which Project and Managed Worktree in it, the
+//! working directory is in.
 use super::{Caller, Stopped};
 use crate::{paths::printable, wire::here::Here};
 use std::fmt::Write as _;
@@ -20,6 +21,15 @@ pub(super) fn run(caller: &mut Caller<'_>) -> Result<(), Stopped> {
                 "project          {}\nrepository path  {}\n",
                 project.reference,
                 printable(&project.repository_path)
+            );
+        }
+        if let Some(worktree) = &position.worktree {
+            let _ = write!(
+                shown,
+                "worktree         {}\nworktree path    {}\nstate            {}\n",
+                worktree.id,
+                printable(&worktree.path),
+                worktree.state.text()
             );
         }
         shown

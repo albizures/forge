@@ -13,6 +13,7 @@ const LONGEST: usize = 64;
 pub(crate) enum Kind {
     Workspace,
     Slug,
+    Worktree,
 }
 
 impl Kind {
@@ -20,6 +21,7 @@ impl Kind {
         match self {
             Self::Workspace => "Workspace Id",
             Self::Slug => "Slug",
+            Self::Worktree => "Worktree Id",
         }
     }
 }

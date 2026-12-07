@@ -6,10 +6,12 @@ mod open;
 mod projects;
 mod restore;
 mod workspaces;
+mod worktrees;
 
 pub(crate) use open::SCHEMA;
 pub(crate) use projects::Registration;
 pub(crate) use restore::{Restored, restore};
+pub(crate) use worktrees::{Begun, Stored};
 
 use crate::failure::{Failure, Word};
 use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};

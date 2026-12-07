@@ -6,6 +6,7 @@ pub(crate) mod project;
 pub(crate) mod scope;
 pub(crate) mod status;
 pub(crate) mod workspace;
+pub(crate) mod worktree;
 
 use serde::{Serialize, de::DeserializeOwned};
 

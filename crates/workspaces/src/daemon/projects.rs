@@ -46,10 +46,13 @@ pub(super) fn list(shared: &Shared, request: &ListProjects) -> Result<ProjectLis
 
 pub(super) fn info(shared: &Shared, request: &ShowProject) -> Result<ProjectInfo, Failure> {
     let project = select::project(shared, &request.scope, &request.project)?;
+    let managed_worktrees = shared
+        .store
+        .worktrees(&project.workspace, Some(&project.slug))?
+        .len();
     Ok(ProjectInfo {
         project: shown(project),
-        // Managed Worktrees are not stored yet, so no Project has one.
-        managed_worktrees: 0,
+        managed_worktrees: u64::try_from(managed_worktrees).unwrap_or(u64::MAX),
     })
 }
 
