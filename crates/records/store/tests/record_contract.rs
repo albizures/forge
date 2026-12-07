@@ -67,6 +67,28 @@ fn fresh_schema_keeps_notes_on_records_and_none_of_the_old_check_tables() {
             .iter()
             .any(|name| name == "task_kind")
     );
+    // Only the schema-20 upgrade ever wrote these.
+    for (table, column) in [
+        ("record_updates", "from_mode"),
+        ("record_updates", "to_mode"),
+        ("record_updates", "mode_actor"),
+        ("record_updates", "mode_message"),
+        ("record_updates", "assessment_id"),
+        ("record_updates", "finding_activity_id"),
+        ("checks", "labels"),
+        ("checks", "invalidated"),
+        ("checks", "migrated"),
+        ("findings", "labels"),
+        ("findings", "migrated"),
+        ("finding_activities", "labels"),
+    ] {
+        assert!(
+            !columns(&connection, table)
+                .iter()
+                .any(|name| name == column),
+            "history column {table}.{column}"
+        );
+    }
 }
 
 fn columns(connection: &Connection, table: &str) -> Vec<String> {

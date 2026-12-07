@@ -120,8 +120,6 @@ erDiagram
         INTEGER related_record_id FK "NULL"
         INTEGER comment_id "NULL; no FK; survives comment deletion"
         TEXT relationship_kind "NULL"
-        INTEGER assessment_id "NULL; no FK"
-        INTEGER finding_activity_id "NULL; no FK"
         TEXT message "NULL; reopen explanation"
         TEXT previous_resolution "NULL; cleared by reopen"
         INTEGER check_id "NULL; no FK; survives Check deletion"
@@ -166,16 +164,11 @@ erDiagram
         TEXT message
         TEXT author "NULL"
         INTEGER created_at_millis
-        TEXT labels "JSON"
-        INTEGER invalidated
-        INTEGER migrated
     }
     findings {
         INTEGER id PK "AUTOINCREMENT"
         INTEGER record_id FK
         TEXT state
-        TEXT labels "JSON"
-        INTEGER migrated
     }
     finding_activities {
         INTEGER id PK "AUTOINCREMENT"
@@ -184,7 +177,6 @@ erDiagram
         TEXT message
         TEXT author "NULL"
         INTEGER created_at_millis
-        TEXT labels "JSON"
     }
 
     records ||--o{ checks : record_id
@@ -276,15 +268,11 @@ repository/application rules rather than SQL checks.
 | `id` | INTEGER, PK |
 | `record_id` | INTEGER, FK → `records.id` |
 | `created_at_millis` | INTEGER |
-| `kind` | TEXT: `created`, `body-edited`, `status-transition`, `relationship-added`, `relationship-removed`, `comment-added`, `comment-deleted`, `check-assessed`, `check-invalidated`, `finding-activity` and `execution-mode-changed` (history only), `reopened`, `check-added`, `check-deleted`, `finding-raised`, `finding-resolved`, `finding-reopened`, `checkout` |
-| `from_mode`, `to_mode` | TEXT?, historical mode-change old/new values |
-| `mode_actor`, `mode_message` | TEXT?, historical attributed mode-change explanation |
+| `kind` | TEXT: `created`, `body-edited`, `status-transition`, `relationship-added`, `relationship-removed`, `comment-added`, `comment-deleted`, `reopened`, `check-added`, `check-deleted`, `finding-raised`, `finding-resolved`, `finding-reopened`, `checkout` |
 | `from_status`, `to_status` | TEXT? |
 | `related_record_id` | INTEGER?, FK → `records.id` |
 | `comment_id` | INTEGER?, deliberately no FK |
-| `relationship_kind` | TEXT?: `parent-child`, `depends-on` (older entries only), `waits-for`, `generated-by`, `initiative` |
-| `assessment_id` | INTEGER?, deliberately no FK; used by the historical `check-assessed` and `check-invalidated`; equal to the migrated Check's ID |
-| `finding_activity_id` | INTEGER?, deliberately no FK; used by the historical `finding-activity` |
+| `relationship_kind` | TEXT?: `parent-child`, `waits-for`, `generated-by`, `initiative` |
 | `message` | TEXT?; the explanation of a `reopened` Update |
 | `previous_resolution` | TEXT?; the Completion Resolution a `reopened` Update cleared |
 | `check_id` | INTEGER?, deliberately no FK; used by `check-added` and `check-deleted` |
@@ -311,16 +299,15 @@ Optional notes on any Record. DDL: [`src/schema/notes.sql`](src/schema/notes.sql
 
 | Table | Columns and keys |
 | --- | --- |
-| `checks` | `id INTEGER` PK AUTOINCREMENT, `record_id INTEGER` FK → `records.id`, `name TEXT`, `verdict TEXT` in `pass`, `fail`, `message TEXT`, `author TEXT?`, `created_at_millis INTEGER`, `labels TEXT` (JSON array of `{name, value}`, default `[]`), `invalidated INTEGER` 0/1, `migrated INTEGER` 0/1 |
-| `findings` | `id INTEGER` PK AUTOINCREMENT, `record_id INTEGER` FK → `records.id`, `state TEXT` in `open`, `resolved`, `labels TEXT`, `migrated INTEGER` 0/1 |
-| `finding_activities` | `id INTEGER` PK AUTOINCREMENT, `finding_id INTEGER` FK → `findings.id`, `action TEXT` in `raise`, `resolve`, `reopen`, `note` (migrated only), `message TEXT`, `author TEXT?`, `created_at_millis INTEGER`, `labels TEXT` |
+| `checks` | `id INTEGER` PK AUTOINCREMENT, `record_id INTEGER` FK → `records.id`, `name TEXT`, `verdict TEXT` in `pass`, `fail`, `message TEXT`, `author TEXT?`, `created_at_millis INTEGER` |
+| `findings` | `id INTEGER` PK AUTOINCREMENT, `record_id INTEGER` FK → `records.id`, `state TEXT` in `open`, `resolved` |
+| `finding_activities` | `id INTEGER` PK AUTOINCREMENT, `finding_id INTEGER` FK → `findings.id`, `action TEXT` in `raise`, `resolve`, `reopen`, `message TEXT`, `author TEXT?`, `created_at_millis INTEGER` |
 
 `checks_of_record`, `findings_of_record` and `activities_of_finding` index
-`(owner, id)`. A Check row is deleted on `check delete`, except a migrated one.
+`(owner, id)`. A Check row is deleted on `check delete`.
 A Finding's text, author and time are those of its first activity; its `state`
 changes only by `resolve` and `reopen`. The current verdict per name (trimmed,
-case ignored) is the newest Check's, absent if that Check is `invalidated`;
-it is computed on read.
+case ignored) is the newest Check's; it is computed on read.
 
 ## Inspecting an existing database safely
 

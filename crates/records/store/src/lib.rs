@@ -261,7 +261,7 @@ impl RecordRepository for SqliteProjectRepository {
             task_id,
             RecordUpdateKind::RelationshipAdded {
                 related_record_id: spec_id,
-                relationship_kind: Some(RecordRelationshipKind::ParentChild),
+                relationship_kind: RecordRelationshipKind::ParentChild,
             },
         )?;
         insert_update(
@@ -269,7 +269,7 @@ impl RecordRepository for SqliteProjectRepository {
             spec_id,
             RecordUpdateKind::RelationshipAdded {
                 related_record_id: task_id,
-                relationship_kind: Some(RecordRelationshipKind::ParentChild),
+                relationship_kind: RecordRelationshipKind::ParentChild,
             },
         )?;
         add_generated_by_relationships(&transaction, task_id, &generated_by_ids)?;
@@ -340,7 +340,7 @@ impl RecordRepository for SqliteProjectRepository {
             task_id,
             RecordUpdateKind::RelationshipAdded {
                 related_record_id: wayfinder_id,
-                relationship_kind: Some(RecordRelationshipKind::ParentChild),
+                relationship_kind: RecordRelationshipKind::ParentChild,
             },
         )?;
         insert_update(
@@ -348,7 +348,7 @@ impl RecordRepository for SqliteProjectRepository {
             wayfinder_id,
             RecordUpdateKind::RelationshipAdded {
                 related_record_id: task_id,
-                relationship_kind: Some(RecordRelationshipKind::ParentChild),
+                relationship_kind: RecordRelationshipKind::ParentChild,
             },
         )?;
         add_generated_by_relationships(&transaction, task_id, &generated_by_ids)?;
@@ -423,7 +423,7 @@ impl RecordRepository for SqliteProjectRepository {
             grilling_id,
             RecordUpdateKind::RelationshipAdded {
                 related_record_id: wayfinder_id,
-                relationship_kind: Some(RecordRelationshipKind::ParentChild),
+                relationship_kind: RecordRelationshipKind::ParentChild,
             },
         )?;
         insert_update(
@@ -431,7 +431,7 @@ impl RecordRepository for SqliteProjectRepository {
             wayfinder_id,
             RecordUpdateKind::RelationshipAdded {
                 related_record_id: grilling_id,
-                relationship_kind: Some(RecordRelationshipKind::ParentChild),
+                relationship_kind: RecordRelationshipKind::ParentChild,
             },
         )?;
         add_generated_by_relationships(&transaction, grilling_id, &generated_by_ids)?;
@@ -564,7 +564,7 @@ impl RecordRepository for SqliteProjectRepository {
                 id,
                 RecordUpdateKind::RelationshipAdded {
                     related_record_id: other,
-                    relationship_kind: Some(kind),
+                    relationship_kind: kind,
                 },
             )?;
         }
@@ -632,7 +632,7 @@ impl RecordRepository for SqliteProjectRepository {
             child_id,
             RecordUpdateKind::RelationshipRemoved {
                 related_record_id: parent_id,
-                relationship_kind: Some(kind),
+                relationship_kind: kind,
             },
         )?;
         insert_update(
@@ -640,7 +640,7 @@ impl RecordRepository for SqliteProjectRepository {
             parent_id,
             RecordUpdateKind::RelationshipRemoved {
                 related_record_id: child_id,
-                relationship_kind: Some(kind),
+                relationship_kind: kind,
             },
         )?;
         let record = load_record(&transaction, child_id)?;
@@ -776,7 +776,6 @@ impl RecordRepository for SqliteProjectRepository {
 fn relationship_kind_name(kind: RecordRelationshipKind) -> &'static str {
     match kind {
         RecordRelationshipKind::ParentChild => "parent-child",
-        RecordRelationshipKind::DependsOn => "depends-on",
         RecordRelationshipKind::WaitsFor => "waits-for",
         RecordRelationshipKind::GeneratedBy => "generated-by",
         RecordRelationshipKind::Initiative => "initiative",
@@ -792,7 +791,6 @@ fn not_open_error() -> RegistrationError {
 fn parse_relationship_kind(kind: &str) -> rusqlite::Result<RecordRelationshipKind> {
     match kind {
         "parent-child" => Ok(RecordRelationshipKind::ParentChild),
-        "depends-on" => Ok(RecordRelationshipKind::DependsOn),
         "waits-for" => Ok(RecordRelationshipKind::WaitsFor),
         "generated-by" => Ok(RecordRelationshipKind::GeneratedBy),
         "initiative" => Ok(RecordRelationshipKind::Initiative),
@@ -842,12 +840,6 @@ fn insert_relationship(
                 ));
             }
             transaction.execute("INSERT INTO record_relationships (from_id, to_id, parent_id, child_id, kind) VALUES (?1, ?2, ?2, ?1, 'parent-child')", params![child.id.cast_signed(), parent.id.cast_signed()]).map_err(|error| if matches!(error.sqlite_error_code(), Some(ErrorCode::ConstraintViolation)) { RegistrationError::new("child-already-related", "a child Record can have only one parent") } else { storage_error(error) })?;
-        }
-        RecordRelationshipKind::DependsOn => {
-            return Err(RegistrationError::new(
-                "unsupported-relationship-kind",
-                "depends-on is no longer a prerequisite kind; use waits-for",
-            ));
         }
         RecordRelationshipKind::WaitsFor => {
             if child.status != RecordStatus::Open {
@@ -926,15 +918,6 @@ fn insert_update(
 ) -> Result<(), RegistrationError> {
     let (kind, from_status, to_status, related_record_id, comment_id, relationship_kind) =
         match kind {
-            RecordUpdateKind::ExecutionModeChanged {
-                from,
-                to,
-                actor,
-                message,
-            } => {
-                connection.execute("INSERT INTO record_updates (record_id, created_at_millis, kind, from_mode, to_mode, mode_actor, mode_message) VALUES (?1, ?2, 'execution-mode-changed', ?3, ?4, ?5, ?6)", params![record_id.cast_signed(), now_millis()?, from, to, actor, message]).map_err(storage_error)?;
-                return Ok(());
-            }
             RecordUpdateKind::Reopened {
                 from,
                 message,
@@ -942,14 +925,6 @@ fn insert_update(
             } => {
                 connection.execute("INSERT INTO record_updates (record_id, created_at_millis, kind, from_status, to_status, message, previous_resolution) VALUES (?1, ?2, 'reopened', ?3, 'open', ?4, ?5)", params![record_id.cast_signed(), now_millis()?, status_name(from), message, previous_resolution]).map_err(storage_error)?;
                 return Ok(());
-            }
-            RecordUpdateKind::CheckAssessed { .. }
-            | RecordUpdateKind::CheckInvalidated { .. }
-            | RecordUpdateKind::FindingActivity { .. } => {
-                return Err(RegistrationError::new(
-                    "storage",
-                    "historical Update kinds are never written",
-                ));
             }
             RecordUpdateKind::CheckAdded { .. }
             | RecordUpdateKind::CheckDeleted { .. }
@@ -983,7 +958,7 @@ fn insert_update(
                 None,
                 Some(related_record_id.cast_signed()),
                 None,
-                relationship_kind.map(relationship_kind_name),
+                Some(relationship_kind_name(relationship_kind)),
             ),
             RecordUpdateKind::RelationshipRemoved {
                 related_record_id,
@@ -994,7 +969,7 @@ fn insert_update(
                 None,
                 Some(related_record_id.cast_signed()),
                 None,
-                relationship_kind.map(relationship_kind_name),
+                Some(relationship_kind_name(relationship_kind)),
             ),
             RecordUpdateKind::CommentAdded { comment_id } => (
                 "comment-added",
@@ -1024,7 +999,7 @@ fn insert_update(
 }
 
 /// The `record_updates` columns `update_from_row` reads, in its order.
-pub(crate) const UPDATE_COLUMNS: &str = "id, created_at_millis, kind, from_status, to_status, related_record_id, comment_id, relationship_kind, assessment_id, finding_activity_id, from_mode, to_mode, mode_actor, mode_message, message, previous_resolution, check_id, finding_id, from_machine, from_path, to_machine, to_path";
+pub(crate) const UPDATE_COLUMNS: &str = "id, created_at_millis, kind, from_status, to_status, related_record_id, comment_id, relationship_kind, message, previous_resolution, check_id, finding_id, from_machine, from_path, to_machine, to_path";
 
 fn update_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RecordUpdate> {
     update_from_row_at(row, 0, 1)
@@ -1048,42 +1023,27 @@ fn update_from_row_at(
         _ => Err(rusqlite::Error::InvalidQuery),
     };
     let kind = match kind.as_str() {
-        "execution-mode-changed" => RecordUpdateKind::ExecutionModeChanged {
-            from: row.get(created_at_index + 9)?,
-            to: row.get(created_at_index + 10)?,
-            actor: row.get(created_at_index + 11)?,
-            message: row.get(created_at_index + 12)?,
-        },
         "reopened" => RecordUpdateKind::Reopened {
             from: status(from_status.ok_or(rusqlite::Error::InvalidQuery)?)?,
-            message: row.get(created_at_index + 13)?,
-            previous_resolution: row.get(created_at_index + 14)?,
-        },
-        "finding-activity" => RecordUpdateKind::FindingActivity {
-            activity_id: row.get::<_, i64>(created_at_index + 8)?.cast_unsigned(),
-        },
-        "check-invalidated" => RecordUpdateKind::CheckInvalidated {
-            assessment_id: row.get::<_, i64>(created_at_index + 7)?.cast_unsigned(),
-        },
-        "check-assessed" => RecordUpdateKind::CheckAssessed {
-            assessment_id: row.get::<_, i64>(created_at_index + 7)?.cast_unsigned(),
+            message: row.get(created_at_index + 7)?,
+            previous_resolution: row.get(created_at_index + 8)?,
         },
         "check-added" => RecordUpdateKind::CheckAdded {
-            check_id: row.get::<_, i64>(created_at_index + 15)?.cast_unsigned(),
+            check_id: row.get::<_, i64>(created_at_index + 9)?.cast_unsigned(),
         },
         "check-deleted" => RecordUpdateKind::CheckDeleted {
-            check_id: row.get::<_, i64>(created_at_index + 15)?.cast_unsigned(),
+            check_id: row.get::<_, i64>(created_at_index + 9)?.cast_unsigned(),
         },
         "finding-raised" => RecordUpdateKind::FindingRaised {
-            finding_id: row.get::<_, i64>(created_at_index + 16)?.cast_unsigned(),
+            finding_id: row.get::<_, i64>(created_at_index + 10)?.cast_unsigned(),
         },
         "finding-resolved" => RecordUpdateKind::FindingResolved {
-            finding_id: row.get::<_, i64>(created_at_index + 16)?.cast_unsigned(),
+            finding_id: row.get::<_, i64>(created_at_index + 10)?.cast_unsigned(),
         },
         "finding-reopened" => RecordUpdateKind::FindingReopened {
-            finding_id: row.get::<_, i64>(created_at_index + 16)?.cast_unsigned(),
+            finding_id: row.get::<_, i64>(created_at_index + 10)?.cast_unsigned(),
         },
-        "checkout" => checkout_update(row, created_at_index + 17)?,
+        "checkout" => checkout_update(row, created_at_index + 11)?,
         "created" => RecordUpdateKind::Created,
         "body-edited" => RecordUpdateKind::BodyEdited,
         "status-transition" => RecordUpdateKind::StatusTransition {
@@ -1094,19 +1054,21 @@ fn update_from_row_at(
             related_record_id: related_record_id
                 .ok_or(rusqlite::Error::InvalidQuery)?
                 .cast_unsigned(),
-            relationship_kind: relationship_kind
-                .as_deref()
-                .map(parse_relationship_kind)
-                .transpose()?,
+            relationship_kind: parse_relationship_kind(
+                relationship_kind
+                    .as_deref()
+                    .ok_or(rusqlite::Error::InvalidQuery)?,
+            )?,
         },
         "relationship-removed" => RecordUpdateKind::RelationshipRemoved {
             related_record_id: related_record_id
                 .ok_or(rusqlite::Error::InvalidQuery)?
                 .cast_unsigned(),
-            relationship_kind: relationship_kind
-                .as_deref()
-                .map(parse_relationship_kind)
-                .transpose()?,
+            relationship_kind: parse_relationship_kind(
+                relationship_kind
+                    .as_deref()
+                    .ok_or(rusqlite::Error::InvalidQuery)?,
+            )?,
         },
         "comment-added" => RecordUpdateKind::CommentAdded {
             comment_id: RecordCommentId(
@@ -1253,7 +1215,7 @@ fn add_generated_by_relationships(
             generated_id,
             RecordUpdateKind::RelationshipAdded {
                 related_record_id: generator_id,
-                relationship_kind: Some(RecordRelationshipKind::GeneratedBy),
+                relationship_kind: RecordRelationshipKind::GeneratedBy,
             },
         )?;
         insert_update(
@@ -1261,7 +1223,7 @@ fn add_generated_by_relationships(
             generator_id,
             RecordUpdateKind::RelationshipAdded {
                 related_record_id: generated_id,
-                relationship_kind: Some(RecordRelationshipKind::GeneratedBy),
+                relationship_kind: RecordRelationshipKind::GeneratedBy,
             },
         )?;
     }
@@ -1501,7 +1463,7 @@ mod tests {
             store.list_record_updates(generated.id).unwrap()[0].kind,
             RecordUpdateKind::RelationshipAdded {
                 related_record_id,
-                relationship_kind: Some(RecordRelationshipKind::GeneratedBy),
+                relationship_kind: RecordRelationshipKind::GeneratedBy,
             } if related_record_id == generator.id
         ));
         assert_eq!(

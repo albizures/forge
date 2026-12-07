@@ -8,7 +8,7 @@ pub use daemon::*;
 mod workspaces;
 pub use workspaces::*;
 mod record_selection;
-pub use forge_records_app::checks::{Check, CurrentVerdict, Label, NewCheck, Verdict};
+pub use forge_records_app::checks::{Check, CurrentVerdict, NewCheck, Verdict};
 pub use forge_records_app::findings::{
     Finding, FindingAction, FindingActivity, FindingNote, FindingState, RecordNotes,
 };
@@ -419,11 +419,6 @@ impl From<RecordComment> for RecordCommentResponse {
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct RecordUpdateResponse {
-    /// Historical Execution Mode changes only.
-    pub from_mode: Option<String>,
-    pub to_mode: Option<String>,
-    pub mode_actor: Option<String>,
-    pub mode_message: Option<String>,
     /// The explanation of a reopen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
@@ -438,8 +433,6 @@ pub struct RecordUpdateResponse {
     pub related_record_id: Option<u64>,
     pub relationship_kind: Option<String>,
     pub comment_id: Option<u64>,
-    pub assessment_id: Option<u64>,
-    pub finding_activity_id: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check_id: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -451,10 +444,6 @@ pub struct RecordUpdateResponse {
 impl From<RecordUpdate> for RecordUpdateResponse {
     fn from(update: RecordUpdate) -> Self {
         let mut response = Self {
-            from_mode: None,
-            to_mode: None,
-            mode_actor: None,
-            mode_message: None,
             message: None,
             previous_resolution: None,
             id: update.id.0,
@@ -465,8 +454,6 @@ impl From<RecordUpdate> for RecordUpdateResponse {
             related_record_id: None,
             relationship_kind: None,
             comment_id: None,
-            assessment_id: None,
-            finding_activity_id: None,
             check_id: None,
             finding_id: None,
             checkout: None,
@@ -474,18 +461,6 @@ impl From<RecordUpdate> for RecordUpdateResponse {
         (response.check_id, response.finding_id) = note_ids(&update.kind);
         response.checkout = checkout_update(&update.kind);
         let kind = match update.kind {
-            RecordUpdateKind::ExecutionModeChanged {
-                from,
-                to,
-                actor,
-                message,
-            } => {
-                response.from_mode = Some(from);
-                response.to_mode = Some(to);
-                response.mode_actor = Some(actor);
-                response.mode_message = Some(message);
-                "execution-mode-changed"
-            }
             RecordUpdateKind::Reopened {
                 from,
                 message,
@@ -496,18 +471,6 @@ impl From<RecordUpdate> for RecordUpdateResponse {
                 response.message = Some(message);
                 response.previous_resolution = previous_resolution;
                 "reopened"
-            }
-            RecordUpdateKind::FindingActivity { activity_id } => {
-                response.finding_activity_id = Some(activity_id);
-                "finding-activity"
-            }
-            RecordUpdateKind::CheckInvalidated { assessment_id } => {
-                response.assessment_id = Some(assessment_id);
-                "check-invalidated"
-            }
-            RecordUpdateKind::CheckAssessed { assessment_id } => {
-                response.assessment_id = Some(assessment_id);
-                "check-assessed"
             }
             RecordUpdateKind::CheckAdded { .. } => "check-added",
             RecordUpdateKind::CheckDeleted { .. } => "check-deleted",
@@ -526,7 +489,7 @@ impl From<RecordUpdate> for RecordUpdateResponse {
                 relationship_kind,
             } => {
                 response.related_record_id = Some(related_record_id);
-                response.relationship_kind = relationship_kind.map(record_relationship_kind_name);
+                response.relationship_kind = Some(record_relationship_kind_name(relationship_kind));
                 "relationship-added"
             }
             RecordUpdateKind::RelationshipRemoved {
@@ -534,7 +497,7 @@ impl From<RecordUpdate> for RecordUpdateResponse {
                 relationship_kind,
             } => {
                 response.related_record_id = Some(related_record_id);
-                response.relationship_kind = relationship_kind.map(record_relationship_kind_name);
+                response.relationship_kind = Some(record_relationship_kind_name(relationship_kind));
                 "relationship-removed"
             }
             RecordUpdateKind::CommentAdded { comment_id } => {
@@ -576,7 +539,6 @@ fn note_ids(kind: &RecordUpdateKind) -> (Option<u64>, Option<u64>) {
 fn record_relationship_kind_name(kind: RecordRelationshipKind) -> String {
     match kind {
         RecordRelationshipKind::ParentChild => "parent-child",
-        RecordRelationshipKind::DependsOn => "depends-on",
         RecordRelationshipKind::WaitsFor => "waits-for",
         RecordRelationshipKind::GeneratedBy => "generated-by",
         RecordRelationshipKind::Initiative => "initiative",

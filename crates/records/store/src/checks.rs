@@ -2,16 +2,10 @@
 use super::{SqliteProjectRepository, insert_update, load_record, now_millis, storage_error};
 use forge_records_app::{
     RecordUpdateKind, RegistrationError,
-    checks::{Check, Label, NewCheck, Verdict},
+    checks::{Check, NewCheck, Verdict},
     findings::{Finding, FindingAction, FindingActivity, FindingNote, FindingState},
 };
 use rusqlite::{Connection, OptionalExtension, params};
-
-fn labels(text: &str) -> rusqlite::Result<Vec<Label>> {
-    serde_json::from_str(text).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
-    })
-}
 
 fn invalid(what: &str, value: &str) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(
@@ -21,7 +15,8 @@ fn invalid(what: &str, value: &str) -> rusqlite::Error {
     )
 }
 
-pub(super) const CHECK_COLUMNS: &str = "id, record_id, name, verdict, message, author, created_at_millis, labels, invalidated, migrated";
+pub(super) const CHECK_COLUMNS: &str =
+    "id, record_id, name, verdict, message, author, created_at_millis";
 
 pub(super) fn check(row: &rusqlite::Row<'_>) -> rusqlite::Result<Check> {
     let verdict: String = row.get(3)?;
@@ -33,14 +28,11 @@ pub(super) fn check(row: &rusqlite::Row<'_>) -> rusqlite::Result<Check> {
         message: row.get(4)?,
         author: row.get(5)?,
         created_at_millis: row.get::<_, i64>(6)?.cast_unsigned(),
-        labels: labels(&row.get::<_, String>(7)?)?,
-        invalidated: row.get(8)?,
-        migrated: row.get(9)?,
     })
 }
 
 pub(super) const ACTIVITY_COLUMNS: &str =
-    "id, finding_id, action, message, author, created_at_millis, labels";
+    "id, finding_id, action, message, author, created_at_millis";
 
 pub(super) fn activity(row: &rusqlite::Row<'_>) -> rusqlite::Result<FindingActivity> {
     let action: String = row.get(2)?;
@@ -52,7 +44,6 @@ pub(super) fn activity(row: &rusqlite::Row<'_>) -> rusqlite::Result<FindingActiv
         message: row.get(3)?,
         author: row.get(4)?,
         created_at_millis: row.get::<_, i64>(5)?.cast_unsigned(),
-        labels: labels(&row.get::<_, String>(6)?)?,
     })
 }
 
@@ -71,9 +62,9 @@ pub(super) fn record_checks(c: &Connection, record: u64) -> Result<Vec<Check>, R
 /// One Finding with its activities, newest first. Its text, author and time are those
 /// of its first activity.
 pub(super) fn load_finding(c: &Connection, id: u64) -> Result<Finding, RegistrationError> {
-    let (record_id, state, finding_labels, migrated) = c
+    let (record_id, state) = c
         .query_row(
-            "SELECT record_id, state, labels, migrated FROM findings WHERE id = ?1",
+            "SELECT record_id, state FROM findings WHERE id = ?1",
             [id.cast_signed()],
             |r| {
                 let state: String = r.get(1)?;
@@ -81,8 +72,6 @@ pub(super) fn load_finding(c: &Connection, id: u64) -> Result<Finding, Registrat
                     r.get::<_, i64>(0)?.cast_unsigned(),
                     FindingState::from_name(&state)
                         .ok_or_else(|| invalid("Finding state", &state))?,
-                    labels(&r.get::<_, String>(2)?)?,
-                    r.get::<_, bool>(3)?,
                 ))
             },
         )
@@ -108,8 +97,6 @@ pub(super) fn load_finding(c: &Connection, id: u64) -> Result<Finding, Registrat
         message: first.message.clone(),
         author: first.author.clone(),
         created_at_millis: first.created_at_millis,
-        labels: finding_labels,
-        migrated,
         activities,
     })
 }
@@ -204,12 +191,6 @@ impl SqliteProjectRepository {
                 .map_err(storage_error)?
                 .ok_or_else(|| RegistrationError::new("check-not-found", "Check does not exist"))?;
             self.ensure_record_workspace(c, found.record_id)?;
-            if found.migrated {
-                return Err(RegistrationError::new(
-                    "migrated-note",
-                    "a Check carried over by the upgrade cannot be deleted",
-                ));
-            }
             c.execute("DELETE FROM checks WHERE id = ?1", [id.cast_signed()])
                 .map_err(storage_error)?;
             insert_update(
@@ -270,12 +251,6 @@ impl SqliteProjectRepository {
                         RegistrationError::new("finding-open", "the Finding is already Open")
                     }
                 });
-            }
-            if to == FindingState::Open && finding.migrated {
-                return Err(RegistrationError::new(
-                    "migrated-note",
-                    "a Resolved Finding carried over by the upgrade cannot be reopened; raise a new one",
-                ));
             }
             c.execute(
                 "UPDATE findings SET state = ?2 WHERE id = ?1",

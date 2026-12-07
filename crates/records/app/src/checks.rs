@@ -34,14 +34,6 @@ pub(crate) fn author_is_blank(author: Option<&str>) -> bool {
     author.is_some_and(|a| a.trim().is_empty())
 }
 
-/// A plain name and value kept from history, such as a migrated Check's commit.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Label {
-    pub name: String,
-    pub value: String,
-}
-
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Check {
@@ -52,21 +44,15 @@ pub struct Check {
     pub message: String,
     pub author: Option<String>,
     pub created_at_millis: u64,
-    /// Plain labels kept by the upgrade; empty for new Checks.
-    pub labels: Vec<Label>,
-    /// A migrated Check whose verdict a past invalidation cancelled.
-    pub invalidated: bool,
-    /// Migrated Checks cannot be deleted.
-    pub migrated: bool,
 }
 
 /// The current verdict of one Check name: the newest Check of that name, compared
-/// trimmed and ignoring case. `verdict` is absent when that Check was invalidated.
+/// trimmed and ignoring case.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CurrentVerdict {
     pub name: String,
-    pub verdict: Option<Verdict>,
+    pub verdict: Verdict,
     pub check_id: u64,
 }
 
@@ -117,7 +103,7 @@ pub fn current_verdicts(checks: &[Check]) -> Vec<CurrentVerdict> {
         .into_values()
         .map(|check| CurrentVerdict {
             name: check.name.trim().to_owned(),
-            verdict: (!check.invalidated).then_some(check.verdict),
+            verdict: check.verdict,
             check_id: check.id,
         })
         .collect()
@@ -136,7 +122,7 @@ impl Application {
     /// Delete a Check added by mistake, leaving a content-free Update.
     ///
     /// # Errors
-    /// Rejects a missing or migrated Check, or storage failures.
+    /// Rejects a missing Check, or storage failures.
     pub fn delete_check(&self, check: u64) -> Result<Check, RegistrationError> {
         self.records.delete_check(check)
     }

@@ -19,13 +19,12 @@ fn check_and_finding_payloads_use_record_ownership_without_aliases() {
         assert!(serde_json::from_value::<T>(invalid).is_err());
     }
     owner_contract::<forge_records_rpc::Check>(json!({"id":1,"record_id":7,"name":"Review",
-        "verdict":"pass","message":"Read it","author":null,"created_at_millis":123,
-        "labels":[],"invalidated":false,"migrated":false}));
+        "verdict":"pass","message":"Read it","author":null,"created_at_millis":123}));
     let activity = json!({"id":1,"finding_id":1,"action":"raise","author":"reviewer",
-        "message":"Review issue","created_at_millis":123,"labels":[]});
+        "message":"Review issue","created_at_millis":123});
     owner_contract::<forge_records_rpc::Finding>(json!({"id":1,"record_id":7,"state":"open",
-        "message":"Review issue","author":"reviewer","created_at_millis":123,"labels":[],
-        "migrated":false,"activities":[activity]}));
+        "message":"Review issue","author":"reviewer","created_at_millis":123,
+        "activities":[activity]}));
 }
 
 #[test]

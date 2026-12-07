@@ -2,7 +2,6 @@
 use crate::{Record, RecordType, RegistrationError};
 
 /// Validate completion-prerequisite endpoints within an already authorized Workspace.
-/// Both legacy dependencies and Waits-For preserve this eligibility matrix.
 ///
 /// # Errors
 /// Rejects incompatible Record Types or Task-to-Grilling Project Scope.
