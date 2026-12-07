@@ -7,11 +7,13 @@ CREATE TABLE records (
     completion_resolution TEXT
 );
 CREATE INDEX workspace_records ON records(workspace_id, id);
--- Project Scope.
+-- Project Scope. A Project in any Record's scope cannot be removed.
 CREATE TABLE record_projects (
     record_id INTEGER NOT NULL REFERENCES records(id),
-    project_slug TEXT NOT NULL REFERENCES projects(slug),
-    PRIMARY KEY (record_id, project_slug)
+    workspace_id TEXT NOT NULL,
+    project_slug TEXT NOT NULL,
+    PRIMARY KEY (record_id, workspace_id, project_slug),
+    FOREIGN KEY (workspace_id, project_slug) REFERENCES projects(workspace_id, slug)
 );
 CREATE TABLE record_relationships (
     from_id INTEGER NOT NULL REFERENCES records(id),
@@ -62,8 +64,7 @@ BEFORE UPDATE OF workspace_id ON records
 BEGIN SELECT RAISE(ABORT, 'Record Workspace is immutable'); END;
 CREATE TRIGGER record_project_workspace
 BEFORE INSERT ON record_projects
-WHEN (SELECT workspace_id FROM records WHERE id = NEW.record_id) !=
-     (SELECT workspace_id FROM projects WHERE slug = NEW.project_slug)
+WHEN (SELECT workspace_id FROM records WHERE id = NEW.record_id) != NEW.workspace_id
 BEGIN SELECT RAISE(ABORT, 'cross-Workspace Record Project scope'); END;
 CREATE TRIGGER record_relationship_workspace
 BEFORE INSERT ON record_relationships

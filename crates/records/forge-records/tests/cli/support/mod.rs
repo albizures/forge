@@ -303,50 +303,6 @@ pub fn arg(path: &Path) -> &str {
     path.to_str().unwrap()
 }
 
-/// Runs git in `directory`, with no configuration of the machine's.
-pub fn git(directory: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(directory)
-        .args(args)
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "git {args:?}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-/// A main git checkout at `root` with an `origin`, as a Project needs today.
-pub fn repository(root: &Path) {
-    std::fs::create_dir_all(root).unwrap();
-    git(root, &["init", "-q"]);
-    git(
-        root,
-        &["remote", "add", "origin", "https://example.test/repo.git"],
-    );
-    git(
-        root,
-        &[
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.test",
-            "commit",
-            "-q",
-            "--allow-empty",
-            "-m",
-            "base",
-        ],
-    );
-}
-
 /// A Workspace `test` rooted at `<root>/workspace` with one Project `test/api`, served by a
 /// daemon and driven by the real CLI with `--workspace test --json`.
 pub struct Board {
@@ -362,23 +318,11 @@ impl Board {
     /// Registers the Workspace and the Project on a running daemon.
     pub fn on(world: World) -> Self {
         let workspace = world.root().join("workspace");
-        let project = workspace.join("api");
-        repository(&project);
+        std::fs::create_dir_all(&workspace).unwrap();
         let caller = world.person();
         caller.json(&["workspace", "add", "test", "--root", arg(&workspace)]);
-        caller.json(&[
-            "add",
-            "project",
-            arg(&project),
-            "api",
-            "--workspace",
-            "test",
-        ]);
+        caller.json(&["project", "add", "api", "--workspace", "test"]);
         Self { world, caller }
-    }
-
-    pub fn project_root(&self) -> PathBuf {
-        self.world.root().join("workspace").join("api")
     }
 
     pub fn caller(&self) -> &Caller {

@@ -1,32 +1,17 @@
 //! Application-owned operations and persistence contracts.
 
-use std::path::{Path, PathBuf};
-
 pub mod checks;
 pub mod completion;
 pub mod findings;
 pub mod prerequisites;
 mod workspaces;
 pub use workspaces::{Workspace, WorkspaceRepository};
+mod ids;
+pub use ids::{check_slug, follows_the_rule};
 mod projects;
-pub use projects::{ProjectReference, canonical_project_root, refuse_forge_folder};
+pub use projects::{Project, ProjectReference, ProjectRepository, refuse_forge_folder};
 mod record_planning;
 pub use record_planning::{Readiness, RecordReadiness};
-
-/// A Project registered with Forge.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Project {
-    /// Immutable persistence identity, carried by scope, configuration and Assignments.
-    pub reference: String,
-    /// Immutable owning Workspace.
-    pub workspace_id: String,
-    /// Immutable human-referenceable slug, unique within the owning Workspace.
-    pub slug: String,
-    /// Canonical Project root: the Repository's main checkout.
-    pub project_root: PathBuf,
-    /// URL configured for the Repository's `origin` remote.
-    pub origin_url: String,
-}
 
 /// The initial lifecycle status of a Record.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -243,45 +228,6 @@ impl RegistrationError {
             message: message.into(),
         }
     }
-}
-
-/// Inspects a folder without coupling application policy to a Git implementation.
-pub trait RepositoryInspector: Send + Sync {
-    /// Returns the eligible main-worktree registration facts for `folder`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a user-facing error when the folder is not eligible.
-    fn inspect(&self, folder: &Path) -> Result<Project, RegistrationError>;
-}
-
-/// Persistence boundary owned by the application.
-#[allow(clippy::missing_errors_doc)]
-pub trait ProjectRepository: Send + Sync {
-    /// Returns a Project by its immutable persistence reference, not its local slug.
-    fn project(&self, reference: &str) -> Result<Project, RegistrationError>;
-    /// Resolves an operator-facing Workspace-local slug to the immutable persistence identity.
-    /// # Errors
-    /// Returns missing Project or storage failures.
-    fn project_in_workspace(
-        &self,
-        workspace: &str,
-        slug: &str,
-    ) -> Result<Project, RegistrationError> {
-        self.project(&ProjectReference::new(workspace, slug)?.qualified())
-    }
-    /// Stores `project`, or returns the matching existing Project idempotently.
-    ///
-    /// # Errors
-    ///
-    /// Returns a user-facing validation or storage failure.
-    fn register(&self, project: &Project) -> Result<Project, RegistrationError>;
-    /// Finds the Project whose deepest Project root contains `folder`.
-    ///
-    /// # Errors
-    ///
-    /// Returns a user-facing error when no Project contains the folder.
-    fn find_containing(&self, folder: &Path) -> Result<Project, RegistrationError>;
 }
 
 /// Persistence operations for generic Records.
@@ -548,20 +494,15 @@ pub trait RecordRepository: ProjectRepository {
 pub struct Application {
     workspaces: Option<Box<dyn WorkspaceRepository>>,
     records: Box<dyn RecordRepository>,
-    inspector: std::sync::Arc<dyn RepositoryInspector>,
 }
 
 impl Application {
     /// Creates an application from its infrastructure boundaries.
     #[must_use]
-    pub fn new(
-        records: Box<dyn RecordRepository>,
-        inspector: Box<dyn RepositoryInspector>,
-    ) -> Self {
+    pub fn new(records: Box<dyn RecordRepository>) -> Self {
         Self {
             records,
             workspaces: None,
-            inspector: inspector.into(),
         }
     }
 
@@ -575,37 +516,7 @@ impl Application {
         Ok(Self {
             records: self.records.records_in_workspace(workspace)?,
             workspaces: None,
-            inspector: self.inspector.clone(),
         })
-    }
-
-    /// Registers an eligible Git main checkout using a qualified `<workspace>/<slug>` reference.
-    ///
-    /// # Errors
-    ///
-    /// Returns the validation or persistence failure suitable for the calling adapter.
-    pub fn register_project(
-        &self,
-        folder: &Path,
-        reference: &str,
-    ) -> Result<Project, RegistrationError> {
-        let reference = ProjectReference::parse(reference)?;
-        self.register_workspace_project(&reference.workspace_id, folder, &reference.slug)
-    }
-
-    /// Finds the Project containing the supplied current folder.
-    ///
-    /// # Errors
-    ///
-    /// Returns a user-facing error when the folder is outside every Project.
-    pub fn project_here(&self, folder: &Path) -> Result<Project, RegistrationError> {
-        let folder = std::fs::canonicalize(folder).map_err(|_| {
-            RegistrationError::new(
-                "invalid-folder",
-                format!("`{}` is not an existing folder", folder.display()),
-            )
-        })?;
-        self.records.find_containing(&folder)
     }
 
     /// Opens a generic Record with a required body and explicit Project Scope.
@@ -998,21 +909,12 @@ mod tests {
         comments: Mutex<Vec<RecordComment>>,
     }
     impl ProjectRepository for Repository {
-        fn project(&self, slug: &str) -> Result<Project, RegistrationError> {
+        fn project(&self, reference: &ProjectReference) -> Result<Project, RegistrationError> {
             Ok(Project {
-                reference: slug.into(),
-                workspace_id: "test".into(),
-                slug: slug.into(),
-                project_root: PathBuf::from("/test-project"),
-                origin_url: "test".into(),
+                workspace_id: reference.workspace_id.clone(),
+                slug: reference.slug.clone(),
+                remote_url: None,
             })
-        }
-
-        fn register(&self, project: &Project) -> Result<Project, RegistrationError> {
-            Ok(project.clone())
-        }
-        fn find_containing(&self, _: &Path) -> Result<Project, RegistrationError> {
-            unreachable!()
         }
     }
     impl RecordRepository for Repository {
@@ -1548,20 +1450,11 @@ mod tests {
             Ok(())
         }
     }
-    struct Inspector;
-    impl RepositoryInspector for Inspector {
-        fn inspect(&self, _: &Path) -> Result<Project, RegistrationError> {
-            unreachable!()
-        }
-    }
     fn application() -> Application {
-        Application::new(
-            Box::new(Repository {
-                records: Mutex::new(vec![]),
-                comments: Mutex::new(vec![]),
-            }),
-            Box::new(Inspector),
-        )
+        Application::new(Box::new(Repository {
+            records: Mutex::new(vec![]),
+            comments: Mutex::new(vec![]),
+        }))
     }
 
     #[test]

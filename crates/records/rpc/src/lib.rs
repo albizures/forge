@@ -19,13 +19,30 @@ use forge_records_app::{
 use jsonrpsee::{core::RpcResult, proc_macros::rpc};
 use serde::{Deserialize, Serialize};
 
+/// Projects of the selected Workspace. A `project` names one by Project Reference or by its
+/// Slug in the selected Workspace.
 #[rpc(client, server, namespace = "project")]
 pub trait ProjectApi {
-    #[method(name = "register")]
-    async fn register(&self, request: RegisterProjectRequest)
-    -> RpcResult<RegisterProjectResponse>;
-    #[method(name = "here")]
-    async fn here(&self, request: ProjectHereRequest) -> RpcResult<ProjectHereResponse>;
+    #[method(name = "add")]
+    async fn add(
+        &self,
+        request: SelectedRecordRequest<ProjectAddRequest>,
+    ) -> RpcResult<ProjectResponse>;
+    #[method(name = "list")]
+    async fn list(
+        &self,
+        request: SelectedRecordRequest<ProjectListRequest>,
+    ) -> RpcResult<ProjectListResponse>;
+    #[method(name = "edit")]
+    async fn edit(
+        &self,
+        request: SelectedRecordRequest<ProjectEditRequest>,
+    ) -> RpcResult<ProjectResponse>;
+    #[method(name = "remove")]
+    async fn remove(
+        &self,
+        request: SelectedRecordRequest<ProjectRemoveRequest>,
+    ) -> RpcResult<ProjectRemoved>;
 }
 #[rpc(client, server, namespace = "record")]
 pub trait RecordApi {
@@ -208,38 +225,57 @@ pub struct FindingListRequest {
     pub open: bool,
 }
 
+/// Registers a Slug in the selected Workspace, with an optional Remote URL kept as typed.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct RegisterProjectRequest {
-    pub folder: String,
+#[serde(deny_unknown_fields)]
+pub struct ProjectAddRequest {
     pub slug: String,
-    pub workspace: Option<String>,
-    pub cwd: String,
+    #[serde(default)]
+    pub remote_url: Option<String>,
 }
+/// Lists the selected Workspace's Projects.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectListRequest {}
+/// Sets the Remote URL, or clears it with `null`. Nothing else of a Project changes.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct RegisterProjectResponse {
+#[serde(deny_unknown_fields)]
+pub struct ProjectEditRequest {
+    pub project: String,
+    pub remote_url: Option<String>,
+}
+/// Removes a Project no Record has in its Project Scope.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRemoveRequest {
+    pub project: String,
+}
+/// A Project: its Project Reference, Workspace, Slug and Remote URL (`null` when there is none).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ProjectResponse {
     pub reference: String,
-    pub workspace_id: String,
+    pub workspace: String,
     pub slug: String,
-    pub project_root: String,
-    pub origin_url: String,
+    pub remote_url: Option<String>,
 }
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct ProjectHereRequest {
-    pub folder: String,
-    pub workspace: Option<String>,
-    pub project: Option<String>,
-}
-pub type ProjectHereResponse = RegisterProjectResponse;
-impl From<Project> for RegisterProjectResponse {
+impl From<Project> for ProjectResponse {
     fn from(project: Project) -> Self {
         Self {
-            reference: project.reference,
-            workspace_id: project.workspace_id,
+            reference: project.reference(),
+            workspace: project.workspace_id,
             slug: project.slug,
-            project_root: project.project_root.to_string_lossy().into_owned(),
-            origin_url: project.origin_url,
+            remote_url: project.remote_url,
         }
     }
+}
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ProjectListResponse {
+    pub projects: Vec<ProjectResponse>,
+}
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ProjectRemoved {
+    pub reference: String,
+    pub removed: bool,
 }
 
 /// Opens a Record. An empty `project_slugs` explicitly represents no Projects.

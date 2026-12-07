@@ -28,7 +28,8 @@ fn full_recursive_help_contains_leaf_details_and_inherited_flags_offline() {
     assert!(output.contains("=== forge-records workspace"));
     assert!(!output.contains("=== forge-records help"));
     assert!(!output.contains("=== forge-records worktree"));
-    assert!(!output.contains("=== forge-records project"));
+    assert!(output.contains("=== forge-records project edit ==="));
+    assert!(!output.contains("=== forge-records project setup-hook"));
     let leaf = help(&["help", "record", "list", "--all"]);
     assert!(leaf.contains("Usage: forge-records record list"));
     assert!(leaf.contains("--workspace"));

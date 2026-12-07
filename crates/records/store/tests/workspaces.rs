@@ -1,19 +1,9 @@
-use forge_records_app::{
-    Application, Project, ProjectRepository, RegistrationError, RepositoryInspector,
-    WorkspaceRepository,
-};
+use forge_records_app::{Application, Project, ProjectRepository, WorkspaceRepository};
 use forge_records_store::SqliteProjectRepository;
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicU64, Ordering},
 };
-
-struct NoInspector;
-impl RepositoryInspector for NoInspector {
-    fn inspect(&self, _: &std::path::Path) -> Result<Project, RegistrationError> {
-        panic!("Workspace management does not inspect Git")
-    }
-}
 
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 struct Fixture(PathBuf);
@@ -156,11 +146,8 @@ fn selection_is_explicit_first_without_a_saved_default_and_rejects_conflicts() {
     let store = SqliteProjectRepository::in_memory().unwrap();
     store.create_workspace("one", "One", &root).unwrap();
     store.create_workspace("two", "Two", &other).unwrap();
-    let app = Application::new(
-        Box::new(SqliteProjectRepository::in_memory().unwrap()),
-        Box::new(NoInspector),
-    )
-    .with_workspace_repository(Box::new(store));
+    let app = Application::new(Box::new(SqliteProjectRepository::in_memory().unwrap()))
+        .with_workspace_repository(Box::new(store));
     assert_eq!(app.select_workspace(None, None, &nested).unwrap().id, "one");
     assert_eq!(
         app.select_workspace(Some("two"), None, &nested).unwrap().id,
@@ -210,14 +197,11 @@ fn removal_is_non_destructive_and_rejects_projects_inside_the_boundary() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "keep");
     assert!(store.workspaces().unwrap().is_empty());
     store.create_workspace("owned", "Owned", &root).unwrap();
-    std::fs::create_dir_all(root.join("api")).unwrap();
     store
-        .register(&Project {
-            reference: "owned/api".into(),
+        .add_project(&Project {
             workspace_id: "owned".into(),
             slug: "api".into(),
-            project_root: root.join("api").canonicalize().unwrap(),
-            origin_url: "https://example.com/api".into(),
+            remote_url: None,
         })
         .unwrap();
     assert_eq!(

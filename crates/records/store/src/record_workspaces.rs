@@ -23,18 +23,12 @@ pub(super) fn creation_workspace(
     projects: &[String],
 ) -> Result<String, RegistrationError> {
     validate_projects(connection, projects)?;
+    // validate_projects found them all, in one Workspace.
     let scoped_owner = projects
         .first()
-        .map(|project| {
-            connection
-                .query_row(
-                    "SELECT workspace_id FROM projects WHERE slug = ?1",
-                    [project],
-                    |row| row.get::<_, String>(0),
-                )
-                .map_err(storage_error)
-        })
-        .transpose()?;
+        .map(|project| forge_records_app::ProjectReference::parse(project))
+        .transpose()?
+        .map(|reference| reference.workspace_id);
     if let Some(selected) = selected {
         super::workspaces::get(connection, selected)?;
         if scoped_owner

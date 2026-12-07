@@ -1,6 +1,6 @@
 //! Record commands and the typed contract are confined to the explicitly or cwd-selected
 //! Workspace.
-use crate::support::{World, repository, runtime};
+use crate::support::{World, runtime};
 use forge_records_rpc::{RecordApiClient, RecordIdRequest, RecordSelection, SelectedRecordRequest};
 use std::{path::Path, process::Output};
 
@@ -133,18 +133,8 @@ fn record_commands_and_rpc_are_confined_by_explicit_or_client_cwd_selection() {
             &fixture,
         ));
         for slug in ["api", "web"] {
-            let root = root.join(slug);
-            repository(&root);
             json(run(
-                &[
-                    "add",
-                    "project",
-                    root.to_str().unwrap(),
-                    slug,
-                    "--workspace",
-                    workspace,
-                    "--json",
-                ],
+                &["project", "add", slug, "--workspace", workspace, "--json"],
                 &fixture,
             ));
         }

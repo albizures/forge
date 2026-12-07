@@ -154,11 +154,9 @@ erDiagram
         TEXT root UK
     }
     projects {
+        TEXT workspace_id PK,FK
         TEXT slug PK
-        TEXT registered_folder UK
-        TEXT origin_url
-        TEXT workspace_id FK "Unique with local_slug"
-        TEXT local_slug "Unique with workspace_id"
+        TEXT remote_url "NULL"
     }
     records {
         INTEGER id PK
@@ -170,6 +168,7 @@ erDiagram
     }
     record_projects {
         INTEGER record_id PK,FK
+        TEXT workspace_id PK,FK
         TEXT project_slug PK,FK
     }
     record_relationships {
@@ -206,7 +205,7 @@ erDiagram
 
     workspaces ||--o{ projects : workspace_id
     workspaces ||--o{ records : workspace_id
-    projects ||--o{ record_projects : project_slug
+    projects ||--o{ record_projects : "workspace_id, project_slug"
     records ||--o{ record_projects : record_id
     records ||--o{ record_relationships : from_id
     records ||--o{ record_relationships : to_id
@@ -296,19 +295,13 @@ validated by application code, not by SQLite.
 
 | Column | Type / constraint |
 | --- | --- |
-| `slug` | TEXT, PK; immutable persistence reference |
-| `registered_folder` | TEXT, UNIQUE; canonical main checkout root |
-| `origin_url` | TEXT |
 | `workspace_id` | TEXT, FK → `workspaces.id`, ON DELETE RESTRICT |
-| `local_slug` | TEXT; operator-facing Workspace-local slug |
+| `slug` | TEXT, 1 to 64 characters; the id rule is checked by application code |
+| `remote_url` | TEXT?; a label stored as typed, never checked and not unique |
 
-`workspace_project_slugs` uniquely indexes `(workspace_id, local_slug)`.
-Despite its name, `projects.slug` is the persistence identity referenced by all
-`project_slug` columns; it is not necessarily the local slug. Operator routing
-uses Workspace plus `local_slug`.
-
-Triggers require ownership and a nonblank local slug on insert, and prohibit
-updates to `slug`, `registered_folder`, `workspace_id`, or `local_slug`.
+The composite PK `(workspace_id, slug)` is the Project's identity: Slugs are
+unique per Workspace, and Project Scope refers to the pair. A trigger prohibits
+updates to `workspace_id` or `slug`. A Project has no folder.
 
 ## Records, scope, and history
 
@@ -330,12 +323,14 @@ and completion semantics are enforced by repository/application code.
 ### `record_projects`
 
 - `record_id INTEGER`, FK → `records.id`.
-- `project_slug TEXT`, FK → `projects.slug`.
-- Composite PK: `(record_id, project_slug)`.
+- `workspace_id TEXT`, `project_slug TEXT`, FK → `projects (workspace_id, slug)`.
+- Composite PK: `(record_id, workspace_id, project_slug)`.
 
 Represents a Record's Project scope, including multi-Project Records. A Record
 with no rows here still belongs to a Workspace. An insert trigger rejects
-cross-Workspace scope; an update trigger rejects all updates to these rows.
+a `workspace_id` other than the Record's; an update trigger rejects all updates
+to these rows. A Project named here cannot be removed: `project remove` refuses
+it in the same transaction, and the foreign key backs that up.
 
 ### `record_relationships`
 
