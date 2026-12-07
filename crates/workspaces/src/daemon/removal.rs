@@ -7,12 +7,13 @@ use super::{
 use crate::{
     failure::{Failure, Word},
     ids::{Id, Kind},
+    layout,
     linked::{self, GitRegistration},
     paths::printable,
     store::Stored,
     wire::worktree::{Fact, RemoveWorktree, Worktree, WorktreeRemoved},
 };
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub(super) fn remove(
     shared: &Shared,
@@ -74,7 +75,8 @@ fn take_off_disk(
     repository: Option<&Path>,
     force: bool,
 ) -> Result<bool, Failure> {
-    let path = PathBuf::from(&worktree.path);
+    let root = Path::new(&stored.workspace.root);
+    let path = layout::worktree_path(root, &stored.slug, &stored.id);
     let missing = worktree.safety.has(Fact::CheckoutMissing);
     // Without a Repository, its registration and any lock went with it.
     if let Some(repository) = repository {
@@ -105,7 +107,6 @@ fn take_off_disk(
         }
     }
     // The folder, if any, then git's registration of it.
-    let root = Path::new(&stored.workspace.root);
     linked::discard(&shared.git, repository, root, &stored.slug, &stored.id)?;
     Ok(!missing)
 }
