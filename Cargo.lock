@@ -352,7 +352,6 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "shlex",
  "tokio",
  "toml_edit",
 ]
