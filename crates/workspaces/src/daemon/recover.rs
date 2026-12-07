@@ -1,6 +1,7 @@
 //! Recovering a Managed Worktree: registering again a linked worktree of the Project's Repository
-//! that is at its fixed path with no row, made by hand or lost from the store. Nothing on disk or
-//! in git changes; only its row is committed, in the state it is adopted in.
+//! that is at its fixed path with no row, made by hand or lost from the store. Nothing in git and
+//! nothing in the worktree changes: its row is committed, in the state it is adopted in, and the
+//! Worktree Root's `.gitignore` is written again if it went missing.
 use super::{
     Shared, select,
     worktrees::{Wanted, reference, repository, setup_hook, shown},

@@ -225,14 +225,17 @@ which `info`, `list` and `here` show:
 - `ready`: a rerun returns it unchanged, without running the Setup Hook, if `--branch` names the
   branch at its HEAD. Another branch gives `branch-mismatch`, and nothing changes.
 - `hook-pending`: git made it and its Setup Hook has not yet succeeded. A rerun with the branch at
-  its HEAD runs the hook again.
+  its HEAD runs the hook again. Such a rerun accepts `--base`, passed to the hook as
+  `FORGE_WORKSPACES_BASE`, so the exact command that left it `hook-pending` can be repeated; a
+  rerun on a `ready` worktree refuses `--base` with `branch-exists`.
 - `cleanup-required`: a git step failed, and the failure carried git's own text (`git-failed`). A
   rerun deletes what is left at the fixed path, unless git has it locked, and git's registration of
   it, then makes it again.
 - `creating`: the daemon stopped while making it. A rerun repairs it as for `cleanup-required`.
 
 Something at the fixed path that no Managed Worktree of the database owns is refused with
-`worktree-path-occupied`; see `recover` below.
+`worktree-path-occupied`, even on a first `create`: git never makes a worktree over content it does
+not know, and nothing there is deleted. See `recover` below to adopt a linked worktree found there.
 
 With `--json`, `create`, `recover` and `info` answer with the Managed Worktree, and `create` also
 says whether this run made it:
@@ -526,8 +529,9 @@ forge-workspaces daemon run --dir ~/.local/share/forge-workspaces
 - Exit 8 means another start cannot help: a migration failed (`migration-failed`), or the database
   was refused (`store-refused`), as in [Restore a backup](#restore-a-backup). Do not restart it
   then. Any other failure, such as a second daemon on the same directory, may pass.
-- `FORGE_WORKSPACES_DIR` is the only Forge variable forge-workspaces reads. The `FORGE_WORKSPACES_*`
-  variables of a Setup Hook are set for the hook, never read.
+- `FORGE_WORKSPACES_DIR` is the only variable that selects where forge-workspaces keeps its files;
+  `FORGE_WORKSPACES_LOG` only sets the daemon's log level. The other `FORGE_WORKSPACES_*`
+  variables, those of a Setup Hook, are set for the hook, never read.
 
 Upgrades and rollbacks are then yours: stop the daemon, put the other binary in place, run
 `forge-workspaces contract restore --dir ~/.local/share/forge-workspaces` with it when going back,
