@@ -4,6 +4,7 @@ use crate::{
     git::{Git, Outcome},
     ids::Id,
     layout,
+    linked::{self, Sides},
     wire::worktree::{Fact, Safety},
 };
 use std::{
@@ -61,35 +62,17 @@ pub(crate) fn checkout(
         return Err(Fact::CheckoutMissing);
     }
     match repository {
-        Some(repository) if is_linked_worktree_of(git, &path, repository) => Ok(path),
+        // Registered or not: git's listing is not asked.
+        Some(repository)
+            if matches!(
+                linked::linked_worktree(git, repository, &path, Sides::Directory),
+                Ok(Ok(()))
+            ) =>
+        {
+            Ok(path)
+        }
         _ => Err(Fact::GitMetadataInvalid),
     }
-}
-
-/// Whether a path is a linked worktree of the Repository, rooted at the path itself: its `.git`
-/// is a file, not a directory of a clone of its own, and git finds the Repository's from it.
-fn is_linked_worktree_of(git: &Git, path: &Path, repository: &Path) -> bool {
-    let dot_git = fs::symlink_metadata(path.join(".git"));
-    if !dot_git.is_ok_and(|metadata| metadata.is_file()) {
-        return false;
-    }
-    let Some(found) = run(
-        git,
-        path,
-        &[
-            "rev-parse",
-            "--path-format=absolute",
-            "--show-toplevel",
-            "--git-common-dir",
-        ],
-    ) else {
-        return false;
-    };
-    let mut lines = found.lines().map(|line| fs::canonicalize(line).ok());
-    let (Some(Some(top)), Some(Some(common))) = (lines.next(), lines.next()) else {
-        return false;
-    };
-    top == path && Some(common) == fs::canonicalize(repository.join(".git")).ok()
 }
 
 /// Whether the worktree holds work git has not committed: a change to a tracked file, an

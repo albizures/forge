@@ -9,7 +9,8 @@ use super::{
 use crate::{
     failure::{Failure, Word},
     ids::{Id, Kind},
-    layout, linked,
+    layout,
+    linked::{self, Sides},
     paths::printable,
     store::{Begun, Stored},
     wire::{
@@ -51,7 +52,8 @@ pub(super) fn recover(
             )
         });
     }
-    linked::check_linked(&shared.git, &repository, &path)?;
+    linked::linked_worktree(&shared.git, &repository, &path, Sides::Both)?
+        .map_err(|not_linked| not_linked.failure(&path))?;
     // A hook run on a detached HEAD that failed would leave it `hook-pending` with no branch a
     // create could name to run it again.
     let branch = linked::branch(&shared.git, &path);

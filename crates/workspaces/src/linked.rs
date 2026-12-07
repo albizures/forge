@@ -7,7 +7,11 @@ use crate::{
     layout,
     paths::printable,
 };
-use std::{fs, io::ErrorKind, path::Path};
+use std::{
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 
 /// Refuses a name that cannot be a branch, with git's reason.
 pub(crate) fn check_branch(git: &Git, repository: &Path, branch: &str) -> Result<(), Failure> {
@@ -99,62 +103,110 @@ pub(crate) fn branch(git: &Git, worktree: &Path) -> Option<String> {
     }
 }
 
-/// Checks that a directory is a linked worktree of a Repository, as both sides of git see it: the
-/// directory's own git finds a worktree there whose common git directory is the Repository's, and
-/// the Repository has a registration of exactly this path. A plain directory is
-/// `not-a-repository`; anything else is `not-a-linked-worktree`.
-pub(crate) fn check_linked(git: &Git, repository: &Path, path: &Path) -> Result<(), Failure> {
-    let shown = printable(&path.display().to_string());
-    let not_linked = |why: String| {
-        Failure::new(
-            Word::NotALinkedWorktree,
-            format!("{shown} is {why}, not a linked worktree of the Project's Repository."),
-        )
-    };
-    // Only the directory itself is asked, never a repository around it.
-    let dirs = match git.run(
+/// Which sides of git [`linked_worktree`] asks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Sides {
+    /// Only the directory's own git, as the safety assessment does: it changes nothing and lists
+    /// no worktrees.
+    Directory,
+    /// The directory's git, and the Repository's, which must have a registration of exactly this
+    /// path, as `recover` requires before adopting it.
+    Both,
+}
+
+/// Why a directory is no linked worktree of a Repository rooted at the directory itself.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum NotLinked {
+    /// git finds no worktree there, and said this.
+    NoWorktree(String),
+    /// A worktree git cannot place, one rooted elsewhere, or one whose `.git` is no file.
+    Unplaced,
+    /// A repository of its own.
+    OwnRepository,
+    /// A linked worktree of the repository whose common git directory is this.
+    OtherRepository(PathBuf),
+    /// The Repository has no registration of this path, as if it was moved there by hand.
+    Unregistered,
+}
+
+/// Whether a directory is a linked worktree of a Repository, rooted at the directory: its own git,
+/// asked without looking above it, finds a worktree whose top level is the directory, whose
+/// `.git` is a file, and whose common git directory is the Repository's. With [`Sides::Both`],
+/// the Repository must also have it registered at exactly this path. Changes nothing.
+pub(crate) fn linked_worktree(
+    git: &Git,
+    repository: &Path,
+    path: &Path,
+    sides: Sides,
+) -> Result<Result<(), NotLinked>, Failure> {
+    let found = match git.run(
         path,
         ceiling(path),
         &[
             "rev-parse",
             "--path-format=absolute",
+            "--show-toplevel",
             "--git-dir",
             "--git-common-dir",
         ],
     )? {
-        Outcome::Succeeded(dirs) => dirs,
-        Outcome::Failed(said) => {
-            return Err(Failure::new(
+        Outcome::Succeeded(found) => found,
+        Outcome::Failed(said) => return Ok(Err(NotLinked::NoWorktree(said))),
+    };
+    let mut lines = found.lines().map(|line| fs::canonicalize(line).ok());
+    let (Some(Some(top)), Some(Some(own)), Some(Some(common))) =
+        (lines.next(), lines.next(), lines.next())
+    else {
+        return Ok(Err(NotLinked::Unplaced));
+    };
+    if own == common {
+        return Ok(Err(NotLinked::OwnRepository));
+    }
+    if fs::canonicalize(repository.join(".git")).ok().as_ref() != Some(&common) {
+        return Ok(Err(NotLinked::OtherRepository(common)));
+    }
+    let dot_git = fs::symlink_metadata(path.join(".git"));
+    if top != path || !dot_git.is_ok_and(|metadata| metadata.is_file()) {
+        return Ok(Err(NotLinked::Unplaced));
+    }
+    if sides == Sides::Both && registration(git, repository, path)? == GitRegistration::Unregistered
+    {
+        return Ok(Err(NotLinked::Unregistered));
+    }
+    Ok(Ok(()))
+}
+
+impl NotLinked {
+    /// The refusal for adopting the directory at `path`: `not-a-repository` for no worktree,
+    /// else `not-a-linked-worktree`.
+    pub(crate) fn failure(self, path: &Path) -> Failure {
+        let shown = printable(&path.display().to_string());
+        let not_linked = |why: &str| {
+            Failure::new(
+                Word::NotALinkedWorktree,
+                format!("{shown} is {why}, not a linked worktree of the Project's Repository."),
+            )
+        };
+        match self {
+            Self::NoWorktree(said) => Failure::new(
                 Word::NotARepository,
                 format!(
                     "{shown} is no git worktree, so it cannot be adopted. git said: {}",
                     printable(&said)
                 ),
-            ));
+            ),
+            Self::Unplaced => not_linked("a worktree git cannot place at its own path"),
+            Self::OwnRepository => not_linked("a repository of its own"),
+            Self::OtherRepository(common) => not_linked(&format!(
+                "a linked worktree of the repository at {}",
+                printable(&common.display().to_string())
+            )),
+            Self::Unregistered => not_linked(
+                "a worktree the Repository has no registration of, as if it was moved there by hand",
+            )
+            .hint(format!("git -C {shown} worktree repair")),
         }
-    };
-    let mut lines = dirs.lines().map(|line| fs::canonicalize(line).ok());
-    let (Some(Some(own)), Some(Some(common))) = (lines.next(), lines.next()) else {
-        return Err(not_linked("a worktree git cannot place".to_owned()));
-    };
-    if own == common {
-        return Err(not_linked("a repository of its own".to_owned()));
     }
-    let theirs = fs::canonicalize(repository.join(".git")).ok();
-    if theirs.as_deref() != Some(common.as_path()) {
-        return Err(not_linked(format!(
-            "a linked worktree of the repository at {}",
-            printable(&common.display().to_string())
-        )));
-    }
-    if registration(git, repository, path)? == GitRegistration::Unregistered {
-        return Err(not_linked(
-            "a worktree the Repository has no registration of, as if it was moved there by hand"
-                .to_owned(),
-        )
-        .hint(format!("git -C {shown} worktree repair")));
-    }
-    Ok(())
 }
 
 /// What a Repository's git has registered at a worktree path.
