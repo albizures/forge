@@ -710,8 +710,10 @@ mod tests {
     }
 
     /// The words of a command, with `cargo run -p forge-records --` read as `forge-records`.
+    /// The line may hold nothing for the shell to change but plain single quotes, so a `$`, a
+    /// backtick, a double quote or a backslash is refused, as the forge-workspaces test does.
     fn arguments(line: &str) -> Option<Vec<String>> {
-        let words = shlex::split(line)?;
+        let words = plain_words(line)?;
         Some(
             if words
                 .iter()
@@ -726,6 +728,31 @@ mod tests {
                 words
             },
         )
+    }
+
+    /// Splits a line into words at whitespace, keeping what single quotes hold as one word.
+    /// `None` when a quote is unclosed or a word outside quotes holds a character the shell
+    /// would change. A word such as `<id>` is kept, for the caller to judge.
+    fn plain_words(line: &str) -> Option<Vec<String>> {
+        if !line.matches('\'').count().is_multiple_of(2) {
+            return None;
+        }
+        let mut words = Vec::new();
+        for (index, part) in line.split('\'').enumerate() {
+            if index % 2 == 1 {
+                words.push(part.to_owned());
+                continue;
+            }
+            for word in part.split_whitespace() {
+                if !is_placeholder(word)
+                    && word.contains(['"', '\\', '$', '`', ';', '|', '&', '<', '>', '*', '('])
+                {
+                    return None;
+                }
+                words.push(word.to_owned());
+            }
+        }
+        (!words.is_empty()).then_some(words)
     }
 
     /// Whether a line of another program runs this one after `&&`, `||`, `|` or `;`.
@@ -930,6 +957,11 @@ mod tests {
             "```sh\ncd /tmp && forge-records here\n```",
             "```sh\nforge-records record start <id>\n```",
             "Run `forge-records\nhere`.",
+            "```sh\nforge-records record comment 42 --message \"two words\"\n```",
+            "```sh\nforge-records record show $ID\n```",
+            "```sh\nforge-records record show `id`\n```",
+            "```sh\nforge-records record comment 42 --message it\\'s\n```",
+            "Run `forge-records record show $ID`.",
         ] {
             assert!(skill_examples(document).is_err(), "{document}");
         }
