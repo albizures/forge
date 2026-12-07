@@ -10,8 +10,8 @@ use axum::{
     routing::{get, post},
 };
 use forge_records_rpc::{
-    Build, COMMIT_HEADER, DaemonApiServer, PROTOCOL_HEADER, ProjectApiServer, RPC_PATH,
-    RecordApiServer, WorkspaceApiServer,
+    Build, COMMIT_HEADER, CheckoutApiServer, DaemonApiServer, PROTOCOL_HEADER, ProjectApiServer,
+    RPC_PATH, RecordApiServer, WorkspaceApiServer,
 };
 use forge_tool_contract::STATUS_PATH;
 use jsonrpsee::RpcModule;
@@ -32,6 +32,7 @@ pub(super) fn methods(service: &Service) -> RpcModule<()> {
         WorkspaceApiServer::into_rpc(service.clone()).remove_context(),
         ProjectApiServer::into_rpc(service.clone()).remove_context(),
         RecordApiServer::into_rpc(service.clone()).remove_context(),
+        CheckoutApiServer::into_rpc(service.clone()).remove_context(),
     ] {
         // The namespaces differ, so no two traits share a method name.
         methods

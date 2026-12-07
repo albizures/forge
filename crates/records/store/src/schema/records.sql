@@ -4,7 +4,12 @@ CREATE TABLE records (
     workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE RESTRICT,
     body TEXT NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('open', 'in_progress', 'done')),
-    completion_resolution TEXT
+    completion_resolution TEXT,
+    -- A Task's Checkout: where its work happens, as opaque data. Both or neither, Tasks only.
+    checkout_machine TEXT CHECK (checkout_machine IS NULL OR trim(checkout_machine) != ''),
+    checkout_path TEXT CHECK (checkout_path IS NULL OR checkout_path != ''),
+    CHECK ((checkout_machine IS NULL) = (checkout_path IS NULL)),
+    CHECK (checkout_machine IS NULL OR record_type = 'task')
 );
 CREATE INDEX workspace_records ON records(workspace_id, id);
 -- Project Scope. A Project in any Record's scope cannot be removed.
@@ -29,7 +34,7 @@ CREATE TABLE record_updates (
     id INTEGER PRIMARY KEY NOT NULL,
     record_id INTEGER NOT NULL REFERENCES records(id),
     created_at_millis INTEGER NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('created', 'body-edited', 'status-transition', 'relationship-added', 'relationship-removed', 'comment-added', 'comment-deleted', 'check-assessed', 'check-invalidated', 'finding-activity', 'execution-mode-changed', 'reopened', 'check-added', 'check-deleted', 'finding-raised', 'finding-resolved', 'finding-reopened')),
+    kind TEXT NOT NULL CHECK (kind IN ('created', 'body-edited', 'status-transition', 'relationship-added', 'relationship-removed', 'comment-added', 'comment-deleted', 'check-assessed', 'check-invalidated', 'finding-activity', 'execution-mode-changed', 'reopened', 'check-added', 'check-deleted', 'finding-raised', 'finding-resolved', 'finding-reopened', 'checkout')),
     from_mode TEXT,
     to_mode TEXT,
     mode_actor TEXT,
@@ -44,7 +49,15 @@ CREATE TABLE record_updates (
     message TEXT,
     previous_resolution TEXT,
     check_id INTEGER,
-    finding_id INTEGER
+    finding_id INTEGER,
+    -- A Checkout entry's old and new values; either side may be empty, never half of one.
+    from_machine TEXT,
+    from_path TEXT,
+    to_machine TEXT,
+    to_path TEXT,
+    CHECK ((from_machine IS NULL) = (from_path IS NULL)),
+    CHECK ((to_machine IS NULL) = (to_path IS NULL)),
+    CHECK (kind = 'checkout' OR (from_machine IS NULL AND to_machine IS NULL))
 );
 CREATE TABLE record_comments (
     id INTEGER PRIMARY KEY NOT NULL,

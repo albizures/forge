@@ -1,5 +1,6 @@
 //! Application-owned operations and persistence contracts.
 
+pub mod checkout;
 pub mod checks;
 pub mod completion;
 pub mod findings;
@@ -88,6 +89,8 @@ pub struct Record {
     pub completion_resolution: Option<String>,
     /// All Relationships incident to this Record.
     pub relationships: Vec<RecordRelationship>,
+    /// Where a Task's work happens; only Tasks hold one, and Done keeps it.
+    pub checkout: Option<checkout::Checkout>,
 }
 
 /// A Record before persistence assigns its identity and initial status.
@@ -208,6 +211,11 @@ pub enum RecordUpdateKind {
     },
     CommentDeleted {
         comment_id: RecordCommentId,
+    },
+    /// A Task's Checkout was set, replaced or cleared: the old and new values, either empty.
+    Checkout {
+        from: Option<checkout::Checkout>,
+        to: Option<checkout::Checkout>,
     },
 }
 
@@ -454,6 +462,24 @@ pub trait RecordRepository: ProjectRepository {
         to_id: u64,
         kind: RecordRelationshipKind,
     ) -> Result<Record, RegistrationError>;
+    /// Reads the Task, decides by [`checkout::CheckoutChange::applies_to`], and writes the
+    /// change with its `checkout` Update in one transaction. Unconfined: the Task decides its
+    /// Workspace.
+    ///
+    /// # Errors
+    ///
+    /// Returns `record-not-found`, the change's refusals, or a storage failure.
+    fn change_checkout(
+        &self,
+        task: u64,
+        change: &checkout::CheckoutChange,
+    ) -> Result<checkout::CheckoutChanged, RegistrationError> {
+        let _ = (task, change);
+        Err(RegistrationError::new(
+            "unsupported",
+            "Checkouts are not supported",
+        ))
+    }
     /// Lists the Record's updates newest first, using identity to break timestamp ties.
     ///
     /// # Errors
@@ -832,6 +858,50 @@ impl Application {
         })
     }
 
+    /// Sets a Task's Checkout, or replaces it with `replace`. `marker_workspace` is the
+    /// Workspace of the Workspace Marker above the path, which must be the Task's.
+    ///
+    /// # Errors
+    ///
+    /// Returns `invalid-machine`, `invalid-path`, `record-not-found`, `checkout-not-task`,
+    /// `checkout-other-workspace`, `record-done`, `checkout-exists` or a storage failure.
+    pub fn set_checkout(
+        &self,
+        task: u64,
+        to: checkout::Checkout,
+        marker_workspace: &str,
+        replace: bool,
+    ) -> Result<checkout::CheckoutChanged, RegistrationError> {
+        checkout::check(&to)?;
+        self.records.change_checkout(
+            task,
+            &checkout::CheckoutChange {
+                to: Some(to),
+                replace,
+                marker_workspace: Some(marker_workspace.to_owned()),
+            },
+        )
+    }
+
+    /// Clears a Task's Checkout; clearing none changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns `record-not-found`, `checkout-not-task`, `record-done` or a storage failure.
+    pub fn clear_checkout(
+        &self,
+        task: u64,
+    ) -> Result<checkout::CheckoutChanged, RegistrationError> {
+        self.records.change_checkout(
+            task,
+            &checkout::CheckoutChange {
+                to: None,
+                replace: true,
+                marker_workspace: None,
+            },
+        )
+    }
+
     /// Lists a Record's Forge-authored Update Log newest first.
     ///
     /// # Errors
@@ -929,6 +999,7 @@ mod tests {
                 status: RecordStatus::Open,
                 completion_resolution: None,
                 relationships: vec![],
+                checkout: None,
             };
             records.push(record.clone());
             Ok(record)
@@ -944,6 +1015,7 @@ mod tests {
                 status: RecordStatus::Open,
                 completion_resolution: None,
                 relationships: vec![],
+                checkout: None,
             };
             records.push(record.clone());
             Ok(record)
@@ -979,6 +1051,7 @@ mod tests {
                 status: RecordStatus::Open,
                 completion_resolution: None,
                 relationships: vec![relationship.clone()],
+                checkout: None,
             };
             let parent = records
                 .iter_mut()
@@ -1037,6 +1110,7 @@ mod tests {
                 status: RecordStatus::Open,
                 completion_resolution: None,
                 relationships: vec![relationship.clone()],
+                checkout: None,
             };
             let parent = records
                 .iter_mut()
@@ -1101,6 +1175,7 @@ mod tests {
                 status: RecordStatus::Open,
                 completion_resolution: None,
                 relationships: vec![relationship.clone()],
+                checkout: None,
             };
             records
                 .iter_mut()
@@ -1740,6 +1815,7 @@ mod tests {
                 status: RecordStatus::Open,
                 completion_resolution: None,
                 relationships: vec![],
+                checkout: None,
             }
         );
     }

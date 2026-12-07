@@ -2,6 +2,7 @@
 //! supervisor can observe.
 #![cfg(unix)]
 
+mod checkout;
 mod contract;
 mod daemon_never_starts_work;
 mod daemon_status;

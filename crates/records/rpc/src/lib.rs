@@ -1,5 +1,7 @@
 //! Shared JSON-RPC wire contract ownership boundary.
 
+mod checkout;
+pub use checkout::*;
 mod daemon;
 pub use daemon::*;
 
@@ -442,6 +444,9 @@ pub struct RecordUpdateResponse {
     pub check_id: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finding_id: Option<u64>,
+    /// A Checkout entry's old and new values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<CheckoutUpdateResponse>,
 }
 impl From<RecordUpdate> for RecordUpdateResponse {
     fn from(update: RecordUpdate) -> Self {
@@ -464,8 +469,10 @@ impl From<RecordUpdate> for RecordUpdateResponse {
             finding_activity_id: None,
             check_id: None,
             finding_id: None,
+            checkout: None,
         };
         (response.check_id, response.finding_id) = note_ids(&update.kind);
+        response.checkout = checkout_update(&update.kind);
         let kind = match update.kind {
             RecordUpdateKind::ExecutionModeChanged {
                 from,
@@ -538,9 +545,20 @@ impl From<RecordUpdate> for RecordUpdateResponse {
                 response.comment_id = Some(comment_id.0);
                 "comment-deleted"
             }
+            RecordUpdateKind::Checkout { .. } => "checkout",
         };
         response.kind = kind.into();
         response
+    }
+}
+/// A Checkout entry's old and new values.
+fn checkout_update(kind: &RecordUpdateKind) -> Option<CheckoutUpdateResponse> {
+    match kind {
+        RecordUpdateKind::Checkout { from, to } => Some(CheckoutUpdateResponse {
+            from: from.clone().map(Into::into),
+            to: to.clone().map(Into::into),
+        }),
+        _ => None,
     }
 }
 /// The Check or Finding an Update names, if it is a note write.
@@ -641,6 +659,8 @@ pub struct RecordResponse {
     pub status: String,
     pub completion_resolution: Option<String>,
     pub relationships: Vec<RecordRelationshipResponse>,
+    /// A Task's Checkout, or `null`.
+    pub checkout: Option<CheckoutResponse>,
 }
 impl From<Record> for RecordResponse {
     fn from(record: Record) -> Self {
@@ -668,6 +688,7 @@ impl From<Record> for RecordResponse {
                     child_id: relationship.child_id,
                 })
                 .collect(),
+            checkout: record.checkout.map(Into::into),
         }
     }
 }

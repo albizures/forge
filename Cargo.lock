@@ -349,6 +349,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "jsonrpsee",
+ "rustix",
  "serde",
  "serde_json",
  "shlex",

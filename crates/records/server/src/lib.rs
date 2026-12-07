@@ -3,6 +3,7 @@
 //!
 //! [`Daemon`] runs it; the `forge-records` binary connects it to the process.
 
+mod checkout;
 mod daemon;
 mod workspaces;
 

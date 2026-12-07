@@ -78,3 +78,62 @@ fn columns(connection: &Connection, table: &str) -> Vec<String> {
         .collect::<Result<Vec<_>, _>>()
         .unwrap()
 }
+
+#[test]
+fn the_database_keeps_a_checkout_whole_and_on_tasks_only() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("records.sqlite3");
+    drop(SqliteProjectRepository::open(&path).unwrap());
+    let connection = Connection::open(&path).unwrap();
+    connection
+        .execute_batch(
+            "INSERT INTO workspaces (id) VALUES ('w');
+             INSERT INTO records (id, record_type, workspace_id, body, status)
+             VALUES (1, 'task', 'w', 'Task', 'open');",
+        )
+        .unwrap();
+    for (id, record_type) in [
+        (2, "generic"),
+        (3, "spec"),
+        (4, "wayfinder"),
+        (5, "grilling"),
+        (6, "initiative"),
+    ] {
+        connection
+            .execute(
+                "INSERT INTO records (id, record_type, workspace_id, body, status)
+                 VALUES (?1, ?2, 'w', 'Record', 'open')",
+                rusqlite::params![id, record_type],
+            )
+            .unwrap();
+        let refused = connection.execute(
+            "UPDATE records SET checkout_machine = 'm', checkout_path = '/p' WHERE id = ?1",
+            [id],
+        );
+        assert!(refused.is_err(), "{record_type} took a Checkout");
+    }
+    let set = |machine: Option<&str>, path: Option<&str>| {
+        connection.execute(
+            "UPDATE records SET checkout_machine = ?1, checkout_path = ?2 WHERE id = 1",
+            rusqlite::params![machine, path],
+        )
+    };
+    assert!(set(Some("m"), None).is_err());
+    assert!(set(None, Some("/p")).is_err());
+    assert!(set(Some(" "), Some("/p")).is_err());
+    assert_eq!(set(Some("m"), Some("/p")).unwrap(), 1);
+    assert_eq!(set(None, None).unwrap(), 1);
+
+    let entry = |kind: &str, from: [Option<&str>; 2], to: [Option<&str>; 2]| {
+        connection.execute(
+            "INSERT INTO record_updates (record_id, created_at_millis, kind, from_machine, from_path, to_machine, to_path)
+             VALUES (1, 0, ?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![kind, from[0], from[1], to[0], to[1]],
+        )
+    };
+    assert!(entry("checkout", [None, None], [Some("m"), None]).is_err());
+    assert!(entry("checkout", [Some("m"), None], [None, None]).is_err());
+    assert!(entry("body-edited", [None, None], [Some("m"), Some("/p")]).is_err());
+    assert!(entry("checkout", [None, None], [Some("m"), Some("/p")]).is_ok());
+    assert!(entry("checkout", [Some("m"), Some("/p")], [None, None]).is_ok());
+}
