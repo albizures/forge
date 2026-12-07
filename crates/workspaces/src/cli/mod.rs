@@ -194,7 +194,7 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
                 Command::Workspace(args) => workspace::run(args, &mut caller),
                 Command::Project(args) => project::run(args, &mut caller),
                 Command::Daemon(args) => daemon::run(args, &mut caller),
-                Command::Contract(args) => contract::run(&args, &mut caller),
+                Command::Contract(args) => contract::run(args, &mut caller),
             };
             match done {
                 Ok(()) => stdout.flush().map_err(Stopped::from),

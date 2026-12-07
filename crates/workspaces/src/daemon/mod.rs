@@ -18,6 +18,7 @@ use crate::{
     store::Store,
     wire::status::DaemonStatus,
 };
+pub(crate) use directory::Lock;
 use directory::LockedDirectory;
 use std::path::PathBuf;
 use tokio::{
