@@ -100,6 +100,16 @@ fn run_suggestion(world: &World, root: &Path, suggestion: &str) {
         Some((&"git", args)) => {
             git(root, args);
         }
+        // A shell command, run as printed.
+        Some((&("printf" | "rm"), _)) => {
+            let ran = std::process::Command::new("/bin/sh")
+                .args(["-c", suggestion])
+                .current_dir(root)
+                .env_clear()
+                .output()
+                .unwrap();
+            assert!(ran.status.success(), "{suggestion}: {ran:?}");
+        }
         _ => panic!("no command: {suggestion}"),
     }
 }
@@ -292,19 +302,19 @@ fn unknown_directories_in_the_worktree_root_are_reported_with_recover_for_a_fixe
 }
 
 #[test]
-fn a_missing_gitignore_is_reported_with_a_rerun_of_create_that_writes_it_again() {
+fn a_missing_gitignore_is_reported_with_a_command_that_writes_it_again() {
     let world = World::new();
     let (root, _) = factory(&world);
     let gitignore = root.join(".forge-workspaces/.gitignore");
     std::fs::remove_file(&gitignore).unwrap();
-    let suggestion = "forge-workspaces worktree create factory/forge t1 --branch b1";
+    let suggestion = format!("printf '*\\n' > {}", arg(&gitignore));
     assert_findings(
         &world,
         &root,
         &[],
-        &[["gitignore-missing", "-", "-", suggestion]],
+        &[["gitignore-missing", "-", "-", &suggestion]],
     );
-    run_suggestion(&world, &root, suggestion);
+    run_suggestion(&world, &root, &suggestion);
     assert_eq!(std::fs::read_to_string(&gitignore).unwrap(), "*\n");
     assert_healthy(&world, &root);
 }
@@ -315,19 +325,34 @@ fn an_altered_gitignore_is_reported_and_left_as_it_is() {
     let (root, _) = factory(&world);
     let gitignore = root.join(".forge-workspaces/.gitignore");
     std::fs::write(&gitignore, "*\n!forge\n").unwrap();
-    let suggestion = "forge-workspaces worktree create factory/forge t1 --branch b1";
+    let suggestion = format!(
+        "rm -f {path} && printf '*\\n' > {path}",
+        path = arg(&gitignore)
+    );
     assert_findings(
         &world,
         &root,
         &[],
-        &[["gitignore-altered", "-", "-", suggestion]],
+        &[["gitignore-altered", "-", "-", &suggestion]],
     );
-    let report = doctor(&world, &root, &[]);
-    let message = report["findings"][0]["message"].as_str().unwrap();
-    assert!(message.contains("Delete it"), "{message}");
     assert_eq!(std::fs::read_to_string(&gitignore).unwrap(), "*\n!forge\n");
+    run_suggestion(&world, &root, &suggestion);
+    assert_eq!(std::fs::read_to_string(&gitignore).unwrap(), "*\n");
+    assert_healthy(&world, &root);
+    // A link there is replaced, and what it points at is left alone.
+    let elsewhere = world.root().join("elsewhere");
+    std::fs::write(&elsewhere, "mine\n").unwrap();
     std::fs::remove_file(&gitignore).unwrap();
-    run_suggestion(&world, &root, suggestion);
+    std::os::unix::fs::symlink(&elsewhere, &gitignore).unwrap();
+    assert_findings(
+        &world,
+        &root,
+        &[],
+        &[["gitignore-altered", "-", "-", &suggestion]],
+    );
+    run_suggestion(&world, &root, &suggestion);
+    assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), "mine\n");
+    assert_eq!(std::fs::read_to_string(&gitignore).unwrap(), "*\n");
     assert_healthy(&world, &root);
 }
 

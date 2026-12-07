@@ -7,12 +7,13 @@ use super::{
 use crate::{
     failure::{Failure, Word},
     ids::{Id, Kind},
-    linked::{self, Registration},
+    layout::WorktreeKey,
+    linked::{self, GitRegistration},
     paths::printable,
     store::Stored,
     wire::worktree::{Fact, RemoveWorktree, Worktree, WorktreeRemoved},
 };
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub(super) fn remove(
     shared: &Shared,
@@ -21,19 +22,12 @@ pub(super) fn remove(
     let id = Id::parse(Kind::Worktree, &request.id)?;
     let project = select::project(shared, &request.scope, &request.project)?;
     let _lane = shared.mutation_lane();
-    let Some(state) = shared
-        .store
-        .worktree(&project.workspace, &project.slug, &id)?
-    else {
-        return Err(unknown(&project, &id));
+    let key = project.worktree(id);
+    let Some(state) = shared.store.worktree(&key)? else {
+        return Err(unknown(&project, &key.id));
     };
     let repository = present_repository(&project.workspace, &project.repository);
-    let stored = Stored {
-        workspace: project.workspace,
-        slug: project.slug,
-        id,
-        state,
-    };
+    let stored = Stored { key, state };
     let worktree = shown(shared, &stored, repository.as_deref());
     let safety = &worktree.safety;
     if !request.force && !safety.removable {
@@ -44,18 +38,17 @@ pub(super) fn remove(
     let deleted_folder = !safety.has(Fact::PlacementInvalid)
         && take_off_disk(
             shared,
-            &stored,
+            &stored.key,
             &worktree,
             repository.as_deref(),
             request.force,
         )?;
-    shared
-        .store
-        .delete_worktree(&stored.workspace, &stored.slug, &stored.id)?;
+    let key = &stored.key;
+    shared.store.delete_worktree(key)?;
     tracing::info!(
-        workspace = %stored.workspace.id,
-        project = %stored.slug,
-        worktree = %stored.id,
+        workspace = %key.workspace.id,
+        project = %key.slug,
+        worktree = %key.id,
         forced = request.force,
         "worktree removed"
     );
@@ -69,21 +62,21 @@ pub(super) fn remove(
 /// folder was deleted.
 fn take_off_disk(
     shared: &Shared,
-    stored: &Stored,
+    key: &WorktreeKey,
     worktree: &Worktree,
     repository: Option<&Path>,
     force: bool,
 ) -> Result<bool, Failure> {
-    let path = PathBuf::from(&worktree.path);
+    let path = key.path();
     let missing = worktree.safety.has(Fact::CheckoutMissing);
     // Without a Repository, its registration and any lock went with it.
     if let Some(repository) = repository {
         let registration = linked::registration(&shared.git, repository, &path)?;
-        if registration == Registration::Locked {
-            return Err(locked(worktree, repository));
+        if registration == GitRegistration::Locked {
+            return Err(linked::locked(repository, &path));
         }
         let usable = !missing && !worktree.safety.has(Fact::GitMetadataInvalid);
-        if registration == Registration::Registered && usable {
+        if registration == GitRegistration::Registered && usable {
             match linked::remove(&shared.git, repository, &path, force)? {
                 Ok(()) => return Ok(true),
                 Err(said) if !force => {
@@ -105,8 +98,7 @@ fn take_off_disk(
         }
     }
     // The folder, if any, then git's registration of it.
-    let root = Path::new(&stored.workspace.root);
-    linked::discard(&shared.git, repository, root, &stored.slug, &stored.id)?;
+    linked::discard(&shared.git, repository, key)?;
     Ok(!missing)
 }
 
@@ -130,17 +122,4 @@ fn unsafe_removal(worktree: &Worktree) -> Failure {
         "forge-workspaces worktree info {} {}",
         worktree.project, worktree.id
     ))
-}
-
-fn locked(worktree: &Worktree, repository: &Path) -> Failure {
-    let path = printable(&worktree.path);
-    Failure::new(
-        Word::WorktreeLocked,
-        format!(
-            "git has the Managed Worktree {} {} at {path} locked, so it is not removed, even with --force. Unlock it with git -C {} worktree unlock {path} first.",
-            worktree.project,
-            worktree.id,
-            printable(&repository.display().to_string())
-        ),
-    )
 }

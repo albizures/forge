@@ -43,6 +43,9 @@ pub(crate) struct WorktreePosition {
     /// Absolute: `<workspace-root>/.forge-workspaces/<slug>/<worktree-id>`.
     pub(crate) path: String,
     pub(crate) state: State,
+    /// The branch checked out, read from its HEAD when the daemon answered: none when HEAD is
+    /// detached or the worktree is missing.
+    pub(crate) branch: Option<String>,
 }
 
 impl Operation for Here {

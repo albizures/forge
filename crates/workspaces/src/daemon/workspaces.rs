@@ -50,7 +50,7 @@ pub(super) fn r#move(shared: &Shared, request: &MoveWorkspace) -> Result<Workspa
     shared.store.check_apart(&id, text(&root)?)?;
     let projects = shared.store.projects(&workspace)?;
     for project in &projects {
-        let reference = format!("{}/{}", workspace.id, project.slug);
+        let reference = project.reference();
         let found = repositories::check(&shared.git, &root, &root.join(&project.repository))
             .map_err(|failure| Failure {
                 message: format!(
@@ -86,11 +86,9 @@ pub(super) fn remove(
 ) -> Result<WorkspaceRemoved, Failure> {
     let id = Id::parse(Kind::Workspace, &request.id)?;
     let _lane = shared.mutation_lane();
-    let removed = shared.store.remove_workspace(&id)?;
-    if removed {
-        tracing::info!(workspace = %id, "workspace removed");
-    }
-    Ok(WorkspaceRemoved { id, removed })
+    shared.store.remove_workspace(&id)?;
+    tracing::info!(workspace = %id, "workspace removed");
+    Ok(WorkspaceRemoved { id })
 }
 
 fn text(root: &Path) -> Result<&str, Failure> {

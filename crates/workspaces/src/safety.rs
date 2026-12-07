@@ -2,8 +2,8 @@
 //! its checkout and its Project's Repository. Nothing is fetched, and nothing is changed.
 use crate::{
     git::{Git, Outcome},
-    ids::Id,
-    layout,
+    layout::{self, WorktreeKey},
+    linked::{self, Sides},
     wire::worktree::{Fact, Safety},
 };
 use std::{
@@ -14,18 +14,12 @@ use std::{
 
 /// Assesses the Managed Worktree at a Project's fixed path. `repository` is the Project's
 /// Repository, or none when it is missing.
-pub(crate) fn assess(
-    git: &Git,
-    root: &Path,
-    slug: &Id,
-    id: &Id,
-    repository: Option<&Path>,
-) -> Safety {
-    Safety::of(facts(git, root, slug, id, repository))
+pub(crate) fn assess(git: &Git, key: &WorktreeKey, repository: Option<&Path>) -> Safety {
+    Safety::of(facts(git, key, repository))
 }
 
-fn facts(git: &Git, root: &Path, slug: &Id, id: &Id, repository: Option<&Path>) -> Vec<Fact> {
-    let path = match checkout(git, root, slug, id, repository) {
+fn facts(git: &Git, key: &WorktreeKey, repository: Option<&Path>) -> Vec<Fact> {
+    let path = match checkout(git, key, repository) {
         Ok(path) => path,
         Err(fact) => return vec![fact],
     };
@@ -48,12 +42,10 @@ fn facts(git: &Git, root: &Path, slug: &Id, id: &Id, repository: Option<&Path>) 
 /// that could refresh an index.
 pub(crate) fn checkout(
     git: &Git,
-    root: &Path,
-    slug: &Id,
-    id: &Id,
+    key: &WorktreeKey,
     repository: Option<&Path>,
 ) -> Result<PathBuf, Fact> {
-    let Ok(path) = layout::check(root, slug, id) else {
+    let Ok(path) = layout::check(key) else {
         return Err(Fact::PlacementInvalid);
     };
     // Something that cannot be read is there all the same.
@@ -61,35 +53,17 @@ pub(crate) fn checkout(
         return Err(Fact::CheckoutMissing);
     }
     match repository {
-        Some(repository) if is_linked_worktree_of(git, &path, repository) => Ok(path),
+        // Registered or not: git's listing is not asked.
+        Some(repository)
+            if matches!(
+                linked::linked_worktree(git, repository, &path, Sides::Directory),
+                Ok(Ok(()))
+            ) =>
+        {
+            Ok(path)
+        }
         _ => Err(Fact::GitMetadataInvalid),
     }
-}
-
-/// Whether a path is a linked worktree of the Repository, rooted at the path itself: its `.git`
-/// is a file, not a directory of a clone of its own, and git finds the Repository's from it.
-fn is_linked_worktree_of(git: &Git, path: &Path, repository: &Path) -> bool {
-    let dot_git = fs::symlink_metadata(path.join(".git"));
-    if !dot_git.is_ok_and(|metadata| metadata.is_file()) {
-        return false;
-    }
-    let Some(found) = run(
-        git,
-        path,
-        &[
-            "rev-parse",
-            "--path-format=absolute",
-            "--show-toplevel",
-            "--git-common-dir",
-        ],
-    ) else {
-        return false;
-    };
-    let mut lines = found.lines().map(|line| fs::canonicalize(line).ok());
-    let (Some(Some(top)), Some(Some(common))) = (lines.next(), lines.next()) else {
-        return false;
-    };
-    top == path && Some(common) == fs::canonicalize(repository.join(".git")).ok()
 }
 
 /// Whether the worktree holds work git has not committed: a change to a tracked file, an

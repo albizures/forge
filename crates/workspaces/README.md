@@ -90,12 +90,13 @@ forge-workspaces project info forge
 - `workspace add <id> [<root>]` takes the current directory when no root is given. The root must
   be an existing directory, is kept with symbolic links resolved, and may not lie inside another
   Workspace's root, hold one, or lie inside a Worktree Root. Adding the same id with the same root
-  again changes nothing and succeeds.
+  again changes nothing and succeeds (`"added":false`).
 - `project add <slug> [<path>]` takes the current directory when no path is given. The Repository
   must be inside the Workspace Root, at any depth, once links are resolved, and must be the top
   level of a repository's main worktree: a subdirectory of a repository, a linked worktree, a bare
   repository, a path inside the Worktree Root and a path registered as another Project are refused.
-  Its path is kept relative to the root, so `workspace move` carries it along.
+  Its path is kept relative to the root, so `workspace move` carries it along. Adding the same
+  Slug with the same path and Setup Hook again changes nothing and succeeds (`"added":false`).
 - A Workspace Root that is itself a repository's top level can be a Project with path `.`, and
   repositories nested in it further Projects.
 - The same repository in two Workspaces needs two clones, one in each root.
@@ -121,9 +122,9 @@ forge-workspaces workspace remove factory
 - All four `move` and `remove` commands are refused with `managed-worktrees-exist` while the Project
   or Workspace has Managed Worktrees, in any state. Remove those first; there is no `--force`.
 - `workspace remove` removes its Projects with it. No `remove` touches a folder.
-- Repeating a `move` or `remove` that is already done succeeds and says so (`"moved":false`,
-  `"removed":false`). A `remove` of a Workspace or Project that is not registered succeeds the same
-  way, so check the id you type.
+- Repeating a `move` that is already done succeeds and says so (`"moved":false`). A `move` or
+  `remove` of a Workspace or Project that is not registered is refused with `unknown-workspace` or
+  `unknown-project`, so repeating a `remove` that is done, or a typo'd id, never reports success.
 
 With `--json`, a Project is shown as
 
@@ -178,16 +179,17 @@ forge-workspaces here --json
 ```
 
 `here` reports the Workspace Id and root of the current directory. Inside a Managed Worktree it adds
-its Project and the worktree's Worktree Id, path and state. Elsewhere it adds the Project whose
+its Project and the worktree's Worktree Id, path, state and branch. Elsewhere it adds the Project whose
 Repository holds the directory, the deepest one if Repositories are nested. In the Worktree Root
 outside every Managed Worktree, and in a root outside every Project, it reports only the Workspace.
 Outside every root it fails with `not-in-workspace`. With `--json`:
 
 ```json
-{"workspace":{"id":"factory","root":"/home/a/projects/factory"},"project":{"reference":"factory/forge","repository":"forge","repository_path":"/home/a/projects/factory/forge"},"worktree":{"id":"t1","path":"/home/a/projects/factory/.forge-workspaces/forge/t1","state":"ready"}}
+{"workspace":{"id":"factory","root":"/home/a/projects/factory"},"project":{"reference":"factory/forge","repository":"forge","repository_path":"/home/a/projects/factory/forge"},"worktree":{"id":"t1","path":"/home/a/projects/factory/.forge-workspaces/forge/t1","state":"ready","branch":"t1"}}
 ```
 
-`project` and `worktree` are left out when there is none. A skill can find an agent's Task from the
+`project` and `worktree` are left out when there is none. `branch` is `null` when the worktree's
+HEAD is detached. A skill can find an agent's Task from the
 Worktree Id when it used the Record id as Worktree Id; forge-workspaces gives the Worktree Id no
 meaning of its own.
 
@@ -223,14 +225,17 @@ which `info`, `list` and `here` show:
 - `ready`: a rerun returns it unchanged, without running the Setup Hook, if `--branch` names the
   branch at its HEAD. Another branch gives `branch-mismatch`, and nothing changes.
 - `hook-pending`: git made it and its Setup Hook has not yet succeeded. A rerun with the branch at
-  its HEAD runs the hook again.
+  its HEAD runs the hook again. Such a rerun accepts `--base`, passed to the hook as
+  `FORGE_WORKSPACES_BASE`, so the exact command that left it `hook-pending` can be repeated; a
+  rerun on a `ready` worktree refuses `--base` with `branch-exists`.
 - `cleanup-required`: a git step failed, and the failure carried git's own text (`git-failed`). A
   rerun deletes what is left at the fixed path, unless git has it locked, and git's registration of
   it, then makes it again.
 - `creating`: the daemon stopped while making it. A rerun repairs it as for `cleanup-required`.
 
 Something at the fixed path that no Managed Worktree of the database owns is refused with
-`worktree-path-occupied`; see `recover` below.
+`worktree-path-occupied`, even on a first `create`: git never makes a worktree over content it does
+not know, and nothing there is deleted. See `recover` below to adopt a linked worktree found there.
 
 With `--json`, `create`, `recover` and `info` answer with the Managed Worktree, and `create` also
 says whether this run made it:
@@ -298,7 +303,9 @@ forge-workspaces worktree recover forge t4 --run-hook
 
 - `recover` adopts it as `ready` on whatever branch it has, detached or not, without the Setup
   Hook. `--run-hook` runs the hook in it as `create` does, and leaves it `hook-pending` if the hook
-  fails.
+  fails. `--run-hook` is refused with `detached-head`, before anything is registered, when its HEAD
+  is detached, since no `create` could then name its branch to run the hook again: check out a
+  branch in it first, or recover it without `--run-hook`.
 - It is refused for a Worktree Id the Project already has (`worktree-exists`), for nothing at the
   path (`path-missing`), for a git worktree of another repository, a repository of its own or a
   registration at another path (`not-a-linked-worktree`, with a `git worktree repair` hint), for
@@ -369,12 +376,15 @@ With `--json` it answers
 `{"findings":[{"message":…,"path":…,"project":…,"suggestion":…,"word":…,"worktree":…}],"workspace":"factory"}`,
 where `project`, `worktree` and `path` are `null` when the finding is not about one.
 
-For `gitignore-missing` or `gitignore-altered`, the suggestion is a `create` of a `ready` Managed
-Worktree, which rewrites the file. When the Workspace has none, write it yourself:
+For `gitignore-missing`, the suggestion is a shell command that writes the file again, with the
+path quoted for the shell:
 
 ```sh
 printf '*\n' > /home/a/projects/factory/.forge-workspaces/.gitignore
 ```
+
+For `gitignore-altered` it deletes the file first, so that a link there is replaced rather than
+written through: `rm -f <path> && printf '*\n' > <path>`.
 
 ## Output and failures
 
@@ -428,13 +438,14 @@ The failure words are stable, and skills may test for them:
 | `placement-invalid` | 1 | a link or a file redirects the layout |
 | `worktree-path-occupied` | 1 | something that is no Managed Worktree is at the fixed path |
 | `worktree-exists` | 1 | `recover` of a Worktree Id the Project already has |
+| `detached-head` | 1 | `recover --run-hook` of a worktree whose HEAD is detached |
 | `not-a-linked-worktree` | 1 | `recover` of a git worktree that is no linked worktree of the Repository at that path |
 | `managed-worktrees-exist` | 1 | a `move` or `remove` while Managed Worktrees remain, which it lists |
 | `git-failed` | 1 | a git command failed; the message holds git's text |
 | `setup-hook-failed` | 1 | the Setup Hook failed, and the worktree stays `hook-pending` |
 | `unsafe-removal` | 1 | `remove` without `--force` of a worktree with blockers |
 | `worktree-locked` | 1 | git has the worktree locked, so nothing is deleted |
-| `daemon-unavailable` | 6 | no daemon answered |
+| `daemon-unavailable` | 6 | no daemon could be reached, or it closed the connection before answering |
 | `version-mismatch` | 6 | the CLI and the daemon speak different protocols |
 | `storage-error` | 6 | the daemon could not use its database, such as on a full disk |
 | `unsupported` | 6 | not on this platform |
@@ -446,6 +457,12 @@ When no daemon answers, every command retries for 5 s, then fails with `daemon-u
 exit 6. The message says `no socket` when there is no `workspaces.sock`, and `stale socket` when the
 daemon that made it no longer runs, and asks the Operator to run `forgeup start workspaces`. The CLI
 never starts the daemon or opens the database itself.
+
+Only reaching the daemon is retried. Once the daemon has a request, the CLI waits for its answer as
+long as it takes, such as a `create` queued behind others or a slow `git worktree add`, and never
+sends it again. If the daemon closes the connection before answering, the command fails with
+`daemon-unavailable` saying the operation may have completed: check with `forgeup status` and
+`worktree info` before running it again.
 
 ## Upgrade
 
@@ -512,8 +529,9 @@ forge-workspaces daemon run --dir ~/.local/share/forge-workspaces
 - Exit 8 means another start cannot help: a migration failed (`migration-failed`), or the database
   was refused (`store-refused`), as in [Restore a backup](#restore-a-backup). Do not restart it
   then. Any other failure, such as a second daemon on the same directory, may pass.
-- `FORGE_WORKSPACES_DIR` is the only Forge variable forge-workspaces reads. The `FORGE_WORKSPACES_*`
-  variables of a Setup Hook are set for the hook, never read.
+- `FORGE_WORKSPACES_DIR` is the only variable that selects where forge-workspaces keeps its files;
+  `FORGE_WORKSPACES_LOG` only sets the daemon's log level. The other `FORGE_WORKSPACES_*`
+  variables, those of a Setup Hook, are set for the hook, never read.
 
 Upgrades and rollbacks are then yours: stop the daemon, put the other binary in place, run
 `forge-workspaces contract restore --dir ~/.local/share/forge-workspaces` with it when going back,

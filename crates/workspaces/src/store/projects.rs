@@ -2,7 +2,8 @@
 use super::{Abort, Store, is_unique_violation, workspaces, worktrees};
 use crate::{
     failure::{Failure, Word},
-    ids::Id,
+    ids::{Id, ProjectReference},
+    layout::WorktreeKey,
     paths::printable,
     wire::workspace::Workspace,
 };
@@ -16,6 +17,21 @@ pub(crate) struct Registration {
     /// Relative to the Workspace Root; `.` for the root itself.
     pub(crate) repository: String,
     pub(crate) setup_hook: Option<String>,
+}
+
+impl Registration {
+    pub(crate) fn reference(&self) -> ProjectReference<'_> {
+        ProjectReference::new(&self.workspace.id, &self.slug)
+    }
+
+    /// The key of this Project's Managed Worktree with a Worktree Id.
+    pub(crate) fn worktree(&self, id: Id) -> WorktreeKey {
+        WorktreeKey {
+            workspace: self.workspace.clone(),
+            slug: self.slug.clone(),
+            id,
+        }
+    }
 }
 
 /// What adding a Project did.
@@ -65,8 +81,8 @@ impl Store {
                 Err(error) if is_unique_violation(&error) => Err(Failure::new(
                     Word::ProjectExists,
                     format!(
-                        "the Project {id}/{} or its Repository is already registered.",
-                        project.slug
+                        "the Project {} or its Repository is already registered.",
+                        project.reference()
                     ),
                 )
                 .into()),
@@ -113,20 +129,20 @@ impl Store {
         })
     }
 
-    /// Removes a Project's registration, refused while it has a Managed Worktree. Returns false
-    /// when the Workspace has no such Project.
-    pub(crate) fn remove_project(&self, workspace: &Workspace, slug: &Id) -> Result<bool, Failure> {
+    /// Removes a Project's registration, refused while it has a Managed Worktree, and refused with
+    /// `unknown-project` when the Workspace has no such Project.
+    pub(crate) fn remove_project(&self, workspace: &Workspace, slug: &Id) -> Result<(), Failure> {
         self.write(|transaction| {
             current(transaction, workspace)?;
             if find(transaction, workspace, slug)?.is_none() {
-                return Ok(false);
+                return Err(unknown(workspace, slug).into());
             }
             worktrees::none_remain(transaction, workspace, Some(slug), "removed")?;
             transaction.execute(
                 "DELETE FROM projects WHERE workspace = ?1 AND slug = ?2",
                 (workspace.id.as_str(), slug.as_str()),
             )?;
-            Ok(true)
+            Ok(())
         })
     }
 
@@ -228,38 +244,36 @@ fn unknown(workspace: &Workspace, slug: &Id) -> Failure {
 }
 
 fn registered(other: &Registration) -> Failure {
-    let id = &other.workspace.id;
+    let reference = other.reference();
     Failure::new(
         Word::RepositoryRegistered,
         format!(
-            "the Repository at {} is already registered as the Project {id}/{}.",
+            "the Repository at {} is already registered as the Project {reference}.",
             printable(&other.repository),
-            other.slug
         ),
     )
-    .hint(format!("forge-workspaces project info {id}/{}", other.slug))
+    .hint(format!("forge-workspaces project info {reference}"))
 }
 
 fn exists(existing: &Registration, repository: &str) -> Failure {
-    let id = &existing.workspace.id;
-    let slug = &existing.slug;
+    let reference = existing.reference();
     if existing.repository == repository {
         return Failure::new(
             Word::ProjectExists,
             format!(
-                "the Project {id}/{slug} is already registered with another Setup Hook. Change it with project edit."
+                "the Project {reference} is already registered with another Setup Hook. Change it with project edit."
             ),
         )
         .hint(format!(
-            "forge-workspaces project edit {id}/{slug} --setup-hook <command>"
+            "forge-workspaces project edit {reference} --setup-hook <command>"
         ));
     }
     Failure::new(
         Word::ProjectExists,
         format!(
-            "the Project {id}/{slug} is already registered with the Repository at {}. Slugs are immutable and unique in their Workspace.",
+            "the Project {reference} is already registered with the Repository at {}. Slugs are immutable and unique in their Workspace.",
             printable(&existing.repository)
         ),
     )
-    .hint(format!("forge-workspaces project info {id}/{slug}"))
+    .hint(format!("forge-workspaces project info {reference}"))
 }

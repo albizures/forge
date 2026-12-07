@@ -26,10 +26,11 @@ pub(super) fn run(caller: &mut Caller<'_>) -> Result<(), Stopped> {
         if let Some(worktree) = &position.worktree {
             let _ = write!(
                 shown,
-                "worktree         {}\nworktree path    {}\nstate            {}\n",
+                "worktree         {}\nworktree path    {}\nstate            {}\nbranch           {}\n",
                 worktree.id,
                 printable(&worktree.path),
-                worktree.state.text()
+                worktree.state.text(),
+                worktree.branch.as_deref().map_or_else(|| "(none)".to_owned(), printable),
             );
         }
         shown

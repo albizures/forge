@@ -86,6 +86,26 @@ impl fmt::Display for Id {
     }
 }
 
+/// A Project Reference, `<workspace-id>/<slug>`: a Project named from anywhere. Every
+/// Project Reference forge-workspaces shows is made here.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ProjectReference<'a> {
+    workspace: &'a Id,
+    slug: &'a Id,
+}
+
+impl<'a> ProjectReference<'a> {
+    pub(crate) fn new(workspace: &'a Id, slug: &'a Id) -> Self {
+        Self { workspace, slug }
+    }
+}
+
+impl fmt::Display for ProjectReference<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}/{}", self.workspace, self.slug)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::follows_the_rule;

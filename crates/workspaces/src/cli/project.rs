@@ -241,17 +241,9 @@ fn remove(args: RemoveArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         scope: caller.scope()?,
         project: args.project,
     })?;
-    let json = json!({"project": removed.reference, "removed": removed.removed});
-    caller.show(&json, || {
-        if removed.removed {
-            format!("removed Project {}\n", removed.reference)
-        } else {
-            format!(
-                "no Project {} is registered: nothing was removed\n",
-                removed.reference
-            )
-        }
-    })
+    // `removed` is always true: a Project that is not registered is refused.
+    let json = json!({"project": removed.reference, "removed": true});
+    caller.show(&json, || format!("removed Project {}\n", removed.reference))
 }
 
 fn facts(project: &Project) -> String {

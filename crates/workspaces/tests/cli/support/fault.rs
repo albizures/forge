@@ -10,6 +10,10 @@ use std::{
 
 const HANG: Duration = Duration::from_secs(30);
 
+/// How long [`Fault::Slow`] waits before running the subcommand: longer than any time limit of
+/// the CLI's in [`super::short`].
+pub const SLOW: Duration = Duration::from_millis(1500);
+
 /// The wrapper, at `<world>/bin/git`: first on every caller's `PATH`, so a daemon run as a
 /// process uses it, and named in the start config of a daemon run in-process.
 pub struct GitWrapper {
@@ -29,6 +33,8 @@ pub enum Fault {
     FailAfter,
     /// Never returns while the process that ran it lives.
     Hang,
+    /// Waits [`SLOW`], then runs it with the real git.
+    Slow,
 }
 
 /// The message the wrapper fails with.
@@ -60,6 +66,7 @@ esac
 case "$fault" in
 fail) echo '{INJECTED}' >&2; exit 1 ;;
 fail-after) '{real}' "$@"; echo '{INJECTED}' >&2; exit 1 ;;
+slow) '{sleep}' {slow} ;;
 hang)
     : > '{hanging}'
     # Ends with the daemon that ran it, so that a killed daemon leaves nothing behind.
@@ -72,6 +79,7 @@ exec '{real}' "$@"
             hanging = wrapper.hanging.display(),
             real = real.display(),
             sleep = sleep.display(),
+            slow = SLOW.as_secs_f64(),
         );
         std::fs::write(&wrapper.path, script).unwrap();
         std::fs::set_permissions(&wrapper.path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -88,6 +96,7 @@ exec '{real}' "$@"
             Fault::Fail => "fail",
             Fault::FailAfter => "fail-after",
             Fault::Hang => "hang",
+            Fault::Slow => "slow",
         };
         std::fs::write(&self.control, format!("{text}\n")).unwrap();
     }

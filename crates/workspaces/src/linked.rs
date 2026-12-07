@@ -3,11 +3,14 @@
 use crate::{
     failure::{Failure, Word},
     git::{Git, Outcome},
-    ids::Id,
-    layout,
+    layout::{self, WorktreeKey},
     paths::printable,
 };
-use std::{fs, io::ErrorKind, path::Path};
+use std::{
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 
 /// Refuses a name that cannot be a branch, with git's reason.
 pub(crate) fn check_branch(git: &Git, repository: &Path, branch: &str) -> Result<(), Failure> {
@@ -99,69 +102,117 @@ pub(crate) fn branch(git: &Git, worktree: &Path) -> Option<String> {
     }
 }
 
-/// Checks that a directory is a linked worktree of a Repository, as both sides of git see it: the
-/// directory's own git finds a worktree there whose common git directory is the Repository's, and
-/// the Repository has a registration of exactly this path. A plain directory is
-/// `not-a-repository`; anything else is `not-a-linked-worktree`.
-pub(crate) fn check_linked(git: &Git, repository: &Path, path: &Path) -> Result<(), Failure> {
-    let shown = printable(&path.display().to_string());
-    let not_linked = |why: String| {
-        Failure::new(
-            Word::NotALinkedWorktree,
-            format!("{shown} is {why}, not a linked worktree of the Project's Repository."),
-        )
-    };
-    // Only the directory itself is asked, never a repository around it.
-    let dirs = match git.run(
+/// Which sides of git [`linked_worktree`] asks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Sides {
+    /// Only the directory's own git, as the safety assessment does: it changes nothing and lists
+    /// no worktrees.
+    Directory,
+    /// The directory's git, and the Repository's, which must have a registration of exactly this
+    /// path, as `recover` requires before adopting it.
+    Both,
+}
+
+/// Why a directory is no linked worktree of a Repository rooted at the directory itself.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum NotLinked {
+    /// git finds no worktree there, and said this.
+    NoWorktree(String),
+    /// A worktree git cannot place, one rooted elsewhere, or one whose `.git` is no file.
+    Unplaced,
+    /// A repository of its own.
+    OwnRepository,
+    /// A linked worktree of the repository whose common git directory is this.
+    OtherRepository(PathBuf),
+    /// The Repository has no registration of this path, as if it was moved there by hand.
+    Unregistered,
+}
+
+/// Whether a directory is a linked worktree of a Repository, rooted at the directory: its own git,
+/// asked without looking above it, finds a worktree whose top level is the directory, whose
+/// `.git` is a file, and whose common git directory is the Repository's. With [`Sides::Both`],
+/// the Repository must also have it registered at exactly this path. Changes nothing.
+pub(crate) fn linked_worktree(
+    git: &Git,
+    repository: &Path,
+    path: &Path,
+    sides: Sides,
+) -> Result<Result<(), NotLinked>, Failure> {
+    let found = match git.run(
         path,
         ceiling(path),
         &[
             "rev-parse",
             "--path-format=absolute",
+            "--show-toplevel",
             "--git-dir",
             "--git-common-dir",
         ],
     )? {
-        Outcome::Succeeded(dirs) => dirs,
-        Outcome::Failed(said) => {
-            return Err(Failure::new(
+        Outcome::Succeeded(found) => found,
+        Outcome::Failed(said) => return Ok(Err(NotLinked::NoWorktree(said))),
+    };
+    let mut lines = found.lines().map(|line| fs::canonicalize(line).ok());
+    let (Some(Some(top)), Some(Some(own)), Some(Some(common))) =
+        (lines.next(), lines.next(), lines.next())
+    else {
+        return Ok(Err(NotLinked::Unplaced));
+    };
+    if own == common {
+        return Ok(Err(NotLinked::OwnRepository));
+    }
+    if fs::canonicalize(repository.join(".git")).ok().as_ref() != Some(&common) {
+        return Ok(Err(NotLinked::OtherRepository(common)));
+    }
+    let dot_git = fs::symlink_metadata(path.join(".git"));
+    if top != path || !dot_git.is_ok_and(|metadata| metadata.is_file()) {
+        return Ok(Err(NotLinked::Unplaced));
+    }
+    if sides == Sides::Both && registration(git, repository, path)? == GitRegistration::Unregistered
+    {
+        return Ok(Err(NotLinked::Unregistered));
+    }
+    Ok(Ok(()))
+}
+
+impl NotLinked {
+    /// The refusal for adopting the directory at `path`: `not-a-repository` for no worktree,
+    /// else `not-a-linked-worktree`.
+    pub(crate) fn failure(self, path: &Path) -> Failure {
+        let shown = printable(&path.display().to_string());
+        let not_linked = |why: &str| {
+            Failure::new(
+                Word::NotALinkedWorktree,
+                format!("{shown} is {why}, not a linked worktree of the Project's Repository."),
+            )
+        };
+        match self {
+            Self::NoWorktree(said) => Failure::new(
                 Word::NotARepository,
                 format!(
                     "{shown} is no git worktree, so it cannot be adopted. git said: {}",
                     printable(&said)
                 ),
-            ));
+            ),
+            Self::Unplaced => not_linked("a worktree git cannot place at its own path"),
+            Self::OwnRepository => not_linked("a repository of its own"),
+            Self::OtherRepository(common) => not_linked(&format!(
+                "a linked worktree of the repository at {}",
+                printable(&common.display().to_string())
+            )),
+            Self::Unregistered => not_linked(
+                "a worktree the Repository has no registration of, as if it was moved there by hand",
+            )
+            .hint(format!("git -C {shown} worktree repair")),
         }
-    };
-    let mut lines = dirs.lines().map(|line| fs::canonicalize(line).ok());
-    let (Some(Some(own)), Some(Some(common))) = (lines.next(), lines.next()) else {
-        return Err(not_linked("a worktree git cannot place".to_owned()));
-    };
-    if own == common {
-        return Err(not_linked("a repository of its own".to_owned()));
     }
-    let theirs = fs::canonicalize(repository.join(".git")).ok();
-    if theirs.as_deref() != Some(common.as_path()) {
-        return Err(not_linked(format!(
-            "a linked worktree of the repository at {}",
-            printable(&common.display().to_string())
-        )));
-    }
-    if registration(git, repository, path)? == Registration::None {
-        return Err(not_linked(
-            "a worktree the Repository has no registration of, as if it was moved there by hand"
-                .to_owned(),
-        )
-        .hint(format!("git -C {shown} worktree repair")));
-    }
-    Ok(())
 }
 
 /// What a Repository's git has registered at a worktree path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Registration {
+pub(crate) enum GitRegistration {
     /// Nothing.
-    None,
+    Unregistered,
     /// A linked worktree, whether or not its folder is still there.
     Registered,
     /// A linked worktree that git has locked, which nothing may delete.
@@ -174,7 +225,7 @@ pub(crate) fn registration(
     git: &Git,
     repository: &Path,
     path: &Path,
-) -> Result<Registration, Failure> {
+) -> Result<GitRegistration, Failure> {
     let path = text(path)?;
     Ok(registered_at(&listing(git, repository)?, path))
 }
@@ -212,14 +263,14 @@ fn listing(git: &Git, repository: &Path) -> Result<String, Failure> {
 }
 
 /// Finds a path in a NUL-separated worktree listing.
-fn registered_at(listing: &str, path: &str) -> Registration {
+fn registered_at(listing: &str, path: &str) -> GitRegistration {
     match entries(listing)
         .into_iter()
         .find(|entry| entry.path == path)
     {
-        None => Registration::None,
-        Some(Registered { locked: true, .. }) => Registration::Locked,
-        Some(_) => Registration::Registered,
+        None => GitRegistration::Unregistered,
+        Some(Registered { locked: true, .. }) => GitRegistration::Locked,
+        Some(_) => GitRegistration::Registered,
     }
 }
 
@@ -254,24 +305,16 @@ fn entries(listing: &str) -> Vec<Registered> {
 pub(crate) fn discard(
     git: &Git,
     repository: Option<&Path>,
-    root: &Path,
-    slug: &Id,
-    id: &Id,
+    key: &WorktreeKey,
 ) -> Result<(), Failure> {
-    let path = layout::check(root, slug, id)?;
+    let path = layout::check(key)?;
     let shown = || printable(&path.display().to_string());
     let registration = match repository {
         Some(repository) => registration(git, repository, &path)?,
-        None => Registration::None,
+        None => GitRegistration::Unregistered,
     };
-    if registration == Registration::Locked {
-        return Err(Failure::new(
-            Word::WorktreeLocked,
-            format!(
-                "git has the worktree at {} locked, so it is not deleted. Unlock it with git worktree unlock, or move what you need out of it first.",
-                shown()
-            ),
-        ));
+    if let (Some(repository), GitRegistration::Locked) = (repository, registration) {
+        return Err(locked(repository, &path));
     }
     // `remove_dir_all` deletes links inside the folder, never what they point at.
     match fs::remove_dir_all(&path) {
@@ -283,7 +326,7 @@ pub(crate) fn discard(
         }
         _ => {}
     }
-    if let (Some(repository), Registration::Registered) = (repository, registration) {
+    if let (Some(repository), GitRegistration::Registered) = (repository, registration) {
         // Only this registration: `git worktree prune` would drop others too.
         if let Outcome::Failed(said) = git.run(
             repository,
@@ -301,6 +344,18 @@ pub(crate) fn discard(
         }
     }
     Ok(())
+}
+
+/// The refusal for a worktree git has locked: nothing deletes it, `--force` included.
+pub(crate) fn locked(repository: &Path, path: &Path) -> Failure {
+    let path = printable(&path.display().to_string());
+    Failure::new(
+        Word::WorktreeLocked,
+        format!(
+            "git has the worktree at {path} locked, so nothing deletes it. Unlock it with git -C {} worktree unlock {path} first, or move what you need out of it.",
+            printable(&repository.display().to_string())
+        ),
+    )
 }
 
 /// Has git remove a registered linked worktree and its folder, never its branch. Without `force`
@@ -340,7 +395,7 @@ fn ceiling(directory: &Path) -> Option<&Path> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Registration, registered_at};
+    use super::{GitRegistration, registered_at};
 
     #[test]
     fn a_registration_is_found_by_its_exact_path_with_its_lock() {
@@ -348,10 +403,13 @@ mod tests {
                        worktree /w/a\0HEAD 1\0branch refs/heads/a\0\0\
                        worktree /w/b\0HEAD 1\0detached\0locked\0\0\
                        worktree /w/c\0HEAD 1\0branch refs/heads/c\0locked mine\0prunable gone\0";
-        assert_eq!(registered_at(listing, "/w/a"), Registration::Registered);
-        assert_eq!(registered_at(listing, "/w/b"), Registration::Locked);
-        assert_eq!(registered_at(listing, "/w/c"), Registration::Locked);
-        assert_eq!(registered_at(listing, "/w"), Registration::None);
-        assert_eq!(registered_at(listing, "/w/a/x"), Registration::None);
+        assert_eq!(registered_at(listing, "/w/a"), GitRegistration::Registered);
+        assert_eq!(registered_at(listing, "/w/b"), GitRegistration::Locked);
+        assert_eq!(registered_at(listing, "/w/c"), GitRegistration::Locked);
+        assert_eq!(registered_at(listing, "/w"), GitRegistration::Unregistered);
+        assert_eq!(
+            registered_at(listing, "/w/a/x"),
+            GitRegistration::Unregistered
+        );
     }
 }

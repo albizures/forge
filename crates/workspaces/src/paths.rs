@@ -1,5 +1,6 @@
 //! Where the daemon keeps its files. `XDG_DATA_HOME` is ignored, so that the daemon and every
-//! shell agree. `FORGE_WORKSPACES_DIR` is the only Forge variable forge-workspaces reads.
+//! shell agree. `FORGE_WORKSPACES_DIR` alone selects the directory; the only other Forge variable
+//! read, `FORGE_WORKSPACES_LOG`, only sets the daemon's log level.
 use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},

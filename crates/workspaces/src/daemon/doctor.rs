@@ -1,14 +1,11 @@
 //! `worktree doctor`: drift between the store, the Worktree Root and git, found by reading only.
 //! It takes no mutation lane and writes nothing: no file, no git metadata, no row. git is asked
 //! only what cannot refresh an index.
-use super::{
-    Shared, select,
-    worktrees::{present_repository, reference},
-};
+use super::{Shared, select, worktrees::present_repository};
 use crate::{
     failure::Failure,
     ids::{Id, Kind},
-    layout::{self, Ignore},
+    layout::{self, Ignore, WorktreeKey},
     linked,
     paths::printable,
     safety,
@@ -41,17 +38,17 @@ pub(super) fn doctor(shared: &Shared, request: &Doctor) -> Result<DoctorReport, 
     let worktrees = shared.store.worktrees(&workspace, slug)?;
     let mut findings = Vec::new();
     if !only {
-        worktree_root(shared, &workspace, &projects, &worktrees, &mut findings);
+        worktree_root(&workspace, &projects, &mut findings);
     }
     for project in &projects {
         let rows: Vec<&Stored> = worktrees
             .iter()
-            .filter(|stored| stored.slug == project.slug)
+            .filter(|stored| stored.key.slug == project.slug)
             .collect();
         Examined {
             shared,
             project,
-            reference: reference(&project.workspace, &project.slug),
+            reference: project.reference().to_string(),
             repository: present_repository(&project.workspace, &project.repository),
             rows: &rows,
         }
@@ -65,13 +62,7 @@ pub(super) fn doctor(shared: &Shared, request: &Doctor) -> Result<DoctorReport, 
 
 /// The Worktree Root itself: whether it is a directory, its `.gitignore`, and folders in it that
 /// belong to no Project.
-fn worktree_root(
-    shared: &Shared,
-    workspace: &Workspace,
-    projects: &[Registration],
-    worktrees: &[Stored],
-    findings: &mut Vec<Finding>,
-) {
+fn worktree_root(workspace: &Workspace, projects: &[Registration], findings: &mut Vec<Finding>) {
     let root = Path::new(&workspace.root);
     let path = layout::worktree_root(root);
     let workspace_flag = format!("--workspace {}", workspace.id);
@@ -101,16 +92,10 @@ fn worktree_root(
         Ignore::Altered => Some(Drift::GitignoreAltered),
     };
     if let Some(word) = word {
-        let (suggestion, rerun) = rewrites_gitignore(shared, workspace, worktrees);
         let what = if word == Drift::GitignoreMissing {
             "is missing".to_owned()
         } else {
             format!("no longer holds just {:?}", layout::IGNORE_RULE)
-        };
-        let fix = if word == Drift::GitignoreMissing {
-            rerun
-        } else {
-            format!("Delete it; then {rerun}")
         };
         findings.push(Finding {
             word,
@@ -118,10 +103,10 @@ fn worktree_root(
             worktree: None,
             path: Some(shown(&gitignore)),
             message: format!(
-                "{} {what}, so an enclosing repository may show the Managed Worktrees. {fix}",
+                "{} {what}, so an enclosing repository may show the Managed Worktrees. The suggested command writes it again, and changes nothing else.",
                 shown(&gitignore)
             ),
-            suggestion,
+            suggestion: rewrites_gitignore(&gitignore, word),
         });
     }
     let slugs: BTreeSet<&str> = projects
@@ -147,37 +132,15 @@ fn worktree_root(
     }
 }
 
-/// A command that writes a missing `.gitignore` back and changes nothing else: a rerun of
-/// `create` for a `ready` Managed Worktree on the branch it has. Also what to tell the Operator.
-fn rewrites_gitignore(
-    shared: &Shared,
-    workspace: &Workspace,
-    worktrees: &[Stored],
-) -> (String, String) {
-    let root = Path::new(&workspace.root);
-    let rerun = worktrees
-        .iter()
-        .filter(|stored| stored.state == State::Ready)
-        .find_map(|stored| {
-            let path = layout::worktree_path(root, &stored.slug, &stored.id);
-            let branch = linked::branch(&shared.git, &path)?;
-            Some(format!(
-                "forge-workspaces worktree create {} {} --branch {}",
-                reference(workspace, &stored.slug),
-                stored.id,
-                quote(&branch)
-            ))
-        });
-    match rerun {
-        Some(command) => (
-            command,
-            "rerunning create for a ready Managed Worktree writes it again, and changes nothing else."
-                .to_owned(),
-        ),
-        None => (
-            "forge-workspaces worktree create <project> <worktree-id> --branch <branch>".to_owned(),
-            "the next create writes it again.".to_owned(),
-        ),
+/// A shell command that writes the Worktree Root's `.gitignore` again, holding `*`. An altered
+/// one is deleted first, so that a link there is replaced rather than written through.
+fn rewrites_gitignore(gitignore: &Path, word: Drift) -> String {
+    let path = quote(&shown(gitignore));
+    let write = format!("printf '{}\\n' > {path}", layout::IGNORE_RULE);
+    if word == Drift::GitignoreMissing {
+        write
+    } else {
+        format!("rm -f {path} && {write}")
     }
 }
 
@@ -255,16 +218,10 @@ impl Examined<'_> {
     /// A Managed Worktree that is not `ready`, and a checkout git should have made that is
     /// missing, redirected or no linked worktree of the Repository.
     fn worktree(&self, stored: &Stored, findings: &mut Vec<Finding>) {
-        let (reference, id) = (&self.reference, &stored.id);
-        let path = layout::worktree_path(self.root(), &self.project.slug, id);
+        let (reference, id) = (&self.reference, &stored.key.id);
+        let path = stored.key.path();
         let repository = self.repository.as_deref();
-        let checkout = safety::checkout(
-            &self.shared.git,
-            self.root(),
-            &self.project.slug,
-            id,
-            repository,
-        );
+        let checkout = safety::checkout(&self.shared.git, &stored.key, repository);
         if stored.state != State::Ready {
             findings.push(self.not_ready(stored, &path, &checkout));
         }
@@ -314,7 +271,7 @@ impl Examined<'_> {
     }
 
     fn not_ready(&self, stored: &Stored, path: &Path, checkout: &Result<PathBuf, Fact>) -> Finding {
-        let (reference, id) = (&self.reference, &stored.id);
+        let (reference, id) = (&self.reference, &stored.key.id);
         let why = match stored.state {
             State::HookPending => "its Project's Setup Hook has not succeeded in it yet",
             State::Creating => "its create did not finish, or is running now",
@@ -366,7 +323,11 @@ impl Examined<'_> {
         if !fs::symlink_metadata(&folder).is_ok_and(|metadata| metadata.is_dir()) {
             return Vec::new();
         }
-        let known: BTreeSet<&str> = self.rows.iter().map(|stored| stored.id.as_str()).collect();
+        let known: BTreeSet<&str> = self
+            .rows
+            .iter()
+            .map(|stored| stored.key.id.as_str())
+            .collect();
         let reference = &self.reference;
         directories(&folder)
             .into_iter()
@@ -416,11 +377,10 @@ impl Examined<'_> {
                 continue;
             }
             // At the fixed path of one of this Project's Managed Worktrees, as git has it.
-            let fixed = layout::locate(self.root(), path).filter(|(slug, id)| {
-                *slug == self.project.slug && layout::worktree_path(self.root(), slug, id) == path
-            });
-            if let Some((_, id)) = &fixed
-                && self.rows.iter().any(|stored| stored.id == *id)
+            let fixed = layout::locate(&self.project.workspace, path)
+                .filter(|key| key.slug == self.project.slug && key.path() == path);
+            if let Some(key) = &fixed
+                && self.rows.iter().any(|stored| stored.key.id == key.id)
             {
                 continue;
             }
@@ -436,7 +396,7 @@ impl Examined<'_> {
                     "Its folder is gone: git can drop its registration.".to_owned(),
                     git(format!("remove --force {quoted}")),
                 )
-            } else if let Some((_, id)) = fixed {
+            } else if let Some(WorktreeKey { id, .. }) = fixed {
                 (
                     "It is at a Managed Worktree's fixed path: recover adopts it.".to_owned(),
                     format!("forge-workspaces worktree recover {reference} {id}"),

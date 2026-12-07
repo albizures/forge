@@ -138,8 +138,6 @@ pub(crate) struct RemoveProject {
 pub(crate) struct ProjectRemoved {
     /// `<workspace-id>/<slug>`.
     pub(crate) reference: String,
-    /// False when no such Project was registered, as after an earlier attempt.
-    pub(crate) removed: bool,
 }
 
 impl Operation for RemoveProject {

@@ -35,10 +35,9 @@ pub(crate) struct Client {
 enum Attempt {
     /// The daemon never had the request: for this reason, or none if nothing listens.
     NotSent(Option<String>),
-    /// The daemon may have had the request, but its answer did not arrive.
+    /// The daemon may have had the request, but closed the connection before answering. It is
+    /// never sent again.
     Lost,
-    /// The same, and it was waited for as long as any is.
-    Silent,
     /// Something answered that cannot be a forge-workspaces daemon.
     Foreign,
     /// Definite, and not worth another attempt.
@@ -80,8 +79,9 @@ impl Client {
         })
     }
 
-    /// Sends a request, retrying for a bounded time while no daemon answers. Every operation is
-    /// safe to send again.
+    /// Sends a request, retrying for a bounded time while no daemon can be reached. Once a daemon
+    /// has the request, its answer is waited for however long the operation takes, such as a
+    /// create queued behind others or a slow git, and the request is never sent again.
     pub(crate) fn call<O: Operation>(&self, operation: &O) -> Result<O::Answer, Failure> {
         runtime()?.block_on(self.call_until_answered(operation))
     }
@@ -90,7 +90,7 @@ impl Client {
         let body = serde_json::to_vec(operation)
             .map(Bytes::from)
             .map_err(|error| Failure::new(Word::Unknown, error.to_string()))?;
-        let mut waited = self.limits.unavailable;
+        let waited = self.limits.unavailable;
         let deadline = Instant::now() + waited;
         loop {
             let reason = match self.attempt::<O>(body.clone()).await {
@@ -106,11 +106,7 @@ impl Client {
                     ));
                 }
                 Err(Attempt::NotSent(reason)) => reason,
-                Err(Attempt::Lost) => None,
-                Err(Attempt::Silent) => {
-                    waited = waited.max(self.limits.answer);
-                    None
-                }
+                Err(Attempt::Lost) => return Err(self.lost()),
             };
             let now = Instant::now();
             if now >= deadline {
@@ -125,15 +121,13 @@ impl Client {
         body: Bytes,
     ) -> Result<Result<O::Answer, Failure>, Attempt> {
         let mut connection = self.connect(O::PATH, body).await?;
-        let answer = tokio::time::timeout(self.limits.answer, async {
+        // No time limit: the daemon has the request, and may be doing it.
+        let answer = async {
             let (parts, body) = connection.response().await?.into_parts();
             let body = body.collect().await?.to_bytes();
             Ok::<_, hyper::Error>(Response::from_parts(parts, body))
-        })
-        .await;
-        let response = answer
-            .map_err(|_| Attempt::Silent)?
-            .map_err(|_| Attempt::Lost)?;
+        };
+        let response = answer.await.map_err(|_| Attempt::Lost)?;
         self.check_protocol(response.headers())?;
         if response.status().is_success() {
             serde_json::from_slice(response.body())
@@ -172,7 +166,20 @@ impl Client {
         })
     }
 
-    /// Says why nothing answered: no socket, a stale socket, or a daemon that stayed silent.
+    /// The daemon closed the connection after it may have had the request, as when it stopped or
+    /// failed while doing it. Saying that no daemon runs would be wrong, and so would running the
+    /// operation again unseen.
+    fn lost(&self) -> Failure {
+        Failure::new(
+            Word::DaemonUnavailable,
+            format!(
+                "the daemon on {} closed the connection before answering, so the operation may have completed. Check with forgeup status, and look, such as with forge-workspaces worktree info, before running it again.",
+                self.shown_socket
+            ),
+        )
+    }
+
+    /// Says why no daemon could be reached: no socket, a stale socket, or another reason.
     fn unreachable(&self, waited: Duration, reason: Option<String>) -> Failure {
         let socket = &self.shown_socket;
         let why = match std::os::unix::net::UnixStream::connect(&self.socket).map_err(|e| e.kind())
@@ -185,7 +192,7 @@ impl Client {
             }
             _ => {
                 let reason = reason.map_or_else(String::new, |reason| format!(" ({reason})"));
-                format!("no answer on {socket} for {waited:?}{reason}.")
+                format!("no daemon reached on {socket} for {waited:?}{reason}.")
             }
         };
         Failure::new(Word::DaemonUnavailable, format!("{why} {START}"))

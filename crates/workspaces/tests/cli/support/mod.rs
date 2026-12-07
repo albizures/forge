@@ -5,7 +5,7 @@ mod fault;
 mod git;
 mod process;
 
-pub use fault::{Fault, GitWrapper, INJECTED};
+pub use fault::{Fault, GitWrapper, INJECTED, SLOW};
 pub use git::{branch, git, repository};
 pub use process::DaemonProcess;
 
@@ -195,7 +195,6 @@ impl Caller {
 pub fn short() -> Limits {
     Limits {
         unavailable: Duration::from_millis(300),
-        answer: Duration::from_millis(600),
         database: Duration::from_millis(100),
         ..Limits::default()
     }

@@ -2,6 +2,7 @@
 use crate::support::{World, arg, short};
 use forge_workspaces::Limits;
 use std::{
+    io::Read,
     os::unix::net::UnixListener,
     time::{Duration, Instant},
 };
@@ -98,18 +99,30 @@ fn a_daemon_that_starts_in_time_is_found() {
     command.join().unwrap().ok();
 }
 
+/// A daemon that had the request may have done it, so a connection closed before the answer is
+/// not reported as no daemon running, and the request is not sent again.
 #[test]
-fn a_daemon_that_never_answers_is_unavailable() {
+fn a_connection_closed_before_the_answer_says_the_operation_may_have_completed() {
     let world = World::without_daemon();
     std::fs::create_dir(world.daemon_directory()).unwrap();
-    let _silent = UnixListener::bind(world.socket()).unwrap();
-    let failed = world
+    let listener = UnixListener::bind(world.socket()).unwrap();
+    let closer = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0; 4096];
+        let _ = stream.read(&mut request).unwrap();
+        drop(stream);
+        // A second request would be a resend.
+        listener.set_nonblocking(true).unwrap();
+        std::thread::sleep(short().unavailable * 2);
+        listener.accept().is_err()
+    });
+    let message = world
         .person()
-        .run_with(short(), &["workspace", "list"])
-        .refused(6, "daemon-unavailable");
-    // As long as its answer was waited for, and not only until it was reached.
+        .run_with(short(), &["workspace", "list", "--json"])
+        .refused_json(6, "daemon-unavailable");
     assert_eq!(
-        failed,
-        format!("no answer on ~/daemon/workspaces.sock for 600ms. {START}\n")
+        message,
+        "the daemon on ~/daemon/workspaces.sock closed the connection before answering, so the operation may have completed. Check with forgeup status, and look, such as with forge-workspaces worktree info, before running it again."
     );
+    assert!(closer.join().unwrap(), "the request was sent again");
 }
