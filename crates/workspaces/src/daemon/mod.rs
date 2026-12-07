@@ -9,6 +9,7 @@ mod projects;
 mod router;
 mod select;
 mod workspaces;
+mod worktrees;
 
 use crate::{
     build::Build,
@@ -21,7 +22,10 @@ use crate::{
 };
 pub(crate) use directory::Lock;
 use directory::LockedDirectory;
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::{Mutex, MutexGuard, PoisonError},
+};
 use tokio::{
     net::UnixListener,
     runtime::Runtime,
@@ -58,6 +62,26 @@ struct Running {
 struct Shared {
     store: Store,
     git: Git,
+    /// The mutation lane: every operation that changes git state or the Worktree Root holds it
+    /// for its whole run, so that two never race on one Repository's git metadata. Reads do not
+    /// take it.
+    lane: Mutex<()>,
+}
+
+impl Shared {
+    fn new(store: Store, git: Git) -> Self {
+        Self {
+            store,
+            git,
+            lane: Mutex::new(()),
+        }
+    }
+
+    /// Waits for the mutation lane, and holds it until the guard is dropped.
+    fn mutation_lane(&self) -> MutexGuard<'_, ()> {
+        // It guards no data, so a panic while it was held leaves nothing to distrust.
+        self.lane.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 impl Daemon {
@@ -99,13 +123,7 @@ impl Daemon {
         let server = runtime.spawn(
             axum::serve(
                 listener::OwnerOnly::new(listener),
-                router::router(
-                    status,
-                    Shared {
-                        store,
-                        git: Git::default(),
-                    },
-                ),
+                router::router(status, Shared::new(store, Git::default())),
             )
             .with_graceful_shutdown(async {
                 // A dropped sender also means stop.

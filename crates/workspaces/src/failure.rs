@@ -62,6 +62,26 @@ pub enum Word {
     BareRepository,
     /// A Setup Hook is empty.
     InvalidSetupHook,
+    /// The Project's Repository is no longer at its registered path.
+    RepositoryMissing,
+    /// The Project has no Managed Worktree with this Worktree Id.
+    UnknownWorktree,
+    /// A branch name is not one git allows.
+    InvalidBranch,
+    /// A base cannot be a revision.
+    InvalidBase,
+    /// `--base` was given for a branch that exists, which is checked out as it is.
+    BranchExists,
+    /// A new branch was named without `--base` to start it from.
+    BaseRequired,
+    /// The Managed Worktree exists with another branch at its HEAD.
+    BranchMismatch,
+    /// The Managed Worktree's layout is redirected by a link, or is not made of directories.
+    PlacementInvalid,
+    /// Something no Managed Worktree of the store is already at the fixed path.
+    WorktreePathOccupied,
+    /// A git command failed; the message holds git's own text.
+    GitFailed,
     /// No daemon answers.
     DaemonUnavailable,
     VersionMismatch,
@@ -105,7 +125,17 @@ impl Word {
             | Self::NotRepositoryTopLevel
             | Self::LinkedWorktree
             | Self::BareRepository
-            | Self::InvalidSetupHook => 1,
+            | Self::InvalidSetupHook
+            | Self::RepositoryMissing
+            | Self::UnknownWorktree
+            | Self::InvalidBranch
+            | Self::InvalidBase
+            | Self::BranchExists
+            | Self::BaseRequired
+            | Self::BranchMismatch
+            | Self::PlacementInvalid
+            | Self::WorktreePathOccupied
+            | Self::GitFailed => 1,
             Self::Usage => 2,
             Self::DaemonUnavailable
             | Self::VersionMismatch
@@ -146,6 +176,16 @@ impl Word {
             Self::LinkedWorktree => "linked-worktree",
             Self::BareRepository => "bare-repository",
             Self::InvalidSetupHook => "invalid-setup-hook",
+            Self::RepositoryMissing => "repository-missing",
+            Self::UnknownWorktree => "unknown-worktree",
+            Self::InvalidBranch => "invalid-branch",
+            Self::InvalidBase => "invalid-base",
+            Self::BranchExists => "branch-exists",
+            Self::BaseRequired => "base-required",
+            Self::BranchMismatch => "branch-mismatch",
+            Self::PlacementInvalid => "placement-invalid",
+            Self::WorktreePathOccupied => "worktree-path-occupied",
+            Self::GitFailed => "git-failed",
             Self::DaemonUnavailable => "daemon-unavailable",
             Self::VersionMismatch => "version-mismatch",
             Self::StorageError => "storage-error",
@@ -219,6 +259,7 @@ mod tests {
             Word::RootInWorktreeRoot,
             Word::NoWorkspace,
             Word::OtherWorkspace,
+            Word::NotInWorkspace,
             Word::SelectorConflict,
             Word::UnknownWorkspace,
             Word::UnknownProject,
@@ -232,6 +273,16 @@ mod tests {
             Word::LinkedWorktree,
             Word::BareRepository,
             Word::InvalidSetupHook,
+            Word::RepositoryMissing,
+            Word::UnknownWorktree,
+            Word::InvalidBranch,
+            Word::InvalidBase,
+            Word::BranchExists,
+            Word::BaseRequired,
+            Word::BranchMismatch,
+            Word::PlacementInvalid,
+            Word::WorktreePathOccupied,
+            Word::GitFailed,
             Word::DaemonUnavailable,
             Word::VersionMismatch,
             Word::StorageError,

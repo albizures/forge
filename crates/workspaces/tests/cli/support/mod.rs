@@ -4,7 +4,7 @@
 mod git;
 mod process;
 
-pub use git::{git, repository};
+pub use git::{branch, git, repository};
 pub use process::DaemonProcess;
 
 use forge_workspaces::{Build, Daemon, DaemonConfig, Invocation, Limits};

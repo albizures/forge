@@ -21,6 +21,7 @@ pub(crate) const SCHEMA: u32 = CURRENT.number();
 const TABLES: &[&str] = &[
     include_str!("schema/workspaces.sql"),
     include_str!("schema/projects.sql"),
+    include_str!("schema/worktrees.sql"),
 ];
 
 const CURRENT: Schema = Schema {

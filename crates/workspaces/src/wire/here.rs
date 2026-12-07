@@ -1,5 +1,6 @@
-//! Where the caller is: its Workspace, and the Project in it.
-use super::{Operation, scope::Scope, workspace::Workspace};
+//! Where the caller is: its Workspace, and the Project and Managed Worktree in it.
+use super::{Operation, scope::Scope, workspace::Workspace, worktree::State};
+use crate::ids::Id;
 use serde::{Deserialize, Serialize};
 
 /// Asks where the caller's working directory is. `--workspace` selects nothing here: the answer
@@ -14,9 +15,13 @@ pub(crate) struct Here {
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Position {
     pub(crate) workspace: Workspace,
-    /// The Project whose Repository is the deepest one holding the working directory.
+    /// The Project of the Managed Worktree holding the working directory, or else the Project
+    /// whose Repository is the deepest one holding it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) project: Option<ProjectPosition>,
+    /// The Managed Worktree holding the working directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) worktree: Option<WorktreePosition>,
 }
 
 /// The Project part of a [`Position`].
@@ -28,6 +33,16 @@ pub(crate) struct ProjectPosition {
     pub(crate) repository: String,
     /// Absolute, under the Workspace Root.
     pub(crate) repository_path: String,
+}
+
+/// The Managed Worktree part of a [`Position`].
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct WorktreePosition {
+    /// The Worktree Id.
+    pub(crate) id: Id,
+    /// Absolute: `<workspace-root>/.forge-workspaces/<slug>/<worktree-id>`.
+    pub(crate) path: String,
+    pub(crate) state: State,
 }
 
 impl Operation for Here {

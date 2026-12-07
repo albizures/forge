@@ -183,3 +183,62 @@ fn a_directory_reached_through_a_link_is_where_its_real_path_is() {
         .run(&["here", "--json"])
         .refused_json(1, "not-in-workspace");
 }
+
+#[test]
+fn inside_a_managed_worktree_here_reports_it_before_any_repository_holding_it() {
+    let world = World::new();
+    let root = world.workspace("single");
+    repository(&root);
+    let engine = repository(&root.join("libs/engine"));
+    let person = world.person().in_directory(&root);
+    person.run(&["project", "add", "single", "."]).ok();
+    person
+        .run(&["project", "add", "engine", "libs/engine"])
+        .ok();
+    person
+        .run(&[
+            "worktree", "create", "engine", "t1", "--branch", "t1", "--base", "main",
+        ])
+        .ok();
+    let worktree = root.join(".forge-workspaces/engine/t1");
+    fs::create_dir_all(worktree.join("src/deep")).unwrap();
+    let expected = json!({
+        "workspace": {"id": "single", "root": arg(&root)},
+        "project": {
+            "reference": "single/engine",
+            "repository": "libs/engine",
+            "repository_path": arg(&engine),
+        },
+        "worktree": {"id": "t1", "path": arg(&worktree), "state": "ready"},
+    });
+    for directory in [worktree.clone(), worktree.join("src/deep")] {
+        let person = world.person().in_directory(&directory);
+        assert_eq!(person.json(&["here"]), expected, "{}", directory.display());
+    }
+    assert_eq!(
+        world.person().in_directory(&worktree).run(&["here"]).ok(),
+        format!(
+            "workspace        single\n\
+             root             {}\n\
+             project          single/engine\n\
+             repository path  {}\n\
+             worktree         t1\n\
+             worktree path    {}\n\
+             state            ready\n",
+            arg(&root),
+            arg(&engine),
+            arg(&worktree)
+        )
+    );
+    // A folder beside it that no stored worktree has, and one of an unknown Project.
+    let only = json!({"workspace": {"id": "single", "root": arg(&root)}});
+    for stray in [
+        root.join(".forge-workspaces/engine/t2"),
+        root.join(".forge-workspaces/nope/t1"),
+        root.join(".forge-workspaces/single/t1"),
+    ] {
+        fs::create_dir_all(&stray).unwrap();
+        let person = world.person().in_directory(&stray);
+        assert_eq!(person.json(&["here"]), only, "{}", stray.display());
+    }
+}

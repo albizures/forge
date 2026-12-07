@@ -9,6 +9,7 @@ mod daemon;
 mod here;
 mod project;
 mod workspace;
+mod worktree;
 
 use crate::{
     build::Build,
@@ -68,7 +69,10 @@ enum Command {
     Workspace(workspace::Args),
     /// Register, list, inspect and edit the Projects of a Workspace
     Project(project::Args),
-    /// Show which Workspace, and which Project in it, the current directory is in
+    /// Create, inspect and list the Managed Worktrees of Projects
+    Worktree(worktree::Args),
+    /// Show which Workspace, and which Project and Managed Worktree in it, the current directory
+    /// is in
     Here,
     /// Run the daemon, or show which one runs
     Daemon(daemon::Args),
@@ -196,6 +200,7 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
             let done = match cli.command {
                 Command::Workspace(args) => workspace::run(args, &mut caller),
                 Command::Project(args) => project::run(args, &mut caller),
+                Command::Worktree(args) => worktree::run(args, &mut caller),
                 Command::Here => here::run(&mut caller),
                 Command::Daemon(args) => daemon::run(args, &mut caller),
                 Command::Contract(args) => contract::run(args, &mut caller),
