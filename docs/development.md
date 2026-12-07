@@ -1,124 +1,33 @@
 # Development and source setup
 
-## Build and run a daemon
+## Source setup
 
 Install Rust 1.98.0 or newer on Linux, the only supported platform for now. The repository selects
 its toolchain through `rust-toolchain.toml`.
 
-From the repository root, build the CLI and daemon together:
-
-```sh
-cargo build --release -p forge-cli -p forge-server
-```
-
-The following examples use a POSIX shell. Start the daemon by hand:
-
-```sh
-target/release/forge-server
-```
-
-In another shell, point `forge` at that daemon. Every daemon command needs an
-endpoint: `--server-url`, else `FORGE_SERVER_URL`. With neither, `forge` fails
-with "no Forge daemon endpoint: pass --server-url or set FORGE_SERVER_URL";
-there is no default endpoint and no daemon lookup.
-
-```sh
-export FORGE_SERVER_URL=http://127.0.0.1:45003/rpc
-target/release/forge status
-```
-
-`--server-url` overrides `FORGE_SERVER_URL`. `forge --build-info --json` works
-offline. While developing, `cargo run` does the same from source:
-
-```sh
-cargo run -p forge-server --bin forge-server
-cargo run -p forge-cli --bin forge -- status --server-url http://127.0.0.1:45003/rpc
-```
-
-The default listener is `127.0.0.1:45003`. Set `--bind-addr` or `FORGE_BIND_ADDR`
-to change it; the flag wins:
-
-```sh
-cargo run -p forge-server --bin forge-server -- --bind-addr 127.0.0.1:45004
-cargo run -p forge-cli --bin forge -- status --server-url http://127.0.0.1:45004/rpc
-```
-
-Stop the daemon with Ctrl-C; SIGTERM also requests graceful shutdown where
-supported. A non-loopback bind is unauthenticated: use only an explicitly
-trusted private network. Startup logging warns about this boundary.
-
-The daemon defaults to `forge.sqlite3` in its working directory;
-`FORGE_STORE_PATH` selects another store. Startup takes a non-blocking exclusive
-advisory sidecar lock and rejects a second owner before binding the listener.
-This prevents competing daemon ownership, not deliberate direct SQLite access.
-
-## Browser and RPC
-
-On the default listener, open <http://127.0.0.1:45003/>. Browser routes
-and JSON-RPC share one listener. The server-rendered status page uses locally
-served HTMX and refreshes when the user selects **Refresh status**. Its fragment
-route is `/status`; the JSON-RPC endpoint is `POST /rpc`.
-
-Open `/records` (or use the status page's **Records** link) for the read-only
-Records dashboard. Select a Forge Workspace, optional Record Type/Status
-checkboxes, and a date order, then submit **Apply selections (page one)**.
-Selections within a filter are ORed; filters are ANDed; no selections mean all.
-The default order is Recently updated. Least recently updated, Newest created,
-and Oldest created are also available. Equal dates use ascending Record Identifier;
-unknown historical dates sort last in every order and are never backfilled.
-Cards show the relevant UTC date: creation is the opening Record Update;
-last update is the latest Record Update, including Comment additions/deletions and
-Relationship changes. Unknown historical dates are labeled, not guessed. No Workspace is selected implicitly, and no
-cross-Workspace inventory is shown. All Record Types and Projectless work are
-included before filtering. Matching results are counted and paginated at 50 cards.
-Normal GET URLs preserve Workspace, repeated `type`/`status` parameters, `sort`,
-and `page` (omitted values use defaults). Previous/Next and Refresh preserve
-selections; applying the form resets page one. Refresh reads current data without
-polling. Invalid query/page input returns 400; missing Workspaces return 404 and
-read/render failures return 500, never a successful empty inventory. No registered
-Workspaces, no selected Workspace, no matching Records, and unavailable data have
-distinct messages. Valid-query error pages retain a retry URL and a return URL;
-an out-of-range page offers return to page one with selections preserved. Malformed
-queries offer a clean dashboard entry rather than guessing the intended selections.
-
-Open a card title to visit `/records/{id}`. Details show the full safely rendered
-Markdown Body, identifier, type/status, Project Scope, UTC creation/update dates,
-optional Completion Resolution, the open Finding count and the current verdict
-per Check name. Embedded HTML is displayed as text and unsafe
-link/image schemes are disabled. **Return to Records** restores the originating
-Workspace, filters, sort and page. Missing/foreign Records return a non-disclosing
-404; failures return 500 with retry/return navigation. Browser Back and reload use
-the ordinary GET URLs; no application-specific JavaScript is required. Cards become
-one column on narrow screens; controls have visible labels and keyboard focus.
-Long code blocks scroll within the detail view. Browser access is read-only, but
-the shared unauthenticated listener also exposes mutating operator RPC: restrict
-it to trusted clients as described in [Security](../README.md#security).
-
-Dashboard limitations: list and date reads are built in memory from per-Record
-reads, so they are not one snapshot across concurrent changes, and pagination
-promises no omissions or duplicates only while the data is unchanged. The
-dashboard has no browser mutations, search, Project filters, live updates or
-authentication. Markdown links and images with safe protocols may point outside
-the host, so a detail page is not a privacy sandbox. No screen-reader or physical
-phone audit has been run.
-
-CLI status calls `system.status` over JSON-RPC/HTTP and reports failures on
-stderr, with a request timeout of at most 10 seconds.
+Each Tool builds as its own package from the repository root, such as
+`cargo build --release --locked -p forge-records`, and its README says how to install it with
+`forgeup` and how to run its daemon on a directory of its own without `forgeup`: see
+[forge-records](../crates/records/README.md#standalone),
+[forge-broker](../crates/broker/README.md#standalone) and
+[forge-workspaces](../crates/workspaces/README.md#standalone). A daemon run by hand on a scratch
+directory, with the Tool's `FORGE_<NAME>_DIR` pointing its CLI there, never touches a Profile.
 
 ## Maintaining skills
 
 When explicitly developing Forge, inspect the source CLI with
-`cargo run -p forge-cli --bin forge -- --help` from the repository root. Installed
+`cargo run -p forge-records -- --help` from the repository root. Installed
 skills use the installed executable instead.
 
 Keep required skill references inside their skill directory and resolve other
 skills by name. Use installed CLI help for syntax rather than duplicating the
-manual in a skill. [CLI examples](cli-examples.md) remain repository documentation.
-Their fenced `sh` blocks and those in the skills contain one complete command per
-line, with concrete illustrative arguments and shell quoting; they are parser
-fixtures, not a batch script. `cargo test -p forge-cli --bin forge documented_skill`
-checks their syntax without invoking handlers; it does not establish operational
-safety or authorization.
+manual in a skill. The fenced `sh` blocks in the skills that call `forge-records`
+contain one complete command per line, with concrete illustrative arguments and
+shell quoting; they are parser fixtures, not a batch script.
+`cargo test -p forge-records-cli documented_skill` checks their syntax without
+invoking handlers; it does not establish operational safety or authorization.
+The [forge-records user guide](../crates/records/README.md) is checked against the
+built binary by `cargo test -p forge-records docs`.
 
 The `forge-broker` skill and the broker's [README](../crates/broker/README.md) are
 checked the same way against the broker's commands by
@@ -142,15 +51,11 @@ cargo test --workspace
 git diff --check
 ```
 
-`cargo test --workspace` needs `python3`: the store's upgrade tests run the
-independent comparison script `tests/compare_schema_20_to_21.py` on a synthetic
-schema 20 store and its schema 21 upgrade.
+`cargo test --workspace` needs `python3`: the Tool Contract's tests run stand-in Tools written in
+Python.
 
-Historical runs have encountered ownership-lock/listener failures under
-parallel tests (`WouldBlock` / `AddrInUse`). These are not blanket waivers: the Manual release
-verification passed both strict Clippy and the default-parallel workspace suite.
-A serial run can help diagnose a failure, but does not substitute for a passing
-default-parallel gate:
+A serial run can help diagnose a failure under parallel tests, but does not substitute for a
+passing default-parallel gate:
 
 ```sh
 cargo test --workspace -- --test-threads=1
@@ -161,7 +66,6 @@ are not release sign-off. Passing local checks does not establish package/instal
 verification, rollback readiness, or production migration/recovery safety. A
 deployment owner must apply the release policy rather than silently waive gates.
 
-Before opening an existing database with upgraded binaries, back it up under the
-normal operational policy. Incompatible stores fail with `fresh-store-required`
-before initialization; there is no automatic conversion or reset. Never rewrite
-SQLite markers to bypass compatibility checks.
+Before opening an existing database with an upgraded build, back it up under the
+normal operational policy, as each Tool's README describes. Never rewrite SQLite
+markers to bypass a Tool's checks of its store.

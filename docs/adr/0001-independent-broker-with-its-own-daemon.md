@@ -6,7 +6,7 @@ Status: partially superseded by ADR-0002 (forgeup now manages the broker as a To
 
 Agents need to exchange messages and start one another, whether or not their work is tracked in Forge. The broker is a separate context in this workspace: crate and binary `broker`, with its own daemon and database. It depends on no Forge crate, no Forge crate depends on it, and forgeup neither installs nor manages it.
 
-This clarifies the scope of Forge Runtime's [ADR-0001](../../crates/docs/adr/0001-daemon-first-interfaces.md): its single central daemon is the one authority for Forge's Records and interfaces, not for every program in this repository. The broker does not share that daemon or its RPC contract.
+This clarifies the scope of Forge Runtime's [ADR-0001](../../crates/records/docs/adr/0001-daemon-first-interfaces.md): its single central daemon is the one authority for Forge's Records and interfaces, not for every program in this repository. The broker does not share that daemon or its RPC contract.
 
 ## Considered Options
 

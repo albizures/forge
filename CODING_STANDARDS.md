@@ -24,7 +24,7 @@ changes to safety policy require separate, explicit approval before implementati
   Every other Tool crate that layers itself (today `forge-broker` and
   `forge-workspaces`) and `forgeup` are exempt: each depends on none of the
   records crates and layers itself.
-- **ARCH-2 — Integration boundaries.** Isolate Git, filesystem, process, and
+- **ARCH-2 — Integration boundaries.** Isolate filesystem, process, and
   provider operations behind explicit interfaces so policy can be tested without
   those external systems. Keep Profiles, pinning and service lifecycle in
   `forgeup`; keep the platform's service manager behind its seam; forgeup knows
@@ -82,9 +82,6 @@ changes to safety policy require separate, explicit approval before implementati
   boundaries before cleanup. Missing evidence does not grant permission. Preserve
   resources for explicit repair when ownership or removal safety is uncertain.
 
-When changing cleanup, consult
-[Managed worktrees](docs/worktrees.md) for the applicable product rules.
-
 ## Security
 
 - **SEC-1 — Workspace selection is routing, not authentication.** Selecting a
@@ -93,10 +90,8 @@ When changing cleanup, consult
 - **SEC-2 — Secrets.** Keep secrets out of logs, errors, and ordinary output; test
   redaction on changed exposure paths.
 - **SEC-3 — Processes.** Invoke programs with explicit argument arrays. Use shell
-  execution only for intentional shell-command features, such as Project Setup
-  Hooks, and preserve their documented trust boundary.
-
-For listener exposure, consult [Security](README.md#security).
+  execution only for intentional shell-command features, and preserve their
+  documented trust boundary.
 
 ## Storage and interface contracts
 
@@ -151,9 +146,8 @@ For listener exposure, consult [Security](README.md#security).
   git diff --check
   ```
 
-  `cargo test --workspace` needs `python3`: it also runs the independent schema
-  20 → 21 comparison script (`tests/compare_schema_20_to_21.py`) on the synthetic
-  store, from `crates/records/store/tests/storage_upgrades.rs`.
+  `cargo test --workspace` needs `python3`: the Tool Contract's tests in
+  `crates/tool-contract/tests/` run stand-in Tools written in Python.
 
   For shipped skill changes, also run:
 

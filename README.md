@@ -8,91 +8,27 @@ share data. `forgeup` installs local builds of any Tool that follows the
 [Tool Contract](docs/tool-contract.md), pins a version per isolated Profile and
 runs the daemons under the platform's service manager.
 
-The record system is the first member and will become the `forge-records`
-Tool. Until then it is the `forge` CLI and its `forge-server` daemon, outside
-`forgeup`. It tracks project work from planning to completion: the daemon keeps
-Projects, Specs, Tasks, and managed Git worktrees in SQLite, and `forge`
-operates on that shared state.
+Three Tools are in this repository: [forge-records](crates/records/README.md),
+which tracks work from planning to completion in Specs, Tasks and other Records
+(terms in its [glossary](crates/records/CONTEXT.md)); forge-workspaces, which
+registers this machine's Workspace Roots, Projects and Managed Worktrees; and
+the broker, which carries messages between coding agents. Each runs under
+`forgeup` or under a supervisor of your own.
 
-- **Plan work:** register a Forge Workspace and its Git Projects, then create Specs and Tasks.
-- **Isolate implementation:** give Tasks their own managed worktrees and branches.
-- **Stay in control:** Forge never starts work by itself and cannot launch an Agent.
-
-The daemon serves a read-only [Records dashboard](docs/development.md#browser-and-rpc)
-at `/records`, with Workspace selection, type/status filters, date sorting,
-pagination, safe Markdown details, and explicit Refresh. Browsing state stays in
-the URL; there are no browser mutations or live updates. Daemon status remains
-at `/` (with its `/status` fragment).
-
-## Quickstart
-
-You need Linux (macOS and Windows are planned but not yet supported) and Rust
-1.98.0 or newer. Build the `forge` CLI and its daemon, `forge-server`, from the
-repository root (see [source setup](docs/development.md#build-and-run-a-daemon)):
-
-```sh
-cargo build --release -p forge-cli -p forge-server
-```
-
-Run the daemon by hand in one shell:
-
-```sh
-target/release/forge-server
-```
-
-In another shell, point `forge` at it with `FORGE_SERVER_URL` (or pass
-`--server-url` to each command); `forge` needs one of them:
-
-```sh
-export FORGE_SERVER_URL=http://127.0.0.1:45003/rpc
-target/release/forge status
-```
-
-## Example workflow
-
-A Forge Workspace owns a fixed canonical root containing its Projects. A Project
-registers a Git repository's **main checkout**, with an `origin` remote and an
-initial commit. Replace `/repos` and `/repos/alpha` with existing absolute paths:
-
-```sh
-forge workspace add personal --root /repos
-forge add project /repos/alpha alpha --workspace personal
-cd /repos/alpha
-forge here
-forge spec open --body 'Deliver the migration' --project alpha
-```
-
-Use the Spec ID printed by that command to open a Task:
-
-```sh
-forge task under-spec --body 'Implement the migration' --spec <spec-id>
-```
-
-Start the Spec when its plan is ready, then start and complete the Task with
-its returned ID:
-
-```sh
-forge record start <spec-id>
-forge record start <task-id>
-forge record done <task-id> --message 'Implemented and verified'
-```
-
-Records move from `open` to `in-progress` to `done`, and `forge record reopen`
-returns one to `open`. A Task under an Open Spec cannot start, a Record cannot
-start until the Records it waits for are done, and a parent cannot be completed
-while a child is unfinished. Nothing else refuses a move: Checks and Findings are
-optional notes. See [the lifecycle](docs/records.md#lifecycle). Nothing runs
-automatically: each step is an explicit command.
+You need Linux (macOS and Windows are planned but not yet supported) and the
+Rust version in `rust-toolchain.toml`.
 
 ## Tool Manager: forgeup
 
 `forgeup` is optional and Linux-only for now; it runs daemons as systemd user
 services. Every command's details are in `forgeup <command> --help`.
 
-`forgeup` manages two Tools: the broker ([forge-broker](crates/broker/README.md)), and
-forge-workspaces ([forge-workspaces](crates/workspaces/README.md), terms in its
+`forgeup` manages three Tools: forge-records ([forge-records](crates/records/README.md), terms in
+its [glossary](crates/records/CONTEXT.md)), which keeps Workspaces, Projects and their Records; the
+broker ([forge-broker](crates/broker/README.md)); and forge-workspaces
+([forge-workspaces](crates/workspaces/README.md), terms in its
 [glossary](crates/workspaces/CONTEXT.md)), which registers this machine's Workspace Roots, Projects
-and Managed Worktrees. Records runs by hand as in the Quickstart until it joins the family.
+and Managed Worktrees.
 
 One-time setup, from the repository root. Forge Home is `$FORGE_HOME`, by
 default `~/.local/share/forge`:
@@ -121,7 +57,17 @@ forgeup status
 forge-<tool> <command>
 ```
 
-For the broker, build it and use the key that `install` prints:
+For forge-records, build it and use the key that `install` prints:
+
+```sh
+cargo build --release --locked -p forge-records
+forgeup install target/release/forge-records
+forgeup pin records <key>
+forgeup start records
+forge-records daemon status
+```
+
+For the broker, the same:
 
 ```sh
 cargo build --release --locked -p forge-broker
@@ -207,32 +153,20 @@ uses installed CLI help; no Forge source checkout or online manual is required.
 
 | Guide | Contents |
 | --- | --- |
-| [CLI examples](docs/cli-examples.md) | Illustrative commands for repository readers; installed skills use CLI help |
-| [Workspaces](docs/workspaces.md) | Registration, selection, filesystem boundaries, and configuration ownership |
-| [Projects](docs/projects.md) | Workspace-local identities, nested main checkouts, and canonical roots |
-| [Records](docs/records.md) | Scope, lifecycle, relationships, Checks and Findings, and readiness |
-| [Managed worktrees](docs/worktrees.md) | Checkout creation, setup hooks, safety checks, and recovery |
 | [Tool Contract](docs/tool-contract.md) | What a Tool provides so `forgeup` can install, identify, start, stop, check and roll it back |
+| [forge-records](crates/records/README.md) | Workspaces, Projects, Records, their lifecycle, Checks and Findings, readiness and Checkouts, a Tool under `forgeup` or standalone: installation, upgrades, backups, rollback, and accepted limits; terms in its [glossary](crates/records/CONTEXT.md) |
 | [forge-broker](crates/broker/README.md) | Messages between coding agents, a Tool under `forgeup` or standalone: installation, upgrades, backups, rollback, and accepted limits |
 | [forge-workspaces](crates/workspaces/README.md) | Workspace Roots, Projects, Managed Worktrees and Setup Hooks on this machine, a Tool under `forgeup` or standalone; terms in its [glossary](crates/workspaces/CONTEXT.md) |
-| [Development](docs/development.md) | Source setup, running the daemon, endpoints, browser/RPC, and verification |
-| [Database structure](crates/store/README.md) | SQLite tables, relationships, constraints, indexes, and initialization |
+| [Development](docs/development.md) | Source setup, skill maintenance, and verification |
+| [Records database structure](crates/records/store/README.md) | forge-records' SQLite tables, relationships, constraints and indexes |
 
 ## Security
-
-The daemon uses **unauthenticated plaintext HTTP** and binds to loopback by
-default. Its operator RPC surface can mutate state; keep access restricted to
-trusted clients. A non-loopback bind is suitable only for an explicitly trusted
-private network, not public exposure.
 
 Workspace selection is routing, not authentication or OS/process isolation.
 
 Tool daemons listen on owner-only Unix sockets in their Profile's directory:
 file permissions are the only access control. Profiles isolate data but are not
 a security boundary.
-
-Authentication, TLS termination, browser mutations, CSRF handling, and CORS access
-are not provided by this foundation.
 
 ## Development
 
