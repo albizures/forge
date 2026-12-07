@@ -1,0 +1,2904 @@
+//! SQLite implementation of the application persistence boundary.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use forge_records_app::{
+    ManagedWorktreeRepository, NewRecord, NewTypedRecord, Project, ProjectRepository, Record,
+    RecordComment, RecordCommentId, RecordListFilter, RecordRelationship, RecordRelationshipKind,
+    RecordRepository, RecordStatus, RecordType, RecordUpdate, RecordUpdateId, RecordUpdateKind,
+    RegistrationError, WorktreeClaim, WorktreeClaimState, is_worktree_eligible,
+    managed_worktree_path,
+};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
+
+mod checks;
+mod completion;
+mod lifecycle;
+mod record_browsing;
+mod record_workspaces;
+mod schema_compatibility;
+pub mod upgrade;
+mod workspaces;
+
+/// SQLite-backed Project and Record storage.
+pub struct SqliteProjectRepository {
+    connection: Arc<Mutex<Connection>>,
+    record_workspace: Option<String>,
+}
+
+impl SqliteProjectRepository {
+    /// Opens a database and applies its schema.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage error when SQLite cannot open or initialize the database.
+    pub fn open(path: &Path) -> Result<Self, RegistrationError> {
+        Self::from_connection(Connection::open(path).map_err(storage_error)?)
+    }
+
+    /// Creates an in-memory repository, primarily for composition and tests.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage error when SQLite cannot initialize the database.
+    pub fn in_memory() -> Result<Self, RegistrationError> {
+        Self::from_connection(Connection::open_in_memory().map_err(storage_error)?)
+    }
+
+    fn from_connection(mut connection: Connection) -> Result<Self, RegistrationError> {
+        connection
+            .pragma_update(None, "foreign_keys", true)
+            .map_err(storage_error)?;
+        let transaction = connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(storage_error)?;
+        schema_compatibility::validate(&transaction)?;
+        Self::initialize_schema(&transaction)?;
+        schema_compatibility::stamp(&transaction)?;
+        transaction.commit().map_err(storage_error)?;
+        Ok(Self {
+            connection: Arc::new(Mutex::new(connection)),
+            record_workspace: None,
+        })
+    }
+
+    /// Runs `change` in an immediate transaction, which reserves the writer before any
+    /// read, and commits it.
+    fn immediate_writer<T>(
+        &self,
+        change: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<T, RegistrationError>,
+    ) -> Result<T, RegistrationError> {
+        let mut connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        let transaction = connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(storage_error)?;
+        let value = change(&transaction)?;
+        transaction.commit().map_err(storage_error)?;
+        Ok(value)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn initialize_schema(connection: &Connection) -> Result<(), RegistrationError> {
+        // projects.slug is the immutable persistence reference used by the existing
+        // foreign keys; workspace_id/local_slug is the operator-facing routing identity.
+        connection
+            .execute_batch(
+                "PRAGMA foreign_keys = ON;
+            CREATE TABLE IF NOT EXISTS projects (
+                slug TEXT PRIMARY KEY NOT NULL,
+                registered_folder TEXT UNIQUE NOT NULL,
+                origin_url TEXT NOT NULL,
+                workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE RESTRICT,
+                local_slug TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS records (
+                id INTEGER PRIMARY KEY NOT NULL,
+                record_type TEXT NOT NULL CHECK (record_type IN ('generic', 'spec', 'task', 'wayfinder', 'grilling', 'initiative')),
+                workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE RESTRICT,
+                body TEXT NOT NULL,
+                status TEXT NOT NULL CHECK (status IN ('open', 'in_progress', 'done')),
+                completion_resolution TEXT);
+            CREATE TABLE IF NOT EXISTS record_projects (
+                record_id INTEGER NOT NULL REFERENCES records(id),
+                project_slug TEXT NOT NULL REFERENCES projects(slug),
+                PRIMARY KEY (record_id, project_slug)
+            );
+            CREATE TABLE IF NOT EXISTS \"record_relationships\" (
+                from_id INTEGER NOT NULL REFERENCES records(id),
+                to_id INTEGER NOT NULL REFERENCES records(id),
+                parent_id INTEGER REFERENCES records(id),
+                child_id INTEGER REFERENCES records(id) UNIQUE,
+                kind TEXT NOT NULL CHECK (kind IN ('parent-child', 'waits-for', 'generated-by', 'initiative')),
+                PRIMARY KEY (from_id, to_id, kind)
+            );
+            CREATE TABLE IF NOT EXISTS \"record_updates\" (
+                id INTEGER PRIMARY KEY NOT NULL,
+                record_id INTEGER NOT NULL REFERENCES records(id),
+                created_at_millis INTEGER NOT NULL,
+                kind TEXT NOT NULL CHECK (kind IN ('created', 'body-edited', 'status-transition', 'relationship-added', 'relationship-removed', 'comment-added', 'comment-deleted', 'check-assessed', 'check-invalidated', 'finding-activity', 'execution-mode-changed', 'reopened', 'check-added', 'check-deleted', 'finding-raised', 'finding-resolved', 'finding-reopened')),
+                from_mode TEXT,
+                to_mode TEXT,
+                mode_actor TEXT,
+                mode_message TEXT,
+                assessment_id INTEGER,
+                finding_activity_id INTEGER,
+                from_status TEXT,
+                to_status TEXT,
+                related_record_id INTEGER REFERENCES records(id),
+                comment_id INTEGER,
+                relationship_kind TEXT CHECK (relationship_kind IN ('parent-child', 'depends-on', 'waits-for', 'generated-by', 'initiative')),
+                message TEXT,
+                previous_resolution TEXT,
+                check_id INTEGER,
+                finding_id INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS record_comments (
+                id INTEGER PRIMARY KEY NOT NULL,
+                record_id INTEGER NOT NULL REFERENCES records(id),
+                created_at_millis INTEGER NOT NULL,
+                author TEXT,
+                body TEXT NOT NULL
+            );
+            DROP TABLE IF EXISTS record_update_subscription_targets;
+            DROP TABLE IF EXISTS record_update_subscription_filters;
+            DROP TABLE IF EXISTS record_update_subscriptions;
+            DROP INDEX IF EXISTS record_updates_global_replay;
+            CREATE TABLE IF NOT EXISTS project_managed_worktree_configuration (
+                project_slug TEXT PRIMARY KEY NOT NULL REFERENCES projects(slug),
+                setup_hook TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS worktree_claims (
+                record_id INTEGER PRIMARY KEY NOT NULL REFERENCES records(id),
+                project_slug TEXT NOT NULL REFERENCES projects(slug),
+                path TEXT NOT NULL UNIQUE,
+                state TEXT NOT NULL CHECK (state IN ('reserving', 'active', 'cleanup-required'))
+            );
+            CREATE INDEX IF NOT EXISTS worktree_claims_requiring_cleanup
+                ON worktree_claims(state) WHERE state = 'cleanup-required';",
+            )
+            .map_err(storage_error)?;
+        completion::schema(connection)?;
+        checks::schema(connection)?;
+        migrate_record_status_schema(connection)?;
+        migrate_record_updates_schema(connection)?;
+        migrate_managed_worktree_schema(connection)?;
+        workspaces::initialize(connection)?;
+        record_workspaces::initialize(connection)?;
+        Ok(())
+    }
+}
+
+impl ProjectRepository for SqliteProjectRepository {
+    fn project(&self, reference: &str) -> Result<Project, RegistrationError> {
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        connection
+            .query_row(
+                "SELECT slug, registered_folder, origin_url, workspace_id, local_slug FROM projects WHERE slug = ?1",
+                [reference],
+                |row| {
+                    Ok(Project {
+                        reference: row.get(0)?,
+                        project_root: PathBuf::from(row.get::<_, String>(1)?),
+                        origin_url: row.get(2)?,
+                        workspace_id: row.get(3)?,
+                        slug: row.get(4)?,
+                    })
+                },
+            )
+            .map_err(|error| match error {
+                rusqlite::Error::QueryReturnedNoRows => {
+                    RegistrationError::new("project-not-found", "Project does not exist")
+                }
+                error => storage_error(error),
+            })
+    }
+
+    fn project_in_workspace(
+        &self,
+        workspace: &str,
+        slug: &str,
+    ) -> Result<Project, RegistrationError> {
+        let reference: Option<String> = {
+            let connection = self.connection.lock().map_err(|_| {
+                RegistrationError::new("storage", "Project storage lock is poisoned")
+            })?;
+            connection
+                .query_row(
+                    "SELECT slug FROM projects WHERE workspace_id = ?1 AND local_slug = ?2",
+                    params![workspace, slug],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(storage_error)?
+        };
+        self.project(&reference.ok_or_else(|| {
+            RegistrationError::new(
+                "project-not-found",
+                "Project does not exist in the selected Workspace",
+            )
+        })?)
+    }
+
+    fn register(&self, project: &Project) -> Result<Project, RegistrationError> {
+        let folder = project.project_root.to_string_lossy();
+        let mut connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        let connection = connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(storage_error)?;
+        let identity =
+            forge_records_app::ProjectReference::new(&project.workspace_id, &project.slug)?;
+        if project.reference.contains('/') {
+            if forge_records_app::ProjectReference::parse(&project.reference)? != identity {
+                return Err(RegistrationError::new(
+                    "invalid-project-reference",
+                    "qualified Project identity must match its Workspace and local slug",
+                ));
+            }
+        } else {
+            // Persistence identities may be opaque, but are also used as path
+            // components by existing Worktree consumers. Keep those components safe.
+            forge_records_app::ProjectReference::new(&project.workspace_id, &project.reference)?;
+        }
+        let workspace = workspaces::get(&connection, &project.workspace_id)?;
+        let canonical =
+            forge_records_app::canonical_project_root(&workspace, &project.project_root)?;
+        if canonical != project.project_root {
+            return Err(RegistrationError::new(
+                "invalid-project-root",
+                "persisted Project roots must be canonical",
+            ));
+        }
+        let result = match connection.execute(
+            "INSERT INTO projects (slug, registered_folder, origin_url, workspace_id, local_slug) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![project.reference, folder, project.origin_url, project.workspace_id, project.slug],
+        ) {
+            Ok(_) => Ok(project.clone()),
+            Err(error)
+                if matches!(
+                    error.sqlite_error_code(),
+                    Some(ErrorCode::ConstraintViolation)
+                ) =>
+            {
+                let existing = connection.query_row("SELECT slug, registered_folder, origin_url, workspace_id, local_slug FROM projects WHERE slug = ?1 OR registered_folder = ?2 OR (workspace_id = ?3 AND local_slug = ?4)", params![project.reference, folder, project.workspace_id, project.slug], |row| Ok(Project { reference: row.get(0)?, project_root: PathBuf::from(row.get::<_, String>(1)?), origin_url: row.get(2)?, workspace_id: row.get(3)?, slug: row.get(4)? })).map_err(storage_error)?;
+                if existing == *project {
+                    Ok(existing)
+                } else if existing.reference == project.reference || (existing.workspace_id == project.workspace_id && existing.slug == project.slug) {
+                    Err(RegistrationError::new(
+                        "slug-conflict",
+                        format!(
+                            "Project slug `{}` is already registered with different values",
+                            project.slug
+                        ),
+                    ))
+                } else {
+                    Err(RegistrationError::new(
+                        "folder-conflict",
+                        format!(
+                            "Project root `{folder}` is already registered as `{}`",
+                            existing.reference
+                        ),
+                    ))
+                }
+            }
+            Err(error) => Err(storage_error(error)),
+        };
+        if result.is_ok() {
+            connection.commit().map_err(storage_error)?;
+        }
+        result
+    }
+
+    fn find_containing(&self, folder: &Path) -> Result<Project, RegistrationError> {
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        // Inside a claimed checkout, the claim's Project; its path may lie under another
+        // Project's root, so it goes before the deepest-root rule.
+        let claimed: Option<String> = connection
+            .prepare("SELECT project_slug, path FROM worktree_claims")
+            .map_err(storage_error)?
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(storage_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(storage_error)?
+            .into_iter()
+            .find(|(_, path)| folder.starts_with(path))
+            .map(|(slug, _)| slug);
+        let projects = connection
+            .prepare("SELECT slug, registered_folder, origin_url, workspace_id, local_slug FROM projects")
+            .map_err(storage_error)?
+            .query_map([], |row| {
+                Ok(Project {
+                    reference: row.get(0)?,
+                    project_root: PathBuf::from(row.get::<_, String>(1)?),
+                    origin_url: row.get(2)?,
+                    workspace_id: row.get(3)?,
+                    slug: row.get(4)?,
+                })
+            })
+            .map_err(storage_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(storage_error)?;
+        if let Some(project) = claimed.and_then(|slug| {
+            projects
+                .iter()
+                .find(|project| project.reference == slug)
+                .cloned()
+        }) {
+            return Ok(project);
+        }
+        projects
+            .into_iter()
+            .filter(|project| folder.starts_with(&project.project_root))
+            .max_by_key(|project| project.project_root.components().count())
+            .ok_or_else(|| {
+                RegistrationError::new(
+                    "project-not-found",
+                    format!(
+                        "`{}` is not a Project or within a registered Project",
+                        folder.display()
+                    ),
+                )
+            })
+    }
+}
+
+fn workspace_worktree_path(
+    connection: &Connection,
+    record_id: u64,
+) -> Result<PathBuf, RegistrationError> {
+    let record = load_record(connection, record_id)?;
+    if record.record_type != RecordType::Task || record.project_slugs.len() != 1 {
+        return Err(RegistrationError::new(
+            "worktree-ineligible-record",
+            "Managed Worktrees require a single-Project Task",
+        ));
+    }
+    let (root, slug): (String, String) = connection.query_row(
+        "SELECT w.root, p.local_slug FROM projects p JOIN workspaces w ON w.id = p.workspace_id WHERE p.slug = ?1 AND p.workspace_id = ?2",
+        params![record.project_slugs[0], record.workspace_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ).map_err(storage_error)?;
+    Ok(managed_worktree_path(Path::new(&root), &slug, record_id))
+}
+
+impl ManagedWorktreeRepository for SqliteProjectRepository {
+    fn worktree_path(&self, record_id: u64) -> Result<PathBuf, RegistrationError> {
+        self.record_workspace(record_id)?;
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        workspace_worktree_path(&connection, record_id)
+    }
+
+    fn set_project_setup_hook(
+        &self,
+        project_slug: &str,
+        hook: Option<&str>,
+    ) -> Result<(), RegistrationError> {
+        if hook.is_some_and(|hook| hook.trim().is_empty()) {
+            return Err(RegistrationError::new(
+                "invalid-setup-hook",
+                "Project Setup Hook must not be blank",
+            ));
+        }
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        let exists: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE slug = ?1)",
+                [project_slug],
+                |row| row.get(0),
+            )
+            .map_err(storage_error)?;
+        if !exists {
+            return Err(RegistrationError::new(
+                "project-not-found",
+                "Project does not exist",
+            ));
+        }
+        if let Some(hook) = hook {
+            connection.execute("INSERT INTO project_managed_worktree_configuration (project_slug, setup_hook) VALUES (?1, ?2) ON CONFLICT(project_slug) DO UPDATE SET setup_hook = excluded.setup_hook", params![project_slug, hook]).map_err(storage_error)?;
+        } else {
+            connection
+                .execute(
+                    "DELETE FROM project_managed_worktree_configuration WHERE project_slug = ?1",
+                    [project_slug],
+                )
+                .map_err(storage_error)?;
+        }
+        Ok(())
+    }
+
+    fn project_setup_hook(&self, project_slug: &str) -> Result<Option<String>, RegistrationError> {
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        let exists: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE slug = ?1)",
+                [project_slug],
+                |row| row.get(0),
+            )
+            .map_err(storage_error)?;
+        if !exists {
+            return Err(RegistrationError::new(
+                "project-not-found",
+                "Project does not exist",
+            ));
+        }
+        connection.query_row("SELECT setup_hook FROM project_managed_worktree_configuration WHERE project_slug = ?1", [project_slug], |row| row.get(0)).optional().map_err(storage_error)
+    }
+
+    fn recover_worktree_claim(
+        &self,
+        record_id: u64,
+        path: &Path,
+    ) -> Result<WorktreeClaim, RegistrationError> {
+        self.record_workspace(record_id)?;
+        let mut connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        let tx = connection.transaction().map_err(storage_error)?;
+        let record = load_record(&tx, record_id)?;
+        if !is_worktree_eligible(&record) {
+            return Err(RegistrationError::new(
+                "worktree-ineligible-record",
+                "Recovery requires an Open or In Progress single-Project Task",
+            ));
+        }
+        if load_worktree_claim(&tx, record_id)?.is_some() {
+            return Err(RegistrationError::new(
+                "worktree-claim-exists",
+                "Task already has a Worktree Claim",
+            ));
+        }
+        let slug = &record.project_slugs[0];
+        if workspace_worktree_path(&tx, record_id)? != path {
+            return Err(RegistrationError::new(
+                "recovery-path-changed",
+                "Recovery requires the fixed Workspace-rooted Managed Worktree path",
+            ));
+        }
+        tx.execute("INSERT INTO worktree_claims (record_id, project_slug, path, state) VALUES (?1, ?2, ?3, 'active')", params![record_id.cast_signed(), slug, path.to_string_lossy()]).map_err(storage_error)?;
+        let claim = load_worktree_claim(&tx, record_id)?.expect("inserted claim");
+        tx.commit().map_err(storage_error)?;
+        Ok(claim)
+    }
+
+    fn reserve_worktree_claim(&self, record_id: u64) -> Result<WorktreeClaim, RegistrationError> {
+        self.record_workspace(record_id)?;
+        let mut connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        let transaction = connection.transaction().map_err(storage_error)?;
+        if let Some(claim) = load_worktree_claim(&transaction, record_id)? {
+            return Ok(claim);
+        }
+        let record = load_record(&transaction, record_id)?;
+        if !is_worktree_eligible(&record) {
+            return Err(RegistrationError::new(
+                "worktree-ineligible-record",
+                "a Managed Worktree requires an Open or In Progress Task scoped to exactly one Project",
+            ));
+        }
+        let path = workspace_worktree_path(&transaction, record_id)?;
+        let project_slug = record
+            .project_slugs
+            .into_iter()
+            .next()
+            .expect("eligible Record has one Project");
+        transaction.execute("INSERT INTO worktree_claims (record_id, project_slug, path, state) VALUES (?1, ?2, ?3, 'reserving')", params![record_id.cast_signed(), project_slug, path.to_string_lossy()]).map_err(|error| if matches!(error.sqlite_error_code(), Some(ErrorCode::ConstraintViolation)) { RegistrationError::new("worktree-claim-exists", "Record already has a Worktree Claim") } else { storage_error(error) })?;
+        let claim =
+            load_worktree_claim(&transaction, record_id)?.expect("inserted Claim is visible");
+        transaction.commit().map_err(storage_error)?;
+        Ok(claim)
+    }
+
+    fn activate_worktree_claim(&self, record_id: u64) -> Result<WorktreeClaim, RegistrationError> {
+        self.record_workspace(record_id)?;
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        connection
+            .execute(
+                "UPDATE worktree_claims SET state = 'active' WHERE record_id = ?1",
+                [record_id.cast_signed()],
+            )
+            .map_err(storage_error)?;
+        load_worktree_claim(&connection, record_id)?.ok_or_else(|| {
+            RegistrationError::new("worktree-claim-not-found", "Record has no Worktree Claim")
+        })
+    }
+
+    fn require_worktree_claim_cleanup(
+        &self,
+        record_id: u64,
+    ) -> Result<WorktreeClaim, RegistrationError> {
+        self.record_workspace(record_id)?;
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        let changed = connection.execute("UPDATE worktree_claims SET state = 'cleanup-required' WHERE record_id = ?1 AND state != 'cleanup-required'", [record_id.cast_signed()]).map_err(storage_error)?;
+        if changed == 0 && load_worktree_claim(&connection, record_id)?.is_none() {
+            return Err(RegistrationError::new(
+                "worktree-claim-not-found",
+                "Record has no Worktree Claim",
+            ));
+        }
+        load_worktree_claim(&connection, record_id)?.ok_or_else(|| {
+            RegistrationError::new("worktree-claim-not-found", "Record has no Worktree Claim")
+        })
+    }
+
+    fn worktree_claim(&self, record_id: u64) -> Result<Option<WorktreeClaim>, RegistrationError> {
+        self.record_workspace(record_id)?;
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        load_worktree_claim(&connection, record_id)
+    }
+
+    fn worktree_claims(&self) -> Result<Vec<WorktreeClaim>, RegistrationError> {
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        connection.prepare("SELECT c.record_id, c.project_slug, c.path, c.state FROM worktree_claims c JOIN records r ON r.id = c.record_id WHERE (?1 IS NULL OR r.workspace_id = ?1) ORDER BY c.record_id").map_err(storage_error)?.query_map([self.record_workspace.as_deref()], worktree_claim_from_row).map_err(storage_error)?.collect::<Result<Vec<_>, _>>().map_err(storage_error)
+    }
+
+    fn delete_worktree_claim(&self, record_id: u64) -> Result<(), RegistrationError> {
+        self.record_workspace(record_id)?;
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        if connection
+            .execute(
+                "DELETE FROM worktree_claims WHERE record_id = ?1",
+                [record_id.cast_signed()],
+            )
+            .map_err(storage_error)?
+            == 0
+        {
+            return Err(RegistrationError::new(
+                "worktree-claim-not-found",
+                "Record has no Worktree Claim",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl RecordRepository for SqliteProjectRepository {
+    fn readiness(&self, record: u64) -> Result<forge_records_app::Readiness, RegistrationError> {
+        self.record_workspace(record)?;
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "storage lock poisoned"))?;
+        lifecycle::readiness(&connection, record)
+    }
+
+    fn add_check(
+        &self,
+        record: u64,
+        input: &forge_records_app::checks::NewCheck,
+    ) -> Result<forge_records_app::checks::Check, RegistrationError> {
+        SqliteProjectRepository::add_check(self, record, input)
+    }
+    fn delete_check(
+        &self,
+        check: u64,
+    ) -> Result<forge_records_app::checks::Check, RegistrationError> {
+        SqliteProjectRepository::delete_check(self, check)
+    }
+    fn list_checks(
+        &self,
+        record: u64,
+    ) -> Result<Vec<forge_records_app::checks::Check>, RegistrationError> {
+        SqliteProjectRepository::list_checks(self, record)
+    }
+    fn raise_finding(
+        &self,
+        record: u64,
+        input: &forge_records_app::findings::FindingNote,
+    ) -> Result<forge_records_app::findings::Finding, RegistrationError> {
+        SqliteProjectRepository::raise_finding(self, record, input)
+    }
+    fn change_finding(
+        &self,
+        finding: u64,
+        to: forge_records_app::findings::FindingState,
+        input: &forge_records_app::findings::FindingNote,
+    ) -> Result<forge_records_app::findings::Finding, RegistrationError> {
+        SqliteProjectRepository::change_finding(self, finding, to, input)
+    }
+    fn list_findings(
+        &self,
+        record: u64,
+    ) -> Result<Vec<forge_records_app::findings::Finding>, RegistrationError> {
+        SqliteProjectRepository::list_findings(self, record)
+    }
+    fn records_in_workspace(
+        &self,
+        workspace: &str,
+    ) -> Result<Box<dyn RecordRepository>, RegistrationError> {
+        Ok(Box::new(self.in_record_workspace(workspace)?))
+    }
+
+    fn open_record(&self, record: &NewRecord) -> Result<Record, RegistrationError> {
+        let mut connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        let transaction = connection.transaction().map_err(storage_error)?;
+        let workspace = record_workspaces::creation_workspace(
+            &transaction,
+            self.record_workspace.as_deref(),
+            &record.project_slugs,
+        )?;
+        transaction
+            .execute(
+                "INSERT INTO records (record_type, body, status, workspace_id) VALUES ('generic', ?1, 'open', ?2)",
+                params![record.body, workspace],
+            )
+            .map_err(storage_error)?;
+        let sqlite_id = transaction.last_insert_rowid();
+        let id = sqlite_id.cast_unsigned();
+        for slug in &record.project_slugs {
+            transaction
+                .execute(
+                    "INSERT INTO record_projects (record_id, project_slug) VALUES (?1, ?2)",
+                    params![sqlite_id, slug],
+                )
+                .map_err(storage_error)?;
+        }
+        insert_update(&transaction, id, RecordUpdateKind::Created)?;
+        add_generated_by_relationships(&transaction, id, &record.generated_by_ids)?;
+        let opened = load_record(&transaction, id)?;
+        transaction.commit().map_err(storage_error)?;
+        Ok(opened)
+    }
+
+    fn open_typed_record(&self, record: &NewTypedRecord) -> Result<Record, RegistrationError> {
+        validate_typed_record(record)?;
+        let mut connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        let transaction = connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(storage_error)?;
+        let workspace = record_workspaces::creation_workspace(
+            &transaction,
+            self.record_workspace.as_deref(),
+            &record.project_slugs,
+        )?;
+        transaction
+            .execute(
+                "INSERT INTO records (record_type, body, status, workspace_id) VALUES (?1, ?2, 'open', ?3)",
+                params![record_type_name(record.record_type), record.body, workspace],
+            )
+            .map_err(storage_error)?;
+        let id = transaction.last_insert_rowid().cast_unsigned();
+        for slug in &record.project_slugs {
+            transaction
+                .execute(
+                    "INSERT INTO record_projects (record_id, project_slug) VALUES (?1, ?2)",
+                    params![id.cast_signed(), slug],
+                )
+                .map_err(storage_error)?;
+        }
+        insert_update(&transaction, id, RecordUpdateKind::Created)?;
+        add_generated_by_relationships(&transaction, id, &record.generated_by_ids)?;
+        let opened = load_record(&transaction, id)?;
+        transaction.commit().map_err(storage_error)?;
+        Ok(opened)
+    }
+
+    fn open_task_under_spec(
+        &self,
+        body: &str,
+        spec_id: u64,
+        generated_by_ids: Vec<u64>,
+    ) -> Result<Record, RegistrationError> {
+        let mut connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        let transaction = connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(storage_error)?;
+        self.ensure_record_workspace(&transaction, spec_id)?;
+        let workspace = record_workspaces::owner(&transaction, spec_id)?;
+        let spec = load_record(&transaction, spec_id)?;
+        if spec.record_type != RecordType::Spec {
+            return Err(RegistrationError::new(
+                "invalid-parent-type",
+                "a Task may be opened under a Spec only",
+            ));
+        }
+        if spec.status == RecordStatus::Done {
+            return Err(RegistrationError::new(
+                "spec-done",
+                format!("Spec {spec_id} is Done; a finished plan takes no new Tasks"),
+            ));
+        }
+        transaction
+            .execute(
+                "INSERT INTO records (record_type, body, status, workspace_id) VALUES ('task', ?1, 'open', ?2)",
+                params![body, workspace],
+            )
+            .map_err(storage_error)?;
+        let task_id = transaction.last_insert_rowid().cast_unsigned();
+        transaction
+            .execute(
+                "INSERT INTO record_projects (record_id, project_slug) SELECT ?1, project_slug FROM record_projects WHERE record_id = ?2",
+                params![task_id.cast_signed(), spec_id.cast_signed()],
+            )
+            .map_err(storage_error)?;
+        transaction
+            .execute(
+                "INSERT INTO record_relationships (from_id, to_id, parent_id, child_id, kind) VALUES (?1, ?2, ?2, ?1, 'parent-child')",
+                params![task_id.cast_signed(), spec_id.cast_signed()],
+            )
+            .map_err(storage_error)?;
+        insert_update(&transaction, task_id, RecordUpdateKind::Created)?;
+        insert_update(
+            &transaction,
+            task_id,
+            RecordUpdateKind::RelationshipAdded {
+                related_record_id: spec_id,
+                relationship_kind: Some(RecordRelationshipKind::ParentChild),
+            },
+        )?;
+        insert_update(
+            &transaction,
+            spec_id,
+            RecordUpdateKind::RelationshipAdded {
+                related_record_id: task_id,
+                relationship_kind: Some(RecordRelationshipKind::ParentChild),
+            },
+        )?;
+        add_generated_by_relationships(&transaction, task_id, &generated_by_ids)?;
+        let task = load_record(&transaction, task_id)?;
+        transaction.commit().map_err(storage_error)?;
+        Ok(task)
+    }
+
+    fn open_task_under_wayfinder(
+        &self,
+        body: &str,
+        wayfinder_id: u64,
+        project_slug: Option<String>,
+        generated_by_ids: Vec<u64>,
+    ) -> Result<Record, RegistrationError> {
+        let mut connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        let transaction = connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(storage_error)?;
+        self.ensure_record_workspace(&transaction, wayfinder_id)?;
+        let workspace = record_workspaces::owner(&transaction, wayfinder_id)?;
+        let wayfinder = load_record(&transaction, wayfinder_id)?;
+        if wayfinder.record_type != RecordType::Wayfinder {
+            return Err(RegistrationError::new(
+                "invalid-parent-type",
+                "a Task may be opened under a Wayfinder only",
+            ));
+        }
+        let project_slugs = match (project_slug, wayfinder.project_slugs.as_slice()) {
+            (None, []) => vec![],
+            (Some(project_slug), scope) if scope.contains(&project_slug) => vec![project_slug],
+            (Some(_), _) => {
+                return Err(RegistrationError::new(
+                    "scope-mismatch",
+                    "Task Project must belong to the Wayfinder scope",
+                ));
+            }
+            (None, [project_slug]) => vec![project_slug.clone()],
+            (None, _) => {
+                return Err(RegistrationError::new(
+                    "missing-project",
+                    "a multi-Project Wayfinder Task requires a Project",
+                ));
+            }
+        };
+        transaction
+            .execute(
+                "INSERT INTO records (record_type, body, status, workspace_id) VALUES ('task', ?1, 'open', ?2)",
+                params![body, workspace],
+            )
+            .map_err(storage_error)?;
+        let task_id = transaction.last_insert_rowid().cast_unsigned();
+        for project_slug in project_slugs {
+            transaction
+                .execute(
+                    "INSERT INTO record_projects (record_id, project_slug) VALUES (?1, ?2)",
+                    params![task_id.cast_signed(), project_slug],
+                )
+                .map_err(storage_error)?;
+        }
+        transaction
+            .execute(
+                "INSERT INTO record_relationships (from_id, to_id, parent_id, child_id, kind) VALUES (?1, ?2, ?2, ?1, 'parent-child')",
+                params![task_id.cast_signed(), wayfinder_id.cast_signed()],
+            )
+            .map_err(storage_error)?;
+        insert_update(&transaction, task_id, RecordUpdateKind::Created)?;
+        insert_update(
+            &transaction,
+            task_id,
+            RecordUpdateKind::RelationshipAdded {
+                related_record_id: wayfinder_id,
+                relationship_kind: Some(RecordRelationshipKind::ParentChild),
+            },
+        )?;
+        insert_update(
+            &transaction,
+            wayfinder_id,
+            RecordUpdateKind::RelationshipAdded {
+                related_record_id: task_id,
+                relationship_kind: Some(RecordRelationshipKind::ParentChild),
+            },
+        )?;
+        add_generated_by_relationships(&transaction, task_id, &generated_by_ids)?;
+        let task = load_record(&transaction, task_id)?;
+        transaction.commit().map_err(storage_error)?;
+        Ok(task)
+    }
+
+    fn open_grilling_under_wayfinder(
+        &self,
+        body: &str,
+        wayfinder_id: u64,
+        project_slugs: Option<Vec<String>>,
+        generated_by_ids: Vec<u64>,
+    ) -> Result<Record, RegistrationError> {
+        let mut connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        let transaction = connection.transaction().map_err(storage_error)?;
+        self.ensure_record_workspace(&transaction, wayfinder_id)?;
+        let workspace = record_workspaces::owner(&transaction, wayfinder_id)?;
+        let wayfinder = load_record(&transaction, wayfinder_id)?;
+        if wayfinder.record_type != RecordType::Wayfinder {
+            return Err(RegistrationError::new(
+                "invalid-parent-type",
+                "a Grilling may be opened under a Wayfinder only",
+            ));
+        }
+        let mut project_slugs = project_slugs.unwrap_or(wayfinder.project_slugs.clone());
+        project_slugs.sort();
+        if project_slugs.is_empty() && !wayfinder.project_slugs.is_empty() {
+            return Err(RegistrationError::new(
+                "empty-project-scope",
+                "a Project-scoped Wayfinder's Grilling must select at least one Project",
+            ));
+        }
+        if project_slugs.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(RegistrationError::new(
+                "duplicate-project",
+                "Grilling Project Scope must not contain duplicate Project slugs",
+            ));
+        }
+        if project_slugs
+            .iter()
+            .any(|slug| !wayfinder.project_slugs.contains(slug))
+        {
+            return Err(RegistrationError::new(
+                "scope-mismatch",
+                "Grilling Project Scope must be a subset of the Wayfinder scope",
+            ));
+        }
+        transaction
+            .execute(
+                "INSERT INTO records (record_type, body, status, workspace_id) VALUES ('grilling', ?1, 'open', ?2)",
+                params![body, workspace],
+            )
+            .map_err(storage_error)?;
+        let grilling_id = transaction.last_insert_rowid().cast_unsigned();
+        for project_slug in &project_slugs {
+            transaction
+                .execute(
+                    "INSERT INTO record_projects (record_id, project_slug) VALUES (?1, ?2)",
+                    params![grilling_id.cast_signed(), project_slug],
+                )
+                .map_err(storage_error)?;
+        }
+        transaction
+            .execute(
+                "INSERT INTO record_relationships (from_id, to_id, parent_id, child_id, kind) VALUES (?1, ?2, ?2, ?1, 'parent-child')",
+                params![grilling_id.cast_signed(), wayfinder_id.cast_signed()],
+            )
+            .map_err(storage_error)?;
+        insert_update(&transaction, grilling_id, RecordUpdateKind::Created)?;
+        insert_update(
+            &transaction,
+            grilling_id,
+            RecordUpdateKind::RelationshipAdded {
+                related_record_id: wayfinder_id,
+                relationship_kind: Some(RecordRelationshipKind::ParentChild),
+            },
+        )?;
+        insert_update(
+            &transaction,
+            wayfinder_id,
+            RecordUpdateKind::RelationshipAdded {
+                related_record_id: grilling_id,
+                relationship_kind: Some(RecordRelationshipKind::ParentChild),
+            },
+        )?;
+        add_generated_by_relationships(&transaction, grilling_id, &generated_by_ids)?;
+        let grilling = load_record(&transaction, grilling_id)?;
+        transaction.commit().map_err(storage_error)?;
+        Ok(grilling)
+    }
+
+    fn record_dates(
+        &self,
+        id: u64,
+    ) -> Result<forge_records_app::record_browsing::RecordDates, RegistrationError> {
+        record_browsing::record_dates(self, id)
+    }
+
+    fn list_records(&self, filter: &RecordListFilter) -> Result<Vec<Record>, RegistrationError> {
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        if let Some(project) = &filter.project_slug {
+            record_workspaces::creation_workspace(
+                &connection,
+                self.record_workspace.as_deref(),
+                std::slice::from_ref(project),
+            )?;
+        }
+        let ids = connection.prepare(
+            "SELECT record.id FROM records record
+             WHERE (?1 IS NULL OR record.workspace_id = ?1)
+               AND (?2 IS NULL OR EXISTS(SELECT 1 FROM record_projects scope WHERE scope.record_id = record.id AND scope.project_slug = ?2))
+               AND (?3 IS NULL OR record.status = ?3)
+             ORDER BY record.id DESC"
+        ).map_err(storage_error)?.query_map(params![self.record_workspace, filter.project_slug, filter.status.map(status_name)], |row| row.get::<_, i64>(0))
+            .map_err(storage_error)?.collect::<Result<Vec<_>, _>>().map_err(storage_error)?;
+        let records = ids
+            .into_iter()
+            .map(|id| load_record(&connection, id.cast_unsigned()))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(records
+            .into_iter()
+            .filter(|record| {
+                filter
+                    .record_type
+                    .is_none_or(|record_type| record.record_type == record_type)
+            })
+            .collect())
+    }
+
+    fn show_record(&self, id: u64) -> Result<Record, RegistrationError> {
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        self.ensure_record_workspace(&connection, id)?;
+        load_record(&connection, id)
+    }
+
+    fn edit_record(&self, id: u64, body: &str) -> Result<Record, RegistrationError> {
+        self.record_workspace(id)?;
+        let mut connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        let transaction = connection.transaction().map_err(storage_error)?;
+        let updated = transaction
+            .execute(
+                "UPDATE records SET body = ?1 WHERE id = ?2 AND status != 'done'",
+                params![body, id.cast_signed()],
+            )
+            .map_err(storage_error)?;
+        if updated == 0 {
+            return record_or_transition_error(&transaction, id);
+        }
+        insert_update(&transaction, id, RecordUpdateKind::BodyEdited)?;
+        let record = load_record(&transaction, id)?;
+        transaction.commit().map_err(storage_error)?;
+        Ok(record)
+    }
+
+    fn start_record(&self, id: u64) -> Result<Record, RegistrationError> {
+        self.start(id)
+    }
+
+    fn reopen_record(&self, id: u64, message: &str) -> Result<Record, RegistrationError> {
+        self.reopen(id, message)
+    }
+
+    fn forced_completion(
+        &self,
+        id: u64,
+    ) -> Result<Option<forge_records_app::completion::ForcedCompletion>, RegistrationError> {
+        self.record_workspace(id)?;
+        let c = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "storage lock poisoned"))?;
+        completion::load(&c, id)
+    }
+
+    fn done_record(
+        &self,
+        id: u64,
+        completion_resolution: Option<&str>,
+    ) -> Result<Record, RegistrationError> {
+        self.complete(id, completion_resolution)
+    }
+
+    fn relate_records(
+        &self,
+        child_id: u64,
+        parent_id: u64,
+        kind: RecordRelationshipKind,
+    ) -> Result<Record, RegistrationError> {
+        if child_id == parent_id {
+            return Err(RegistrationError::new(
+                "invalid-relationship",
+                "a Record cannot relate to itself",
+            ));
+        }
+        let mut c = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        let tx = c
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(storage_error)?;
+        let child = load_record(&tx, child_id)?;
+        let parent = load_record(&tx, parent_id)?;
+        self.ensure_record_workspace(&tx, child_id)?;
+        self.ensure_record_workspace(&tx, parent_id)?;
+        record_workspaces::same_workspace(&tx, child_id, parent_id)?;
+        insert_relationship(&tx, &child, &parent, kind)?;
+        for (id, other) in [(child_id, parent_id), (parent_id, child_id)] {
+            insert_update(
+                &tx,
+                id,
+                RecordUpdateKind::RelationshipAdded {
+                    related_record_id: other,
+                    relationship_kind: Some(kind),
+                },
+            )?;
+        }
+        let record = load_record(&tx, child_id)?;
+        tx.commit().map_err(storage_error)?;
+        Ok(record)
+    }
+
+    fn unrelate_records(
+        &self,
+        child_id: u64,
+        parent_id: u64,
+        kind: RecordRelationshipKind,
+    ) -> Result<Record, RegistrationError> {
+        self.record_workspace(child_id)?;
+        self.record_workspace(parent_id)?;
+        let mut connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        let transaction = connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(storage_error)?;
+        let child = load_record(&transaction, child_id)?;
+        let parent = load_record(&transaction, parent_id)?;
+        match kind {
+            RecordRelationshipKind::ParentChild
+                if child.record_type != RecordType::Generic
+                    || parent.record_type != RecordType::Generic =>
+            {
+                return Err(RegistrationError::new(
+                    "invalid-relationship",
+                    "only Generic Record Relationships may be removed",
+                ));
+            }
+            RecordRelationshipKind::WaitsFor if child.status != RecordStatus::Open => {
+                return Err(not_open_error());
+            }
+            RecordRelationshipKind::GeneratedBy if child.status != RecordStatus::Open => {
+                return Err(RegistrationError::new(
+                    "generated-record-not-open",
+                    "provenance may change only while its generated Record is Open",
+                ));
+            }
+            RecordRelationshipKind::WaitsFor => {
+                forge_records_app::prerequisites::validate_endpoints(&child, &parent)?;
+            }
+            _ => {}
+        }
+        let kind_name = relationship_kind_name(kind);
+        let deleted = transaction
+            .execute(
+                "DELETE FROM record_relationships WHERE from_id = ?1 AND to_id = ?2 AND kind = ?3",
+                params![child_id.cast_signed(), parent_id.cast_signed(), kind_name],
+            )
+            .map_err(storage_error)?;
+        if deleted == 0 {
+            return Err(RegistrationError::new(
+                "relationship-not-found",
+                "Relationship does not exist",
+            ));
+        }
+        insert_update(
+            &transaction,
+            child_id,
+            RecordUpdateKind::RelationshipRemoved {
+                related_record_id: parent_id,
+                relationship_kind: Some(kind),
+            },
+        )?;
+        insert_update(
+            &transaction,
+            parent_id,
+            RecordUpdateKind::RelationshipRemoved {
+                related_record_id: child_id,
+                relationship_kind: Some(kind),
+            },
+        )?;
+        let record = load_record(&transaction, child_id)?;
+        transaction.commit().map_err(storage_error)?;
+        Ok(record)
+    }
+
+    fn add_record_comment(
+        &self,
+        id: u64,
+        body: &str,
+        author: Option<&str>,
+    ) -> Result<RecordComment, RegistrationError> {
+        self.record_workspace(id)?;
+        let mut connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        let transaction = connection.transaction().map_err(storage_error)?;
+        load_record(&transaction, id)?;
+        let created_at_millis = now_millis()?;
+        transaction.execute("INSERT INTO record_comments (record_id, created_at_millis, author, body) VALUES (?1, ?2, ?3, ?4)", params![id.cast_signed(), created_at_millis, author, body]).map_err(storage_error)?;
+        let comment = RecordComment {
+            id: RecordCommentId(transaction.last_insert_rowid().cast_unsigned()),
+            created_at_millis: created_at_millis.cast_unsigned(),
+            author: author.map(str::to_owned),
+            body: body.to_owned(),
+        };
+        insert_update(
+            &transaction,
+            id,
+            RecordUpdateKind::CommentAdded {
+                comment_id: comment.id,
+            },
+        )?;
+        transaction.commit().map_err(storage_error)?;
+        Ok(comment)
+    }
+
+    fn list_record_comments(&self, id: u64) -> Result<Vec<RecordComment>, RegistrationError> {
+        self.record_workspace(id)?;
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        load_record(&connection, id)?;
+        connection.prepare("SELECT id, created_at_millis, author, body FROM record_comments WHERE record_id = ?1 ORDER BY created_at_millis DESC, id DESC").map_err(storage_error)?.query_map([id.cast_signed()], |row| Ok(RecordComment { id: RecordCommentId(row.get::<_, i64>(0)?.cast_unsigned()), created_at_millis: row.get::<_, i64>(1)?.cast_unsigned(), author: row.get(2)?, body: row.get(3)? })).map_err(storage_error)?.collect::<Result<Vec<_>, _>>().map_err(storage_error)
+    }
+
+    fn delete_record_comment(
+        &self,
+        id: u64,
+        comment_id: RecordCommentId,
+    ) -> Result<(), RegistrationError> {
+        self.record_workspace(id)?;
+        let mut connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        let transaction = connection.transaction().map_err(storage_error)?;
+        let deleted = transaction
+            .execute(
+                "DELETE FROM record_comments WHERE id = ?1 AND record_id = ?2",
+                params![comment_id.0.cast_signed(), id.cast_signed()],
+            )
+            .map_err(storage_error)?;
+        if deleted == 0 {
+            return Err(RegistrationError::new(
+                "comment-not-found",
+                "Comment does not exist",
+            ));
+        }
+        insert_update(
+            &transaction,
+            id,
+            RecordUpdateKind::CommentDeleted { comment_id },
+        )?;
+        transaction.commit().map_err(storage_error)
+    }
+
+    fn list_record_updates(&self, id: u64) -> Result<Vec<RecordUpdate>, RegistrationError> {
+        self.record_workspace(id)?;
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
+        load_record(&connection, id)?;
+        connection.prepare(&format!("SELECT {UPDATE_COLUMNS} FROM record_updates WHERE record_id = ?1 ORDER BY created_at_millis DESC, id DESC"))
+            .map_err(storage_error)?
+            .query_map([id.cast_signed()], update_from_row)
+            .map_err(storage_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(storage_error)
+    }
+}
+
+fn worktree_claim_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<WorktreeClaim> {
+    let state: String = row.get(3)?;
+    let state = match state.as_str() {
+        "reserving" => WorktreeClaimState::Reserving,
+        "active" => WorktreeClaimState::Active,
+        "cleanup-required" => WorktreeClaimState::CleanupRequired,
+        _ => return Err(rusqlite::Error::InvalidQuery),
+    };
+    Ok(WorktreeClaim {
+        record_id: row.get::<_, i64>(0)?.cast_unsigned(),
+        project_slug: row.get(1)?,
+        path: PathBuf::from(row.get::<_, String>(2)?),
+        state,
+    })
+}
+
+fn load_worktree_claim(
+    connection: &Connection,
+    record_id: u64,
+) -> Result<Option<WorktreeClaim>, RegistrationError> {
+    connection
+        .query_row(
+            "SELECT record_id, project_slug, path, state FROM worktree_claims WHERE record_id = ?1",
+            [record_id.cast_signed()],
+            worktree_claim_from_row,
+        )
+        .optional()
+        .map_err(storage_error)
+}
+
+fn migrate_managed_worktree_schema(connection: &Connection) -> Result<(), RegistrationError> {
+    connection.execute_batch(
+        "CREATE TABLE IF NOT EXISTS project_managed_worktree_configuration (
+            project_slug TEXT PRIMARY KEY NOT NULL REFERENCES projects(slug), setup_hook TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS worktree_claims (
+            record_id INTEGER PRIMARY KEY NOT NULL REFERENCES records(id),
+            project_slug TEXT NOT NULL REFERENCES projects(slug), path TEXT NOT NULL UNIQUE,
+            state TEXT NOT NULL CHECK (state IN ('reserving', 'active', 'cleanup-required'))
+        );
+        CREATE INDEX IF NOT EXISTS worktree_claims_requiring_cleanup ON worktree_claims(state) WHERE state = 'cleanup-required';",
+    ).map_err(storage_error)
+}
+
+fn relationship_kind_name(kind: RecordRelationshipKind) -> &'static str {
+    match kind {
+        RecordRelationshipKind::ParentChild => "parent-child",
+        RecordRelationshipKind::DependsOn => "depends-on",
+        RecordRelationshipKind::WaitsFor => "waits-for",
+        RecordRelationshipKind::GeneratedBy => "generated-by",
+        RecordRelationshipKind::Initiative => "initiative",
+    }
+}
+
+fn not_open_error() -> RegistrationError {
+    RegistrationError::new(
+        "blocked-record-not-open",
+        "a prerequisite link may change only while its waiting Record is Open",
+    )
+}
+fn parse_relationship_kind(kind: &str) -> rusqlite::Result<RecordRelationshipKind> {
+    match kind {
+        "parent-child" => Ok(RecordRelationshipKind::ParentChild),
+        "depends-on" => Ok(RecordRelationshipKind::DependsOn),
+        "waits-for" => Ok(RecordRelationshipKind::WaitsFor),
+        "generated-by" => Ok(RecordRelationshipKind::GeneratedBy),
+        "initiative" => Ok(RecordRelationshipKind::Initiative),
+        _ => Err(rusqlite::Error::InvalidQuery),
+    }
+}
+
+fn status_name(status: RecordStatus) -> &'static str {
+    match status {
+        RecordStatus::Open => "open",
+        RecordStatus::InProgress => "in_progress",
+        RecordStatus::Done => "done",
+    }
+}
+
+#[allow(clippy::needless_pass_by_value)]
+fn insert_relationship(
+    transaction: &rusqlite::Transaction<'_>,
+    child: &Record,
+    parent: &Record,
+    kind: RecordRelationshipKind,
+) -> Result<(), RegistrationError> {
+    match kind {
+        RecordRelationshipKind::ParentChild => {
+            if child.record_type != RecordType::Generic
+                || !matches!(parent.record_type, RecordType::Generic | RecordType::Task)
+            {
+                return Err(RegistrationError::new(
+                    "invalid-relationship",
+                    "only a Generic Record may be attached to a Generic or Task parent after opening",
+                ));
+            }
+            if child.project_slugs != parent.project_slugs {
+                return Err(RegistrationError::new(
+                    "scope-mismatch",
+                    "parent and child Records must have identical Project Scopes",
+                ));
+            }
+            let cycle: bool = transaction.query_row(
+                "WITH RECURSIVE descendants(id) AS (SELECT child_id FROM record_relationships WHERE kind = 'parent-child' AND parent_id = ?1 UNION SELECT relationship.child_id FROM record_relationships relationship JOIN descendants ON relationship.parent_id = descendants.id WHERE relationship.kind = 'parent-child') SELECT EXISTS(SELECT 1 FROM descendants WHERE id = ?2)",
+                params![child.id.cast_signed(), parent.id.cast_signed()], |row| row.get(0)
+            ).map_err(storage_error)?;
+            if cycle {
+                return Err(RegistrationError::new(
+                    "relationship-cycle",
+                    "parent/child Relationships cannot form a cycle",
+                ));
+            }
+            transaction.execute("INSERT INTO record_relationships (from_id, to_id, parent_id, child_id, kind) VALUES (?1, ?2, ?2, ?1, 'parent-child')", params![child.id.cast_signed(), parent.id.cast_signed()]).map_err(|error| if matches!(error.sqlite_error_code(), Some(ErrorCode::ConstraintViolation)) { RegistrationError::new("child-already-related", "a child Record can have only one parent") } else { storage_error(error) })?;
+        }
+        RecordRelationshipKind::DependsOn => {
+            return Err(RegistrationError::new(
+                "unsupported-relationship-kind",
+                "depends-on is no longer a prerequisite kind; use waits-for",
+            ));
+        }
+        RecordRelationshipKind::WaitsFor => {
+            if child.status != RecordStatus::Open {
+                return Err(not_open_error());
+            }
+            forge_records_app::prerequisites::validate_endpoints(child, parent)?;
+            let cycle: bool = transaction.query_row(
+                "WITH RECURSIVE prerequisites(id) AS (SELECT to_id FROM record_relationships WHERE kind = 'waits-for' AND from_id = ?1 UNION SELECT relationship.to_id FROM record_relationships relationship JOIN prerequisites ON relationship.from_id = prerequisites.id WHERE relationship.kind = 'waits-for') SELECT EXISTS(SELECT 1 FROM prerequisites WHERE id = ?2)",
+                params![parent.id.cast_signed(), child.id.cast_signed()], |row| row.get(0)
+            ).map_err(storage_error)?;
+            if cycle {
+                return Err(RegistrationError::new(
+                    "relationship-cycle",
+                    "Waits-For Relationships cannot form a cycle",
+                ));
+            }
+            transaction.execute("INSERT INTO record_relationships (from_id, to_id, kind) VALUES (?1, ?2, 'waits-for')", params![child.id.cast_signed(), parent.id.cast_signed()]).map_err(|error| if matches!(error.sqlite_error_code(), Some(ErrorCode::ConstraintViolation)) { RegistrationError::new("duplicate-relationship", "Relationship already exists") } else { storage_error(error) })?;
+        }
+        RecordRelationshipKind::Initiative => {
+            record_workspaces::attach_initiative(transaction, child, parent)?;
+        }
+        RecordRelationshipKind::GeneratedBy => {
+            if child.status != RecordStatus::Open {
+                return Err(RegistrationError::new(
+                    "generated-record-not-open",
+                    "provenance may change only while its generated Record is Open",
+                ));
+            }
+            let cycle: bool = transaction.query_row("WITH RECURSIVE generators(id) AS (SELECT to_id FROM record_relationships WHERE kind = 'generated-by' AND from_id = ?1 UNION SELECT relationship.to_id FROM record_relationships relationship JOIN generators ON relationship.from_id = generators.id WHERE relationship.kind = 'generated-by') SELECT EXISTS(SELECT 1 FROM generators WHERE id = ?2)", params![parent.id.cast_signed(), child.id.cast_signed()], |row| row.get(0)).map_err(storage_error)?;
+            if cycle {
+                return Err(RegistrationError::new(
+                    "relationship-cycle",
+                    "generated-by Relationships cannot form a cycle",
+                ));
+            }
+            transaction.execute("INSERT INTO record_relationships (from_id, to_id, kind) VALUES (?1, ?2, 'generated-by')", params![child.id.cast_signed(), parent.id.cast_signed()]).map_err(|error| if matches!(error.sqlite_error_code(), Some(ErrorCode::ConstraintViolation)) { RegistrationError::new("duplicate-relationship", "Relationship already exists") } else { storage_error(error) })?;
+        }
+    }
+    Ok(())
+}
+
+/// A Check or Finding write's Update: only the note's ID.
+fn insert_note_update(
+    connection: &Connection,
+    record_id: u64,
+    kind: &RecordUpdateKind,
+) -> Result<(), RegistrationError> {
+    let (kind, column, id) = match *kind {
+        RecordUpdateKind::CheckAdded { check_id } => ("check-added", "check_id", check_id),
+        RecordUpdateKind::CheckDeleted { check_id } => ("check-deleted", "check_id", check_id),
+        RecordUpdateKind::FindingRaised { finding_id } => {
+            ("finding-raised", "finding_id", finding_id)
+        }
+        RecordUpdateKind::FindingResolved { finding_id } => {
+            ("finding-resolved", "finding_id", finding_id)
+        }
+        RecordUpdateKind::FindingReopened { finding_id } => {
+            ("finding-reopened", "finding_id", finding_id)
+        }
+        _ => return Err(RegistrationError::new("storage", "not a note Update")),
+    };
+    connection
+        .execute(
+            &format!("INSERT INTO record_updates (record_id, created_at_millis, kind, {column}) VALUES (?1, ?2, ?3, ?4)"),
+            params![record_id.cast_signed(), now_millis()?, kind, id.cast_signed()],
+        )
+        .map_err(storage_error)?;
+    Ok(())
+}
+
+#[allow(clippy::needless_pass_by_value)]
+fn insert_update(
+    connection: &Connection,
+    record_id: u64,
+    kind: RecordUpdateKind,
+) -> Result<(), RegistrationError> {
+    let (kind, from_status, to_status, related_record_id, comment_id, relationship_kind) =
+        match kind {
+            RecordUpdateKind::ExecutionModeChanged {
+                from,
+                to,
+                actor,
+                message,
+            } => {
+                connection.execute("INSERT INTO record_updates (record_id, created_at_millis, kind, from_mode, to_mode, mode_actor, mode_message) VALUES (?1, ?2, 'execution-mode-changed', ?3, ?4, ?5, ?6)", params![record_id.cast_signed(), now_millis()?, from, to, actor, message]).map_err(storage_error)?;
+                return Ok(());
+            }
+            RecordUpdateKind::Reopened {
+                from,
+                message,
+                previous_resolution,
+            } => {
+                connection.execute("INSERT INTO record_updates (record_id, created_at_millis, kind, from_status, to_status, message, previous_resolution) VALUES (?1, ?2, 'reopened', ?3, 'open', ?4, ?5)", params![record_id.cast_signed(), now_millis()?, status_name(from), message, previous_resolution]).map_err(storage_error)?;
+                return Ok(());
+            }
+            RecordUpdateKind::CheckAssessed { .. }
+            | RecordUpdateKind::CheckInvalidated { .. }
+            | RecordUpdateKind::FindingActivity { .. } => {
+                return Err(RegistrationError::new(
+                    "storage",
+                    "historical Update kinds are never written",
+                ));
+            }
+            RecordUpdateKind::CheckAdded { .. }
+            | RecordUpdateKind::CheckDeleted { .. }
+            | RecordUpdateKind::FindingRaised { .. }
+            | RecordUpdateKind::FindingResolved { .. }
+            | RecordUpdateKind::FindingReopened { .. } => {
+                return insert_note_update(connection, record_id, &kind);
+            }
+            RecordUpdateKind::Created => ("created", None, None, None, None, None),
+            RecordUpdateKind::BodyEdited => ("body-edited", None, None, None, None, None),
+            RecordUpdateKind::StatusTransition { from, to } => (
+                "status-transition",
+                Some(status_name(from)),
+                Some(status_name(to)),
+                None,
+                None,
+                None,
+            ),
+            RecordUpdateKind::RelationshipAdded {
+                related_record_id,
+                relationship_kind,
+            } => (
+                "relationship-added",
+                None,
+                None,
+                Some(related_record_id.cast_signed()),
+                None,
+                relationship_kind.map(relationship_kind_name),
+            ),
+            RecordUpdateKind::RelationshipRemoved {
+                related_record_id,
+                relationship_kind,
+            } => (
+                "relationship-removed",
+                None,
+                None,
+                Some(related_record_id.cast_signed()),
+                None,
+                relationship_kind.map(relationship_kind_name),
+            ),
+            RecordUpdateKind::CommentAdded { comment_id } => (
+                "comment-added",
+                None,
+                None,
+                None,
+                Some(comment_id.0.cast_signed()),
+                None,
+            ),
+            RecordUpdateKind::CommentDeleted { comment_id } => (
+                "comment-deleted",
+                None,
+                None,
+                None,
+                Some(comment_id.0.cast_signed()),
+                None,
+            ),
+        };
+    let created_at_millis = now_millis()?;
+    connection
+        .execute(
+            "INSERT INTO record_updates (record_id, created_at_millis, kind, from_status, to_status, related_record_id, comment_id, relationship_kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![record_id.cast_signed(), created_at_millis, kind, from_status, to_status, related_record_id, comment_id, relationship_kind],
+        )
+        .map_err(storage_error)?;
+    Ok(())
+}
+
+/// The `record_updates` columns `update_from_row` reads, in its order.
+pub(crate) const UPDATE_COLUMNS: &str = "id, created_at_millis, kind, from_status, to_status, related_record_id, comment_id, relationship_kind, assessment_id, finding_activity_id, from_mode, to_mode, mode_actor, mode_message, message, previous_resolution, check_id, finding_id";
+
+fn update_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RecordUpdate> {
+    update_from_row_at(row, 0, 1)
+}
+
+fn update_from_row_at(
+    row: &rusqlite::Row<'_>,
+    id_index: usize,
+    created_at_index: usize,
+) -> rusqlite::Result<RecordUpdate> {
+    let kind: String = row.get(created_at_index + 1)?;
+    let from_status: Option<String> = row.get(created_at_index + 2)?;
+    let to_status: Option<String> = row.get(created_at_index + 3)?;
+    let related_record_id: Option<i64> = row.get(created_at_index + 4)?;
+    let comment_id: Option<i64> = row.get(created_at_index + 5)?;
+    let relationship_kind: Option<String> = row.get(created_at_index + 6)?;
+    let status = |value: String| match value.as_str() {
+        "open" => Ok(RecordStatus::Open),
+        "in_progress" => Ok(RecordStatus::InProgress),
+        "done" => Ok(RecordStatus::Done),
+        _ => Err(rusqlite::Error::InvalidQuery),
+    };
+    let kind = match kind.as_str() {
+        "execution-mode-changed" => RecordUpdateKind::ExecutionModeChanged {
+            from: row.get(created_at_index + 9)?,
+            to: row.get(created_at_index + 10)?,
+            actor: row.get(created_at_index + 11)?,
+            message: row.get(created_at_index + 12)?,
+        },
+        "reopened" => RecordUpdateKind::Reopened {
+            from: status(from_status.ok_or(rusqlite::Error::InvalidQuery)?)?,
+            message: row.get(created_at_index + 13)?,
+            previous_resolution: row.get(created_at_index + 14)?,
+        },
+        "finding-activity" => RecordUpdateKind::FindingActivity {
+            activity_id: row.get::<_, i64>(created_at_index + 8)?.cast_unsigned(),
+        },
+        "check-invalidated" => RecordUpdateKind::CheckInvalidated {
+            assessment_id: row.get::<_, i64>(created_at_index + 7)?.cast_unsigned(),
+        },
+        "check-assessed" => RecordUpdateKind::CheckAssessed {
+            assessment_id: row.get::<_, i64>(created_at_index + 7)?.cast_unsigned(),
+        },
+        "check-added" => RecordUpdateKind::CheckAdded {
+            check_id: row.get::<_, i64>(created_at_index + 15)?.cast_unsigned(),
+        },
+        "check-deleted" => RecordUpdateKind::CheckDeleted {
+            check_id: row.get::<_, i64>(created_at_index + 15)?.cast_unsigned(),
+        },
+        "finding-raised" => RecordUpdateKind::FindingRaised {
+            finding_id: row.get::<_, i64>(created_at_index + 16)?.cast_unsigned(),
+        },
+        "finding-resolved" => RecordUpdateKind::FindingResolved {
+            finding_id: row.get::<_, i64>(created_at_index + 16)?.cast_unsigned(),
+        },
+        "finding-reopened" => RecordUpdateKind::FindingReopened {
+            finding_id: row.get::<_, i64>(created_at_index + 16)?.cast_unsigned(),
+        },
+        "created" => RecordUpdateKind::Created,
+        "body-edited" => RecordUpdateKind::BodyEdited,
+        "status-transition" => RecordUpdateKind::StatusTransition {
+            from: status(from_status.ok_or(rusqlite::Error::InvalidQuery)?)?,
+            to: status(to_status.ok_or(rusqlite::Error::InvalidQuery)?)?,
+        },
+        "relationship-added" => RecordUpdateKind::RelationshipAdded {
+            related_record_id: related_record_id
+                .ok_or(rusqlite::Error::InvalidQuery)?
+                .cast_unsigned(),
+            relationship_kind: relationship_kind
+                .as_deref()
+                .map(parse_relationship_kind)
+                .transpose()?,
+        },
+        "relationship-removed" => RecordUpdateKind::RelationshipRemoved {
+            related_record_id: related_record_id
+                .ok_or(rusqlite::Error::InvalidQuery)?
+                .cast_unsigned(),
+            relationship_kind: relationship_kind
+                .as_deref()
+                .map(parse_relationship_kind)
+                .transpose()?,
+        },
+        "comment-added" => RecordUpdateKind::CommentAdded {
+            comment_id: RecordCommentId(
+                comment_id
+                    .ok_or(rusqlite::Error::InvalidQuery)?
+                    .cast_unsigned(),
+            ),
+        },
+        "comment-deleted" => RecordUpdateKind::CommentDeleted {
+            comment_id: RecordCommentId(
+                comment_id
+                    .ok_or(rusqlite::Error::InvalidQuery)?
+                    .cast_unsigned(),
+            ),
+        },
+        _ => return Err(rusqlite::Error::InvalidQuery),
+    };
+    Ok(RecordUpdate {
+        id: RecordUpdateId(row.get::<_, i64>(id_index)?.cast_unsigned()),
+        created_at_millis: row.get::<_, i64>(created_at_index)?.cast_unsigned(),
+        kind,
+    })
+}
+
+fn unfinished_prerequisite_ids(
+    connection: &Connection,
+    id: u64,
+) -> Result<Vec<u64>, RegistrationError> {
+    connection
+        .prepare(
+            "SELECT prerequisite.id FROM record_relationships dependency JOIN records prerequisite ON prerequisite.id = dependency.to_id WHERE dependency.from_id = ?1 AND dependency.kind = 'waits-for' AND prerequisite.status != 'done' ORDER BY prerequisite.id",
+        )
+        .map_err(storage_error)?
+        .query_map([id.cast_signed()], |row| row.get::<_, i64>(0).map(i64::cast_unsigned))
+        .map_err(storage_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage_error)
+}
+
+fn dependencies_not_done_error(ids: &[u64]) -> RegistrationError {
+    RegistrationError::new(
+        "dependencies-not-done",
+        format!(
+            "direct prerequisite Records are not Done: {}",
+            ids.iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    )
+}
+
+fn record_or_transition_error(
+    connection: &Connection,
+    id: u64,
+) -> Result<Record, RegistrationError> {
+    match load_record(connection, id) {
+        Ok(record) => Err(RegistrationError::new(
+            "invalid-status-transition",
+            format!(
+                "Record {id} is {}; start needs Open, done needs Open or In Progress, and reopen needs In Progress or Done",
+                status_name(record.status)
+            ),
+        )),
+        Err(error) => Err(error),
+    }
+}
+
+fn validate_projects(
+    connection: &Connection,
+    project_slugs: &[String],
+) -> Result<(), RegistrationError> {
+    let mut workspace = None;
+    for slug in project_slugs {
+        let owner: String = connection
+            .query_row(
+                "SELECT workspace_id FROM projects WHERE slug = ?1",
+                [slug],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(storage_error)?
+            .ok_or_else(|| {
+                RegistrationError::new(
+                    "project-not-found",
+                    format!("Project `{slug}` is not registered"),
+                )
+            })?;
+        if workspace
+            .as_ref()
+            .is_some_and(|workspace| workspace != &owner)
+        {
+            return Err(RegistrationError::new(
+                "cross-workspace-record",
+                "all Projects in a Record's scope must belong to one Workspace",
+            ));
+        }
+        workspace = Some(owner);
+    }
+    Ok(())
+}
+
+fn add_generated_by_relationships(
+    connection: &Connection,
+    generated_id: u64,
+    generator_ids: &[u64],
+) -> Result<(), RegistrationError> {
+    let mut generators = generator_ids.to_vec();
+    generators.sort_unstable();
+    if generators.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(RegistrationError::new(
+            "duplicate-relationship",
+            "generated-by Relationships must not be duplicated",
+        ));
+    }
+    for generator_id in generators {
+        if generator_id == generated_id {
+            return Err(RegistrationError::new(
+                "invalid-relationship",
+                "a Record cannot be generated by itself",
+            ));
+        }
+        load_record(connection, generator_id)?;
+        record_workspaces::same_workspace(connection, generated_id, generator_id)?;
+        connection
+            .execute(
+                "INSERT INTO record_relationships (from_id, to_id, kind) VALUES (?1, ?2, 'generated-by')",
+                params![generated_id.cast_signed(), generator_id.cast_signed()],
+            )
+            .map_err(storage_error)?;
+        insert_update(
+            connection,
+            generated_id,
+            RecordUpdateKind::RelationshipAdded {
+                related_record_id: generator_id,
+                relationship_kind: Some(RecordRelationshipKind::GeneratedBy),
+            },
+        )?;
+        insert_update(
+            connection,
+            generator_id,
+            RecordUpdateKind::RelationshipAdded {
+                related_record_id: generated_id,
+                relationship_kind: Some(RecordRelationshipKind::GeneratedBy),
+            },
+        )?;
+    }
+    Ok(())
+}
+
+fn validate_typed_record(record: &NewTypedRecord) -> Result<(), RegistrationError> {
+    match record.record_type {
+        RecordType::Generic => Err(RegistrationError::new(
+            "invalid-record-type",
+            "typed Record opening requires a non-Generic type",
+        )),
+        RecordType::Spec if record.project_slugs.len() != 1 => Err(RegistrationError::new(
+            "invalid-project-scope",
+            "a Spec must have exactly one Project in its scope",
+        )),
+        RecordType::Task if record.project_slugs.len() > 1 => Err(RegistrationError::new(
+            "invalid-project-scope",
+            "a standalone Task may have at most one Project in its scope",
+        )),
+        RecordType::Spec
+        | RecordType::Task
+        | RecordType::Wayfinder
+        | RecordType::Grilling
+        | RecordType::Initiative => Ok(()),
+    }
+}
+
+fn record_type_name(record_type: RecordType) -> &'static str {
+    match record_type {
+        RecordType::Generic => "generic",
+        RecordType::Spec => "spec",
+        RecordType::Task => "task",
+        RecordType::Wayfinder => "wayfinder",
+        RecordType::Grilling => "grilling",
+        RecordType::Initiative => "initiative",
+    }
+}
+
+fn record_type(value: &str) -> Result<RecordType, RegistrationError> {
+    match value {
+        "generic" => Ok(RecordType::Generic),
+        "spec" => Ok(RecordType::Spec),
+        "task" => Ok(RecordType::Task),
+        "wayfinder" => Ok(RecordType::Wayfinder),
+        "grilling" => Ok(RecordType::Grilling),
+        "initiative" => Ok(RecordType::Initiative),
+        _ => Err(RegistrationError::new(
+            "storage",
+            "stored Record has an invalid type",
+        )),
+    }
+}
+
+fn load_record(connection: &Connection, id: u64) -> Result<Record, RegistrationError> {
+    let (stored_record_type, body, status, completion_resolution) = connection
+        .query_row(
+            "SELECT record_type, body, status, completion_resolution FROM records WHERE id = ?1",
+            [id.cast_signed()],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get(3)?,
+                ))
+            },
+        )
+        .map_err(|error| match error {
+            rusqlite::Error::QueryReturnedNoRows => {
+                RegistrationError::new("record-not-found", format!("Record {id} does not exist"))
+            }
+            error => storage_error(error),
+        })?;
+    let project_slugs = connection
+        .prepare(
+            "SELECT project_slug FROM record_projects WHERE record_id = ?1 ORDER BY project_slug",
+        )
+        .map_err(storage_error)?
+        .query_map([id.cast_signed()], |row| row.get(0))
+        .map_err(storage_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage_error)?;
+    let status = match status.as_str() {
+        "open" => RecordStatus::Open,
+        "in_progress" => RecordStatus::InProgress,
+        "done" => RecordStatus::Done,
+        _ => {
+            return Err(RegistrationError::new(
+                "storage",
+                "stored Record has an invalid status",
+            ));
+        }
+    };
+    let relationships = connection
+        .prepare("SELECT from_id, to_id, parent_id, child_id, kind FROM record_relationships WHERE from_id = ?1 OR to_id = ?1 ORDER BY from_id, to_id, kind")
+        .map_err(storage_error)?
+        .query_map([id.cast_signed()], |row| {
+            let kind: String = row.get(4)?;
+            Ok((row.get::<_, i64>(0)?.cast_unsigned(), row.get::<_, i64>(1)?.cast_unsigned(), row.get::<_, Option<i64>>(2)?.map(i64::cast_unsigned), row.get::<_, Option<i64>>(3)?.map(i64::cast_unsigned), kind))
+        })
+        .map_err(storage_error)?
+        .map(|row| match row.map_err(storage_error)? {
+            (from_id, to_id, Some(parent_id), Some(child_id), kind) if kind == "parent-child" => Ok(RecordRelationship { kind: RecordRelationshipKind::ParentChild, from_id, to_id, parent_id, child_id }),
+            (from_id, to_id, None, None, kind) if kind == "waits-for" => Ok(RecordRelationship { kind: RecordRelationshipKind::WaitsFor, from_id, to_id, parent_id: 0, child_id: 0 }),
+            (from_id, to_id, None, None, kind) if kind == "generated-by" => Ok(RecordRelationship { kind: RecordRelationshipKind::GeneratedBy, from_id, to_id, parent_id: 0, child_id: 0 }),
+            (from_id, to_id, None, None, kind) if kind == "initiative" => Ok(RecordRelationship { kind: RecordRelationshipKind::Initiative, from_id, to_id, parent_id: 0, child_id: 0 }),
+            _ => Err(RegistrationError::new("storage", "stored Record has an invalid Relationship kind")),
+        })
+        .collect::<Result<Vec<_>, RegistrationError>>()?;
+    Ok(Record {
+        workspace_id: record_workspaces::owner(connection, id)?,
+        id,
+        record_type: record_type(&stored_record_type)?,
+        body,
+        project_slugs,
+        status,
+        completion_resolution,
+        relationships,
+    })
+}
+
+fn now_millis() -> Result<i64, RegistrationError> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| RegistrationError::new("storage", "system clock is before Unix epoch"))?
+        .as_millis()
+        .try_into()
+        .map_err(|_| RegistrationError::new("storage", "system clock is out of range"))
+}
+
+fn migrate_record_updates_schema(connection: &Connection) -> Result<(), RegistrationError> {
+    let schema: String = connection
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'record_updates'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(storage_error)?;
+    if !schema.contains("comment-added") {
+        connection.execute_batch("PRAGMA foreign_keys = OFF; CREATE TABLE record_updates_new (id INTEGER PRIMARY KEY NOT NULL, record_id INTEGER NOT NULL REFERENCES records(id), created_at_millis INTEGER NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('created', 'body-edited', 'status-transition', 'relationship-added', 'relationship-removed', 'comment-added', 'comment-deleted')), from_status TEXT, to_status TEXT, related_record_id INTEGER REFERENCES records(id), comment_id INTEGER); INSERT INTO record_updates_new (id, record_id, created_at_millis, kind, from_status, to_status, related_record_id) SELECT id, record_id, created_at_millis, kind, from_status, to_status, related_record_id FROM record_updates; DROP TABLE record_updates; ALTER TABLE record_updates_new RENAME TO record_updates; PRAGMA foreign_keys = ON;").map_err(storage_error)?;
+    }
+    let columns = connection
+        .prepare("PRAGMA table_info(record_updates)")
+        .map_err(storage_error)?
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(storage_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage_error)?;
+    if !columns.iter().any(|column| column == "relationship_kind") {
+        connection.execute_batch("ALTER TABLE record_updates ADD COLUMN relationship_kind TEXT CHECK (relationship_kind IN ('parent-child', 'depends-on', 'generated-by'));").map_err(storage_error)?;
+    }
+    Ok(())
+}
+
+fn migrate_record_status_schema(connection: &Connection) -> Result<(), RegistrationError> {
+    let schema: String = connection
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'records'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(storage_error)?;
+    if schema.contains("status = 'open'") {
+        connection
+            .execute_batch(
+                "PRAGMA foreign_keys = OFF;
+                CREATE TABLE records_new (
+                    id INTEGER PRIMARY KEY NOT NULL,
+                    body TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK (status IN ('open', 'in_progress', 'done')),
+                    completion_resolution TEXT
+                );
+                INSERT INTO records_new (id, body, status) SELECT id, body, status FROM records;
+                DROP TABLE records;
+                ALTER TABLE records_new RENAME TO records;
+                PRAGMA foreign_keys = ON;",
+            )
+            .map_err(storage_error)?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::needless_pass_by_value)]
+fn storage_error(error: rusqlite::Error) -> RegistrationError {
+    RegistrationError::new("storage", format!("could not persist Forge data: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    include!("subscription_removal_tests.rs");
+    use super::SqliteProjectRepository as Repository;
+    use forge_records_app::{RegistrationError, WorkspaceRepository};
+
+    // Fixture factories return the real repository; every test Project has an
+    // explicit owner. Short persistence identities keep unrelated record tests readable.
+    struct SqliteProjectRepository;
+    impl SqliteProjectRepository {
+        fn in_memory() -> Result<Repository, RegistrationError> {
+            Self::seed(&Repository::in_memory()?)
+        }
+        fn open(path: &std::path::Path) -> Result<Repository, RegistrationError> {
+            Self::seed(&Repository::open(path)?)
+        }
+        fn seed(repository: &Repository) -> Result<Repository, RegistrationError> {
+            if repository.workspace("test").is_err() {
+                repository.create_workspace("test", "Test", std::path::Path::new("/"))?;
+            }
+            repository.in_record_workspace("test")
+        }
+    }
+    use forge_records_app::{
+        ManagedWorktreeRepository, NewRecord, NewTypedRecord, Project, ProjectRepository, Record,
+        RecordListFilter, RecordRelationshipKind, RecordRepository, RecordStatus, RecordType,
+        RecordUpdateKind,
+    };
+    use std::{
+        path::{Path, PathBuf},
+        time::{SystemTime, UNIX_EPOCH},
+    };
+    fn project(slug: &str, folder: &str) -> Project {
+        let root = std::env::temp_dir()
+            .join(format!("forge-store-projects-{}", std::process::id()))
+            .join(folder.trim_start_matches('/'));
+        std::fs::create_dir_all(&root).unwrap();
+        Project {
+            reference: slug.into(),
+            workspace_id: "test".into(),
+            slug: slug.into(),
+            project_root: root.canonicalize().unwrap(),
+            origin_url: "https://example.test/repo.git".into(),
+        }
+    }
+
+    #[test]
+    fn task_start_exhausts_its_busy_timeout_without_partial_lifecycle_writes() {
+        use std::time::Duration;
+
+        let path = std::env::temp_dir().join(format!(
+            "forge-start-timeout-{}-{}.sqlite",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let store = SqliteProjectRepository::open(&path).unwrap();
+        store.register(&project("alpha", "/repos/alpha")).unwrap();
+        let task = store
+            .open_typed_record(&NewTypedRecord {
+                record_type: RecordType::Task,
+                body: "bounded contention".into(),
+                project_slugs: vec!["alpha".into()],
+                generated_by_ids: vec![],
+            })
+            .unwrap();
+        // Shorten only the test connection's wait, not the production policy.
+        store
+            .connection
+            .lock()
+            .unwrap()
+            .busy_timeout(Duration::from_millis(30))
+            .unwrap();
+        let mut competing = rusqlite::Connection::open(&path).unwrap();
+        let reserved = competing
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+        let before = std::time::Instant::now();
+        let error = store.start_record(task.id).unwrap_err();
+        assert_eq!(error.code, "storage");
+        assert!(error.message.contains("database is locked"));
+        assert!(before.elapsed() >= Duration::from_millis(20));
+        assert_eq!(
+            store.show_record(task.id).unwrap().status,
+            RecordStatus::Open
+        );
+        assert_eq!(store.list_record_updates(task.id).unwrap().len(), 1);
+        reserved.rollback().unwrap();
+        assert_eq!(
+            store.start_record(task.id).unwrap().status,
+            RecordStatus::InProgress
+        );
+        assert_eq!(store.list_record_updates(task.id).unwrap().len(), 2);
+        drop(competing);
+        drop(store);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn atomically_opens_and_corrects_generated_by_provenance() {
+        let store = SqliteProjectRepository::in_memory().unwrap();
+        let generator = store
+            .open_record(&NewRecord {
+                body: "generator".into(),
+                project_slugs: vec![],
+                generated_by_ids: vec![],
+            })
+            .unwrap();
+        let generated = store
+            .open_record(&NewRecord {
+                body: "generated".into(),
+                project_slugs: vec![],
+                generated_by_ids: vec![generator.id],
+            })
+            .unwrap();
+        assert!(generated.relationships.iter().any(|relationship| {
+            relationship.kind == RecordRelationshipKind::GeneratedBy
+                && relationship.from_id == generated.id
+                && relationship.to_id == generator.id
+                && relationship.parent_id == 0
+                && relationship.child_id == 0
+        }));
+        assert!(matches!(
+            store.list_record_updates(generated.id).unwrap()[0].kind,
+            RecordUpdateKind::RelationshipAdded {
+                related_record_id,
+                relationship_kind: Some(RecordRelationshipKind::GeneratedBy),
+            } if related_record_id == generator.id
+        ));
+        assert_eq!(
+            store
+                .relate_records(
+                    generator.id,
+                    generated.id,
+                    RecordRelationshipKind::GeneratedBy
+                )
+                .unwrap_err()
+                .code,
+            "relationship-cycle"
+        );
+        store.start_record(generated.id).unwrap();
+        assert_eq!(
+            store
+                .unrelate_records(
+                    generated.id,
+                    generator.id,
+                    RecordRelationshipKind::GeneratedBy
+                )
+                .unwrap_err()
+                .code,
+            "generated-record-not-open"
+        );
+    }
+
+    #[test]
+    fn persists_directional_task_prerequisites_on_both_endpoints() {
+        let store = SqliteProjectRepository::in_memory().unwrap();
+        store.register(&project("alpha", "/repos/alpha")).unwrap();
+        let task = |body: &str| NewTypedRecord {
+            record_type: RecordType::Task,
+            body: body.into(),
+            project_slugs: vec!["alpha".into()],
+            generated_by_ids: vec![],
+        };
+        let blocked = store.open_typed_record(&task("blocked")).unwrap();
+        let prerequisite = store.open_typed_record(&task("prerequisite")).unwrap();
+        let other = store.open_typed_record(&task("other")).unwrap();
+        let later = store.open_typed_record(&task("later")).unwrap();
+
+        let related = store
+            .relate_records(
+                blocked.id,
+                prerequisite.id,
+                RecordRelationshipKind::WaitsFor,
+            )
+            .unwrap();
+        assert!(related.relationships.iter().any(|relationship| matches!(
+            relationship.kind,
+            RecordRelationshipKind::WaitsFor
+        ) && relationship.from_id
+            == blocked.id
+            && relationship.to_id == prerequisite.id));
+        assert!(
+            matches!(store.list_record_updates(prerequisite.id).unwrap()[0].kind, RecordUpdateKind::RelationshipAdded { related_record_id, .. } if related_record_id == blocked.id)
+        );
+        assert_eq!(
+            store
+                .relate_records(
+                    blocked.id,
+                    prerequisite.id,
+                    RecordRelationshipKind::WaitsFor
+                )
+                .unwrap_err()
+                .code,
+            "duplicate-relationship"
+        );
+        assert_eq!(
+            store
+                .relate_records(
+                    prerequisite.id,
+                    blocked.id,
+                    RecordRelationshipKind::WaitsFor
+                )
+                .unwrap_err()
+                .code,
+            "relationship-cycle"
+        );
+        store.start_record(prerequisite.id).unwrap();
+        store.done_record(prerequisite.id, None).unwrap();
+        store.start_record(blocked.id).unwrap();
+        assert_eq!(
+            store
+                .unrelate_records(
+                    blocked.id,
+                    prerequisite.id,
+                    RecordRelationshipKind::WaitsFor
+                )
+                .unwrap_err()
+                .code,
+            "blocked-record-not-open"
+        );
+        for target in [other.id, later.id] {
+            assert_eq!(
+                store
+                    .relate_records(blocked.id, target, RecordRelationshipKind::WaitsFor)
+                    .unwrap_err()
+                    .code,
+                "blocked-record-not-open"
+            );
+        }
+    }
+
+    #[test]
+    fn dependencies_gate_starts_until_each_direct_prerequisite_is_done() {
+        let store = SqliteProjectRepository::in_memory().unwrap();
+        let task = |body: &str| NewTypedRecord {
+            record_type: RecordType::Task,
+            body: body.into(),
+            project_slugs: vec![],
+            generated_by_ids: vec![],
+        };
+        let blocked = store.open_typed_record(&task("blocked")).unwrap();
+        let first = store.open_typed_record(&task("first")).unwrap();
+        let second = store.open_typed_record(&task("second")).unwrap();
+        store
+            .relate_records(blocked.id, second.id, RecordRelationshipKind::WaitsFor)
+            .unwrap();
+        store
+            .relate_records(blocked.id, first.id, RecordRelationshipKind::WaitsFor)
+            .unwrap();
+
+        let error = store.start_record(blocked.id).unwrap_err();
+        assert_eq!(error.code, "dependencies-not-done");
+        assert_eq!(
+            error.message,
+            format!(
+                "direct prerequisite Records are not Done: {}, {}",
+                first.id, second.id
+            )
+        );
+        store.start_record(first.id).unwrap();
+        store.done_record(first.id, None).unwrap();
+        assert_eq!(
+            store.start_record(blocked.id).unwrap_err().code,
+            "dependencies-not-done"
+        );
+        store.start_record(second.id).unwrap();
+        store.done_record(second.id, None).unwrap();
+        assert_eq!(
+            store.start_record(blocked.id).unwrap().status,
+            RecordStatus::InProgress
+        );
+    }
+
+    #[test]
+    fn finds_a_project_from_its_project_root_or_descendant() {
+        let store = SqliteProjectRepository::in_memory().unwrap();
+        let alpha = project("alpha", "/repos/alpha");
+        store.register(&alpha).unwrap();
+        assert_eq!(store.find_containing(&alpha.project_root).unwrap(), alpha);
+        assert_eq!(
+            store
+                .find_containing(&alpha.project_root.join("src/module"))
+                .unwrap()
+                .slug,
+            "alpha"
+        );
+        assert_eq!(
+            store
+                .find_containing(Path::new("/repos/outside"))
+                .unwrap_err()
+                .code,
+            "project-not-found"
+        );
+    }
+    #[test]
+    fn stores_idempotently_and_rejects_identity_conflicts() {
+        let store = SqliteProjectRepository::in_memory().unwrap();
+        let alpha = project("alpha", "/repos/alpha");
+        assert_eq!(store.register(&alpha).unwrap(), alpha);
+        assert_eq!(store.register(&alpha).unwrap(), alpha);
+        assert_eq!(
+            store
+                .register(&project("alpha", "/repos/other"))
+                .unwrap_err()
+                .code,
+            "slug-conflict"
+        );
+        assert_eq!(
+            store
+                .register(&project("other", "/repos/alpha"))
+                .unwrap_err()
+                .code,
+            "folder-conflict"
+        );
+        let nested = project("nested", "/repos/alpha/tools");
+        assert_eq!(store.register(&nested).unwrap(), nested);
+    }
+    #[test]
+    fn lists_records_by_scope_membership_status_and_descending_id() {
+        let store = SqliteProjectRepository::in_memory().unwrap();
+        store.register(&project("alpha", "/repos/alpha")).unwrap();
+        store.register(&project("beta", "/repos/beta")).unwrap();
+        let alpha = store
+            .open_record(&NewRecord {
+                body: "alpha".into(),
+                project_slugs: vec!["alpha".into()],
+                generated_by_ids: vec![],
+            })
+            .unwrap();
+        let both = store
+            .open_record(&NewRecord {
+                body: "both".into(),
+                project_slugs: vec!["alpha".into(), "beta".into()],
+                generated_by_ids: vec![],
+            })
+            .unwrap();
+        let unscoped = store
+            .open_record(&NewRecord {
+                body: "unscoped".into(),
+                project_slugs: vec![],
+                generated_by_ids: vec![],
+            })
+            .unwrap();
+        store.start_record(both.id).unwrap();
+
+        assert_eq!(
+            store
+                .list_records(&RecordListFilter {
+                    project_slug: Some("alpha".into()),
+                    status: None,
+                    record_type: None,
+                })
+                .unwrap()
+                .into_iter()
+                .map(|record| record.id)
+                .collect::<Vec<_>>(),
+            vec![both.id, alpha.id]
+        );
+        assert_eq!(
+            store
+                .list_records(&RecordListFilter {
+                    project_slug: None,
+                    status: Some(RecordStatus::Open),
+                    record_type: None,
+                })
+                .unwrap()
+                .into_iter()
+                .map(|record| record.id)
+                .collect::<Vec<_>>(),
+            vec![unscoped.id, alpha.id]
+        );
+    }
+
+    #[test]
+    fn persists_content_changes_and_strict_lifecycle() {
+        let store = SqliteProjectRepository::in_memory().unwrap();
+        let record = store
+            .open_record(&NewRecord {
+                body: "original".into(),
+                project_slugs: vec![],
+                generated_by_ids: vec![],
+            })
+            .unwrap();
+        assert_eq!(
+            store.edit_record(record.id, "revised").unwrap().body,
+            "revised"
+        );
+        assert_eq!(
+            store.done_record(record.id, None).unwrap_err().code,
+            "resolution-required"
+        );
+        assert_eq!(
+            store.start_record(record.id).unwrap().status,
+            RecordStatus::InProgress
+        );
+        let done = store.done_record(record.id, Some("finished")).unwrap();
+        assert_eq!(done.completion_resolution.as_deref(), Some("finished"));
+        assert_eq!(store.show_record(record.id).unwrap(), done);
+        assert_eq!(
+            store.edit_record(record.id, "later").unwrap_err().code,
+            "invalid-status-transition"
+        );
+    }
+
+    #[test]
+    fn persists_hierarchies_and_enforces_their_rules() {
+        let store = SqliteProjectRepository::in_memory().unwrap();
+        let parent = store
+            .open_record(&NewRecord {
+                body: "parent".into(),
+                project_slugs: vec![],
+                generated_by_ids: vec![],
+            })
+            .unwrap();
+        let child = store
+            .open_record(&NewRecord {
+                body: "child".into(),
+                project_slugs: vec![],
+                generated_by_ids: vec![],
+            })
+            .unwrap();
+        let grandchild = store
+            .open_record(&NewRecord {
+                body: "grandchild".into(),
+                project_slugs: vec![],
+                generated_by_ids: vec![],
+            })
+            .unwrap();
+        assert_eq!(
+            store
+                .relate_records(child.id, parent.id, RecordRelationshipKind::ParentChild)
+                .unwrap()
+                .relationships
+                .len(),
+            1
+        );
+        store
+            .relate_records(grandchild.id, child.id, RecordRelationshipKind::ParentChild)
+            .unwrap();
+        assert_eq!(
+            store
+                .relate_records(
+                    parent.id,
+                    grandchild.id,
+                    RecordRelationshipKind::ParentChild
+                )
+                .unwrap_err()
+                .code,
+            "relationship-cycle"
+        );
+        store.start_record(parent.id).unwrap();
+        assert_eq!(
+            store.done_record(parent.id, None).unwrap_err().code,
+            "children-not-done"
+        );
+        for record_id in [grandchild.id, child.id] {
+            store.start_record(record_id).unwrap();
+            store.done_record(record_id, None).unwrap();
+        }
+        assert_eq!(
+            store.done_record(parent.id, None).unwrap().status,
+            RecordStatus::Done
+        );
+        assert_eq!(
+            store
+                .unrelate_records(child.id, parent.id, RecordRelationshipKind::ParentChild)
+                .unwrap()
+                .relationships
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn records_minimal_updates_for_each_successful_record_change() {
+        let store = SqliteProjectRepository::in_memory().unwrap();
+        let parent = store
+            .open_record(&NewRecord {
+                body: "parent".into(),
+                project_slugs: vec![],
+                generated_by_ids: vec![],
+            })
+            .unwrap();
+        let child = store
+            .open_record(&NewRecord {
+                body: "child".into(),
+                project_slugs: vec![],
+                generated_by_ids: vec![],
+            })
+            .unwrap();
+        assert_eq!(
+            store.done_record(child.id, None).unwrap_err().code,
+            "resolution-required"
+        );
+        assert_eq!(store.list_record_updates(child.id).unwrap().len(), 1);
+        store.edit_record(child.id, "edited").unwrap();
+        store.start_record(child.id).unwrap();
+        store.done_record(child.id, None).unwrap();
+        store
+            .relate_records(child.id, parent.id, RecordRelationshipKind::ParentChild)
+            .unwrap();
+        store
+            .unrelate_records(child.id, parent.id, RecordRelationshipKind::ParentChild)
+            .unwrap();
+
+        let updates = store.list_record_updates(child.id).unwrap();
+        assert_eq!(updates.len(), 6);
+        assert!(
+            updates.windows(2).all(|pair| pair[0].id > pair[1].id
+                || pair[0].created_at_millis > pair[1].created_at_millis)
+        );
+        assert!(
+            matches!(updates[0].kind, RecordUpdateKind::RelationshipRemoved { related_record_id, .. } if related_record_id == parent.id)
+        );
+        assert!(
+            matches!(updates[1].kind, RecordUpdateKind::RelationshipAdded { related_record_id, .. } if related_record_id == parent.id)
+        );
+        assert!(matches!(
+            updates[2].kind,
+            RecordUpdateKind::StatusTransition {
+                from: RecordStatus::InProgress,
+                to: RecordStatus::Done
+            }
+        ));
+        assert!(matches!(
+            updates[3].kind,
+            RecordUpdateKind::StatusTransition {
+                from: RecordStatus::Open,
+                to: RecordStatus::InProgress
+            }
+        ));
+        assert!(matches!(updates[4].kind, RecordUpdateKind::BodyEdited));
+        assert!(matches!(updates[5].kind, RecordUpdateKind::Created));
+        assert_eq!(
+            store.list_record_updates(999).unwrap_err().code,
+            "record-not-found"
+        );
+    }
+
+    #[test]
+    fn comments_are_immutable_newest_first_and_record_minimal_updates() {
+        let store = SqliteProjectRepository::in_memory().unwrap();
+        let record = store
+            .open_record(&NewRecord {
+                body: "record".into(),
+                project_slugs: vec![],
+                generated_by_ids: vec![],
+            })
+            .unwrap();
+        let first = store.add_record_comment(record.id, "first", None).unwrap();
+        let second = store
+            .add_record_comment(record.id, "second", Some("agent"))
+            .unwrap();
+        assert_eq!(
+            store.list_record_comments(record.id).unwrap(),
+            vec![second.clone(), first.clone()]
+        );
+        store.start_record(record.id).unwrap();
+        store.done_record(record.id, None).unwrap();
+        let after_done = store.add_record_comment(record.id, "after", None).unwrap();
+        store.delete_record_comment(record.id, second.id).unwrap();
+        assert_eq!(
+            store.list_record_comments(record.id).unwrap(),
+            vec![after_done.clone(), first]
+        );
+        assert_eq!(
+            store
+                .delete_record_comment(record.id, second.id)
+                .unwrap_err()
+                .code,
+            "comment-not-found"
+        );
+        let updates = store.list_record_updates(record.id).unwrap();
+        assert!(
+            matches!(updates[0].kind, RecordUpdateKind::CommentDeleted { comment_id } if comment_id == second.id)
+        );
+        assert!(
+            matches!(updates[1].kind, RecordUpdateKind::CommentAdded { comment_id } if comment_id == after_done.id)
+        );
+        assert!(
+            matches!(updates[4].kind, RecordUpdateKind::CommentAdded { comment_id } if comment_id == second.id)
+        );
+        assert!(
+            matches!(updates[5].kind, RecordUpdateKind::CommentAdded { comment_id } if comment_id.0 == 1)
+        );
+    }
+
+    #[test]
+    fn persists_scoped_and_unscoped_open_records() {
+        let store = SqliteProjectRepository::in_memory().unwrap();
+        store.register(&project("alpha", "/repos/alpha")).unwrap();
+        assert_eq!(
+            store
+                .open_record(&NewRecord {
+                    body: "unscoped".into(),
+                    project_slugs: vec![],
+                    generated_by_ids: vec![],
+                })
+                .unwrap()
+                .status,
+            RecordStatus::Open
+        );
+        let record = store
+            .open_record(&NewRecord {
+                body: "scoped".into(),
+                project_slugs: vec!["alpha".into()],
+                generated_by_ids: vec![],
+            })
+            .unwrap();
+        assert_eq!(record.project_slugs, ["alpha"]);
+        assert_eq!(
+            store
+                .open_record(&NewRecord {
+                    body: "bad".into(),
+                    project_slugs: vec!["missing".into()],
+                    generated_by_ids: vec![],
+                })
+                .unwrap_err()
+                .code,
+            "project-not-found"
+        );
+    }
+
+    #[test]
+    fn persists_typed_records_filters_them_and_opens_tasks_atomically() {
+        let store = SqliteProjectRepository::in_memory().unwrap();
+        store.register(&project("alpha", "/repos/alpha")).unwrap();
+        let spec = store
+            .open_typed_record(&NewTypedRecord {
+                record_type: RecordType::Spec,
+                body: "spec".into(),
+                project_slugs: vec!["alpha".into()],
+                generated_by_ids: vec![],
+            })
+            .unwrap();
+        let task = store.open_task_under_spec("task", spec.id, vec![]).unwrap();
+        assert_eq!(task.record_type, RecordType::Task);
+        assert_eq!(task.project_slugs, ["alpha"]);
+        assert_eq!(task.relationships[0].parent_id, spec.id);
+        assert_eq!(
+            store
+                .list_records(&RecordListFilter {
+                    project_slug: None,
+                    status: None,
+                    record_type: Some(RecordType::Task),
+                })
+                .unwrap(),
+            vec![task.clone()]
+        );
+        assert_eq!(
+            store
+                .open_task_under_spec("nope", task.id, vec![])
+                .unwrap_err()
+                .code,
+            "invalid-parent-type"
+        );
+        assert_eq!(
+            store
+                .list_records(&RecordListFilter {
+                    project_slug: None,
+                    status: None,
+                    record_type: None,
+                })
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            store
+                .relate_records(task.id, spec.id, RecordRelationshipKind::ParentChild)
+                .unwrap_err()
+                .code,
+            "invalid-relationship"
+        );
+        assert_eq!(
+            store
+                .unrelate_records(task.id, spec.id, RecordRelationshipKind::ParentChild)
+                .unwrap_err()
+                .code,
+            "invalid-relationship"
+        );
+    }
+
+    #[test]
+    fn opens_scoped_grillings_and_gates_tasks_on_them() {
+        let store = SqliteProjectRepository::in_memory().unwrap();
+        let (wayfinder, full_scope) = opens_scoped_grillings(&store);
+        let alpha_task = store
+            .open_task_under_wayfinder("alpha task", wayfinder.id, Some("alpha".into()), vec![])
+            .unwrap();
+        store
+            .relate_records(
+                alpha_task.id,
+                full_scope.id,
+                RecordRelationshipKind::WaitsFor,
+            )
+            .unwrap();
+        assert_eq!(
+            store.start_record(alpha_task.id).unwrap_err().code,
+            "dependencies-not-done"
+        );
+        let gamma_task = store
+            .open_typed_record(&NewTypedRecord {
+                record_type: RecordType::Task,
+                body: "gamma task".into(),
+                project_slugs: vec!["gamma".into()],
+                generated_by_ids: vec![],
+            })
+            .unwrap();
+        assert_eq!(
+            store
+                .relate_records(
+                    gamma_task.id,
+                    full_scope.id,
+                    RecordRelationshipKind::WaitsFor,
+                )
+                .unwrap_err()
+                .code,
+            "invalid-relationship"
+        );
+        store.start_record(full_scope.id).unwrap();
+        store.done_record(full_scope.id, None).unwrap();
+        assert_eq!(
+            store.start_record(alpha_task.id).unwrap().status,
+            RecordStatus::InProgress
+        );
+        store.start_record(wayfinder.id).unwrap();
+        assert_eq!(
+            store.done_record(wayfinder.id, None).unwrap_err().code,
+            "children-not-done"
+        );
+    }
+
+    fn opens_scoped_grillings(store: &Repository) -> (Record, Record) {
+        store.register(&project("alpha", "/repos/alpha")).unwrap();
+        store.register(&project("beta", "/repos/beta")).unwrap();
+        store.register(&project("gamma", "/repos/gamma")).unwrap();
+        let wayfinder = store
+            .open_typed_record(&NewTypedRecord {
+                record_type: RecordType::Wayfinder,
+                body: "wayfinder".into(),
+                project_slugs: vec!["alpha".into(), "beta".into()],
+                generated_by_ids: vec![],
+            })
+            .unwrap();
+        let full_scope = store
+            .open_grilling_under_wayfinder("full", wayfinder.id, None, vec![])
+            .unwrap();
+        assert_eq!(full_scope.record_type, RecordType::Grilling);
+        assert_eq!(full_scope.project_slugs, ["alpha", "beta"]);
+        assert_eq!(
+            store
+                .open_grilling_under_wayfinder(
+                    "subset",
+                    wayfinder.id,
+                    Some(vec!["beta".into()]),
+                    vec![]
+                )
+                .unwrap()
+                .project_slugs,
+            ["beta"]
+        );
+        assert_eq!(
+            store
+                .open_grilling_under_wayfinder("empty", wayfinder.id, Some(vec![]), vec![])
+                .unwrap_err()
+                .code,
+            "empty-project-scope"
+        );
+        assert_eq!(
+            store
+                .open_grilling_under_wayfinder(
+                    "outside",
+                    wayfinder.id,
+                    Some(vec!["gamma".into()]),
+                    vec![]
+                )
+                .unwrap_err()
+                .code,
+            "scope-mismatch"
+        );
+        assert_eq!(
+            store
+                .list_records(&RecordListFilter {
+                    project_slug: None,
+                    status: None,
+                    record_type: Some(RecordType::Grilling),
+                })
+                .unwrap()
+                .len(),
+            2
+        );
+        (wayfinder, full_scope)
+    }
+
+    #[test]
+    fn rejects_pre_workspace_typed_records_without_adopting_them() {
+        let path = std::env::temp_dir().join(format!(
+            "forge-store-record-type-migration-{}.sqlite",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        connection.execute_batch("PRAGMA foreign_keys = ON;
+            CREATE TABLE workspaces (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, root TEXT UNIQUE NOT NULL);
+            INSERT INTO workspaces VALUES ('test', 'Test', '/');
+            CREATE TABLE projects (slug TEXT PRIMARY KEY NOT NULL, registered_folder TEXT UNIQUE NOT NULL, origin_url TEXT NOT NULL, workspace_id TEXT NOT NULL REFERENCES workspaces(id), local_slug TEXT NOT NULL);
+            CREATE TABLE records (
+                id INTEGER PRIMARY KEY NOT NULL,
+                record_type TEXT NOT NULL CHECK (record_type IN ('generic', 'spec', 'task')),
+                body TEXT NOT NULL,
+                status TEXT NOT NULL CHECK (status IN ('open', 'in_progress', 'done')),
+                completion_resolution TEXT
+            );
+            CREATE TABLE record_projects (record_id INTEGER NOT NULL REFERENCES records(id), project_slug TEXT NOT NULL REFERENCES projects(slug), PRIMARY KEY (record_id, project_slug));
+            CREATE TABLE record_relationships (
+                from_id INTEGER NOT NULL REFERENCES records(id), to_id INTEGER NOT NULL REFERENCES records(id),
+                parent_id INTEGER REFERENCES records(id), child_id INTEGER REFERENCES records(id) UNIQUE,
+                kind TEXT NOT NULL CHECK (kind IN ('parent-child', 'depends-on', 'generated-by')), PRIMARY KEY (from_id, to_id, kind)
+            );
+            INSERT INTO projects VALUES ('alpha', '/repos/alpha', 'https://example.test/repo.git', 'test', 'alpha');
+            INSERT INTO records VALUES (1, 'generic', 'generic', 'open', NULL);
+            INSERT INTO records VALUES (2, 'spec', 'spec', 'open', NULL);
+            INSERT INTO records VALUES (3, 'task', 'task', 'done', 'complete');
+            INSERT INTO record_projects VALUES (1, 'alpha');
+            INSERT INTO record_projects VALUES (2, 'alpha');
+            INSERT INTO record_projects VALUES (3, 'alpha');
+            INSERT INTO record_relationships VALUES (3, 2, 2, 3, 'parent-child');").unwrap();
+        drop(connection);
+
+        let error = SqliteProjectRepository::open(&path).err().unwrap();
+        assert_eq!(error.code, "fresh-store-required");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn rejects_pre_workspace_generic_records_without_adopting_them() {
+        let path = std::env::temp_dir().join(format!(
+            "forge-store-migration-{}.sqlite",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        connection.execute_batch("PRAGMA foreign_keys = ON;
+            CREATE TABLE workspaces (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, root TEXT UNIQUE NOT NULL);
+            INSERT INTO workspaces VALUES ('test', 'Test', '/');
+            CREATE TABLE projects (slug TEXT PRIMARY KEY NOT NULL, registered_folder TEXT UNIQUE NOT NULL, origin_url TEXT NOT NULL, workspace_id TEXT NOT NULL REFERENCES workspaces(id), local_slug TEXT NOT NULL);
+            CREATE TABLE records (id INTEGER PRIMARY KEY NOT NULL, body TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('open', 'in_progress', 'done')), completion_resolution TEXT);
+            CREATE TABLE record_projects (record_id INTEGER NOT NULL REFERENCES records(id), project_slug TEXT NOT NULL REFERENCES projects(slug), PRIMARY KEY (record_id, project_slug));
+            CREATE TABLE record_relationships (parent_id INTEGER NOT NULL REFERENCES records(id), child_id INTEGER NOT NULL REFERENCES records(id) UNIQUE, kind TEXT NOT NULL CHECK (kind IN ('parent-child')), PRIMARY KEY (parent_id, child_id));
+            CREATE TABLE record_updates (id INTEGER PRIMARY KEY NOT NULL, record_id INTEGER NOT NULL REFERENCES records(id), created_at_millis INTEGER NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('created', 'body-edited', 'status-transition', 'relationship-added', 'relationship-removed')), from_status TEXT, to_status TEXT, related_record_id INTEGER REFERENCES records(id), comment_id INTEGER);
+            CREATE TABLE record_comments (id INTEGER PRIMARY KEY NOT NULL, record_id INTEGER NOT NULL REFERENCES records(id), created_at_millis INTEGER NOT NULL, author TEXT, body TEXT NOT NULL);
+            INSERT INTO projects VALUES ('alpha', '/repos/alpha', 'https://example.test/repo.git', 'test', 'alpha');
+            INSERT INTO records VALUES (6, 'parent', 'open', NULL);
+            INSERT INTO records VALUES (7, 'legacy', 'done', 'complete');
+            INSERT INTO record_projects VALUES (6, 'alpha');
+            INSERT INTO record_projects VALUES (7, 'alpha');
+            INSERT INTO record_relationships VALUES (6, 7, 'parent-child');
+            INSERT INTO record_updates VALUES (9, 7, 1, 'created', NULL, NULL, NULL, NULL);
+            INSERT INTO record_comments VALUES (11, 7, 2, 'agent', 'comment');").unwrap();
+        drop(connection);
+
+        let error = SqliteProjectRepository::open(&path).err().unwrap();
+        assert_eq!(error.code, "fresh-store-required");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn persists_project_hooks_and_workspace_worktree_claim_lifecycle() {
+        let store = SqliteProjectRepository::in_memory().unwrap();
+        store.register(&project("alpha", "/repos/alpha")).unwrap();
+        store
+            .set_project_setup_hook("alpha", Some("cargo test"))
+            .unwrap();
+        assert_eq!(
+            store.project_setup_hook("alpha").unwrap().as_deref(),
+            Some("cargo test")
+        );
+
+        let task = store
+            .open_typed_record(&NewTypedRecord {
+                record_type: RecordType::Task,
+                body: "task".into(),
+                project_slugs: vec!["alpha".into()],
+                generated_by_ids: vec![],
+            })
+            .unwrap();
+        let reserved = store.reserve_worktree_claim(task.id).unwrap();
+        assert_eq!(
+            reserved.path,
+            PathBuf::from(format!("/.forge/worktrees/alpha/{}", task.id))
+        );
+        assert_eq!(
+            reserved.state,
+            forge_records_app::WorktreeClaimState::Reserving
+        );
+        assert_eq!(
+            store.reserve_worktree_claim(task.id).unwrap(),
+            reserved,
+            "reservation is recovery-safe"
+        );
+        let active = store.activate_worktree_claim(task.id).unwrap();
+        assert_eq!(active.state, forge_records_app::WorktreeClaimState::Active);
+        let cleanup = store.require_worktree_claim_cleanup(task.id).unwrap();
+        assert_eq!(
+            cleanup.state,
+            forge_records_app::WorktreeClaimState::CleanupRequired
+        );
+        assert_eq!(store.worktree_claims().unwrap(), vec![cleanup.clone()]);
+        store.start_record(task.id).unwrap();
+        store.done_record(task.id, None).unwrap();
+        assert_eq!(
+            store.worktree_claim(task.id).unwrap(),
+            Some(cleanup),
+            "completed Task claims are retained"
+        );
+        store.delete_worktree_claim(task.id).unwrap();
+        assert_eq!(store.worktree_claim(task.id).unwrap(), None);
+        assert_eq!(
+            store.delete_worktree_claim(task.id).unwrap_err().code,
+            "worktree-claim-not-found"
+        );
+    }
+}

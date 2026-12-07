@@ -1,0 +1,39 @@
+[package]
+name = "forge-records-server"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+forge-records-app = { path = "../app" }
+forge-build-info = { path = "../../build-info" }
+forge-records-rpc = { path = "../rpc" }
+forge-records-store = { path = "../store" }
+fs2.workspace = true
+sha2 = "0.10.9"
+getrandom = "0.3.4"
+askama = "0.14.0"
+axum = "0.8.8"
+jsonrpsee = { version = "0.26.0", features = ["http-client", "server"] }
+tokio = { version = "1.48.0", features = ["io-util", "macros", "net", "rt-multi-thread", "signal"] }
+tower = { version = "0.5.2", features = ["util"] }
+tracing = "0.1.41"
+tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }
+rusqlite.workspace = true
+serde_json = "1.0.145"
+form_urlencoded = "1.2.2"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+time = { version = "0.3", features = ["formatting"] }
+
+[dev-dependencies]
+tokio = { version = "1.48.0", features = ["time"] }
+
+# The old daemon binary keeps its name until forge-records replaces it.
+[[bin]]
+name = "forge-server"
+path = "src/main.rs"
+
+[lints]
+workspace = true
