@@ -130,7 +130,8 @@ changes to safety policy require separate, explicit approval before implementati
     codes of its own for failures that fit none of these.
 
   `forge-records` and `forge-workspaces` follow all of it. `forge-broker`
-  follows the exit families and predates the rest: it prints
+  follows the exit families, adds exit 5 for a caller whose identity is missing
+  or gone, and predates the rest: it prints
   `<word>: <message>` with no program prefix, spaces in its words, a `next:`
   line instead of `hint:`, and no `--json` error object. A new Tool follows the
   rule, not the broker.
