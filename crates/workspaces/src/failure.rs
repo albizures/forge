@@ -80,6 +80,8 @@ pub enum Word {
     PlacementInvalid,
     /// Something no Managed Worktree of the store is already at the fixed path.
     WorktreePathOccupied,
+    /// The Workspace or Project still has Managed Worktrees, so it cannot be moved or removed.
+    ManagedWorktreesExist,
     /// A git command failed; the message holds git's own text.
     GitFailed,
     /// No daemon answers.
@@ -135,6 +137,7 @@ impl Word {
             | Self::BranchMismatch
             | Self::PlacementInvalid
             | Self::WorktreePathOccupied
+            | Self::ManagedWorktreesExist
             | Self::GitFailed => 1,
             Self::Usage => 2,
             Self::DaemonUnavailable
@@ -185,6 +188,7 @@ impl Word {
             Self::BranchMismatch => "branch-mismatch",
             Self::PlacementInvalid => "placement-invalid",
             Self::WorktreePathOccupied => "worktree-path-occupied",
+            Self::ManagedWorktreesExist => "managed-worktrees-exist",
             Self::GitFailed => "git-failed",
             Self::DaemonUnavailable => "daemon-unavailable",
             Self::VersionMismatch => "version-mismatch",
@@ -282,6 +286,7 @@ mod tests {
             Word::BranchMismatch,
             Word::PlacementInvalid,
             Word::WorktreePathOccupied,
+            Word::ManagedWorktreesExist,
             Word::GitFailed,
             Word::DaemonUnavailable,
             Word::VersionMismatch,

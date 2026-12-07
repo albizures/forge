@@ -1,8 +1,9 @@
-//! `forge-workspaces workspace`: registering Workspaces on this machine.
+//! `forge-workspaces workspace`: registering Workspaces on this machine, and moving and removing
+//! them.
 use super::{Caller, Stopped, text};
 use crate::{
     paths::printable,
-    wire::workspace::{AddWorkspace, ListWorkspaces},
+    wire::workspace::{AddWorkspace, ListWorkspaces, MoveWorkspace, RemoveWorkspace},
 };
 use serde_json::json;
 use std::{fmt::Write as _, path::PathBuf};
@@ -20,6 +21,12 @@ enum Command {
     Add(AddArgs),
     /// List every Workspace with its root
     List,
+    /// Re-point a Workspace at a new root, where every Project's Repository is at its same
+    /// relative path. Refused while the Workspace has Managed Worktrees
+    Move(MoveArgs),
+    /// Remove a Workspace and its Projects. Refused while the Workspace has Managed Worktrees;
+    /// its folders are left as they are
+    Remove(RemoveArgs),
 }
 
 #[derive(clap::Args)]
@@ -30,10 +37,26 @@ struct AddArgs {
     root: Option<PathBuf>,
 }
 
+#[derive(clap::Args)]
+struct MoveArgs {
+    /// The Workspace Id
+    id: String,
+    /// The new Workspace Root, an existing directory
+    new_root: PathBuf,
+}
+
+#[derive(clap::Args)]
+struct RemoveArgs {
+    /// The Workspace Id
+    id: String,
+}
+
 pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     match args.command {
         Command::Add(args) => add(args, caller),
         Command::List => list(caller),
+        Command::Move(args) => r#move(args, caller),
+        Command::Remove(args) => remove(args, caller),
     }
 }
 
@@ -82,5 +105,38 @@ fn list(caller: &mut Caller<'_>) -> Result<(), Stopped> {
             );
         }
         shown
+    })
+}
+
+fn r#move(args: MoveArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    let root = caller.absolute(&args.new_root)?;
+    let moved = caller.client()?.call(&MoveWorkspace {
+        id: args.id,
+        root: text(&root)?,
+    })?;
+    let workspace = moved.workspace;
+    let json = json!({"workspace": workspace, "moved": moved.moved});
+    caller.show(&json, || {
+        let (id, root) = (&workspace.id, printable(&workspace.root));
+        if moved.moved {
+            format!("moved Workspace {id} to {root}\n")
+        } else {
+            format!("Workspace {id} was already at {root}\n")
+        }
+    })
+}
+
+fn remove(args: RemoveArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    let removed = caller.client()?.call(&RemoveWorkspace { id: args.id })?;
+    let json = json!({"workspace": removed.id, "removed": removed.removed});
+    caller.show(&json, || {
+        if removed.removed {
+            format!("removed Workspace {} and its Projects\n", removed.id)
+        } else {
+            format!(
+                "no Workspace {} is registered: nothing was removed\n",
+                removed.id
+            )
+        }
     })
 }

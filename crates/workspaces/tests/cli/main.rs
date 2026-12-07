@@ -5,6 +5,7 @@
 mod contract;
 mod daemon_status;
 mod here;
+mod moves;
 mod output;
 mod projects;
 mod restore;

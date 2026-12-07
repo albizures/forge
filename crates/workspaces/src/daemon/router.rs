@@ -23,10 +23,14 @@ pub(super) fn router(status: DaemonStatus, shared: Shared) -> Router {
     let routes = Router::new();
     let routes = add(routes, workspaces::add);
     let routes = add(routes, workspaces::list);
+    let routes = add(routes, workspaces::r#move);
+    let routes = add(routes, workspaces::remove);
     let routes = add(routes, projects::add);
     let routes = add(routes, projects::list);
     let routes = add(routes, projects::info);
     let routes = add(routes, projects::edit);
+    let routes = add(routes, projects::r#move);
+    let routes = add(routes, projects::remove);
     let routes = add(routes, here::here);
     let routes = add(routes, worktrees::create);
     let routes = add(routes, worktrees::info);

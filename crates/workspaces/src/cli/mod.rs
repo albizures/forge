@@ -65,9 +65,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Register and list Workspaces
+    /// Register, list, move and remove Workspaces
     Workspace(workspace::Args),
-    /// Register, list, inspect and edit the Projects of a Workspace
+    /// Register, list, inspect, edit, move and remove the Projects of a Workspace
     Project(project::Args),
     /// Create, inspect and list the Managed Worktrees of Projects
     Worktree(worktree::Args),
