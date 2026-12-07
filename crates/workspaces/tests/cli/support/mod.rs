@@ -1,8 +1,10 @@
 //! A daemon in a temporary directory, temporary Workspace Roots, and callers who run the real CLI
 //! against them with a chosen working directory and environment.
 
+mod git;
 mod process;
 
+pub use git::{git, repository};
 pub use process::DaemonProcess;
 
 use forge_workspaces::{Build, Daemon, DaemonConfig, Invocation, Limits};

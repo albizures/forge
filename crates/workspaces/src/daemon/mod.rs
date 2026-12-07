@@ -4,13 +4,16 @@ mod directory;
 mod listener;
 pub(crate) mod log;
 mod peer;
+mod projects;
 mod router;
+mod select;
 mod workspaces;
 
 use crate::{
     build::Build,
     clock,
     failure::{Failure, Word},
+    git::Git,
     limits::Limits,
     store::Store,
     wire::status::DaemonStatus,
@@ -53,6 +56,7 @@ struct Running {
 /// What operations act on.
 struct Shared {
     store: Store,
+    git: Git,
 }
 
 impl Daemon {
@@ -94,7 +98,13 @@ impl Daemon {
         let server = runtime.spawn(
             axum::serve(
                 listener::OwnerOnly::new(listener),
-                router::router(status, Shared { store }),
+                router::router(
+                    status,
+                    Shared {
+                        store,
+                        git: Git::default(),
+                    },
+                ),
             )
             .with_graceful_shutdown(async {
                 // A dropped sender also means stop.

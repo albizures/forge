@@ -5,8 +5,10 @@
 mod contract;
 mod daemon_status;
 mod output;
+mod projects;
 mod restore;
 mod running_daemon;
+mod selectors;
 mod storage;
 mod support;
 mod transport;

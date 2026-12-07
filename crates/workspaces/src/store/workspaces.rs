@@ -66,7 +66,7 @@ impl Store {
     }
 }
 
-fn find(transaction: &Transaction<'_>, id: &Id) -> Result<Option<Workspace>, Abort> {
+pub(super) fn find(transaction: &Transaction<'_>, id: &Id) -> Result<Option<Workspace>, Abort> {
     Ok(transaction
         .query_row(
             "SELECT id, root FROM workspaces WHERE id = ?1",

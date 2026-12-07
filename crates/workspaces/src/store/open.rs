@@ -18,7 +18,10 @@ use std::{
 pub(crate) const SCHEMA: u32 = CURRENT.number();
 
 /// The whole schema, one file per capability, in dependency order.
-const TABLES: &[&str] = &[include_str!("schema/workspaces.sql")];
+const TABLES: &[&str] = &[
+    include_str!("schema/workspaces.sql"),
+    include_str!("schema/projects.sql"),
+];
 
 const CURRENT: Schema = Schema {
     tables: TABLES,

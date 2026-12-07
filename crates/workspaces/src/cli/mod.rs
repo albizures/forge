@@ -6,6 +6,7 @@
 //! standard output.
 mod contract;
 mod daemon;
+mod project;
 mod workspace;
 
 use crate::{
@@ -14,6 +15,7 @@ use crate::{
     failure::{Failure, Word},
     limits::Limits,
     paths::Env,
+    wire::scope::Scope,
 };
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, error::ErrorKind};
 use serde::Serialize;
@@ -52,6 +54,9 @@ struct Cli {
     /// Print the result, or the failure, as one JSON object on standard output
     #[arg(long, global = true)]
     json: bool,
+    /// Select this Workspace. Inside a Workspace Root only its own Workspace can be named
+    #[arg(long, global = true, value_name = "WORKSPACE-ID")]
+    workspace: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -60,6 +65,8 @@ struct Cli {
 enum Command {
     /// Register and list Workspaces
     Workspace(workspace::Args),
+    /// Register, list, inspect and edit the Projects of a Workspace
+    Project(project::Args),
     /// Run the daemon, or show which one runs
     Daemon(daemon::Args),
     /// The Tool Contract's commands, for forgeup
@@ -92,6 +99,8 @@ struct Caller<'a> {
     limits: Limits,
     build: &'a Build,
     json: bool,
+    /// `--workspace`, as given.
+    workspace: Option<String>,
     stdout: &'a mut dyn Write,
 }
 
@@ -112,6 +121,22 @@ impl Caller<'_> {
     /// The working directory.
     fn current(&self) -> Result<PathBuf, Failure> {
         self.absolute(Path::new("."))
+    }
+
+    /// Where the command runs, which selects its Workspace: the canonical working directory, so
+    /// that a shell inside a link selects as the real path does, and `--workspace`.
+    fn scope(&self) -> Result<Scope, Failure> {
+        let current = self.current()?;
+        let cwd = std::fs::canonicalize(&current).map_err(|error| {
+            Failure::refused(format!(
+                "the current directory {} cannot be resolved ({error}).",
+                crate::paths::printable(&current.to_string_lossy())
+            ))
+        })?;
+        Ok(Scope {
+            cwd: text(&cwd)?,
+            workspace: self.workspace.clone(),
+        })
     }
 
     /// Prints a result: as JSON with `--json`, else as text for people.
@@ -162,10 +187,12 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
                 limits,
                 build: &build,
                 json: cli.json,
+                workspace: cli.workspace,
                 stdout: &mut *stdout,
             };
             let done = match cli.command {
                 Command::Workspace(args) => workspace::run(args, &mut caller),
+                Command::Project(args) => project::run(args, &mut caller),
                 Command::Daemon(args) => daemon::run(args, &mut caller),
                 Command::Contract(args) => contract::run(args, &mut caller),
             };
