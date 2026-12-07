@@ -1,65 +1,53 @@
 # Records
 
 The Records context is the domain of the `forge-records` **Tool**: it tracks specs, tasks and other Records for a Workspace.
+It keeps no folders and reads no git: the only facts it holds about a machine are Checkouts, kept as
+opaque data. Decisions are in its [ADRs](docs/adr/).
 
 ## Language
 
 ### Records
 
-**Forge Workspace**:
-A Forge-owned boundary with a fixed filesystem root that groups Projects and Records.
-_Avoid_: Managed Worktree, task workspace
+**Workspace**:
+A **Workspace Id** that partitions Records and groups **Projects**. It has no root, no display name
+and no fact that only makes sense on one machine; a folder selects it through a **Workspace Marker**.
+_Avoid_: Forge Workspace, workspace folder, task workspace
+
+**Workspace Id**:
+The one immutable identifier of a **Workspace**, chosen by the user and shared by convention with
+every Tool that names Workspaces. It has no display name and is never renamed.
+_Avoid_: Workspace name, Workspace slug, Workspace label
+
+**Workspace Marker**:
+The `.forge-records` file naming the **Workspace Id** for the folder tree beneath it. The CLI selects
+the Workspace from the nearest marker above the cwd, unless the caller names one. It holds only the
+id, so it may be committed and serves every machine. The verb is link: `workspace link` writes a
+marker and `workspace unlink` removes it.
+_Avoid_: workspace file, link file, root marker
 
 **Project**:
-A Forge-owned unit belonging to exactly one Forge Workspace, bound to one Repository through its Project Root, and to which Specs belong. Its immutable Slug is unique within that Forge Workspace.
-_Avoid_: repo
-
-**Repository**:
-A local Git repository identified by its checkout, not by its remote address. Independent clones are distinct Repositories even when they share a remote; registration requires the Repository to have at least one configured Remote URL, but Repository identity has no cross-Project behavior currently.
-_Avoid_: project, remote repository
-
-**Worktree**:
-A checked-out folder of a Repository. Only its main checkout may be a Project Root; linked Worktrees are not separate Projects.
-_Avoid_: Forge Workspace, Project
-
-**Managed Worktree**:
-A Worktree that Forge creates and tracks, on an explicit command, for one Task with exactly one Project, at a fixed path under the Worktree Root. Forge never creates or removes one by itself, and a Managed Worktree never refuses a Task's start or completion.
-_Avoid_: task checkout, Forge Workspace
-
-**Worktree Claim**:
-Forge's exclusive durable association of one eligible Record with one Managed Worktree. The claim prevents a second Managed Worktree for that Record.
-_Avoid_: worktree assignment, checkout lock
-
-**Task Branch**:
-The branch checked out in a Task's Managed Worktree. It defaults to `feat/forge-<record-id>`. Forge does not own it, store its base or delete it.
-_Avoid_: feature branch, worktree branch
-
-**Worktree Root**:
-The reserved folder within a Forge Workspace beneath which Forge groups Managed Worktrees by Project Slug and Record Identifier.
-_Avoid_: Forge Workspace root, Project Root
-
-**Project Setup Hook**:
-An optional Project-configured shell command that the daemon runs in a Managed Worktree only during an explicit create, with no timeout. A failed hook leaves the worktree in place, and running create again reruns the hook.
-_Avoid_: install command, bootstrap script
-
-**Worktree Safety Assessment**:
-Forge's local, offline evaluation of whether a Managed Worktree can be ordinarily removed: its checkout is clean, its HEAD is contained in a remote-tracking branch, and its Task is not In Progress, with the facts behind each.
-_Avoid_: cleanup check, removal status
-
-**Project Root**:
-The main repository checkout folder registered for a Project within its Forge Workspace. Project Roots may nest or equal the Forge Workspace root, but cannot duplicate another Project Root or lie under any folder named `.forge`.
-_Avoid_: Registered Folder, task checkout
-
-**Remote URL**:
-A Git remote endpoint configured for a local Repository. Registration requires a remote named `origin` and records its URL.
-_Avoid_: repository identity
+A **Slug** within exactly one **Workspace**, with an optional **Remote URL**, to which Specs belong.
+It has no folder, and Records never resolves a Project from the cwd. The same word, and the same
+**Project Reference**, name a Project in other Tools.
+_Avoid_: repo, project folder
 
 **Slug**:
-An immutable, human-referenceable identifier for a Project, unique within its Forge Workspace. Outside a selected Forge Workspace, a Project reference identifies both its Forge Workspace and Slug.
+An immutable, human-referenceable identifier for a **Project**, unique within its **Workspace** and
+following the same rule as a **Workspace Id**.
 _Avoid_: project name
 
+**Project Reference**:
+`<workspace-id>/<slug>`: the **Workspace Id** and **Slug** that name one **Project** from anywhere,
+and the form agents pass between Tools. A bare Slug means the Project in the selected Workspace.
+_Avoid_: project path, qualified slug, project key
+
+**Remote URL**:
+An optional label a caller gives a **Project**, usually the address of its git remote. Records
+stores it as given and never checks it against git or anything else; two Projects may share one.
+_Avoid_: repository identity, origin
+
 **Record**:
-Forge’s generic primary entity for representing work across multiple workflows, belonging to exactly one Forge Workspace. Its common capabilities form the foundation from which more specific Record types impose additional constraints.
+Forge’s generic primary entity for representing work across multiple workflows, belonging to exactly one Workspace. Its common capabilities form the foundation from which more specific Record types impose additional constraints.
 _Avoid_: v1 entity
 
 **Record Type**:
@@ -79,8 +67,16 @@ A leaf Record type that represents a unit of work with exactly one Project when 
 _Avoid_: subtask, to-do
 
 **Checkout**:
-The folder where a **Task**'s work happens, recorded by path however it was created; Records keeps and reports it but never creates or removes it. A Task has at most one.
-_Avoid_: worktree, workdir, claim
+A **Task**'s record of where its work happens: a **Machine** plus the canonical absolute path of a
+folder on it, however that folder was created. Records stores and reports it but never creates,
+checks or removes the folder; the CLI only sets it under a **Workspace Marker** naming the Task's
+Workspace. A Task has at most one, kept after it's Done; past Checkouts live in the **Update Log**.
+_Avoid_: worktree, Managed Worktree, workdir, claim
+
+**Machine**:
+An opaque label naming the computer a **Checkout**'s path belongs to, by default the host's short
+name. Records never interprets it.
+_Avoid_: host, hostname, node
 
 **Check**:
 An optional, immutable note on any Record recording one named judgement: a name, a pass or fail verdict, text, an optional author and a time. For each name, compared trimmed and ignoring case, the newest Check is current. A Check never refuses or changes any operation.
@@ -95,7 +91,7 @@ A Workspace-owned coordination Record with zero or more Projects in its Project 
 _Avoid_: parent Spec, daemon-wide initiative
 
 **Initiative Membership**:
-A non-hierarchical Record Relationship attaching a Spec or Wayfinder to one Initiative in the same Forge Workspace.
+A non-hierarchical Record Relationship attaching a Spec or Wayfinder to one Initiative in the same Workspace.
 _Avoid_: parentage, dependency
 
 **Workflow Readiness**:
@@ -103,7 +99,7 @@ Whether an Open Record may start: every direct Prerequisite Record is Done and i
 _Avoid_: dispatchability
 
 **Wayfinder**:
-A planning-map Record type with zero or more Projects in its Project Scope within one Forge Workspace. It may parent Tasks and Grillings.
+A planning-map Record type with zero or more Projects in its Project Scope within one Workspace. It may parent Tasks and Grillings.
 _Avoid_: plan, container
 
 **Grilling**:
@@ -119,7 +115,7 @@ An opaque stable numeric identity that uniquely references a Comment across Forg
 _Avoid_: comment number
 
 **Record Update**:
-A Forge-authored entry recorded atomically with one successful change to a Record, including Record opening, Body edits, lifecycle transitions including reopening, Relationship changes, Comment additions or deletions, and Check and Finding writes. It has a timestamp, a type, and only the type-specific references needed to identify the changed entity.
+A Forge-authored entry recorded atomically with one successful change to a Record, including Record opening, Body edits, lifecycle transitions including reopening, Relationship changes, Comment additions or deletions, Checkout changes, and Check and Finding writes. It has a timestamp, a type, and only the type-specific references needed to identify the changed entity.
 _Avoid_: event, activity
 
 **Record Update Identifier**:
@@ -151,7 +147,7 @@ The only prerequisite relationship: a directed link from a Blocked Record to a P
 _Avoid_: dependency, builds-on
 
 **Generated-By Relationship**:
-A directed, many-to-many provenance Record Relationship across Project Scopes within one Forge Workspace, from a generated Record to the Record whose work or output caused its creation; any Record Types may participate. It does not imply parenthood, dependency, or lifecycle control.
+A directed, many-to-many provenance Record Relationship across Project Scopes within one Workspace, from a generated Record to the Record whose work or output caused its creation; any Record Types may participate. It does not imply parenthood, dependency, or lifecycle control.
 _Avoid_: generator link, derived from
 
 **Blocked Record**:
@@ -175,5 +171,5 @@ A Record that represents work forming part of a Parent Record’s work and may i
 _Avoid_: subtask
 
 **Project Scope**:
-The distinct zero or more Projects to which a Record’s work relates, explicitly selected and fixed when the Record is opened. An empty Project Scope identifies work outside any Project context but still within one Forge Workspace; a non-empty scope tells agents which Projects may supply relevant context or receive changes; Spec children inherit their parent's scope, while Wayfinder children inherit or select an eligible subset.
+The distinct zero or more Projects to which a Record’s work relates, explicitly selected and fixed when the Record is opened. An empty Project Scope identifies work outside any Project context but still within one Workspace; a non-empty scope tells agents which Projects may supply relevant context or receive changes; Spec children inherit their parent's scope, while Wayfinder children inherit or select an eligible subset.
 _Avoid_: project ownership, project assignment

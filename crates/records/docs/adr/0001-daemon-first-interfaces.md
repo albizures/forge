@@ -1,6 +1,6 @@
 # ADR-001: Daemon-First CLI and Web Interfaces
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-015](0015-one-local-daemon-over-an-owner-only-unix-socket.md). The body below is historical.
 - **Date:** 2026-10-19
 - **Decision scope:** Application interfaces, communication, and technology selection
 
