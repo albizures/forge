@@ -3,6 +3,7 @@ use super::{Caller, Stopped, setup_hook};
 use crate::{
     paths::printable,
     wire::{
+        doctor::Doctor,
         recover::RecoverWorktree,
         worktree::{
             CreateWorktree, Fact, ListWorktrees, RemoveWorktree, Safety, ShowWorktree, State,
@@ -33,6 +34,16 @@ enum Command {
     List(ListArgs),
     /// Remove a Managed Worktree and its folder, keeping its branch. Refused if it could lose work
     Remove(RemoveArgs),
+    /// Report drift between the Managed Worktrees, the Worktree Root and git, each with a command
+    /// to run. Changes nothing
+    Doctor(DoctorArgs),
+}
+
+#[derive(clap::Args)]
+struct DoctorArgs {
+    /// Only this Project's: a Slug, or a Project Reference <workspace-id>/<slug>
+    #[arg(long)]
+    project: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -99,7 +110,32 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         Command::Info(args) => info(args, caller),
         Command::List(args) => list(args, caller),
         Command::Remove(args) => remove(args, caller),
+        Command::Doctor(args) => doctor(args, caller),
     }
+}
+
+fn doctor(args: DoctorArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    let report = caller.client()?.call(&Doctor {
+        scope: caller.scope()?,
+        project: args.project,
+    })?;
+    let json = json!({"workspace": report.workspace, "findings": report.findings});
+    caller.show(&json, || {
+        if report.findings.is_empty() {
+            return format!("Workspace {}: no drift found.\n", report.workspace);
+        }
+        let mut shown = String::new();
+        for finding in &report.findings {
+            let _ = writeln!(
+                shown,
+                "{}: {}\n  run: {}",
+                finding.word.text(),
+                printable(&finding.message),
+                printable(&finding.suggestion)
+            );
+        }
+        shown
+    })
 }
 
 fn remove(args: RemoveArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {

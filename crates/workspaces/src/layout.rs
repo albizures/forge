@@ -137,6 +137,33 @@ pub(crate) fn prepare(root: &Path, slug: &Id) -> Result<(), Failure> {
     }
 }
 
+/// What the Worktree Root's `.gitignore` is, looked at without following a link.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Ignore {
+    /// It holds `*`, as it was written.
+    Intact,
+    Missing,
+    /// It holds something else, or is no plain file.
+    Altered,
+}
+
+/// The `.gitignore` of a Worktree Root that is a directory, and what it is. Reads only.
+pub(crate) fn ignore_file(root: &Path) -> (PathBuf, Ignore) {
+    let path = worktree_root(root).join(GITIGNORE);
+    let ignore = match fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ignore::Missing,
+        Ok(metadata) if metadata.is_file() => match fs::read_to_string(&path) {
+            Ok(held) if held == IGNORE_EVERYTHING => Ignore::Intact,
+            _ => Ignore::Altered,
+        },
+        _ => Ignore::Altered,
+    };
+    (path, ignore)
+}
+
+/// The rule its `.gitignore` holds, as it is shown.
+pub(crate) const IGNORE_RULE: &str = "*";
+
 fn cannot_make(path: &Path, error: &std::io::Error) -> Failure {
     Failure::refused(format!(
         "{} could not be made ({error}).",

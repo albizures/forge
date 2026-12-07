@@ -176,41 +176,72 @@ pub(crate) fn registration(
     path: &Path,
 ) -> Result<Registration, Failure> {
     let path = text(path)?;
-    let listing = match git.run(
+    Ok(registered_at(&listing(git, repository)?, path))
+}
+
+/// A worktree a Repository's git has registered, its main worktree included.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Registered {
+    /// As git holds it: absolute.
+    pub(crate) path: String,
+    pub(crate) locked: bool,
+}
+
+/// Every worktree a Repository's git has registered, read from
+/// `git worktree list --porcelain -z`, which changes nothing.
+pub(crate) fn registrations(git: &Git, repository: &Path) -> Result<Vec<Registered>, Failure> {
+    Ok(entries(&listing(git, repository)?))
+}
+
+fn listing(git: &Git, repository: &Path) -> Result<String, Failure> {
+    match git.run(
         repository,
         ceiling(repository),
         &["worktree", "list", "--porcelain", "-z"],
     )? {
-        Outcome::Succeeded(listing) => listing,
-        Outcome::Failed(said) => {
-            return Err(Failure::new(
-                Word::GitFailed,
-                format!(
-                    "git could not list the worktrees of {}. git said: {}",
-                    printable(&repository.display().to_string()),
-                    printable(&said)
-                ),
-            ));
-        }
-    };
-    Ok(registered_at(&listing, path))
+        Outcome::Succeeded(listing) => Ok(listing),
+        Outcome::Failed(said) => Err(Failure::new(
+            Word::GitFailed,
+            format!(
+                "git could not list the worktrees of {}. git said: {}",
+                printable(&repository.display().to_string()),
+                printable(&said)
+            ),
+        )),
+    }
 }
 
-/// Finds a path in a NUL-separated worktree listing: one field per line of the porcelain form,
-/// each worktree's fields ended by an empty one.
+/// Finds a path in a NUL-separated worktree listing.
 fn registered_at(listing: &str, path: &str) -> Registration {
-    let mut found = Registration::None;
+    match entries(listing)
+        .into_iter()
+        .find(|entry| entry.path == path)
+    {
+        None => Registration::None,
+        Some(Registered { locked: true, .. }) => Registration::Locked,
+        Some(_) => Registration::Registered,
+    }
+}
+
+/// The worktrees in a NUL-separated worktree listing: one field per line of the porcelain form,
+/// each worktree's fields ended by an empty one.
+fn entries(listing: &str) -> Vec<Registered> {
+    let mut found: Vec<Registered> = Vec::new();
     let mut here = false;
     for field in listing.split('\0') {
         if let Some(at) = field.strip_prefix("worktree ") {
-            here = at == path;
-            if here {
-                found = Registration::Registered;
-            }
+            found.push(Registered {
+                path: at.to_owned(),
+                locked: false,
+            });
+            here = true;
         } else if field.is_empty() {
             here = false;
-        } else if here && (field == "locked" || field.starts_with("locked ")) {
-            return Registration::Locked;
+        } else if here
+            && (field == "locked" || field.starts_with("locked "))
+            && let Some(last) = found.last_mut()
+        {
+            last.locked = true;
         }
     }
     found
