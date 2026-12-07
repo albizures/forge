@@ -85,7 +85,7 @@ You may also Spawn an Agent yourself, from a shell in herdr. It prints your Inst
 `forge-broker instructions`, and cannot reply to you through the broker:
 
 ```sh
-forge-broker spawn claude --operator --name fixer --cwd /home/a/projects/app <<'EOF'
+forge-broker spawn claude --operator --name fixer --cwd /path/to/app <<'EOF'
 Fix the failing test in crates/app. Stop when it passes.
 EOF
 ```
@@ -163,8 +163,9 @@ forge-broker daemon run --dir ~/.local/share/forge-broker
 - Exit 8 means another start cannot help: a migration failed, or the database was refused, as in
   [Restore a backup](#restore-a-backup). Do not restart it then. Any other failure, such as a
   second daemon on the same directory, may pass.
-- `FORGE_BROKER_DIR` is the only Forge variable the broker reads. On Spawn it also copies
-  `FORGE_HOME` and `FORGE_PROFILE` into the Child's environment without interpreting them.
+- `FORGE_BROKER_DIR` and `FORGE_BROKER_LOG` are the only Forge variables the broker reads. On Spawn
+  it also copies `FORGE_HOME` and `FORGE_PROFILE` into the Child's environment without interpreting
+  them.
 
 Upgrades and rollbacks are then yours: stop the daemon, put the other binary in place, run
 `forge-broker contract restore --dir ~/.local/share/forge-broker` with it when going back, and

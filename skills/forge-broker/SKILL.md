@@ -26,7 +26,7 @@ Text goes on stdin, in a quoted heredoc, so the shell leaves backticks and `$` a
 
 ```sh
 forge-broker send reviewer --request <<'EOF'
-Review the diff of branch feat/x in /home/a/projects/app. Reply with the problems found, or "none".
+Review the diff of branch feat/x in /path/to/app. Reply with the problems found, or "none".
 EOF
 ```
 
