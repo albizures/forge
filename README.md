@@ -130,8 +130,9 @@ npx skills add mattpocock/skills --skill grill-me writing-for-agents improve-cod
 
 | Skill | Description |
 | --- | --- |
-| [forge](skills/forge/SKILL.md) | Track work in Forge: Records, claiming and completing Tasks, ready work, Checks and Findings, and worktrees. |
-| [spec](skills/spec/SKILL.md) | Publish a Spec and plan it into a linear chain of Tasks, or add missing Tasks to its plan. Requires the `forge` skill. |
+| [forge-records](skills/forge-records/SKILL.md) | Track work in forge-records: Workspace and Project scope, Records and their lifecycle, claiming and finishing Tasks, ready work, Checks and Findings, and working a Task in a Managed Worktree. Requires an installed [forge-records](crates/records/README.md), and the `forge-workspaces` skill for worktrees. |
+| [forge-workspaces](skills/forge-workspaces/SKILL.md) | Create, inspect and remove Managed Worktrees, find which Workspace, Project or worktree a folder is in, and check that forge-workspaces and forge-records agree on this machine's Workspaces and Projects. Requires an installed [forge-workspaces](crates/workspaces/README.md). |
+| [spec](skills/spec/SKILL.md) | Publish a Spec and plan it into a linear chain of Tasks, or add missing Tasks to its plan. Requires the `forge-records` skill. |
 | [grilling](skills/grilling/SKILL.md) | Stress-test a plan or idea through structured questions and explicit decisions. |
 | [forge-broker](skills/forge-broker/SKILL.md) | Exchange Messages with other running coding agents and spawn new ones. Requires an installed [forge-broker](crates/broker/README.md). |
 | [domain-modeling](skills/domain-modeling/SKILL.md) | Clarify domain terminology, maintain a glossary, and record architectural decisions. |
@@ -139,15 +140,45 @@ npx skills add mattpocock/skills --skill grill-me writing-for-agents improve-cod
 | [review-coding-standards](skills/review-coding-standards/SKILL.md) | Review code changes against the project's coding standards. |
 
 Each skill directory is directly installable and includes its required local
-references. To install `spec` individually, also install its named dependency:
+references. To install skills individually, name them, together with the
+skills they require:
 
 ```sh
-npx skills add albizures/forge --skill spec forge
+npx skills add albizures/forge --skill forge-records forge-workspaces
+npx skills add albizures/forge --skill spec forge-records forge-workspaces
+npx skills add albizures/forge --skill grilling forge-broker domain-modeling review-implementation review-coding-standards
 ```
 
 Agents resolve dependencies by skill name, not relative installation paths. A
-missing dependency is reported for user-controlled installation. The Forge skill
-uses installed CLI help; no Forge source checkout or online manual is required.
+missing dependency is reported for user-controlled installation. The
+`forge-records` and `forge-workspaces` skills use the installed CLIs' help; no
+Forge source checkout or online manual is required.
+
+### Agent workflow
+
+The Tools never call each other; the skills compose them. A Spec is settled
+with `grilling`, published and planned into a chain of Tasks with `spec`, and
+each ready Task is worked with `forge-records`, which takes the agent through
+three steps in order:
+
+1. **Start the Task.** `forge-records record start` claims it; a refused start
+   means the Task is taken or not ready, and nothing is built.
+2. **Create its worktree.** `forge-workspaces worktree create` makes a Managed
+   Worktree of the Task's Project, with the Task's Record Identifier as the
+   Worktree Id and `task/<id>` as its branch unless the Task names another.
+3. **Record the Checkout.** `forge-records checkout set` stores the worktree's
+   path as the Task's Checkout, so anyone reading the Task can find its work.
+
+Steps 2 and 3 are safe to repeat after a failure; step 1 is never undone. The
+agent works in the worktree, records reviews from `review-implementation` and
+`review-coding-standards` as Checks and Findings on the Task, and marks it
+Done. Once the branch is pushed it removes the worktree with
+`forge-workspaces worktree remove`; the Task keeps its Checkout.
+
+The Operator registers Workspaces and Projects in both Tools, links the
+Workspace Root with a Workspace Marker, and runs the daemons through `forgeup`.
+The `forge-workspaces` skill's drift check reports where the two Tools disagree
+and names the Operator's fix.
 
 ## Documentation
 
