@@ -25,13 +25,13 @@ Every command takes `--json` and then prints one JSON object on standard output.
 forge-records here --json
 ```
 
-It gives the selected `workspace`, the `source` it was chosen from and the Workspace's `projects`, each with its Project Reference (`factory/forge`). Every command chooses its Workspace before it runs:
+Its `projects` lists the selected Workspace's Project References, such as `factory/forge`. Every command chooses its Workspace before it runs:
 
 1. `--workspace <id>`;
 2. else the Workspace of a Project Reference given as `--project`, such as `--project factory/forge`;
 3. else the nearest `.forge-records` Workspace Marker at or above the current folder.
 
-- A Record id alone never selects a Workspace. Outside every linked folder, add `--workspace`, as in `forge-records record show 44 --workspace factory`.
+- A Record Identifier alone never selects a Workspace. Outside every linked folder, add `--workspace`, as in `forge-records record show 44 --workspace factory`.
 - `workspace-selection-required`: nothing selects a Workspace. Ask which one is meant; linking folders is the Operator's.
 - forge-records never finds a Project from the current folder, not even inside a Repository or a Managed Worktree. Pass `--project` wherever Project Scope matters, and confirm the Project first. If it isn't among `projects`, ask; don't register it.
 
@@ -94,7 +94,7 @@ forge-records ready --json
 forge-records ready --blocked --json
 ```
 
-Add `--planning` for Specs, Wayfinders and Initiatives, `--include-hitl` for Grillings, and `--blocked` for what can't start yet. With `--json`, `blocked_by` lists unfinished prerequisite ids and `open_parent_spec` names an Open parent Spec. `record list --status open` is an inventory, not a readiness guarantee.
+Add `--planning` for Specs, Wayfinders and Initiatives, `--include-hitl` for Grillings, and `--blocked` for what can't start yet. `record list --status open` is an inventory, not a readiness guarantee.
 
 ## Checks and Findings
 
@@ -116,10 +116,10 @@ forge-records record finding list 44 --open
 
 **Required skill: `forge-workspaces`**, for this section only. Resolve it through your available skills and follow it for `create`, its states, reruns and removal. If it is unavailable, stop and ask the user to install it with `npx skills add albizures/forge --skill forge-workspaces`.
 
-The Task's Record id is the Worktree Id. Run these steps in order:
+The Task's Record Identifier is the Worktree Id. Run these steps in order:
 
 1. Claim the Task with `forge-records record start <id>`, as above. If it is refused, stop and report; build nothing.
-2. Find the Project. `.project_scope.project_slugs` in `forge-records record show <id> --json` holds the Task's one Project Reference, such as `factory/forge`. If it is empty, ask which Repository is meant; never guess.
+2. Find the Project. `.project_scope.project_slugs` in `forge-records record show <id> --json` holds the Task's one Project Reference, such as `factory/forge`. If it is empty, ask which Project is meant; never guess.
 3. Create the worktree with that Project Reference, the id, and the branch from [Where a Task's code starts](#where-a-tasks-code-starts). A new branch needs `--base`:
 
    ```sh
@@ -129,7 +129,7 @@ The Task's Record id is the Worktree Id. Run these steps in order:
 4. Record it as the Task's Checkout, with the path from `.worktree.path` in step 3's answer:
 
    ```sh
-   forge-records checkout set 44 /home/a/projects/factory/.forge-workspaces/forge/44 --json
+   forge-records checkout set 44 /home/me/work/factory/.forge-workspaces/forge/44 --json
    ```
 
 Then work in that path, only once `.worktree.state` is `ready`.
@@ -142,10 +142,10 @@ Then work in that path, only once `.worktree.state` is `ready`.
 
 - Never undo step 1: don't reopen the Task because step 3 or 4 failed.
 - A `hook-pending` worktree is retried by rerunning `create` as above. A Setup Hook you can't fix goes to the Operator, as the `forge-workspaces` skill says.
-- `checkout-unlinked`: no Workspace Marker covers the worktree. Managed Worktrees live under `<workspace-root>/.forge-workspaces/`, so only a marker at or above the Workspace Root covers them. Ask the Operator to run `forge-records workspace link factory /home/a/projects/factory`.
+- `checkout-unlinked`: no Workspace Marker covers the worktree. Managed Worktrees live under `<workspace-root>/.forge-workspaces/`, so a marker covers them only when it is at the Workspace Root or committed in the Repository, which checks it out into every worktree. Ask the Operator to run `forge-records workspace link factory /home/me/work/factory`.
 - `checkout-exists`: the Task already records another folder. Ask before replacing it with `--replace`.
 
-Starting inside an existing worktree, `forge-workspaces here --json` gives `.worktree.id`, the Worktree Id, which is the Task's Record id: read the Task with `forge-records record show <id>`.
+Starting inside an existing worktree, `forge-workspaces here --json` gives `.worktree.id`, the Worktree Id, which is the Task's Record Identifier: read the Task with `forge-records record show <id>`.
 
 When the Task is Done and its branch is pushed, remove the worktree. The Task keeps its Checkout as the record of where its work was done:
 
@@ -173,24 +173,18 @@ forge-records stores no branch or base; the Bodies, resolutions and Comments car
 
 ## Failures
 
-A failure prints `forge-records: <word>: <message>` on standard error, maybe with a `hint:` line naming a command. With `--json`, standard output also holds `{"error":{"word":…,"message":…}}`.
+A failure prints `forge-records: <word>: <message>` on standard error, maybe with a `hint:` line naming a command; with `--json`, the word is also in `.error.word`. Most words are refusals: follow the rules above, or the hint. These need more:
 
-| Exit | Meaning | Do |
-|---|---|---|
-| 0 | Done | Read the answer |
-| 1 | Refused, as the word says | Follow the rules above, or the hint |
-| 2 | `usage`: wrong arguments | `--help` |
-| 6 | `daemon-unavailable`, `version-mismatch` or `unsupported` | Stop and tell the Operator |
-| 7 | `unknown`: it may or may not have happened | `record show` or `record updates` before repeating anything |
-
-**`daemon-unavailable`** is the Operator's to fix, with `forgeup start records`. Never start a daemon yourself. When it says the operation may have completed, check with `record show` or `record updates` before running it again.
+- `usage`: wrong arguments. Check `--help`.
+- `daemon-unavailable`, `version-mismatch`, `unsupported`: stop and tell the Operator. `daemon-unavailable` is theirs to fix, with `forgeup start records`; never start a daemon yourself.
+- `unknown`, or a `daemon-unavailable` that says the operation may have completed: it may or may not have happened. Check with `record show` or `record updates` before running it again.
 
 ## Left to the Operator
 
 Ask the Operator, naming the command, rather than running any of these:
 
 - registering or removing Workspaces and Projects, and changing a Project's Remote URL;
-- linking and unlinking folders with Workspace Markers, such as `forge-records workspace link factory /home/a/projects/factory`;
+- linking and unlinking folders with Workspace Markers, such as `forge-records workspace link factory /home/me/work/factory`;
 - the worktree actions the `forge-workspaces` skill leaves to them: Setup Hook edits, forced removal and `recover`;
 - starting, stopping and upgrading either daemon, through forgeup.
 

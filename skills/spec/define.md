@@ -31,6 +31,6 @@ The following is a command-shape example, not a script. Substitute the inspected
 forge-records spec open --project factory/forge --body -
 ```
 
-Use repeatable `--generated-by` for actual source Records when applicable; a conversation alone has no Record ID. Provenance is not parentage or an execution dependency. If an Initiative attachment is warranted by the existing context, use the documented relationship command after creation; do not invent creation flags.
+Use repeatable `--generated-by` for actual source Records when applicable; a conversation alone has no Record Identifier. Provenance is not parentage or an execution dependency. If an Initiative attachment is warranted by the existing context, use the documented relationship command after creation; do not invent creation flags.
 
 Report the new Spec ID and a concise summary. Leave source Records and the Spec's lifecycle unchanged. If the user also asked for Tasks, continue with [to-tasks.md](to-tasks.md) on the new Spec; otherwise stop here.

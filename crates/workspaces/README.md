@@ -77,7 +77,7 @@ forgeup restart workspaces
 Register a Workspace with its root, then its Projects with their Repositories. From the root:
 
 ```sh
-cd /home/a/projects/factory
+cd /home/me/work/factory
 forge-workspaces workspace add factory
 forge-workspaces project add forge forge
 forge-workspaces project add life-engine life-engine --setup-hook 'pnpm install --frozen-lockfile'
@@ -113,7 +113,7 @@ forge-workspaces project edit forge --clear-setup-hook
 forge-workspaces project move forge tools/forge
 forge-workspaces project remove forge
 forge-workspaces workspace list
-forge-workspaces workspace move factory /home/a/work/factory
+forge-workspaces workspace move factory /home/me/src/factory
 forge-workspaces workspace remove factory
 ```
 
@@ -130,7 +130,7 @@ forge-workspaces workspace remove factory
 With `--json`, a Project is shown as
 
 ```json
-{"facts":[],"reference":"factory/forge","repository":"forge","repository_path":"/home/a/projects/factory/forge","setup_hook":null,"slug":"forge","workspace":"factory"}
+{"facts":[],"reference":"factory/forge","repository":"forge","repository_path":"/home/me/work/factory/forge","setup_hook":null,"slug":"forge","workspace":"factory"}
 ```
 
 where `repository` is relative to the root, `setup_hook` is the command or `null`, and `facts` holds
@@ -138,8 +138,8 @@ where `repository` is relative to the root, `setup_hook` is the command or `null
 
 | Command | `--json` answer |
 | --- | --- |
-| `workspace add` | `{"added":true,"workspace":{"id":"factory","root":"/home/a/projects/factory"}}` |
-| `workspace list` | `{"workspaces":[{"id":"factory","root":"/home/a/projects/factory"}]}` |
+| `workspace add` | `{"added":true,"workspace":{"id":"factory","root":"/home/me/work/factory"}}` |
+| `workspace list` | `{"workspaces":[{"id":"factory","root":"/home/me/work/factory"}]}` |
 | `workspace move` | `{"moved":true,"workspace":{"id":…,"root":…}}` |
 | `workspace remove` | `{"removed":true,"workspace":"factory"}` |
 | `project add` | `{"added":true,"project":{…}}` |
@@ -186,13 +186,12 @@ outside every Managed Worktree, and in a root outside every Project, it reports 
 Outside every root it fails with `not-in-workspace`. With `--json`:
 
 ```json
-{"workspace":{"id":"factory","root":"/home/a/projects/factory"},"project":{"reference":"factory/forge","repository":"forge","repository_path":"/home/a/projects/factory/forge"},"worktree":{"id":"t1","path":"/home/a/projects/factory/.forge-workspaces/forge/t1","state":"ready","branch":"t1"}}
+{"workspace":{"id":"factory","root":"/home/me/work/factory"},"project":{"reference":"factory/forge","repository":"forge","repository_path":"/home/me/work/factory/forge"},"worktree":{"id":"t1","path":"/home/me/work/factory/.forge-workspaces/forge/t1","state":"ready","branch":"t1"}}
 ```
 
 `project` and `worktree` are left out when there is none. `branch` is `null` when the worktree's
-HEAD is detached. A skill can find an agent's Task from the
-Worktree Id when it used the Record id as Worktree Id; forge-workspaces gives the Worktree Id no
-meaning of its own.
+HEAD is detached. A skill can find an agent's Task from the Worktree Id when it used the
+Record Identifier as Worktree Id; forge-workspaces gives the Worktree Id no meaning of its own.
 
 ## Managed Worktrees
 
@@ -242,7 +241,7 @@ With `--json`, `create`, `recover` and `info` answer with the Managed Worktree, 
 says whether this run made it:
 
 ```json
-{"created":true,"worktree":{"branch":"t1","id":"t1","path":"/home/a/projects/factory/.forge-workspaces/forge/t1","project":"factory/forge","safety":{"blockers":[],"facts":["clean","head-in-remote-branch"],"removable":true},"slug":"forge","state":"ready","workspace":"factory"}}
+{"created":true,"worktree":{"branch":"t1","id":"t1","path":"/home/me/work/factory/.forge-workspaces/forge/t1","project":"factory/forge","safety":{"blockers":[],"facts":["clean","head-in-remote-branch"],"removable":true},"slug":"forge","state":"ready","workspace":"factory"}}
 ```
 
 `list` answers `{"workspace":"factory","worktrees":[…]}` with one such worktree each. `branch` is
@@ -381,7 +380,7 @@ For `gitignore-missing`, the suggestion is a shell command that writes the file 
 path quoted for the shell:
 
 ```sh
-printf '*\n' > /home/a/projects/factory/.forge-workspaces/.gitignore
+printf '*\n' > /home/me/work/factory/.forge-workspaces/.gitignore
 ```
 
 For `gitignore-altered` it deletes the file first, so that a link there is replaced rather than

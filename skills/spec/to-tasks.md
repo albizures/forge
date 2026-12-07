@@ -2,7 +2,7 @@
 
 Break a published Spec into a **Linear Task Plan**: tracer-bullet Tasks in one chain, each Waits-For the one before. The request authorizes creating the Tasks and starting an Open Spec; no further approval is needed. Working the Tasks is a separate workflow.
 
-Examples use illustrative IDs and selectors; substitute inspected values. A Record id alone never selects a Workspace: run every command where the same Workspace Marker selects it, or add the same `--workspace` to each, as the `forge-records` skill says.
+Examples use illustrative IDs and selectors; substitute inspected values. A Record Identifier alone never selects a Workspace: run every command where the same Workspace Marker selects it, or add the same `--workspace` to each, as the `forge-records` skill says.
 
 ## 1. Read the Spec and its Tasks
 
