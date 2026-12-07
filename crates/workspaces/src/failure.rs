@@ -96,7 +96,7 @@ pub enum Word {
     /// git has the worktree at the path locked, so nothing there is deleted, even with
     /// `--force`.
     WorktreeLocked,
-    /// No daemon answers.
+    /// No daemon can be reached, or it closed the connection before answering.
     DaemonUnavailable,
     VersionMismatch,
     StorageError,

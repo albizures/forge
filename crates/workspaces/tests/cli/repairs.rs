@@ -1,7 +1,7 @@
 //! Interrupted creates: a failed git step leaves a Managed Worktree `cleanup-required`, a crash
 //! leaves it `creating`, and rerunning `create` repairs either.
 use crate::support::{
-    DaemonProcess, Fault, GitWrapper, INJECTED, World, arg, branch, git, repository,
+    DaemonProcess, Fault, GitWrapper, INJECTED, SLOW, World, arg, branch, git, repository, short,
 };
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -49,6 +49,32 @@ fn state(world: &World, root: &Path, id: &str) -> Value {
         .in_directory(root)
         .json(&["worktree", "info", "forge", id])["worktree"]["state"]
         .clone()
+}
+
+/// Once the daemon has a request, the CLI waits for its answer however long git takes: only
+/// reaching the daemon is retried for a bounded time.
+#[test]
+fn a_slow_worktree_add_is_waited_for() {
+    let (world, wrapper) = faulty();
+    let (root, forge) = factory(&world);
+    wrapper.set(Fault::Slow);
+    let started = std::time::Instant::now();
+    let person = world.person().in_directory(&root);
+    let created = person.run_with(
+        short(),
+        &[
+            "worktree", "create", "forge", "t1", "--branch", "b1", "--base", "main", "--json",
+        ],
+    );
+    let created: Value = serde_json::from_str(&created.ok()).unwrap();
+    assert!(started.elapsed() >= SLOW);
+    assert!(SLOW > short().unavailable * 2);
+    assert_eq!(created["created"], true);
+    assert_eq!(created["worktree"]["state"], "ready");
+    assert_eq!(
+        registered(&forge),
+        [arg(&worktree_path(&root, "forge", "t1"))]
+    );
 }
 
 #[test]

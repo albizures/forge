@@ -436,7 +436,7 @@ The failure words are stable, and skills may test for them:
 | `setup-hook-failed` | 1 | the Setup Hook failed, and the worktree stays `hook-pending` |
 | `unsafe-removal` | 1 | `remove` without `--force` of a worktree with blockers |
 | `worktree-locked` | 1 | git has the worktree locked, so nothing is deleted |
-| `daemon-unavailable` | 6 | no daemon answered |
+| `daemon-unavailable` | 6 | no daemon could be reached, or it closed the connection before answering |
 | `version-mismatch` | 6 | the CLI and the daemon speak different protocols |
 | `storage-error` | 6 | the daemon could not use its database, such as on a full disk |
 | `unsupported` | 6 | not on this platform |
@@ -448,6 +448,12 @@ When no daemon answers, every command retries for 5 s, then fails with `daemon-u
 exit 6. The message says `no socket` when there is no `workspaces.sock`, and `stale socket` when the
 daemon that made it no longer runs, and asks the Operator to run `forgeup start workspaces`. The CLI
 never starts the daemon or opens the database itself.
+
+Only reaching the daemon is retried. Once the daemon has a request, the CLI waits for its answer as
+long as it takes, such as a `create` queued behind others or a slow `git worktree add`, and never
+sends it again. If the daemon closes the connection before answering, the command fails with
+`daemon-unavailable` saying the operation may have completed: check with `forgeup status` and
+`worktree info` before running it again.
 
 ## Upgrade
 

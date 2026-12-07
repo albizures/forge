@@ -236,7 +236,10 @@ fn inside_a_managed_worktree_here_reports_it_before_any_repository_holding_it() 
     let person = world.person().in_directory(&worktree);
     assert_eq!(person.json(&["here"])["worktree"]["branch"], Value::Null);
     assert!(
-        person.run(&["here"]).ok().ends_with("branch           (none)\n"),
+        person
+            .run(&["here"])
+            .ok()
+            .ends_with("branch           (none)\n"),
         "a detached HEAD"
     );
     // A folder beside it that no stored worktree has, and one of an unknown Project.
