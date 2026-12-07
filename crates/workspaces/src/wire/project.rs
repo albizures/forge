@@ -1,4 +1,4 @@
-//! Registering, listing, inspecting and editing Projects.
+//! Registering, listing, inspecting, editing, moving and removing Projects.
 use super::{Operation, scope::Scope};
 use crate::ids::Id;
 use serde::{Deserialize, Serialize};
@@ -104,4 +104,45 @@ pub(crate) struct EditProject {
 impl Operation for EditProject {
     const PATH: &'static str = "/project/edit";
     type Answer = Project;
+}
+
+/// Re-points a Project at another Repository in its Workspace Root.
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct MoveProject {
+    pub(crate) scope: Scope,
+    pub(crate) project: String,
+    /// Absolute, as the CLI was given it.
+    pub(crate) path: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct ProjectMoved {
+    pub(crate) project: Project,
+    /// False when it was already there.
+    pub(crate) moved: bool,
+}
+
+impl Operation for MoveProject {
+    const PATH: &'static str = "/project/move";
+    type Answer = ProjectMoved;
+}
+
+/// Removes a Project's registration. Its Repository is left as it is.
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct RemoveProject {
+    pub(crate) scope: Scope,
+    pub(crate) project: String,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct ProjectRemoved {
+    /// `<workspace-id>/<slug>`.
+    pub(crate) reference: String,
+    /// False when no such Project was registered, as after an earlier attempt.
+    pub(crate) removed: bool,
+}
+
+impl Operation for RemoveProject {
+    const PATH: &'static str = "/project/remove";
+    type Answer = ProjectRemoved;
 }

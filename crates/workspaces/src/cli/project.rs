@@ -2,7 +2,9 @@
 use super::{Caller, Stopped, text};
 use crate::{
     paths::printable,
-    wire::project::{AddProject, EditProject, ListProjects, Project, ShowProject},
+    wire::project::{
+        AddProject, EditProject, ListProjects, MoveProject, Project, RemoveProject, ShowProject,
+    },
 };
 use serde_json::json;
 use std::{fmt::Write as _, path::PathBuf};
@@ -24,6 +26,12 @@ enum Command {
     Info(InfoArgs),
     /// Set or clear a Project's Setup Hook
     Edit(EditArgs),
+    /// Re-point a Project at its Repository's new place in the same Workspace Root. Refused while
+    /// the Project has Managed Worktrees
+    Move(MoveArgs),
+    /// Remove a Project's registration. Refused while the Project has Managed Worktrees; its
+    /// Repository is left as it is
+    Remove(RemoveArgs),
 }
 
 #[derive(clap::Args)]
@@ -58,12 +66,29 @@ struct EditArgs {
     clear_setup_hook: bool,
 }
 
+#[derive(clap::Args)]
+struct MoveArgs {
+    /// The Project: a Slug, or a Project Reference <workspace-id>/<slug>
+    project: String,
+    /// The Repository's new place: the top level of a repository's main worktree, inside the
+    /// Workspace Root
+    new_path: PathBuf,
+}
+
+#[derive(clap::Args)]
+struct RemoveArgs {
+    /// The Project: a Slug, or a Project Reference <workspace-id>/<slug>
+    project: String,
+}
+
 pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     match args.command {
         Command::Add(args) => add(args, caller),
         Command::List => list(caller),
         Command::Info(args) => info(args, caller),
         Command::Edit(args) => edit(args, caller),
+        Command::Move(args) => r#move(args, caller),
+        Command::Remove(args) => remove(args, caller),
     }
 }
 
@@ -189,6 +214,43 @@ fn edit(args: EditArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
             printable(hook)
         ),
         None => format!("Project {} now has no Setup Hook\n", project.reference),
+    })
+}
+
+fn r#move(args: MoveArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    let path = caller.absolute(&args.new_path)?;
+    let moved = caller.client()?.call(&MoveProject {
+        scope: caller.scope()?,
+        project: args.project,
+        path: text(&path)?,
+    })?;
+    let project = moved.project;
+    let json = json!({"project": project, "moved": moved.moved});
+    caller.show(&json, || {
+        let (reference, repository) = (&project.reference, printable(&project.repository));
+        if moved.moved {
+            format!("moved Project {reference} to its Repository at {repository}\n")
+        } else {
+            format!("Project {reference} was already at {repository}\n")
+        }
+    })
+}
+
+fn remove(args: RemoveArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    let removed = caller.client()?.call(&RemoveProject {
+        scope: caller.scope()?,
+        project: args.project,
+    })?;
+    let json = json!({"project": removed.reference, "removed": removed.removed});
+    caller.show(&json, || {
+        if removed.removed {
+            format!("removed Project {}\n", removed.reference)
+        } else {
+            format!(
+                "no Project {} is registered: nothing was removed\n",
+                removed.reference
+            )
+        }
     })
 }
 
