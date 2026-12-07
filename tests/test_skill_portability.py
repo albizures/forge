@@ -84,7 +84,11 @@ class SkillPortabilityTests(unittest.TestCase):
         self.assertIn("starting branch", mode)
 
     def test_tracker_skills_teach_no_removed_behaviour(self):
-        documents = [SKILLS / "forge" / "SKILL.md", *sorted((SKILLS / "spec").glob("*.md"))]
+        documents = [
+            SKILLS / "forge" / "SKILL.md",
+            *sorted((SKILLS / "forge-workspaces").glob("*.md")),
+            *sorted((SKILLS / "spec").glob("*.md")),
+        ]
         removed = (
             "dispatch",
             "assignment",
