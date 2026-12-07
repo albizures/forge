@@ -18,7 +18,6 @@ use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 mod checks;
 mod completion;
 mod lifecycle;
-mod record_browsing;
 mod record_workspaces;
 mod schema_compatibility;
 pub mod upgrade;
@@ -962,13 +961,6 @@ impl RecordRepository for SqliteProjectRepository {
         let grilling = load_record(&transaction, grilling_id)?;
         transaction.commit().map_err(storage_error)?;
         Ok(grilling)
-    }
-
-    fn record_dates(
-        &self,
-        id: u64,
-    ) -> Result<forge_records_app::record_browsing::RecordDates, RegistrationError> {
-        record_browsing::record_dates(self, id)
     }
 
     fn list_records(&self, filter: &RecordListFilter) -> Result<Vec<Record>, RegistrationError> {

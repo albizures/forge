@@ -186,7 +186,7 @@ impl Application {
     }
 }
 
-/// What `record show` and the browser say about a Record's notes.
+/// What `record show` says about a Record's notes.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct RecordNotes {
     pub open_findings: u64,
