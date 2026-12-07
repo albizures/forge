@@ -264,14 +264,8 @@ pub(crate) fn discard(
         Some(repository) => registration(git, repository, &path)?,
         None => GitRegistration::Unregistered,
     };
-    if registration == GitRegistration::Locked {
-        return Err(Failure::new(
-            Word::WorktreeLocked,
-            format!(
-                "git has the worktree at {} locked, so it is not deleted. Unlock it with git worktree unlock, or move what you need out of it first.",
-                shown()
-            ),
-        ));
+    if let (Some(repository), GitRegistration::Locked) = (repository, registration) {
+        return Err(locked(repository, &path));
     }
     // `remove_dir_all` deletes links inside the folder, never what they point at.
     match fs::remove_dir_all(&path) {
@@ -301,6 +295,18 @@ pub(crate) fn discard(
         }
     }
     Ok(())
+}
+
+/// The refusal for a worktree git has locked: nothing deletes it, `--force` included.
+pub(crate) fn locked(repository: &Path, path: &Path) -> Failure {
+    let path = printable(&path.display().to_string());
+    Failure::new(
+        Word::WorktreeLocked,
+        format!(
+            "git has the worktree at {path} locked, so nothing deletes it. Unlock it with git -C {} worktree unlock {path} first, or move what you need out of it.",
+            printable(&repository.display().to_string())
+        ),
+    )
 }
 
 /// Has git remove a registered linked worktree and its folder, never its branch. Without `force`

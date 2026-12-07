@@ -470,7 +470,7 @@ fn force_never_removes_a_locked_worktree() {
         assert_eq!(
             message,
             format!(
-                "git has the Managed Worktree factory/forge t1 at {0} locked, so it is not removed, even with --force. Unlock it with git -C {1} worktree unlock {0} first.",
+                "git has the worktree at {0} locked, so nothing deletes it. Unlock it with git -C {1} worktree unlock {0} first, or move what you need out of it.",
                 arg(&path),
                 arg(&forge)
             )

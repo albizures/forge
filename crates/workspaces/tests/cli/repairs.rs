@@ -232,8 +232,9 @@ fn a_locked_leftover_or_a_redirected_path_is_never_deleted_by_a_repair() {
     assert_eq!(
         message,
         format!(
-            "git has the worktree at {} locked, so it is not deleted. Unlock it with git worktree unlock, or move what you need out of it first.",
-            arg(&t1)
+            "git has the worktree at {0} locked, so nothing deletes it. Unlock it with git -C {1} worktree unlock {0} first, or move what you need out of it.",
+            arg(&t1),
+            arg(&forge)
         )
     );
     assert_eq!(

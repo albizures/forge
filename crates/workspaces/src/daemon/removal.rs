@@ -80,7 +80,7 @@ fn take_off_disk(
     if let Some(repository) = repository {
         let registration = linked::registration(&shared.git, repository, &path)?;
         if registration == GitRegistration::Locked {
-            return Err(locked(worktree, repository));
+            return Err(linked::locked(repository, &path));
         }
         let usable = !missing && !worktree.safety.has(Fact::GitMetadataInvalid);
         if registration == GitRegistration::Registered && usable {
@@ -130,17 +130,4 @@ fn unsafe_removal(worktree: &Worktree) -> Failure {
         "forge-workspaces worktree info {} {}",
         worktree.project, worktree.id
     ))
-}
-
-fn locked(worktree: &Worktree, repository: &Path) -> Failure {
-    let path = printable(&worktree.path);
-    Failure::new(
-        Word::WorktreeLocked,
-        format!(
-            "git has the Managed Worktree {} {} at {path} locked, so it is not removed, even with --force. Unlock it with git -C {} worktree unlock {path} first.",
-            worktree.project,
-            worktree.id,
-            printable(&repository.display().to_string())
-        ),
-    )
 }
