@@ -4,7 +4,7 @@ use crate::{Caller, client::answer, failure::Failure};
 use clap::{Args, Subcommand};
 use forge_records_rpc::{
     ProjectAddRequest, ProjectApiClient, ProjectEditRequest, ProjectListRequest,
-    ProjectRemoveRequest, ProjectResponse, RecordSelection, SelectedRecordRequest,
+    ProjectRemoveRequest, ProjectResponse,
 };
 
 #[derive(Debug, Args)]
@@ -45,17 +45,14 @@ enum ProjectCommand {
 }
 
 pub(super) async fn run(args: ProjectArgs, caller: &mut Caller<'_>) -> Result<(), Failure> {
-    let client = caller.client()?;
-    let selection = RecordSelection {
-        workspace: caller.workspace.clone(),
-        cwd: Some(caller.cwd()?),
-    };
     match args.command {
         ProjectCommand::Add { slug, remote_url } => {
-            let project = answer(client.add(selected_with(
-                &selection,
-                ProjectAddRequest { slug, remote_url },
-            )))
+            let endpoint = caller.endpoint()?;
+            let project = answer(
+                endpoint
+                    .client
+                    .add(endpoint.selected(ProjectAddRequest { slug, remote_url })),
+            )
             .await
             .map_err(|failure| {
                 if failure.word == "project-exists" {
@@ -67,9 +64,10 @@ pub(super) async fn run(args: ProjectArgs, caller: &mut Caller<'_>) -> Result<()
             caller.show(&project, || project.reference.clone())
         }
         ProjectCommand::List => {
+            let endpoint = caller.endpoint()?;
             let list = answer(ProjectApiClient::list(
-                &client,
-                selected_with(&selection, ProjectListRequest {}),
+                &endpoint.client,
+                endpoint.selected(ProjectListRequest {}),
             ))
             .await?;
             caller.show(&list, || {
@@ -81,20 +79,22 @@ pub(super) async fn run(args: ProjectArgs, caller: &mut Caller<'_>) -> Result<()
             remote_url,
             clear_remote_url: _,
         } => {
-            let project = answer(client.edit(selected_with(
-                &selection,
-                ProjectEditRequest {
-                    project,
-                    remote_url,
-                },
-            )))
+            let endpoint = caller.endpoint_for(&[&project])?;
+            let project = answer(endpoint.client.edit(endpoint.selected(ProjectEditRequest {
+                project,
+                remote_url,
+            })))
             .await?;
             caller.show(&project, || row(&project))
         }
         ProjectCommand::Remove { project } => {
-            let removed =
-                answer(client.remove(selected_with(&selection, ProjectRemoveRequest { project })))
-                    .await?;
+            let endpoint = caller.endpoint_for(&[&project])?;
+            let removed = answer(
+                endpoint
+                    .client
+                    .remove(endpoint.selected(ProjectRemoveRequest { project })),
+            )
+            .await?;
             caller.show(&removed, || format!("Removed {}", removed.reference))
         }
     }
@@ -107,12 +107,4 @@ fn row(project: &ProjectResponse) -> String {
         project.reference,
         project.remote_url.as_deref().unwrap_or_default()
     )
-}
-
-/// A request routed by `--workspace` and the working directory, as Record requests are.
-fn selected_with<T>(selection: &RecordSelection, record: T) -> SelectedRecordRequest<T> {
-    SelectedRecordRequest {
-        selection: selection.clone(),
-        record,
-    }
 }

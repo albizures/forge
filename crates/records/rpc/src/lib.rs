@@ -10,6 +10,8 @@ pub use forge_records_app::checks::{Check, CurrentVerdict, Label, NewCheck, Verd
 pub use forge_records_app::findings::{
     Finding, FindingAction, FindingActivity, FindingNote, FindingState, RecordNotes,
 };
+/// The id rule that Workspace Ids and Slugs follow, which the CLI also checks in Workspace Markers.
+pub use forge_records_app::follows_the_rule;
 pub use record_selection::*;
 
 use forge_records_app::{

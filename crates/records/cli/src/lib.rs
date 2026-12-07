@@ -12,9 +12,11 @@ mod commands;
 mod daemon;
 mod failure;
 mod limits;
+mod marker;
 mod paths;
 mod record_selection;
 mod requests;
+mod selection;
 
 pub use client::Client;
 pub use daemon::{Restored, Server};
@@ -73,12 +75,28 @@ impl Caller<'_> {
         Client::new(self.env, self.limits, self.build)
     }
 
-    /// Where Record calls go, routed by `--workspace` and the working directory.
+    /// Chooses the Workspace for a command naming `projects`, each a Project Reference or a
+    /// bare Slug.
+    fn select(&self, projects: &[&str]) -> Result<selection::Selected, Failure> {
+        selection::select(
+            self.workspace.as_deref(),
+            projects,
+            self.directory.as_deref(),
+        )
+    }
+
+    /// Where calls in the chosen Workspace go, for a command naming no Project.
     fn endpoint(&self) -> Result<RecordEndpoint, Failure> {
+        self.endpoint_for::<&str>(&[])
+    }
+
+    /// Where calls in the chosen Workspace go, for a command naming `projects`.
+    fn endpoint_for<S: AsRef<str>>(&self, projects: &[S]) -> Result<RecordEndpoint, Failure> {
+        let projects: Vec<&str> = projects.iter().map(AsRef::as_ref).collect();
+        let workspace = self.select(&projects)?.workspace;
         Ok(RecordEndpoint {
             client: self.client()?,
-            workspace: self.workspace.clone(),
-            cwd: Some(self.cwd()?),
+            workspace,
         })
     }
 
@@ -88,28 +106,9 @@ impl Caller<'_> {
             .as_ref()
             .map(|current| current.join(path))
             .or_else(|| path.is_absolute().then(|| path.to_owned()))
-            .ok_or_else(|| Failure::refused("refused", "the current directory cannot be read."))
-    }
-
-    /// The canonical working directory, as text, which is all the wire carries. The daemon never
-    /// uses its own.
-    fn cwd(&self) -> Result<String, Failure> {
-        let current = self.absolute(Path::new("."))?;
-        let cwd = std::fs::canonicalize(&current).map_err(|error| {
-            Failure::refused(
-                "refused",
-                format!(
-                    "the current directory {} cannot be resolved ({error}).",
-                    paths::printable(&current.to_string_lossy())
-                ),
-            )
-        })?;
-        cwd.to_str().map(str::to_owned).ok_or_else(|| {
-            Failure::refused(
-                "invalid-folder",
-                format!("{} is not UTF-8.", paths::printable(&cwd.to_string_lossy())),
-            )
-        })
+            .ok_or_else(|| {
+                Failure::refused("invalid-folder", "the current directory cannot be read.")
+            })
     }
 
     /// Prints a result: as JSON with `--json`, else as text for people.

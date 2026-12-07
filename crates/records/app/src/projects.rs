@@ -1,7 +1,6 @@
 //! Projects: a Slug in one Workspace with an optional Remote URL, named by a Project Reference.
 //! Records keeps no folder for a Project, never reads git and never infers a Project from a cwd.
 use crate::{Application, RegistrationError, ids};
-use std::path::Path;
 
 /// A Project registered in a Workspace.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -34,12 +33,7 @@ impl ProjectReference {
     /// # Errors
     /// Returns `invalid-project-reference` for an invalid Workspace Id or Slug.
     pub fn new(workspace_id: &str, slug: &str) -> Result<Self, RegistrationError> {
-        if workspace_id.is_empty()
-            || !workspace_id
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
-            || !ids::follows_the_rule(slug)
-        {
+        if !ids::follows_the_rule(workspace_id) || !ids::follows_the_rule(slug) {
             return Err(invalid_reference(&format!("{workspace_id}/{slug}")));
         }
         Ok(Self {
@@ -71,26 +65,6 @@ fn invalid_reference(value: &str) -> RegistrationError {
             "{value:?} is no Project Reference: name a Project <workspace>/<slug>, or by its Slug in the selected Workspace"
         ),
     )
-}
-
-/// Refuses a canonical Workspace root that lies in, or is, any folder named `.forge`, so Forge's
-/// own folders are never registered. Callers resolve symlinks first.
-/// # Errors
-/// Returns `reserved-root` naming the root.
-pub fn refuse_forge_folder(root: &Path, what: &str) -> Result<(), RegistrationError> {
-    if root
-        .components()
-        .any(|component| component.as_os_str() == ".forge")
-    {
-        return Err(RegistrationError::new(
-            "reserved-root",
-            format!(
-                "{what} `{}` lies under a folder named .forge, which holds Forge's own files",
-                root.display()
-            ),
-        ));
-    }
-    Ok(())
 }
 
 /// Durable Project registrations, partitioned by Workspace.
@@ -130,98 +104,88 @@ fn unsupported() -> RegistrationError {
 }
 
 impl Application {
-    /// Registers `slug` in the selected Workspace.
+    /// Registers `slug` in `workspace`.
     /// # Errors
-    /// Returns selection, `invalid-id`, `project-exists` or storage failures.
+    /// Returns `invalid-id`, `unknown-workspace`, `project-exists` or storage failures.
     pub fn add_project(
         &self,
-        workspace: Option<&str>,
+        workspace: &str,
         slug: &str,
         remote_url: Option<&str>,
-        cwd: &Path,
     ) -> Result<Project, RegistrationError> {
         ids::check_slug(slug)?;
-        let workspace = self.select_workspace(workspace, None, cwd)?;
         self.records.add_project(&Project {
-            workspace_id: workspace.id,
+            workspace_id: self.workspace(workspace)?.id,
             slug: slug.into(),
             remote_url: remote_url.map(Into::into),
         })
     }
 
-    /// Lists the selected Workspace's Projects.
+    /// Lists a Workspace's Projects.
     /// # Errors
-    /// Returns selection or storage failures.
-    pub fn projects(
-        &self,
-        workspace: Option<&str>,
-        cwd: &Path,
-    ) -> Result<Vec<Project>, RegistrationError> {
-        let workspace = self.select_workspace(workspace, None, cwd)?;
-        self.records.projects(&workspace.id)
+    /// Returns `unknown-workspace` or storage failures.
+    pub fn projects(&self, workspace: &str) -> Result<Vec<Project>, RegistrationError> {
+        self.records.projects(&self.workspace(workspace)?.id)
     }
 
-    /// Resolves a Project: a qualified reference names its Workspace, a bare Slug is in the
-    /// selected Workspace. Never inferred from the cwd's folder.
+    /// Resolves a Project: a qualified reference must name `workspace`, a bare Slug is in it.
+    /// Never inferred from a folder.
     /// # Errors
-    /// Returns conflicting selectors, missing selection, invalid references or `project-not-found`.
+    /// Returns `workspace-conflict`, invalid references or `project-not-found`.
     pub fn select_project(
         &self,
-        workspace: Option<&str>,
+        workspace: &str,
         project: &str,
-        cwd: &Path,
     ) -> Result<Project, RegistrationError> {
-        let reference = self.project_reference(workspace, project, cwd)?;
-        self.records.project(&reference)
+        self.records
+            .project(&project_reference(workspace, project)?)
     }
 
     /// Sets the Remote URL, or clears it with `None`.
     /// # Errors
-    /// Returns selection, reference, `project-not-found` or storage failures.
+    /// Returns `workspace-conflict`, reference, `project-not-found` or storage failures.
     pub fn edit_project(
         &self,
-        workspace: Option<&str>,
+        workspace: &str,
         project: &str,
         remote_url: Option<&str>,
-        cwd: &Path,
     ) -> Result<Project, RegistrationError> {
-        let reference = self.project_reference(workspace, project, cwd)?;
-        self.records.set_remote_url(&reference, remote_url)
+        self.records
+            .set_remote_url(&project_reference(workspace, project)?, remote_url)
     }
 
     /// Removes an unused Project and returns its reference.
     /// # Errors
-    /// Returns selection, reference, `project-not-found`, `project-in-use` or storage failures.
+    /// Returns `workspace-conflict`, reference, `project-not-found`, `project-in-use` or storage
+    /// failures.
     pub fn remove_project(
         &self,
-        workspace: Option<&str>,
+        workspace: &str,
         project: &str,
-        cwd: &Path,
     ) -> Result<ProjectReference, RegistrationError> {
-        let reference = self.project_reference(workspace, project, cwd)?;
+        let reference = project_reference(workspace, project)?;
         self.records.remove_project(&reference)?;
         Ok(reference)
     }
+}
 
-    /// A qualified reference names its own Workspace, which must agree with `--workspace`;
-    /// a bare Slug is in the selected Workspace.
-    fn project_reference(
-        &self,
-        workspace: Option<&str>,
-        project: &str,
-        cwd: &Path,
-    ) -> Result<ProjectReference, RegistrationError> {
-        let qualified = project
-            .contains('/')
-            .then(|| ProjectReference::parse(project))
-            .transpose()?;
-        let selected = self.select_workspace(
-            workspace,
-            qualified
-                .as_ref()
-                .map(|reference| reference.workspace_id.as_str()),
-            cwd,
-        )?;
-        qualified.map_or_else(|| ProjectReference::new(&selected.id, project), Ok)
+/// A qualified reference names its own Workspace, which must be `workspace`; a bare Slug is in
+/// `workspace`.
+fn project_reference(
+    workspace: &str,
+    project: &str,
+) -> Result<ProjectReference, RegistrationError> {
+    if !project.contains('/') {
+        return ProjectReference::new(workspace, project);
     }
+    let reference = ProjectReference::parse(project)?;
+    if reference.workspace_id != workspace {
+        return Err(RegistrationError::new(
+            "workspace-conflict",
+            format!(
+                "Project `{project}` is not in the selected Workspace `{workspace}`; Workspace selectors must agree"
+            ),
+        ));
+    }
+    Ok(reference)
 }

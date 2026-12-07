@@ -29,13 +29,13 @@ use std::io::Read;
 #[command(
     name = "forge-records",
     about = "Records the work of Workspaces: Specs, Tasks and the other Records, through the forge-records daemon.",
-    after_long_help = "Workspace selection is routing, not authentication or OS isolation. Use --workspace or canonical client cwd; there is no saved default. Qualified Project references use <workspace>/<slug>; conflicting explicit selectors fail."
+    after_long_help = "Every command that works in a Workspace chooses it on this side, before calling the daemon: --workspace, else the Workspace of a qualified Project Reference <workspace>/<slug>, else the nearest .forge-records Workspace Marker at or above the current directory (see forge-records workspace link). --workspace and a Project Reference that disagree are refused; a marker always gives way. Selection is routing, not authentication."
 )]
 pub(crate) struct Cli {
     /// Print the result, or the failure, as one JSON object on standard output
     #[arg(long, global = true)]
     pub(crate) json: bool,
-    /// Explicit Workspace ID; overrides cwd inference. No saved default.
+    /// The Workspace Id to work in; overrides a Project Reference's and the Workspace Marker's.
     #[arg(long, global = true)]
     pub(crate) workspace: Option<String>,
     #[command(subcommand)]
@@ -44,10 +44,12 @@ pub(crate) struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
-    /// Manage filesystem Workspace registrations and selection.
+    /// Register Workspaces by id, and link folders to them with Workspace Markers.
     Workspace(workspaces::WorkspaceArgs),
     /// Manage the selected Workspace's Projects: Slugs with optional Remote URLs.
     Project(projects::ProjectArgs),
+    /// Show the selected Workspace, where it was chosen from, and its Projects.
+    Here,
     /// Run the daemon, or show which one runs
     Daemon(DaemonArgs),
     /// The Tool Contract's commands, for forgeup
@@ -333,6 +335,7 @@ pub(crate) async fn run(command: Command, caller: &mut Caller<'_>) -> Result<(),
     match command {
         Command::Workspace(args) => workspaces::run(args, caller).await,
         Command::Project(args) => projects::run(args, caller).await,
+        Command::Here => workspaces::here(caller).await,
         Command::Record { command } => run_record(command, caller).await,
         Command::Ready(args) => ready_records(args, caller).await,
         Command::Initiative {
@@ -340,7 +343,7 @@ pub(crate) async fn run(command: Command, caller: &mut Caller<'_>) -> Result<(),
         } => {
             let body = read_body(args.body)?;
             let record = request_open_initiative(
-                &caller.endpoint()?,
+                &caller.endpoint_for(&args.project)?,
                 &body,
                 args.project,
                 args.generated_by_ids,
@@ -353,7 +356,7 @@ pub(crate) async fn run(command: Command, caller: &mut Caller<'_>) -> Result<(),
         } => {
             let body = read_body(args.body)?;
             let record = request_open_spec(
-                &caller.endpoint()?,
+                &caller.endpoint_for(&[&args.project])?,
                 &body,
                 args.project,
                 args.generated_by_ids,
@@ -366,7 +369,7 @@ pub(crate) async fn run(command: Command, caller: &mut Caller<'_>) -> Result<(),
         } => {
             let body = read_body(args.body)?;
             let record = request_open_wayfinder(
-                &caller.endpoint()?,
+                &caller.endpoint_for(&args.project)?,
                 &body,
                 args.project,
                 args.generated_by_ids,
@@ -379,7 +382,7 @@ pub(crate) async fn run(command: Command, caller: &mut Caller<'_>) -> Result<(),
         } => {
             let body = read_body(args.body)?;
             let record = request_open_grilling_under_wayfinder(
-                &caller.endpoint()?,
+                &caller.endpoint_for(args.project.as_deref().unwrap_or_default())?,
                 &body,
                 args.wayfinder,
                 args.project,
@@ -397,20 +400,21 @@ pub(crate) async fn run(command: Command, caller: &mut Caller<'_>) -> Result<(),
 }
 
 async fn open_task(command: TaskCommand, caller: &mut Caller<'_>) -> Result<(), Failure> {
-    let endpoint = caller.endpoint()?;
     let record = match command {
         TaskCommand::Open(args) => {
             let body = read_body(args.body)?;
+            let endpoint = caller.endpoint_for(args.project.as_slice())?;
             request_open_task(&endpoint, &body, args.project, args.generated_by_ids).await?
         }
         TaskCommand::UnderSpec(args) => {
             let body = read_body(args.body)?;
+            let endpoint = caller.endpoint()?;
             request_open_task_under_spec(&endpoint, &body, args.spec, args.generated_by_ids).await?
         }
         TaskCommand::UnderWayfinder(args) => {
             let body = read_body(args.body)?;
             request_open_task_under_wayfinder(
-                &endpoint,
+                &caller.endpoint_for(args.project.as_slice())?,
                 &body,
                 args.wayfinder,
                 args.project,
@@ -429,7 +433,7 @@ async fn run_record(command: RecordCommand, caller: &mut Caller<'_>) -> Result<(
         RecordCommand::Open(args) => {
             let body = read_body(args.body)?;
             let record = request_open_record(
-                &caller.endpoint()?,
+                &caller.endpoint_for(&args.project)?,
                 &body,
                 args.project,
                 args.generated_by_ids,
@@ -439,9 +443,13 @@ async fn run_record(command: RecordCommand, caller: &mut Caller<'_>) -> Result<(
         }
         RecordCommand::List(args) => {
             let status = args.status.map(|status| status.replace('-', "_"));
-            let records =
-                request_list_records(&caller.endpoint()?, args.project, status, args.record_type)
-                    .await?;
+            let records = request_list_records(
+                &caller.endpoint_for(args.project.as_slice())?,
+                args.project,
+                status,
+                args.record_type,
+            )
+            .await?;
             caller.show(&records, || render_record_list(&records))
         }
         RecordCommand::Show(args) => {
@@ -749,7 +757,8 @@ mod tests {
         let mut command = Cli::command();
         let help = command.render_long_help().to_string();
         for required in [
-            "no saved default",
+            "--workspace, else",
+            ".forge-records Workspace Marker",
             "not authentication",
             "<workspace>/<slug>",
         ] {
@@ -760,7 +769,12 @@ mod tests {
             .unwrap()
             .render_long_help()
             .to_string();
-        for required in ["canonical", "overlapping", "immutable", "never deletes"] {
+        for required in [
+            "Workspace Id and nothing else",
+            "never change",
+            "Markers never nest",
+            "never touches files",
+        ] {
             assert!(help.contains(required), "missing {required}: {help}");
         }
     }

@@ -77,7 +77,7 @@ fn every_command_accepts_json_before_or_after_its_name() {
         &["workspace", "list", "--json"],
     ] {
         let listed: Value = serde_json::from_str(&person.run(args).ok()).unwrap();
-        assert_eq!(listed, json!([]));
+        assert_eq!(listed, json!({"workspaces": []}));
     }
     person.json(&["daemon", "status"]);
     person.json(&["contract", "identity"]);
@@ -89,12 +89,12 @@ fn a_refusal_names_its_word_on_standard_error_and_in_the_json_error() {
     let person = world.person();
     let message = person
         .run(&["record", "show", "1", "--workspace", "nowhere", "--json"])
-        .refused_json(1, "workspace-not-found");
+        .refused_json(1, "unknown-workspace");
     assert_eq!(
         message,
         "Workspace 'nowhere' is not registered; use forge-records workspace list"
     );
     person
         .run(&["record", "show", "1", "--workspace", "nowhere"])
-        .refused(1, "workspace-not-found");
+        .refused(1, "unknown-workspace");
 }

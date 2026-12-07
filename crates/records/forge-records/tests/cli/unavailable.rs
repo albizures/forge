@@ -12,7 +12,7 @@ const COMMANDS: [&[&str]; 5] = [
     &["record", "show", "1", "--workspace", "test"],
     &["task", "open", "--body", "Work", "--workspace", "test"],
     &["workspace", "list"],
-    &["project", "list"],
+    &["project", "list", "--workspace", "test"],
     &["daemon", "status"],
 ];
 

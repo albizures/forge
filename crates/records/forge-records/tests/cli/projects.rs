@@ -3,14 +3,16 @@
 use crate::support::{Caller, World, arg};
 use serde_json::{Value, json};
 
-/// Workspaces `one` and `two`, each with an empty root, and a caller outside both.
+/// Workspaces `one` and `two`, each linked from a folder of the same name, and a caller outside
+/// both.
 fn world() -> (World, Caller) {
     let world = World::new();
     let caller = world.person().in_directory(world.root());
     for id in ["one", "two"] {
-        let root = world.root().join(id);
-        std::fs::create_dir_all(&root).unwrap();
-        caller.json(&["workspace", "add", id, "--root", arg(&root)]);
+        let folder = world.root().join(id);
+        std::fs::create_dir_all(&folder).unwrap();
+        caller.json(&["workspace", "add", id]);
+        caller.json(&["workspace", "link", id, arg(&folder)]);
     }
     (world, caller)
 }
@@ -201,7 +203,7 @@ fn a_bare_project_is_in_the_selected_workspace_and_never_found_from_the_cwd() {
     let (world, caller) = world();
     caller.json(&["project", "add", "api", "--workspace", "one"]);
     caller.json(&["project", "add", "api", "--workspace", "two"]);
-    // A git repository inside a Workspace root, named like a Project, is still just a folder.
+    // A git repository in a linked folder, named like a Project, is still just a folder.
     let folder = world.root().join("one").join("api");
     std::fs::create_dir_all(folder.join(".git")).unwrap();
     let inside = caller.clone().in_directory(&folder);
@@ -225,7 +227,7 @@ fn a_bare_project_is_in_the_selected_workspace_and_never_found_from_the_cwd() {
     assert_eq!(open(&inside, &["--project", "api"]), json!(["one/api"]));
     caller
         .run(&["task", "open", "--body", "x", "--project", "api"])
-        .refused(1, "workspace-required");
+        .refused(1, "workspace-selection-required");
     caller
         .run(&[
             "task",
@@ -255,5 +257,5 @@ fn a_bare_project_is_in_the_selected_workspace_and_never_found_from_the_cwd() {
         .refused(1, "invalid-project-reference");
     caller
         .run(&["project", "list"])
-        .refused(1, "workspace-required");
+        .refused(1, "workspace-selection-required");
 }

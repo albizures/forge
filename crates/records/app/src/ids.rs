@@ -1,4 +1,4 @@
-//! The id rule, which Slugs follow: 1 to 64 ASCII letters, digits, `-` and `_`, starting with a
+//! The id rule, which Workspace Ids and Slugs follow: 1 to 64 ASCII letters, digits, `-` and `_`, starting with a
 //! letter or digit, so that no id parses as a flag and every id is safe in selectors, Project
 //! References and command lines.
 //!
@@ -12,13 +12,24 @@ const LONGEST: usize = 64;
 /// # Errors
 /// Returns `invalid-id`, naming the text and the rule.
 pub fn check_slug(text: &str) -> Result<(), RegistrationError> {
+    check(text, "Slug")
+}
+
+/// Refuses `text` as a Workspace Id unless it follows the rule.
+/// # Errors
+/// Returns `invalid-id`, naming the text and the rule.
+pub fn check_workspace_id(text: &str) -> Result<(), RegistrationError> {
+    check(text, "Workspace Id")
+}
+
+fn check(text: &str, what: &str) -> Result<(), RegistrationError> {
     if follows_the_rule(text) {
         Ok(())
     } else {
         Err(RegistrationError::new(
             "invalid-id",
             format!(
-                "{text:?} is no Slug: an id has 1 to {LONGEST} ASCII letters, digits, '-' and '_', and starts with a letter or digit."
+                "{text:?} is no {what}: an id has 1 to {LONGEST} ASCII letters, digits, '-' and '_', and starts with a letter or digit."
             ),
         ))
     }

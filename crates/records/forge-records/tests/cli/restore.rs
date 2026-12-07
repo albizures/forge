@@ -53,13 +53,9 @@ fn stopped_with(ids: &[&str]) -> World {
     world
 }
 
-/// Registers a Workspace of this id, with a folder of its own.
+/// Registers a Workspace of this id.
 fn add(world: &World, id: &str) {
-    let root = world.root().join(id);
-    fs::create_dir(&root).unwrap();
-    world
-        .person()
-        .json(&["workspace", "add", id, "--root", arg(&root)]);
+    world.person().json(&["workspace", "add", id]);
 }
 
 /// The same store with a schema from a later forge-records.

@@ -353,6 +353,7 @@ dependencies = [
  "serde_json",
  "shlex",
  "tokio",
+ "toml_edit",
 ]
 
 [[package]]

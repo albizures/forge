@@ -1,23 +1,16 @@
 use serde::{Deserialize, Serialize};
 
-/// Request-local Workspace routing. `cwd` is supplied by the client, never the daemon.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-pub struct RecordSelection {
-    pub workspace: Option<String>,
-    pub cwd: Option<String>,
-}
-
-/// All Record operations carry the same explicit routing envelope.
+/// A request in one Workspace: the Workspace Id the CLI chose, flattened next to the request's
+/// own fields. It carries no cwd, no path and no marker location; the daemon never selects.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct SelectedRecordRequest<T> {
-    #[serde(flatten)]
-    pub selection: RecordSelection,
+    pub workspace: String,
     #[serde(flatten)]
     pub record: T,
 }
-// Serde's two flattened deserializers can discard fields before the inner
-// request's deny_unknown_fields sees them. Extract routing explicitly so obsolete
-// inputs cannot be silently ignored by the selected operator contract.
+// Serde's flattened deserializer can discard fields before the inner request's
+// deny_unknown_fields sees them. Extract the Workspace explicitly so that obsolete inputs, such
+// as a cwd, are refused rather than ignored.
 impl<'de, T: serde::de::DeserializeOwned> Deserialize<'de> for SelectedRecordRequest<T> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct RequestFields;
@@ -25,7 +18,7 @@ impl<'de, T: serde::de::DeserializeOwned> Deserialize<'de> for SelectedRecordReq
             type Value = serde_json::Map<String, serde_json::Value>;
 
             fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.write_str("an object with unique routing and Record request fields")
+                formatter.write_str("an object with a Workspace and unique request fields")
             }
 
             fn visit_map<M: serde::de::MapAccess<'de>>(
@@ -43,25 +36,20 @@ impl<'de, T: serde::de::DeserializeOwned> Deserialize<'de> for SelectedRecordReq
             }
         }
         let mut fields = deserializer.deserialize_map(RequestFields)?;
-        let selection = RecordSelection {
-            workspace: serde_json::from_value(fields.remove("workspace").unwrap_or_default())
-                .map_err(serde::de::Error::custom)?,
-            cwd: serde_json::from_value(fields.remove("cwd").unwrap_or_default())
-                .map_err(serde::de::Error::custom)?,
-        };
+        let workspace = fields
+            .remove("workspace")
+            .ok_or_else(|| serde::de::Error::missing_field("workspace"))?;
+        let workspace = serde_json::from_value(workspace).map_err(serde::de::Error::custom)?;
         let record = serde_json::from_value(serde_json::Value::Object(fields))
             .map_err(serde::de::Error::custom)?;
-        Ok(Self { selection, record })
+        Ok(Self { workspace, record })
     }
 }
 
 impl<T> SelectedRecordRequest<T> {
     pub fn selected(workspace: impl Into<String>, record: T) -> Self {
         Self {
-            selection: RecordSelection {
-                workspace: Some(workspace.into()),
-                cwd: None,
-            },
+            workspace: workspace.into(),
             record,
         }
     }

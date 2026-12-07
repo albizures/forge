@@ -118,8 +118,7 @@ fn opening_a_fresh_store_seeds_nothing() {
 fn a_reopened_store_keeps_its_record_history() {
     let directory = Directory::new();
     let store = SqliteProjectRepository::open(&directory.database()).unwrap();
-    let root = directory.0.path().canonicalize().unwrap();
-    store.create_workspace("kept", "Kept", &root).unwrap();
+    store.create_workspace("kept").unwrap();
     let store = store.in_record_workspace("kept").unwrap();
     let record = store
         .open_typed_record(&NewTypedRecord {

@@ -6,6 +6,7 @@ mod contract;
 mod daemon_never_starts_work;
 mod daemon_status;
 mod lifecycle;
+mod markers;
 mod output;
 mod projects;
 mod record_contract;
