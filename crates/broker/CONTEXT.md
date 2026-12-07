@@ -31,7 +31,7 @@ Replaceable information about where an **Agent's** **Session** currently runs. C
 _Avoid_: address, pane name
 
 **Operator**:
-The person who commands the broker. An Operator may read and **Spawn** but has no **Address** in the first release. A caller is the Operator only by saying so, never by lacking an **Agent's** identity.
+The family's Operator ([Forgeup](../forgeup/CONTEXT.md)) as the broker sees them: an Operator may read and **Spawn** but has no **Address** in the first release. A caller is the Operator only by saying so, never by lacking an **Agent's** identity.
 _Avoid_: user, agent
 
 ### Conversations
