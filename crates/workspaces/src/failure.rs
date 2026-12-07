@@ -34,6 +34,8 @@ pub enum Word {
     NoWorkspace,
     /// Inside a Workspace Root, a selector names another Workspace.
     OtherWorkspace,
+    /// The working directory is inside no Workspace Root, where `here` has nothing to report.
+    NotInWorkspace,
     /// `--workspace` and a Project Reference name different Workspaces.
     SelectorConflict,
     /// No Workspace is registered with this id.
@@ -90,6 +92,7 @@ impl Word {
             | Self::RootInWorktreeRoot
             | Self::NoWorkspace
             | Self::OtherWorkspace
+            | Self::NotInWorkspace
             | Self::SelectorConflict
             | Self::UnknownWorkspace
             | Self::UnknownProject
@@ -129,6 +132,7 @@ impl Word {
             Self::RootInWorktreeRoot => "root-in-worktree-root",
             Self::NoWorkspace => "no-workspace",
             Self::OtherWorkspace => "other-workspace",
+            Self::NotInWorkspace => "not-in-workspace",
             Self::SelectorConflict => "selector-conflict",
             Self::UnknownWorkspace => "unknown-workspace",
             Self::UnknownProject => "unknown-project",

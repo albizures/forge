@@ -37,12 +37,27 @@ pub(super) fn project(
     shared.store.project(&workspace, &slug)
 }
 
+/// The Workspace whose root holds the caller's working directory, if one does, whatever the
+/// caller names.
+pub(super) fn containing(shared: &Shared, scope: &Scope) -> Result<Option<Workspace>, Failure> {
+    Ok(selection::containing(&shared.store.workspaces()?, cwd(scope)?).cloned())
+}
+
 fn pick(shared: &Shared, scope: &Scope, selecting: Selecting<'_>) -> Result<Workspace, Failure> {
     let flag = scope
         .workspace
         .as_deref()
         .map(|flag| Id::parse(Kind::Workspace, flag))
         .transpose()?;
+    selection::workspace(
+        &shared.store.workspaces()?,
+        cwd(scope)?,
+        flag.as_ref(),
+        selecting,
+    )
+}
+
+fn cwd(scope: &Scope) -> Result<&Path, Failure> {
     let cwd = Path::new(&scope.cwd);
     if !cwd.is_absolute() {
         return Err(Failure::new(
@@ -50,5 +65,5 @@ fn pick(shared: &Shared, scope: &Scope, selecting: Selecting<'_>) -> Result<Work
             "the current directory was not sent as an absolute path.",
         ));
     }
-    selection::workspace(&shared.store.workspaces()?, cwd, flag.as_ref(), selecting)
+    Ok(cwd)
 }
