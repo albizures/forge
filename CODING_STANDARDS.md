@@ -16,7 +16,9 @@ changes to safety policy require separate, explicit approval before implementati
   interfaces in `forge-records-app`; SQLite persistence and transactional
   enforcement in `forge-records-store`; wire contracts in `forge-records-rpc`;
   request adaptation and dependency wiring in `forge-records-server`; command
-  parsing and presentation in `forge-records-cli`. Adapters delegate business
+  parsing and presentation in `forge-records-cli`, which never depends on the
+  server or store crates. The thin `forge-records` binary crate only links the
+  CLI and server libraries. Adapters delegate business
   policy rather than independently redefining it. Defensive validation may repeat
   at distinct trust or consistency boundaries.
   Every other Tool crate that layers itself (today `forge-broker` and
@@ -156,7 +158,7 @@ For listener exposure, consult [Security](README.md#security).
   For shipped skill changes, also run:
 
   ```sh
-  cargo test -p forge-records-cli --bin forge documented_skill
+  cargo test -p forge-records-cli documented_skill
   python3 -m unittest discover -s tests -p 'test_skill_*.py'
   ```
 
