@@ -82,6 +82,8 @@ pub enum Word {
     WorktreePathOccupied,
     /// A git command failed; the message holds git's own text.
     GitFailed,
+    /// git has the worktree at the path locked, so nothing there is deleted.
+    WorktreeLocked,
     /// No daemon answers.
     DaemonUnavailable,
     VersionMismatch,
@@ -135,7 +137,8 @@ impl Word {
             | Self::BranchMismatch
             | Self::PlacementInvalid
             | Self::WorktreePathOccupied
-            | Self::GitFailed => 1,
+            | Self::GitFailed
+            | Self::WorktreeLocked => 1,
             Self::Usage => 2,
             Self::DaemonUnavailable
             | Self::VersionMismatch
@@ -186,6 +189,7 @@ impl Word {
             Self::PlacementInvalid => "placement-invalid",
             Self::WorktreePathOccupied => "worktree-path-occupied",
             Self::GitFailed => "git-failed",
+            Self::WorktreeLocked => "worktree-locked",
             Self::DaemonUnavailable => "daemon-unavailable",
             Self::VersionMismatch => "version-mismatch",
             Self::StorageError => "storage-error",
@@ -283,6 +287,7 @@ mod tests {
             Word::PlacementInvalid,
             Word::WorktreePathOccupied,
             Word::GitFailed,
+            Word::WorktreeLocked,
             Word::DaemonUnavailable,
             Word::VersionMismatch,
             Word::StorageError,
