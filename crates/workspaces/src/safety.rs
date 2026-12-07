@@ -6,7 +6,11 @@ use crate::{
     layout,
     wire::worktree::{Fact, Safety},
 };
-use std::{fs, io::ErrorKind, path::Path};
+use std::{
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
 
 /// Assesses the Managed Worktree at a Project's fixed path. `repository` is the Project's
 /// Repository, or none when it is missing.
@@ -21,19 +25,10 @@ pub(crate) fn assess(
 }
 
 fn facts(git: &Git, root: &Path, slug: &Id, id: &Id, repository: Option<&Path>) -> Vec<Fact> {
-    let Ok(path) = layout::check(root, slug, id) else {
-        return vec![Fact::PlacementInvalid];
+    let path = match checkout(git, root, slug, id, repository) {
+        Ok(path) => path,
+        Err(fact) => return vec![fact],
     };
-    // Something that cannot be read is there all the same.
-    if matches!(fs::symlink_metadata(&path), Err(error) if error.kind() == ErrorKind::NotFound) {
-        return vec![Fact::CheckoutMissing];
-    }
-    let Some(repository) = repository else {
-        return vec![Fact::GitMetadataInvalid];
-    };
-    if !is_linked_worktree_of(git, &path, repository) {
-        return vec![Fact::GitMetadataInvalid];
-    }
     let mut facts = Vec::new();
     match is_dirty(git, &path) {
         Some(true) => facts.push(Fact::Dirty),
@@ -46,6 +41,29 @@ fn facts(git: &Git, root: &Path, slug: &Id, id: &Id, repository: Option<&Path>) 
         None => Fact::HeadContainmentUnknown,
     });
     facts
+}
+
+/// The checkout at a Managed Worktree's fixed path, if it is a linked worktree of the Project's
+/// Repository rooted there; else the fact that says why not. Only reads: git is asked nothing
+/// that could refresh an index.
+pub(crate) fn checkout(
+    git: &Git,
+    root: &Path,
+    slug: &Id,
+    id: &Id,
+    repository: Option<&Path>,
+) -> Result<PathBuf, Fact> {
+    let Ok(path) = layout::check(root, slug, id) else {
+        return Err(Fact::PlacementInvalid);
+    };
+    // Something that cannot be read is there all the same.
+    if matches!(fs::symlink_metadata(&path), Err(error) if error.kind() == ErrorKind::NotFound) {
+        return Err(Fact::CheckoutMissing);
+    }
+    match repository {
+        Some(repository) if is_linked_worktree_of(git, &path, repository) => Ok(path),
+        _ => Err(Fact::GitMetadataInvalid),
+    }
 }
 
 /// Whether a path is a linked worktree of the Repository, rooted at the path itself: its `.git`
