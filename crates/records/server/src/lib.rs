@@ -8,7 +8,7 @@ mod workspaces;
 
 pub use daemon::{Daemon, DaemonConfig, run_until_signalled, start_log};
 pub use forge_records_app::RegistrationError;
-pub use forge_records_store::SCHEMA;
+pub use forge_records_store::{MIGRATION_FAILED, REFUSED, SCHEMA, needs_operator};
 
 use std::{
     fs,

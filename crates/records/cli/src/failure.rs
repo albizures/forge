@@ -13,6 +13,9 @@ pub const USAGE: u8 = 2;
 pub const UNAVAILABLE: u8 = 6;
 /// Something went wrong that is none of the above.
 pub const UNKNOWN: u8 = 7;
+/// `daemon run` met a store it will never open, or a migration that failed: restarting cannot
+/// help, so a supervisor stops. The Tool Contract's exit code 8.
+pub const NEEDS_OPERATOR: u8 = 8;
 
 /// A command that did not do what was asked.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]

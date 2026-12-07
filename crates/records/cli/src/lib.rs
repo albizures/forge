@@ -18,7 +18,7 @@ mod requests;
 
 pub use client::Client;
 pub use daemon::Server;
-pub use failure::{Failure, REFUSED, UNAVAILABLE, UNKNOWN, USAGE};
+pub use failure::{Failure, NEEDS_OPERATOR, REFUSED, UNAVAILABLE, UNKNOWN, USAGE};
 pub use forge_records_rpc::{Build, PROTOCOL};
 pub use limits::Limits;
 

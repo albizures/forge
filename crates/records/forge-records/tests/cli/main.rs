@@ -11,6 +11,7 @@ mod record_contract;
 mod record_notes;
 mod recursive_help;
 mod running_daemon;
+mod storage;
 mod support;
 mod transport;
 mod unavailable;
