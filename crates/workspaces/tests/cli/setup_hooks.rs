@@ -361,6 +361,11 @@ fn a_hook_pending_worktree_whose_project_lost_its_hook_becomes_ready_on_a_rerun(
                 "path": arg(&worktree_path(&root, "t1")),
                 "state": "ready",
                 "branch": "old",
+                "safety": {
+                    "facts": ["clean", "head-in-remote-branch"],
+                    "blockers": [],
+                    "removable": true,
+                },
             },
             "created": false,
         })
