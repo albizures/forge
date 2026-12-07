@@ -523,19 +523,7 @@ impl Service {
         for project in projects {
             *project = self
                 .application
-                .select_project(workspace, project)
-                .map_err(|error| {
-                    if error.code == "workspace-conflict" {
-                        RegistrationError::new(
-                            "cross-workspace-record",
-                            format!(
-                                "Project `{project}` is not in Workspace `{workspace}`; a Record's Projects share its Workspace"
-                            ),
-                        )
-                    } else {
-                        error
-                    }
-                })
+                .select_record_project(workspace, project)
                 .map_err(rpc_error)?
                 .reference();
         }
