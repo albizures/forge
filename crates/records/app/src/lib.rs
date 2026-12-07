@@ -974,24 +974,6 @@ impl Application {
         self.records
             .delete_record_comment(id, RecordCommentId(comment_id))
     }
-
-    /// Returns readiness information for this application instance.
-    #[must_use]
-    pub fn status(&self) -> ApplicationStatus {
-        ApplicationStatus {
-            name: "forge",
-            version: env!("CARGO_PKG_VERSION"),
-            ready: true,
-        }
-    }
-}
-
-/// Application-owned readiness information.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ApplicationStatus {
-    pub name: &'static str,
-    pub version: &'static str,
-    pub ready: bool,
 }
 
 fn reject_legacy_prerequisite_declaration(

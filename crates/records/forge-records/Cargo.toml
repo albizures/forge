@@ -1,0 +1,43 @@
+[package]
+name = "forge-records"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+build = "build.rs"
+
+# The thin `forge-records` binary: it links the CLI library and the server library, and fills in
+# the build identity its build script records. On Windows it is a stub and needs none of them.
+[target.'cfg(unix)'.dependencies]
+# Every command except `daemon run`.
+forge-records-cli = { path = "../cli" }
+# `daemon run`, the daemon itself, and the store's schema for the build identity.
+forge-records-server = { path = "../server" }
+
+[target.'cfg(unix)'.dev-dependencies]
+# The contract's client: `contract identity` and the status query as forgeup sends them.
+forge-tool-contract = { path = "../../tool-contract" }
+# The contract's typed callers, called directly by tests that check the RPC endpoint.
+forge-records-rpc = { path = "../rpc" }
+# Calls methods by name, which only tests do, through the CLI's client.
+jsonrpsee = { version = "0.26.0", default-features = false, features = ["client-core"] }
+# Writes the store behind the daemon's back, for states no command reaches.
+rusqlite.workspace = true
+# Sends signals to a daemon started as a process, and reads file modes' owner.
+rustix = { version = "1", features = ["fs", "process"] }
+# Reads `--json` output.
+serde_json = "1.0.145"
+# Runs the tests' own calls to the daemon.
+tokio = { version = "1.48.0", features = ["rt"] }
+# Splits the guide's example commands as a shell would.
+shlex = "2.0.1"
+# Temporary directories, already used by the workspace's other tests.
+tempfile = "3"
+
+[[bin]]
+name = "forge-records"
+path = "src/main.rs"
+
+[lints]
+workspace = true
