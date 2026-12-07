@@ -11,6 +11,7 @@ mod projects;
 mod repairs;
 mod restore;
 mod running_daemon;
+mod safety;
 mod selectors;
 mod setup_hooks;
 mod storage;

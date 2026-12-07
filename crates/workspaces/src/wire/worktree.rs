@@ -58,6 +58,81 @@ pub(crate) struct Worktree {
     /// The branch checked out, read from its HEAD when the daemon answered: none when HEAD is
     /// detached or cannot be read.
     pub(crate) branch: Option<String>,
+    /// Whether it can be removed without losing work, assessed when the daemon answered.
+    pub(crate) safety: Safety,
+}
+
+/// One thing the Worktree Safety Assessment found, offline and without fetching.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Fact {
+    /// Nothing is at its fixed path, so nothing can be lost.
+    CheckoutMissing,
+    /// What is at its path is not a linked worktree of its Project's Repository rooted there, or
+    /// the Repository is missing, so its state is unknown.
+    GitMetadataInvalid,
+    /// A symbolic link or something other than a directory redirects its layout.
+    PlacementInvalid,
+    /// No tracked change, untracked file or hidden tracked edit.
+    Clean,
+    Dirty,
+    /// Its HEAD commit is in some remote-tracking branch.
+    HeadInRemoteBranch,
+    HeadNotInRemoteBranch,
+    /// git could not say whether its HEAD is in a remote-tracking branch, as with an unborn HEAD.
+    HeadContainmentUnknown,
+}
+
+impl Fact {
+    /// The fact as it is printed.
+    pub(crate) fn text(self) -> &'static str {
+        match self {
+            Self::CheckoutMissing => "checkout-missing",
+            Self::GitMetadataInvalid => "git-metadata-invalid",
+            Self::PlacementInvalid => "placement-invalid",
+            Self::Clean => "clean",
+            Self::Dirty => "dirty",
+            Self::HeadInRemoteBranch => "head-in-remote-branch",
+            Self::HeadNotInRemoteBranch => "head-not-in-remote-branch",
+            Self::HeadContainmentUnknown => "head-containment-unknown",
+        }
+    }
+
+    /// Whether the fact refuses removal without `--force`: work that may be lost, or an unknown.
+    pub(crate) fn blocks_removal(self) -> bool {
+        !matches!(
+            self,
+            Self::CheckoutMissing | Self::Clean | Self::HeadInRemoteBranch
+        )
+    }
+}
+
+/// The Worktree Safety Assessment: its facts in the order they were found, those that block
+/// removal, and whether it is removable without `--force`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) struct Safety {
+    pub(crate) facts: Vec<Fact>,
+    pub(crate) blockers: Vec<Fact>,
+    pub(crate) removable: bool,
+}
+
+impl Safety {
+    pub(crate) fn of(facts: Vec<Fact>) -> Self {
+        let blockers: Vec<Fact> = facts
+            .iter()
+            .copied()
+            .filter(|fact| fact.blocks_removal())
+            .collect();
+        Self {
+            removable: blockers.is_empty(),
+            facts,
+            blockers,
+        }
+    }
+
+    pub(crate) fn has(&self, fact: Fact) -> bool {
+        self.facts.contains(&fact)
+    }
 }
 
 /// Creates a Managed Worktree, or returns it unchanged when it already exists on that branch.
@@ -141,4 +216,28 @@ pub(crate) struct WorktreeList {
 impl Operation for ListWorktrees {
     const PATH: &'static str = "/worktree/list";
     type Answer = WorktreeList;
+}
+
+/// Removes a Managed Worktree, its folder and git's registration of it, never its branch.
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct RemoveWorktree {
+    pub(crate) scope: Scope,
+    pub(crate) project: String,
+    pub(crate) id: String,
+    /// Removes it even though its safety has blockers. Never a locked one, never through a link.
+    pub(crate) force: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct WorktreeRemoved {
+    /// The Managed Worktree as it was just before it was removed.
+    pub(crate) worktree: Worktree,
+    /// False when nothing was deleted from disk: nothing was at its path, or its layout is
+    /// redirected and was left as it is.
+    pub(crate) deleted_folder: bool,
+}
+
+impl Operation for RemoveWorktree {
+    const PATH: &'static str = "/worktree/remove";
+    type Answer = WorktreeRemoved;
 }

@@ -214,6 +214,27 @@ pub(crate) fn discard(
     Ok(())
 }
 
+/// Has git remove a registered linked worktree and its folder, never its branch. Without `force`
+/// git refuses one with changes; with it, git removes one anyway, though never a locked one. A
+/// failure is git's own text.
+pub(crate) fn remove(
+    git: &Git,
+    repository: &Path,
+    path: &Path,
+    force: bool,
+) -> Result<Result<(), String>, Failure> {
+    let path = text(path)?;
+    let args: &[&str] = if force {
+        &["worktree", "remove", "--force", path]
+    } else {
+        &["worktree", "remove", path]
+    };
+    Ok(match git.run(repository, ceiling(repository), args)? {
+        Outcome::Succeeded(_) => Ok(()),
+        Outcome::Failed(said) => Err(said),
+    })
+}
+
 fn text(path: &Path) -> Result<&str, Failure> {
     path.to_str().ok_or_else(|| {
         Failure::new(

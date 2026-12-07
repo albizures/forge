@@ -81,6 +81,23 @@ impl Store {
         })
     }
 
+    /// Deletes a Managed Worktree's row, once nothing of it is left to lose. Its Worktree Id can
+    /// then be used again. Deleting a row that is already gone changes nothing.
+    pub(crate) fn delete_worktree(
+        &self,
+        workspace: &Workspace,
+        slug: &Id,
+        id: &Id,
+    ) -> Result<(), Failure> {
+        self.write(|transaction| {
+            transaction.execute(
+                "DELETE FROM worktrees WHERE workspace = ?1 AND slug = ?2 AND worktree = ?3",
+                [workspace.id.as_str(), slug.as_str(), id.as_str()],
+            )?;
+            Ok(())
+        })
+    }
+
     /// One Managed Worktree's state, if it exists.
     pub(crate) fn worktree(
         &self,

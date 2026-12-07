@@ -78,6 +78,7 @@ fn a_failing_worktree_add_leaves_the_worktree_cleanup_required_with_gits_text() 
             "path": arg(&path),
             "state": "cleanup-required",
             "branch": null,
+            "safety": {"facts": ["checkout-missing"], "blockers": [], "removable": true},
         }]})
     );
     let listed = person.run(&["worktree", "list"]).ok();
@@ -125,6 +126,11 @@ fn rerunning_create_deletes_the_leftover_and_its_stale_registration_and_starts_a
                 "path": arg(&t1),
                 "state": "ready",
                 "branch": "old",
+                "safety": {
+                    "facts": ["clean", "head-in-remote-branch"],
+                    "blockers": [],
+                    "removable": true,
+                },
             },
             "created": true,
         })
