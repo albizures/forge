@@ -12,6 +12,7 @@ mod repairs;
 mod restore;
 mod running_daemon;
 mod selectors;
+mod setup_hooks;
 mod storage;
 mod support;
 mod transport;

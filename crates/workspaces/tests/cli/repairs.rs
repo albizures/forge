@@ -150,9 +150,19 @@ fn a_repaired_worktree_of_a_project_with_a_setup_hook_is_hook_pending() {
     person
         .run(&["project", "add", "tools", "tools", "--setup-hook", "true"])
         .ok();
+    // Without running the hook, which would make it ready.
     let create = || {
         person.run(&[
-            "worktree", "create", "tools", "t1", "--branch", "b1", "--base", "main", "--json",
+            "worktree",
+            "create",
+            "tools",
+            "t1",
+            "--branch",
+            "b1",
+            "--base",
+            "main",
+            "--json",
+            "--no-hook",
         ])
     };
     wrapper.set(Fault::Fail);

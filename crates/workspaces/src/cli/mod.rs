@@ -8,6 +8,7 @@ mod contract;
 mod daemon;
 mod here;
 mod project;
+mod setup_hook;
 mod workspace;
 mod worktree;
 
@@ -109,6 +110,8 @@ struct Caller<'a> {
     /// `--workspace`, as given.
     workspace: Option<String>,
     stdout: &'a mut dyn Write,
+    /// Where a Setup Hook's output goes, besides the failure printed at the end.
+    stderr: &'a mut dyn Write,
 }
 
 impl Caller<'_> {
@@ -196,6 +199,7 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
                 json: cli.json,
                 workspace: cli.workspace,
                 stdout: &mut *stdout,
+                stderr: &mut *stderr,
             };
             let done = match cli.command {
                 Command::Workspace(args) => workspace::run(args, &mut caller),

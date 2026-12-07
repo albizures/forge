@@ -2,6 +2,7 @@
 use super::{Operation, scope::Scope};
 use crate::ids::Id;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Where a Managed Worktree is in its life, as the store holds it.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -76,6 +77,33 @@ pub(crate) struct WorktreeCreated {
     pub(crate) worktree: Worktree,
     /// False when it already existed, as made by an earlier attempt.
     pub(crate) new: bool,
+    /// When it is `hook-pending`, the Setup Hook the caller runs in it.
+    pub(crate) setup_hook: Option<SetupHook>,
+}
+
+/// A Setup Hook to run in a `hook-pending` Managed Worktree. The caller runs it, in its own
+/// environment, and reports success with [`HookSucceeded`].
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct SetupHook {
+    /// What `sh -c` runs.
+    pub(crate) command: String,
+    /// The `FORGE_WORKSPACES_*` variables, added to the caller's environment.
+    pub(crate) variables: BTreeMap<String, String>,
+}
+
+/// Moves a `hook-pending` Managed Worktree to `ready` once its Setup Hook succeeded. One already
+/// `ready` is returned unchanged, so a lost answer can be asked for again.
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct HookSucceeded {
+    pub(crate) scope: Scope,
+    /// The Project's selector: a Slug or a Project Reference.
+    pub(crate) project: String,
+    pub(crate) id: String,
+}
+
+impl Operation for HookSucceeded {
+    const PATH: &'static str = "/worktree/hook-succeeded";
+    type Answer = Worktree;
 }
 
 impl Operation for CreateWorktree {

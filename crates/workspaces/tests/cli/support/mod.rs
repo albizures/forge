@@ -227,6 +227,14 @@ impl Ran {
         self.stdout
     }
 
+    /// Asserts success, where standard error may hold what a Setup Hook printed, and returns
+    /// standard output and standard error.
+    #[track_caller]
+    pub fn succeeded(self) -> (String, String) {
+        assert_eq!(self.code, 0, "{self:?}");
+        (self.stdout, self.stderr)
+    }
+
     /// Asserts this exit code with nothing on standard output, and returns standard error.
     #[track_caller]
     pub fn failed(self, code: i32) -> String {
