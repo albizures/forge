@@ -98,12 +98,7 @@ pub(crate) fn workspace(
         )),
         (None, None) => None,
     };
-    // Roots never overlap, so at most one contains it; the deepest wins all the same.
-    let containing = registered
-        .iter()
-        .filter(|workspace| cwd.starts_with(&workspace.root))
-        .max_by_key(|workspace| workspace.root.len());
-    match (containing, named) {
+    match (containing(registered, cwd), named) {
         (Some(here), Some((named, how))) if here.id != *named => Err(Failure::new(
             Word::OtherWorkspace,
             format!(
@@ -126,6 +121,15 @@ pub(crate) fn workspace(
             }),
         (None, None) => Err(outside(cwd, selecting)),
     }
+}
+
+/// The Workspace whose root holds the caller's canonical working directory, if one does.
+pub(crate) fn containing<'a>(registered: &'a [Workspace], cwd: &Path) -> Option<&'a Workspace> {
+    // Roots never overlap, so at most one contains it; the deepest wins all the same.
+    registered
+        .iter()
+        .filter(|workspace| cwd.starts_with(&workspace.root))
+        .max_by_key(|workspace| workspace.root.len())
 }
 
 fn selecting_slug(selecting: Selecting<'_>) -> String {
