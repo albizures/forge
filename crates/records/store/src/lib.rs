@@ -10,6 +10,7 @@ use forge_records_app::{
     NewRecord, NewTypedRecord, Record, RecordComment, RecordCommentId, RecordListFilter,
     RecordRelationship, RecordRelationshipKind, RecordRepository, RecordStatus, RecordType,
     RecordUpdate, RecordUpdateId, RecordUpdateKind, RegistrationError,
+    checkout::{Checkout, CheckoutChange, CheckoutChanged},
 };
 use rusqlite::{Connection, ErrorCode, params};
 
@@ -720,6 +721,42 @@ impl RecordRepository for SqliteProjectRepository {
         transaction.commit().map_err(storage_error)
     }
 
+    fn change_checkout(
+        &self,
+        task: u64,
+        change: &CheckoutChange,
+    ) -> Result<CheckoutChanged, RegistrationError> {
+        self.immediate_writer(|transaction| {
+            self.ensure_record_workspace(transaction, task)?;
+            let record = load_record(transaction, task)?;
+            if !change.applies_to(&record)? {
+                return Ok(CheckoutChanged {
+                    record,
+                    changed: false,
+                });
+            }
+            let (machine, path) = checkout_columns(change.to.clone());
+            transaction
+                .execute(
+                    "UPDATE records SET checkout_machine = ?1, checkout_path = ?2 WHERE id = ?3",
+                    params![machine, path, task.cast_signed()],
+                )
+                .map_err(storage_error)?;
+            insert_update(
+                transaction,
+                task,
+                RecordUpdateKind::Checkout {
+                    from: record.checkout,
+                    to: change.to.clone(),
+                },
+            )?;
+            Ok(CheckoutChanged {
+                record: load_record(transaction, task)?,
+                changed: true,
+            })
+        })
+    }
+
     fn list_record_updates(&self, id: u64) -> Result<Vec<RecordUpdate>, RegistrationError> {
         self.record_workspace(id)?;
         let connection = self
@@ -921,6 +958,12 @@ fn insert_update(
             | RecordUpdateKind::FindingReopened { .. } => {
                 return insert_note_update(connection, record_id, &kind);
             }
+            RecordUpdateKind::Checkout { from, to } => {
+                let (from_machine, from_path) = checkout_columns(from);
+                let (to_machine, to_path) = checkout_columns(to);
+                connection.execute("INSERT INTO record_updates (record_id, created_at_millis, kind, from_machine, from_path, to_machine, to_path) VALUES (?1, ?2, 'checkout', ?3, ?4, ?5, ?6)", params![record_id.cast_signed(), now_millis()?, from_machine, from_path, to_machine, to_path]).map_err(storage_error)?;
+                return Ok(());
+            }
             RecordUpdateKind::Created => ("created", None, None, None, None, None),
             RecordUpdateKind::BodyEdited => ("body-edited", None, None, None, None, None),
             RecordUpdateKind::StatusTransition { from, to } => (
@@ -981,7 +1024,7 @@ fn insert_update(
 }
 
 /// The `record_updates` columns `update_from_row` reads, in its order.
-pub(crate) const UPDATE_COLUMNS: &str = "id, created_at_millis, kind, from_status, to_status, related_record_id, comment_id, relationship_kind, assessment_id, finding_activity_id, from_mode, to_mode, mode_actor, mode_message, message, previous_resolution, check_id, finding_id";
+pub(crate) const UPDATE_COLUMNS: &str = "id, created_at_millis, kind, from_status, to_status, related_record_id, comment_id, relationship_kind, assessment_id, finding_activity_id, from_mode, to_mode, mode_actor, mode_message, message, previous_resolution, check_id, finding_id, from_machine, from_path, to_machine, to_path";
 
 fn update_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RecordUpdate> {
     update_from_row_at(row, 0, 1)
@@ -1040,6 +1083,7 @@ fn update_from_row_at(
         "finding-reopened" => RecordUpdateKind::FindingReopened {
             finding_id: row.get::<_, i64>(created_at_index + 16)?.cast_unsigned(),
         },
+        "checkout" => checkout_update(row, created_at_index + 17)?,
         "created" => RecordUpdateKind::Created,
         "body-edited" => RecordUpdateKind::BodyEdited,
         "status-transition" => RecordUpdateKind::StatusTransition {
@@ -1084,6 +1128,29 @@ fn update_from_row_at(
         id: RecordUpdateId(row.get::<_, i64>(id_index)?.cast_unsigned()),
         created_at_millis: row.get::<_, i64>(created_at_index)?.cast_unsigned(),
         kind,
+    })
+}
+
+/// A Checkout as its two columns, both `NULL` for none.
+fn checkout_columns(checkout: Option<Checkout>) -> (Option<String>, Option<String>) {
+    checkout.map_or((None, None), |checkout| {
+        (Some(checkout.machine), Some(checkout.path))
+    })
+}
+
+/// A Checkout entry from its four columns, starting at `at`: the old value, then the new one.
+fn checkout_update(row: &rusqlite::Row<'_>, at: usize) -> rusqlite::Result<RecordUpdateKind> {
+    Ok(RecordUpdateKind::Checkout {
+        from: checkout_from_columns(row.get(at)?, row.get(at + 1)?),
+        to: checkout_from_columns(row.get(at + 2)?, row.get(at + 3)?),
+    })
+}
+
+/// A Checkout from its two columns, which the schema keeps both set or both `NULL`.
+fn checkout_from_columns(machine: Option<String>, path: Option<String>) -> Option<Checkout> {
+    Some(Checkout {
+        machine: machine?,
+        path: path?,
     })
 }
 
@@ -1250,9 +1317,9 @@ fn record_type(value: &str) -> Result<RecordType, RegistrationError> {
 }
 
 fn load_record(connection: &Connection, id: u64) -> Result<Record, RegistrationError> {
-    let (stored_record_type, body, status, completion_resolution) = connection
+    let (stored_record_type, body, status, completion_resolution, checkout) = connection
         .query_row(
-            "SELECT record_type, body, status, completion_resolution FROM records WHERE id = ?1",
+            "SELECT record_type, body, status, completion_resolution, checkout_machine, checkout_path FROM records WHERE id = ?1",
             [id.cast_signed()],
             |row| {
                 Ok((
@@ -1260,6 +1327,7 @@ fn load_record(connection: &Connection, id: u64) -> Result<Record, RegistrationE
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
                     row.get(3)?,
+                    checkout_from_columns(row.get(4)?, row.get(5)?),
                 ))
             },
         )
@@ -1306,6 +1374,7 @@ fn load_record(connection: &Connection, id: u64) -> Result<Record, RegistrationE
         status,
         completion_resolution,
         relationships,
+        checkout,
     })
 }
 

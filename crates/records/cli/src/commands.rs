@@ -1,4 +1,5 @@
 //! The command tree and what each command does.
+mod checkout;
 mod help;
 mod notes;
 mod projects;
@@ -86,6 +87,8 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: TaskCommand,
     },
+    /// Record or clear where a Task's work happens: a Machine and a folder on it.
+    Checkout(checkout::CheckoutArgs),
 }
 #[derive(Debug, Subcommand)]
 pub(crate) enum InitiativeCommand {
@@ -392,6 +395,7 @@ pub(crate) async fn run(command: Command, caller: &mut Caller<'_>) -> Result<(),
             opened(&record, caller)
         }
         Command::Task { command } => open_task(command, caller).await,
+        Command::Checkout(args) => checkout::run(args, caller).await,
         // Run before, outside this runtime.
         Command::Daemon(_) | Command::Contract(_) => {
             Err(Failure::unknown("this command is not run here."))

@@ -640,6 +640,14 @@ pub(crate) fn render_record(record: &RecordResponse) -> String {
             relationship.kind, relationship.from_id, relationship.to_id,
         );
     }
+    if let Some(checkout) = &record.checkout {
+        let _ = write!(
+            text,
+            "\nCheckout {} {}",
+            checkout.machine,
+            crate::paths::printable(&checkout.path)
+        );
+    }
     if let Some(open) = record.open_findings {
         let _ = write!(text, "\nOpen Findings: {open}");
     }
@@ -688,7 +696,18 @@ pub(crate) fn render_record_updates(updates: &ListRecordUpdatesResponse) -> Stri
         .updates
         .iter()
         .map(|update| {
-            let detail = if let Some(id) = update.check_id {
+            let detail = if let Some(checkout) = &update.checkout {
+                let side = |side: &Option<forge_records_rpc::CheckoutResponse>| {
+                    side.as_ref().map_or("none".to_owned(), |checkout| {
+                        format!(
+                            "{} {}",
+                            checkout.machine,
+                            crate::paths::printable(&checkout.path)
+                        )
+                    })
+                };
+                format!(" {} -> {}", side(&checkout.from), side(&checkout.to))
+            } else if let Some(id) = update.check_id {
                 format!(" Check {id}")
             } else if let Some(id) = update.finding_id {
                 format!(" Finding {id}")
@@ -758,6 +777,7 @@ mod tests {
                 status: "open".into(),
                 completion_resolution: None,
                 relationships: vec![],
+                checkout: None,
             }],
         };
         assert_eq!(render_record_list(&records), "generic 4 (open)\n\nbody");
@@ -786,6 +806,7 @@ mod tests {
                     related_record_id: None,
                     relationship_kind: None,
                     comment_id: None,
+                    checkout: None,
                 }],
             }),
             "Update 7 42 status-transition open -> in_progress"
@@ -809,6 +830,7 @@ mod tests {
                 status: "open".into(),
                 completion_resolution: None,
                 relationships: vec![],
+                checkout: None,
             }),
             "Opened generic 4 (open)"
         );
