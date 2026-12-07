@@ -62,6 +62,15 @@ impl Daemon {
     /// or the socket cannot be made. A refused store or a failed migration has a code for which
     /// `forge_records_store::needs_operator` holds.
     pub fn start(config: DaemonConfig) -> Result<Self, RegistrationError> {
+        Self::launch(config, |_| Ok(())).map(|(daemon, ())| daemon)
+    }
+
+    /// Starts as [`Daemon::start`] does, running `before_bind` inside the daemon's runtime once
+    /// the store is open and before the socket exists.
+    fn launch<T>(
+        config: DaemonConfig,
+        before_bind: impl FnOnce(&Runtime) -> Result<T, RegistrationError>,
+    ) -> Result<(Self, T), RegistrationError> {
         let DaemonConfig { directory, build } = config;
         let locked = LockedDirectory::lock(&directory)?;
         let application = application(&directory.join(DATABASE))?;
@@ -69,6 +78,7 @@ impl Daemon {
             .enable_all()
             .build()
             .map_err(|error| cannot("start", &error))?;
+        let prepared = before_bind(&runtime)?;
         let listener = {
             let _entered = runtime.enter();
             UnixListener::from_std(locked.bind()?)
@@ -99,14 +109,15 @@ impl Daemon {
             })
             .into_future(),
         );
-        Ok(Self {
+        let daemon = Self {
             running: Some(Running {
                 runtime,
                 stop,
                 server,
                 directory: locked,
             }),
-        })
+        };
+        Ok((daemon, prepared))
     }
 
     /// Stops: accepts nothing more, gives received requests a moment to finish, closes the
@@ -144,28 +155,29 @@ impl Drop for Daemon {
     }
 }
 
-/// Runs a daemon until the process gets SIGTERM or SIGINT, then stops it cleanly.
+/// Runs a daemon until the process gets SIGTERM or SIGINT, then stops it cleanly. The signals are
+/// taken before the socket is bound, so either one any time after the socket exists stops it
+/// cleanly too.
 ///
 /// # Errors
 ///
 /// Fails as [`Daemon::start`] does, or when the signals cannot be taken.
 pub fn run_until_signalled(config: DaemonConfig) -> Result<(), RegistrationError> {
-    let daemon = Daemon::start(config)?;
+    let (daemon, (mut terminate, mut interrupt)) = Daemon::launch(config, |runtime| {
+        let _entered = runtime.enter();
+        let take = |kind| signal(kind).map_err(|error| cannot("take signals", &error));
+        Ok((
+            take(SignalKind::terminate())?,
+            take(SignalKind::interrupt())?,
+        ))
+    })?;
     if let Some(running) = &daemon.running {
-        running.runtime.block_on(async {
-            let mut terminate =
-                signal(SignalKind::terminate()).map_err(|error| cannot("take signals", &error))?;
-            let mut interrupt =
-                signal(SignalKind::interrupt()).map_err(|error| cannot("take signals", &error))?;
-            std::future::poll_fn(|context| {
-                if terminate.poll_recv(context).is_ready() {
-                    return std::task::Poll::Ready(());
-                }
-                interrupt.poll_recv(context).map(|_| ())
-            })
-            .await;
-            Ok::<_, RegistrationError>(())
-        })?;
+        running.runtime.block_on(std::future::poll_fn(|context| {
+            if terminate.poll_recv(context).is_ready() {
+                return std::task::Poll::Ready(());
+            }
+            interrupt.poll_recv(context).map(|_| ())
+        }));
     }
     daemon.stop();
     Ok(())

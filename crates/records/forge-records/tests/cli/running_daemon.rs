@@ -14,6 +14,36 @@ fn sigterm_and_sigint_stop_it_cleanly_with_exit_0() {
     }
 }
 
+/// The socket appears only once a signal would stop it cleanly, so SIGTERM sent the moment it
+/// exists still gives exit 0 and leaves no socket behind.
+#[test]
+fn sigterm_as_soon_as_the_socket_appears_stops_it_cleanly() {
+    let world = World::without_daemon();
+    let directory = world.daemon_directory();
+    for _ in 0..20 {
+        let mut daemon = world
+            .person()
+            .command(&["daemon", "run", "--dir", arg(&directory)])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let begun = std::time::Instant::now();
+        while !world.socket().exists() {
+            assert!(
+                begun.elapsed() < std::time::Duration::from_secs(30),
+                "no socket"
+            );
+            std::hint::spin_loop();
+        }
+        let pid = rustix::process::Pid::from_child(&daemon);
+        rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();
+        let status = daemon.wait().unwrap();
+        assert_eq!(status.code(), Some(0), "{status}");
+        assert!(!world.socket().exists());
+    }
+}
+
 #[test]
 fn it_needs_no_environment() {
     let world = World::without_daemon();
