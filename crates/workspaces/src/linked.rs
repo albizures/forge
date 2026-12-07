@@ -3,8 +3,7 @@
 use crate::{
     failure::{Failure, Word},
     git::{Git, Outcome},
-    ids::Id,
-    layout,
+    layout::{self, WorktreeKey},
     paths::printable,
 };
 use std::{
@@ -306,11 +305,9 @@ fn entries(listing: &str) -> Vec<Registered> {
 pub(crate) fn discard(
     git: &Git,
     repository: Option<&Path>,
-    root: &Path,
-    slug: &Id,
-    id: &Id,
+    key: &WorktreeKey,
 ) -> Result<(), Failure> {
-    let path = layout::check(root, slug, id)?;
+    let path = layout::check(key)?;
     let shown = || printable(&path.display().to_string());
     let registration = match repository {
         Some(repository) => registration(git, repository, &path)?,

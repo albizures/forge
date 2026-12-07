@@ -18,7 +18,7 @@ use crate::{
         worktree::State,
     },
 };
-use std::{io::ErrorKind, path::Path};
+use std::io::ErrorKind;
 
 pub(super) fn recover(
     shared: &Shared,
@@ -28,13 +28,12 @@ pub(super) fn recover(
     let project = select::project(shared, &request.scope, &request.project)?;
     let repository = repository(&project)?;
     let _lane = shared.mutation_lane();
-    let (workspace, slug) = (&project.workspace, &project.slug);
     let reference = project.reference();
-    if let Some(state) = shared.store.worktree(workspace, slug, &id)? {
+    let key = project.worktree(id.clone());
+    if let Some(state) = shared.store.worktree(&key)? {
         return Err(exists(reference, &id, state));
     }
-    let root = Path::new(&workspace.root);
-    let path = layout::check(root, slug, &id)?;
+    let path = layout::check(&key)?;
     if let Err(error) = std::fs::symlink_metadata(&path) {
         let shown = printable(&path.display().to_string());
         return Err(if error.kind() == ErrorKind::NotFound {
@@ -67,7 +66,7 @@ pub(super) fn recover(
         ));
     }
     // Rewrites the `.gitignore` if it went missing.
-    layout::prepare(root, slug)?;
+    layout::prepare(key.root(), &key.slug)?;
     let state = if request.run_hook && project.setup_hook.is_some() {
         State::HookPending
     } else {
@@ -77,23 +76,14 @@ pub(super) fn recover(
         Begun::New => {}
         Begun::Existing(state) => return Err(exists(reference, &id, state)),
     }
-    tracing::info!(workspace = %workspace.id, project = %slug, worktree = %id, state = state.text(), "worktree recovered");
-    let worktree = shown(
-        shared,
-        &Stored {
-            workspace: workspace.clone(),
-            slug: slug.clone(),
-            id: id.clone(),
-            state,
-        },
-        Some(&repository),
-    );
+    tracing::info!(workspace = %key.workspace.id, project = %key.slug, worktree = %id, state = state.text(), "worktree recovered");
+    let stored = Stored { key, state };
+    let worktree = shown(shared, &stored, Some(&repository));
     let setup_hook = match state {
         State::HookPending => setup_hook(
             &project,
-            &id,
+            &stored.key,
             &repository,
-            &path,
             &Wanted {
                 // Whatever branch it has, which a create rerun names.
                 branch: branch.as_deref().unwrap_or_default(),

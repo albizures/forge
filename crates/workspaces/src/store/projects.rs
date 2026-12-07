@@ -3,6 +3,7 @@ use super::{Abort, Store, is_unique_violation, workspaces, worktrees};
 use crate::{
     failure::{Failure, Word},
     ids::{Id, ProjectReference},
+    layout::WorktreeKey,
     paths::printable,
     wire::workspace::Workspace,
 };
@@ -21,6 +22,15 @@ pub(crate) struct Registration {
 impl Registration {
     pub(crate) fn reference(&self) -> ProjectReference<'_> {
         ProjectReference::new(&self.workspace.id, &self.slug)
+    }
+
+    /// The key of this Project's Managed Worktree with a Worktree Id.
+    pub(crate) fn worktree(&self, id: Id) -> WorktreeKey {
+        WorktreeKey {
+            workspace: self.workspace.clone(),
+            slug: self.slug.clone(),
+            id,
+        }
     }
 }
 

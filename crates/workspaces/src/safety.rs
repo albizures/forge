@@ -2,8 +2,7 @@
 //! its checkout and its Project's Repository. Nothing is fetched, and nothing is changed.
 use crate::{
     git::{Git, Outcome},
-    ids::Id,
-    layout,
+    layout::{self, WorktreeKey},
     linked::{self, Sides},
     wire::worktree::{Fact, Safety},
 };
@@ -15,18 +14,12 @@ use std::{
 
 /// Assesses the Managed Worktree at a Project's fixed path. `repository` is the Project's
 /// Repository, or none when it is missing.
-pub(crate) fn assess(
-    git: &Git,
-    root: &Path,
-    slug: &Id,
-    id: &Id,
-    repository: Option<&Path>,
-) -> Safety {
-    Safety::of(facts(git, root, slug, id, repository))
+pub(crate) fn assess(git: &Git, key: &WorktreeKey, repository: Option<&Path>) -> Safety {
+    Safety::of(facts(git, key, repository))
 }
 
-fn facts(git: &Git, root: &Path, slug: &Id, id: &Id, repository: Option<&Path>) -> Vec<Fact> {
-    let path = match checkout(git, root, slug, id, repository) {
+fn facts(git: &Git, key: &WorktreeKey, repository: Option<&Path>) -> Vec<Fact> {
+    let path = match checkout(git, key, repository) {
         Ok(path) => path,
         Err(fact) => return vec![fact],
     };
@@ -49,12 +42,10 @@ fn facts(git: &Git, root: &Path, slug: &Id, id: &Id, repository: Option<&Path>) 
 /// that could refresh an index.
 pub(crate) fn checkout(
     git: &Git,
-    root: &Path,
-    slug: &Id,
-    id: &Id,
+    key: &WorktreeKey,
     repository: Option<&Path>,
 ) -> Result<PathBuf, Fact> {
-    let Ok(path) = layout::check(root, slug, id) else {
+    let Ok(path) = layout::check(key) else {
         return Err(Fact::PlacementInvalid);
     };
     // Something that cannot be read is there all the same.

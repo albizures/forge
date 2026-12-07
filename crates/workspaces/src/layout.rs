@@ -3,8 +3,9 @@
 //! removed in the layout before it is checked here.
 use crate::{
     failure::{Failure, Word},
-    ids::Id,
+    ids::{Id, ProjectReference},
     paths::printable,
+    wire::workspace::Workspace,
 };
 use std::{
     ffi::OsStr,
@@ -32,15 +33,38 @@ pub(crate) fn worktree_root(root: &Path) -> PathBuf {
     root.join(WORKTREE_ROOT)
 }
 
-/// The fixed path of a Managed Worktree.
-pub(crate) fn worktree_path(root: &Path, slug: &Id, id: &Id) -> PathBuf {
-    worktree_root(root).join(slug.as_str()).join(id.as_str())
+/// Which Managed Worktree: its Workspace, and its Project's Slug and its Worktree Id, each named,
+/// so that a Slug and a Worktree Id are never swapped.
+#[derive(Clone, Debug)]
+pub(crate) struct WorktreeKey {
+    pub(crate) workspace: Workspace,
+    pub(crate) slug: Id,
+    pub(crate) id: Id,
 }
 
-/// The Slug and Worktree Id whose fixed path holds a canonical path inside a Workspace Root, if
-/// the path is that deep in the Worktree Root and both parts follow the id rule.
-pub(crate) fn locate(root: &Path, path: &Path) -> Option<(Id, Id)> {
-    let mut parts = path.strip_prefix(root).ok()?.components();
+impl WorktreeKey {
+    /// The Workspace Root.
+    pub(crate) fn root(&self) -> &Path {
+        Path::new(&self.workspace.root)
+    }
+
+    /// Its Project's Project Reference.
+    pub(crate) fn project(&self) -> ProjectReference<'_> {
+        ProjectReference::new(&self.workspace.id, &self.slug)
+    }
+
+    /// Its fixed path, unchecked: [`check`] checks it.
+    pub(crate) fn path(&self) -> PathBuf {
+        worktree_root(self.root())
+            .join(self.slug.as_str())
+            .join(self.id.as_str())
+    }
+}
+
+/// The Managed Worktree whose fixed path holds a canonical path inside a Workspace Root, if the
+/// path is that deep in the Worktree Root and both parts follow the id rule.
+pub(crate) fn locate(workspace: &Workspace, path: &Path) -> Option<WorktreeKey> {
+    let mut parts = path.strip_prefix(&workspace.root).ok()?.components();
     if parts.next()? != Component::Normal(OsStr::new(WORKTREE_ROOT)) {
         return None;
     }
@@ -50,13 +74,18 @@ pub(crate) fn locate(root: &Path, path: &Path) -> Option<(Id, Id)> {
         };
         Id::try_from(part.to_str()?.to_owned()).ok()
     };
-    Some((id()?, id()?))
+    Some(WorktreeKey {
+        workspace: workspace.clone(),
+        slug: id()?,
+        id: id()?,
+    })
 }
 
 /// Checks the layout from the Workspace Root down to a Managed Worktree's path: the root is
 /// still its canonical path, and nothing on the way is a symbolic link, dangling or not, or other
 /// than a directory. What does not exist yet passes. Returns the worktree's path.
-pub(crate) fn check(root: &Path, slug: &Id, id: &Id) -> Result<PathBuf, Failure> {
+pub(crate) fn check(key: &WorktreeKey) -> Result<PathBuf, Failure> {
+    let root = key.root();
     let shown = |path: &Path| printable(&path.display().to_string());
     match fs::canonicalize(root) {
         Ok(canonical) if canonical == root => {}
@@ -70,10 +99,10 @@ pub(crate) fn check(root: &Path, slug: &Id, id: &Id) -> Result<PathBuf, Failure>
             ));
         }
     }
-    let path = worktree_path(root, slug, id);
+    let path = key.path();
     for step in [
         worktree_root(root),
-        worktree_root(root).join(slug.as_str()),
+        worktree_root(root).join(key.slug.as_str()),
         path.clone(),
     ] {
         let metadata = match fs::symlink_metadata(&step) {
@@ -174,7 +203,7 @@ fn cannot_make(path: &Path, error: &std::io::Error) -> Failure {
 #[cfg(test)]
 mod tests {
     use super::{in_a_worktree_root, locate};
-    use crate::ids::Id;
+    use crate::wire::workspace::Workspace;
     use std::path::Path;
 
     #[test]
@@ -189,9 +218,12 @@ mod tests {
 
     #[test]
     fn a_path_is_located_in_the_managed_worktree_whose_fixed_path_holds_it() {
+        let workspace = Workspace {
+            id: "w".to_owned().try_into().unwrap(),
+            root: "/w".to_owned(),
+        };
         let at = |path: &str| {
-            locate(Path::new("/w"), Path::new(path))
-                .map(|(slug, id): (Id, Id)| format!("{slug} {id}"))
+            locate(&workspace, Path::new(path)).map(|key| format!("{} {}", key.slug, key.id))
         };
         assert_eq!(
             at("/w/.forge-workspaces/forge/t1").as_deref(),

@@ -5,7 +5,7 @@ use super::{Shared, select, worktrees::present_repository};
 use crate::{
     failure::Failure,
     ids::{Id, Kind},
-    layout::{self, Ignore},
+    layout::{self, Ignore, WorktreeKey},
     linked,
     paths::printable,
     safety,
@@ -43,7 +43,7 @@ pub(super) fn doctor(shared: &Shared, request: &Doctor) -> Result<DoctorReport, 
     for project in &projects {
         let rows: Vec<&Stored> = worktrees
             .iter()
-            .filter(|stored| stored.slug == project.slug)
+            .filter(|stored| stored.key.slug == project.slug)
             .collect();
         Examined {
             shared,
@@ -218,16 +218,10 @@ impl Examined<'_> {
     /// A Managed Worktree that is not `ready`, and a checkout git should have made that is
     /// missing, redirected or no linked worktree of the Repository.
     fn worktree(&self, stored: &Stored, findings: &mut Vec<Finding>) {
-        let (reference, id) = (&self.reference, &stored.id);
-        let path = layout::worktree_path(self.root(), &self.project.slug, id);
+        let (reference, id) = (&self.reference, &stored.key.id);
+        let path = stored.key.path();
         let repository = self.repository.as_deref();
-        let checkout = safety::checkout(
-            &self.shared.git,
-            self.root(),
-            &self.project.slug,
-            id,
-            repository,
-        );
+        let checkout = safety::checkout(&self.shared.git, &stored.key, repository);
         if stored.state != State::Ready {
             findings.push(self.not_ready(stored, &path, &checkout));
         }
@@ -277,7 +271,7 @@ impl Examined<'_> {
     }
 
     fn not_ready(&self, stored: &Stored, path: &Path, checkout: &Result<PathBuf, Fact>) -> Finding {
-        let (reference, id) = (&self.reference, &stored.id);
+        let (reference, id) = (&self.reference, &stored.key.id);
         let why = match stored.state {
             State::HookPending => "its Project's Setup Hook has not succeeded in it yet",
             State::Creating => "its create did not finish, or is running now",
@@ -329,7 +323,11 @@ impl Examined<'_> {
         if !fs::symlink_metadata(&folder).is_ok_and(|metadata| metadata.is_dir()) {
             return Vec::new();
         }
-        let known: BTreeSet<&str> = self.rows.iter().map(|stored| stored.id.as_str()).collect();
+        let known: BTreeSet<&str> = self
+            .rows
+            .iter()
+            .map(|stored| stored.key.id.as_str())
+            .collect();
         let reference = &self.reference;
         directories(&folder)
             .into_iter()
@@ -379,11 +377,10 @@ impl Examined<'_> {
                 continue;
             }
             // At the fixed path of one of this Project's Managed Worktrees, as git has it.
-            let fixed = layout::locate(self.root(), path).filter(|(slug, id)| {
-                *slug == self.project.slug && layout::worktree_path(self.root(), slug, id) == path
-            });
-            if let Some((_, id)) = &fixed
-                && self.rows.iter().any(|stored| stored.id == *id)
+            let fixed = layout::locate(&self.project.workspace, path)
+                .filter(|key| key.slug == self.project.slug && key.path() == path);
+            if let Some(key) = &fixed
+                && self.rows.iter().any(|stored| stored.key.id == key.id)
             {
                 continue;
             }
@@ -399,7 +396,7 @@ impl Examined<'_> {
                     "Its folder is gone: git can drop its registration.".to_owned(),
                     git(format!("remove --force {quoted}")),
                 )
-            } else if let Some((_, id)) = fixed {
+            } else if let Some(WorktreeKey { id, .. }) = fixed {
                 (
                     "It is at a Managed Worktree's fixed path: recover adopts it.".to_owned(),
                     format!("forge-workspaces worktree recover {reference} {id}"),

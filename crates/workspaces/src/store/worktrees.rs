@@ -4,6 +4,7 @@ use super::{Abort, Store, projects};
 use crate::{
     failure::{Failure, Word},
     ids::{Id, ProjectReference},
+    layout::WorktreeKey,
     store::Registration,
     wire::{workspace::Workspace, worktree::State},
 };
@@ -12,9 +13,7 @@ use rusqlite::{OptionalExtension, Transaction};
 /// A Managed Worktree as it is stored, with its Workspace.
 #[derive(Clone, Debug)]
 pub(crate) struct Stored {
-    pub(crate) workspace: Workspace,
-    pub(crate) slug: Id,
-    pub(crate) id: Id,
+    pub(crate) key: WorktreeKey,
     pub(crate) state: State,
 }
 
@@ -54,7 +53,7 @@ impl Store {
     ) -> Result<Begun, Failure> {
         self.write(|transaction| {
             unchanged(transaction, project)?;
-            if let Some(state) = state(transaction, &project.workspace, &project.slug, id)? {
+            if let Some(state) = state(transaction, &project.worktree(id.clone()))? {
                 return Ok(Begun::Existing(state));
             }
             transaction.execute(
@@ -74,9 +73,7 @@ impl Store {
     /// first: whatever was observed outside the store is only true of that state.
     pub(crate) fn move_worktree(
         &self,
-        workspace: &Workspace,
-        slug: &Id,
-        id: &Id,
+        key: &WorktreeKey,
         from: State,
         to: State,
     ) -> Result<(), Failure> {
@@ -84,17 +81,18 @@ impl Store {
             let changed = transaction.execute(
                 "UPDATE worktrees SET state = ?5 WHERE workspace = ?1 AND slug = ?2 AND worktree = ?3 AND state = ?4",
                 (
-                    workspace.id.as_str(),
-                    slug.as_str(),
-                    id.as_str(),
+                    key.workspace.id.as_str(),
+                    key.slug.as_str(),
+                    key.id.as_str(),
                     from.text(),
                     to.text(),
                 ),
             )?;
             if changed == 0 {
                 return Err(Failure::refused(format!(
-                    "the Managed Worktree {} {id} changed while this ran. Run it again.",
-                    ProjectReference::new(&workspace.id, slug)
+                    "the Managed Worktree {} {} changed while this ran. Run it again.",
+                    key.project(),
+                    key.id
                 ))
                 .into());
             }
@@ -104,29 +102,23 @@ impl Store {
 
     /// Deletes a Managed Worktree's row, once nothing of it is left to lose. Its Worktree Id can
     /// then be used again. Deleting a row that is already gone changes nothing.
-    pub(crate) fn delete_worktree(
-        &self,
-        workspace: &Workspace,
-        slug: &Id,
-        id: &Id,
-    ) -> Result<(), Failure> {
+    pub(crate) fn delete_worktree(&self, key: &WorktreeKey) -> Result<(), Failure> {
         self.write(|transaction| {
             transaction.execute(
                 "DELETE FROM worktrees WHERE workspace = ?1 AND slug = ?2 AND worktree = ?3",
-                [workspace.id.as_str(), slug.as_str(), id.as_str()],
+                [
+                    key.workspace.id.as_str(),
+                    key.slug.as_str(),
+                    key.id.as_str(),
+                ],
             )?;
             Ok(())
         })
     }
 
     /// One Managed Worktree's state, if it exists.
-    pub(crate) fn worktree(
-        &self,
-        workspace: &Workspace,
-        slug: &Id,
-        id: &Id,
-    ) -> Result<Option<State>, Failure> {
-        self.read(|transaction| state(transaction, workspace, slug, id))
+    pub(crate) fn worktree(&self, key: &WorktreeKey) -> Result<Option<State>, Failure> {
+        self.read(|transaction| state(transaction, key))
     }
 
     /// A Workspace's Managed Worktrees, or one Project's, by Slug and then Worktree Id.
@@ -144,9 +136,11 @@ impl Store {
             let rows =
                 statement.query_map((workspace.id.as_str(), slug.map(Id::as_str)), |row| {
                     Ok(Stored {
-                        workspace: workspace.clone(),
-                        slug: id(row, 0)?,
-                        id: id(row, 1)?,
+                        key: WorktreeKey {
+                            workspace: workspace.clone(),
+                            slug: id(row, 0)?,
+                            id: id(row, 1)?,
+                        },
                         state: stored_state(row, 2)?,
                     })
                 })?;
@@ -179,16 +173,15 @@ pub(super) fn unchanged(
     }
 }
 
-fn state(
-    transaction: &Transaction<'_>,
-    workspace: &Workspace,
-    slug: &Id,
-    id: &Id,
-) -> Result<Option<State>, Abort> {
+fn state(transaction: &Transaction<'_>, key: &WorktreeKey) -> Result<Option<State>, Abort> {
     Ok(transaction
         .query_row(
             "SELECT state FROM worktrees WHERE workspace = ?1 AND slug = ?2 AND worktree = ?3",
-            [workspace.id.as_str(), slug.as_str(), id.as_str()],
+            [
+                key.workspace.id.as_str(),
+                key.slug.as_str(),
+                key.id.as_str(),
+            ],
             |row| stored_state(row, 0),
         )
         .optional()?)

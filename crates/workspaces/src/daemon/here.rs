@@ -54,27 +54,23 @@ pub(super) fn here(shared: &Shared, request: &Here) -> Result<Position, Failure>
 /// Inside the Worktree Root: the Managed Worktree whose fixed path holds the working directory,
 /// if the store has it, and else only the Workspace.
 fn in_a_worktree(shared: &Shared, workspace: Workspace, cwd: &Path) -> Result<Position, Failure> {
-    let root = Path::new(&workspace.root);
-    let found = match layout::locate(root, cwd) {
-        Some((slug, id)) => shared
-            .store
-            .worktree(&workspace, &slug, &id)?
-            .map(|state| (slug, id, state)),
+    let found = match layout::locate(&workspace, cwd) {
+        Some(key) => shared.store.worktree(&key)?.map(|state| (key, state)),
         None => None,
     };
-    let Some((slug, id, state)) = found else {
+    let Some((key, state)) = found else {
         return Ok(Position {
             workspace,
             project: None,
             worktree: None,
         });
     };
-    let path = layout::worktree_path(root, &slug, &id);
-    let project = shared.store.project(&workspace, &slug)?;
+    let path = key.path();
+    let project = shared.store.project(&workspace, &key.slug)?;
     Ok(Position {
         project: Some(position(project)),
         worktree: Some(WorktreePosition {
-            id,
+            id: key.id,
             branch: linked::branch(&shared.git, &path),
             path: path.to_string_lossy().into_owned(),
             state,
