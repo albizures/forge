@@ -3,9 +3,11 @@
 use crate::{
     failure::{Failure, Word},
     git::{Git, Outcome},
+    ids::Id,
+    layout,
     paths::printable,
 };
-use std::path::Path;
+use std::{fs, io::ErrorKind, path::Path};
 
 /// Refuses a name that cannot be a branch, with git's reason.
 pub(crate) fn check_branch(git: &Git, repository: &Path, branch: &str) -> Result<(), Failure> {
@@ -67,12 +69,7 @@ pub(crate) fn add(
     branch: &str,
     base: Option<&str>,
 ) -> Result<Result<(), String>, Failure> {
-    let path = path.to_str().ok_or_else(|| {
-        Failure::new(
-            Word::InvalidPath,
-            "the Managed Worktree's path is not UTF-8.",
-        )
-    })?;
+    let path = text(path)?;
     let args: Vec<&str> = match base {
         Some(base) => vec!["worktree", "add", "-b", branch, path, base],
         None => vec!["worktree", "add", path, branch],
@@ -102,7 +99,149 @@ pub(crate) fn branch(git: &Git, worktree: &Path) -> Option<String> {
     }
 }
 
+/// What a Repository's git has registered at a worktree path.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Registration {
+    /// Nothing.
+    None,
+    /// A linked worktree, whether or not its folder is still there.
+    Registered,
+    /// A linked worktree that git has locked, which nothing may delete.
+    Locked,
+}
+
+/// What a Repository's git has registered at a worktree path, read from
+/// `git worktree list --porcelain -z`.
+pub(crate) fn registration(
+    git: &Git,
+    repository: &Path,
+    path: &Path,
+) -> Result<Registration, Failure> {
+    let path = text(path)?;
+    let listing = match git.run(
+        repository,
+        ceiling(repository),
+        &["worktree", "list", "--porcelain", "-z"],
+    )? {
+        Outcome::Succeeded(listing) => listing,
+        Outcome::Failed(said) => {
+            return Err(Failure::new(
+                Word::GitFailed,
+                format!(
+                    "git could not list the worktrees of {}. git said: {}",
+                    printable(&repository.display().to_string()),
+                    printable(&said)
+                ),
+            ));
+        }
+    };
+    Ok(registered_at(&listing, path))
+}
+
+/// Finds a path in a NUL-separated worktree listing: one field per line of the porcelain form,
+/// each worktree's fields ended by an empty one.
+fn registered_at(listing: &str, path: &str) -> Registration {
+    let mut found = Registration::None;
+    let mut here = false;
+    for field in listing.split('\0') {
+        if let Some(at) = field.strip_prefix("worktree ") {
+            here = at == path;
+            if here {
+                found = Registration::Registered;
+            }
+        } else if field.is_empty() {
+            here = false;
+        } else if here && (field == "locked" || field.starts_with("locked ")) {
+            return Registration::Locked;
+        }
+    }
+    found
+}
+
+/// Deletes whatever is at a Managed Worktree's fixed path, and git's registration of it in the
+/// Project's Repository, after checking the layout again: never through a link, never outside the
+/// layout, and never a worktree git has locked (`worktree-locked`). With no Repository, git cannot
+/// be asked, and only the folder is deleted.
+pub(crate) fn discard(
+    git: &Git,
+    repository: Option<&Path>,
+    root: &Path,
+    slug: &Id,
+    id: &Id,
+) -> Result<(), Failure> {
+    let path = layout::check(root, slug, id)?;
+    let shown = || printable(&path.display().to_string());
+    let registration = match repository {
+        Some(repository) => registration(git, repository, &path)?,
+        None => Registration::None,
+    };
+    if registration == Registration::Locked {
+        return Err(Failure::new(
+            Word::WorktreeLocked,
+            format!(
+                "git has the worktree at {} locked, so it is not deleted. Unlock it with git worktree unlock, or move what you need out of it first.",
+                shown()
+            ),
+        ));
+    }
+    // `remove_dir_all` deletes links inside the folder, never what they point at.
+    match fs::remove_dir_all(&path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => {
+            return Err(Failure::refused(format!(
+                "{} could not be deleted ({error}).",
+                shown()
+            )));
+        }
+        _ => {}
+    }
+    if let (Some(repository), Registration::Registered) = (repository, registration) {
+        // Only this registration: `git worktree prune` would drop others too.
+        if let Outcome::Failed(said) = git.run(
+            repository,
+            ceiling(repository),
+            &["worktree", "remove", "--force", text(&path)?],
+        )? {
+            return Err(Failure::new(
+                Word::GitFailed,
+                format!(
+                    "git could not drop its registration of {}. git said: {}",
+                    shown(),
+                    printable(&said)
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn text(path: &Path) -> Result<&str, Failure> {
+    path.to_str().ok_or_else(|| {
+        Failure::new(
+            Word::InvalidPath,
+            "the Managed Worktree's path is not UTF-8.",
+        )
+    })
+}
+
 /// Stops git's search for a repository above a directory.
 fn ceiling(directory: &Path) -> Option<&Path> {
     directory.parent()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Registration, registered_at};
+
+    #[test]
+    fn a_registration_is_found_by_its_exact_path_with_its_lock() {
+        let listing = "worktree /r\0HEAD 1\0branch refs/heads/main\0\0\
+                       worktree /w/a\0HEAD 1\0branch refs/heads/a\0\0\
+                       worktree /w/b\0HEAD 1\0detached\0locked\0\0\
+                       worktree /w/c\0HEAD 1\0branch refs/heads/c\0locked mine\0prunable gone\0";
+        assert_eq!(registered_at(listing, "/w/a"), Registration::Registered);
+        assert_eq!(registered_at(listing, "/w/b"), Registration::Locked);
+        assert_eq!(registered_at(listing, "/w/c"), Registration::Locked);
+        assert_eq!(registered_at(listing, "/w"), Registration::None);
+        assert_eq!(registered_at(listing, "/w/a/x"), Registration::None);
+    }
 }

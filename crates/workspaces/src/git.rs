@@ -46,6 +46,11 @@ pub(crate) enum Outcome {
 }
 
 impl Git {
+    /// Another program in git's place, such as a wrapper.
+    pub(crate) fn new(program: PathBuf) -> Self {
+        Self { program }
+    }
+
     /// Runs git in a directory. `ceiling` stops git's search for a repository above it, so that
     /// only a repository at or below it is found.
     pub(crate) fn run(

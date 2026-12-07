@@ -1,6 +1,6 @@
 //! Creating, inspecting and listing Managed Worktrees. A create runs in the mutation lane: its
 //! row is committed before git runs, git runs outside every transaction, and the row then moves
-//! on with what git did.
+//! on with what git did. A create that did not finish is repaired by the next.
 use super::{Shared, select};
 use crate::{
     failure::{Failure, Word},
@@ -45,11 +45,9 @@ pub(super) fn create(
         Some(state @ (State::Ready | State::HookPending)) => {
             existing(shared, &project, &id, state, &path, &wanted)
         }
-        Some(state @ (State::Creating | State::CleanupRequired)) => Err(Failure::refused(format!(
-            "the Managed Worktree {} {id} is {}: an earlier create did not finish, and it cannot be repaired yet.",
-            reference(&project.workspace, &project.slug),
-            state.text()
-        ))),
+        Some(state @ (State::Creating | State::CleanupRequired)) => {
+            repair(shared, &project, &id, &repository, state, &wanted)
+        }
     }
 }
 
@@ -126,20 +124,7 @@ fn make(
             ),
         ));
     }
-    let exists = linked::branch_exists(&shared.git, repository, wanted.branch)?;
-    match (exists, wanted.base) {
-        (true, Some(_)) => return Err(base_for_existing(wanted.branch)),
-        (false, None) => {
-            return Err(Failure::new(
-                Word::BaseRequired,
-                format!(
-                    "the branch {} does not exist, so --base must say what it starts from.",
-                    printable(wanted.branch)
-                ),
-            ));
-        }
-        _ => {}
-    }
+    branch_rules(shared, repository, wanted)?;
     let root = Path::new(&project.workspace.root);
     layout::prepare(root, &project.slug)?;
     // What was just made is checked as what was there.
@@ -149,6 +134,66 @@ fn make(
             "the Managed Worktree {reference} {id} appeared while this ran. Run it again."
         )));
     }
+    run_git(shared, project, id, repository, path, wanted)
+}
+
+/// Repairs a Managed Worktree whose create did not finish, `cleanup-required` after a failed git
+/// step or `creating` after a crash: deletes what is left at its fixed path and git's
+/// registration of it, then starts again.
+fn repair(
+    shared: &Shared,
+    project: &Registration,
+    id: &Id,
+    repository: &Path,
+    state: State,
+    wanted: &Wanted<'_>,
+) -> Result<WorktreeCreated, Failure> {
+    branch_rules(shared, repository, wanted)?;
+    let root = Path::new(&project.workspace.root);
+    layout::prepare(root, &project.slug)?;
+    linked::discard(&shared.git, Some(repository), root, &project.slug, id)?;
+    // A crash from here on leaves it `creating`, which the next create repairs the same way.
+    if state == State::CleanupRequired {
+        shared.store.move_worktree(
+            &project.workspace,
+            &project.slug,
+            id,
+            State::CleanupRequired,
+            State::Creating,
+        )?;
+    }
+    tracing::info!(workspace = %project.workspace.id, project = %project.slug, worktree = %id, "repairing an unfinished create");
+    let path = layout::check(root, &project.slug, id)?;
+    run_git(shared, project, id, repository, &path, wanted)
+}
+
+/// Refuses `--base` for a branch that exists, and a new branch without one.
+fn branch_rules(shared: &Shared, repository: &Path, wanted: &Wanted<'_>) -> Result<(), Failure> {
+    let exists = linked::branch_exists(&shared.git, repository, wanted.branch)?;
+    match (exists, wanted.base) {
+        (true, Some(_)) => Err(base_for_existing(wanted.branch)),
+        (false, None) => Err(Failure::new(
+            Word::BaseRequired,
+            format!(
+                "the branch {} does not exist, so --base must say what it starts from.",
+                printable(wanted.branch)
+            ),
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Runs `git worktree add` for a Managed Worktree whose row is `creating`, and moves the row on
+/// with what git did: `cleanup-required` if it failed.
+fn run_git(
+    shared: &Shared,
+    project: &Registration,
+    id: &Id,
+    repository: &Path,
+    path: &Path,
+    wanted: &Wanted<'_>,
+) -> Result<WorktreeCreated, Failure> {
+    let reference = reference(&project.workspace, &project.slug);
     let added = linked::add(&shared.git, repository, path, wanted.branch, wanted.base);
     let said = match added {
         Ok(Ok(())) => None,
