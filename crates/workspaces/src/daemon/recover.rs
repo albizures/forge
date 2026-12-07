@@ -4,11 +4,11 @@
 //! Worktree Root's `.gitignore` is written again if it went missing.
 use super::{
     Shared, select,
-    worktrees::{Wanted, reference, repository, setup_hook, shown},
+    worktrees::{Wanted, repository, setup_hook, shown},
 };
 use crate::{
     failure::{Failure, Word},
-    ids::{Id, Kind},
+    ids::{Id, Kind, ProjectReference},
     layout,
     linked::{self, Sides},
     paths::printable,
@@ -29,9 +29,9 @@ pub(super) fn recover(
     let repository = repository(&project)?;
     let _lane = shared.mutation_lane();
     let (workspace, slug) = (&project.workspace, &project.slug);
-    let reference = reference(workspace, slug);
+    let reference = project.reference();
     if let Some(state) = shared.store.worktree(workspace, slug, &id)? {
-        return Err(exists(&reference, &id, state));
+        return Err(exists(reference, &id, state));
     }
     let root = Path::new(&workspace.root);
     let path = layout::check(root, slug, &id)?;
@@ -75,7 +75,7 @@ pub(super) fn recover(
     };
     match shared.store.adopt_worktree(&project, &id, state)? {
         Begun::New => {}
-        Begun::Existing(state) => return Err(exists(&reference, &id, state)),
+        Begun::Existing(state) => return Err(exists(reference, &id, state)),
     }
     tracing::info!(workspace = %workspace.id, project = %slug, worktree = %id, state = state.text(), "worktree recovered");
     let worktree = shown(
@@ -110,7 +110,7 @@ pub(super) fn recover(
 
 /// The Project already has the Managed Worktree, so there is nothing to adopt. An earlier
 /// recover of it whose answer was lost took effect.
-fn exists(reference: &str, id: &Id, state: State) -> Failure {
+fn exists(reference: ProjectReference<'_>, id: &Id, state: State) -> Failure {
     Failure::new(
         Word::WorktreeExists,
         format!(

@@ -3,7 +3,7 @@
 use super::{Abort, Store, projects};
 use crate::{
     failure::{Failure, Word},
-    ids::Id,
+    ids::{Id, ProjectReference},
     store::Registration,
     wire::{workspace::Workspace, worktree::State},
 };
@@ -93,8 +93,8 @@ impl Store {
             )?;
             if changed == 0 {
                 return Err(Failure::refused(format!(
-                    "the Managed Worktree {}/{slug} {id} changed while this ran. Run it again.",
-                    workspace.id
+                    "the Managed Worktree {} {id} changed while this ran. Run it again.",
+                    ProjectReference::new(&workspace.id, slug)
                 ))
                 .into());
             }
@@ -164,8 +164,8 @@ pub(super) fn unchanged(
     match projects::find(transaction, &project.workspace, &project.slug)? {
         Some(now) if now.repository == project.repository => Ok(()),
         Some(_) => Err(Failure::refused(format!(
-            "Project {}/{} moved while this ran. Nothing was changed; run it again.",
-            project.workspace.id, project.slug
+            "Project {} moved while this ran. Nothing was changed; run it again.",
+            project.reference()
         ))
         .into()),
         None => Err(Failure::new(
@@ -228,17 +228,24 @@ pub(super) fn none_remain(
     )?;
     let remaining = statement
         .query_map((workspace.id.as_str(), slug.map(Id::as_str)), |row| {
-            Ok(format!("{}/{} {}", workspace.id, id(row, 0)?, id(row, 1)?))
+            let (slug, worktree) = (id(row, 0)?, id(row, 1)?);
+            Ok(format!(
+                "{} {worktree}",
+                ProjectReference::new(&workspace.id, &slug)
+            ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     if remaining.is_empty() {
         return Ok(());
     }
     let (what, list) = match slug {
-        Some(slug) => (
-            format!("the Project {}/{slug}", workspace.id),
-            format!("--project {}/{slug}", workspace.id),
-        ),
+        Some(slug) => {
+            let reference = ProjectReference::new(&workspace.id, slug);
+            (
+                format!("the Project {reference}"),
+                format!("--project {reference}"),
+            )
+        }
         None => (
             format!("Workspace {}", workspace.id),
             format!("--workspace {}", workspace.id),

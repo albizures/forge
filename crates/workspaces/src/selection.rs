@@ -6,7 +6,7 @@
 //! every root, one must be.
 use crate::{
     failure::{Failure, Word},
-    ids::{Id, Kind},
+    ids::{Id, Kind, ProjectReference},
     paths::printable,
     wire::workspace::Workspace,
 };
@@ -83,18 +83,15 @@ pub(crate) fn workspace(
             return Err(Failure::new(
                 Word::SelectorConflict,
                 format!(
-                    "--workspace {flag} and the Project Reference {referenced}/{} name different Workspaces.",
-                    selecting_slug(selecting)
+                    "--workspace {flag} and the Project Reference {} name different Workspaces.",
+                    reference(referenced, selecting)
                 ),
             ));
         }
         (Some(flag), _) => Some((flag, format!("--workspace {flag}"))),
         (None, Some(referenced)) => Some((
             referenced,
-            format!(
-                "the Project Reference {referenced}/{}",
-                selecting_slug(selecting)
-            ),
+            format!("the Project Reference {}", reference(referenced, selecting)),
         )),
         (None, None) => None,
     };
@@ -132,10 +129,13 @@ pub(crate) fn containing<'a>(registered: &'a [Workspace], cwd: &Path) -> Option<
         .max_by_key(|workspace| workspace.root.len())
 }
 
-fn selecting_slug(selecting: Selecting<'_>) -> String {
+/// The Project Reference a selector names in a Workspace; none when no Project is selected.
+fn reference(workspace: &Id, selecting: Selecting<'_>) -> String {
     match selecting {
         Selecting::Workspace => String::new(),
-        Selecting::Project(selector) => selector.slug().to_string(),
+        Selecting::Project(selector) => {
+            ProjectReference::new(workspace, selector.slug()).to_string()
+        }
     }
 }
 

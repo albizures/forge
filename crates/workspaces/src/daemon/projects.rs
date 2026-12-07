@@ -4,6 +4,7 @@
 use super::{Shared, select};
 use crate::{
     failure::{Failure, Word},
+    ids::ProjectReference,
     repositories,
     store::Registration,
     wire::project::{
@@ -101,7 +102,7 @@ pub(super) fn remove(shared: &Shared, request: &RemoveProject) -> Result<Project
     shared.store.remove_project(&workspace, &slug)?;
     tracing::info!(workspace = %workspace.id, project = %slug, "project removed");
     Ok(ProjectRemoved {
-        reference: format!("{}/{slug}", workspace.id),
+        reference: ProjectReference::new(&workspace.id, &slug).to_string(),
     })
 }
 
@@ -118,6 +119,7 @@ fn setup_hook(hook: &str) -> Result<String, Failure> {
 
 /// A Project as its caller sees it, with what is true of it now.
 fn shown(project: Registration) -> Project {
+    let reference = project.reference().to_string();
     let Registration {
         workspace,
         slug,
@@ -131,7 +133,7 @@ fn shown(project: Registration) -> Project {
         vec![Fact::RepositoryMissing]
     };
     Project {
-        reference: format!("{}/{slug}", workspace.id),
+        reference,
         workspace: workspace.id,
         slug,
         repository,

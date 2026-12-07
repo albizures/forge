@@ -4,7 +4,7 @@
 use super::{Shared, select};
 use crate::{
     failure::{Failure, Word},
-    ids::{Id, Kind},
+    ids::{Id, Kind, ProjectReference},
     layout, linked,
     paths::printable,
     repositories, safety,
@@ -64,7 +64,7 @@ pub(super) fn hook_succeeded(
     let project = select::project(shared, &request.scope, &request.project)?;
     let _lane = shared.mutation_lane();
     let (workspace, slug) = (&project.workspace, &project.slug);
-    let reference = reference(workspace, slug);
+    let reference = project.reference();
     match shared.store.worktree(workspace, slug, &id)? {
         Some(State::HookPending) => {
             shared
@@ -165,7 +165,7 @@ fn make(
     path: &Path,
     wanted: &Wanted<'_>,
 ) -> Result<WorktreeCreated, Failure> {
-    let reference = reference(&project.workspace, &project.slug);
+    let reference = project.reference();
     if std::fs::symlink_metadata(path).is_ok() {
         return Err(Failure::new(
             Word::WorktreePathOccupied,
@@ -246,7 +246,7 @@ fn run_git(
     path: &Path,
     wanted: &Wanted<'_>,
 ) -> Result<WorktreeCreated, Failure> {
-    let reference = reference(&project.workspace, &project.slug);
+    let reference = project.reference();
     let added = linked::add(&shared.git, repository, path, wanted.branch, wanted.base);
     let said = match added {
         Ok(Ok(())) => None,
@@ -318,7 +318,7 @@ fn existing(
             || "no branch".to_owned(),
             |head| format!("the branch {}", printable(&head)),
         );
-        let reference = reference(&project.workspace, &project.slug);
+        let reference = project.reference();
         return Err(Failure::new(
             Word::BranchMismatch,
             format!(
@@ -377,7 +377,7 @@ pub(super) fn setup_hook(
     let text = |path: &Path| path.to_string_lossy().into_owned();
     let variables = [
         ("WORKSPACE", project.workspace.id.to_string()),
-        ("PROJECT", reference(&project.workspace, &project.slug)),
+        ("PROJECT", project.reference().to_string()),
         ("SLUG", project.slug.to_string()),
         ("WORKTREE_ID", id.to_string()),
         ("WORKTREE_PATH", text(path)),
@@ -409,7 +409,7 @@ pub(super) fn repository(project: &Registration) -> Result<PathBuf, Failure> {
             Word::RepositoryMissing,
             format!(
                 "the Repository of the Project {} is missing from {}, so no Managed Worktree can be made from it.",
-                reference(&project.workspace, &project.slug),
+                project.reference(),
                 printable(&path)
             ),
         ));
@@ -419,7 +419,7 @@ pub(super) fn repository(project: &Registration) -> Result<PathBuf, Failure> {
 
 /// The Project has no Managed Worktree with this Worktree Id.
 pub(super) fn unknown(project: &Registration, id: &Id) -> Failure {
-    let reference = reference(&project.workspace, &project.slug);
+    let reference = project.reference();
     Failure::new(
         Word::UnknownWorktree,
         format!("the Project {reference} has no Managed Worktree {id}."),
@@ -427,10 +427,6 @@ pub(super) fn unknown(project: &Registration, id: &Id) -> Failure {
     .hint(format!(
         "forge-workspaces worktree list --project {reference}"
     ))
-}
-
-pub(super) fn reference(workspace: &Workspace, slug: &Id) -> String {
-    format!("{}/{slug}", workspace.id)
 }
 
 /// The Repository of a Project, if it is still there.
@@ -445,7 +441,7 @@ pub(super) fn shown(shared: &Shared, stored: &Stored, repository: Option<&Path>)
     let root = Path::new(&stored.workspace.root);
     let path = layout::worktree_path(root, &stored.slug, &stored.id);
     Worktree {
-        project: reference(&stored.workspace, &stored.slug),
+        project: ProjectReference::new(&stored.workspace.id, &stored.slug).to_string(),
         workspace: stored.workspace.id.clone(),
         slug: stored.slug.clone(),
         id: stored.id.clone(),

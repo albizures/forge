@@ -86,7 +86,7 @@ fn in_a_worktree(shared: &Shared, workspace: Workspace, cwd: &Path) -> Result<Po
 fn position(project: Registration) -> ProjectPosition {
     let repository_path = repositories::absolute(&project.workspace.root, &project.repository);
     ProjectPosition {
-        reference: format!("{}/{}", project.workspace.id, project.slug),
+        reference: project.reference().to_string(),
         repository: project.repository,
         repository_path,
     }

@@ -50,7 +50,7 @@ pub(super) fn r#move(shared: &Shared, request: &MoveWorkspace) -> Result<Workspa
     shared.store.check_apart(&id, text(&root)?)?;
     let projects = shared.store.projects(&workspace)?;
     for project in &projects {
-        let reference = format!("{}/{}", workspace.id, project.slug);
+        let reference = project.reference();
         let found = repositories::check(&shared.git, &root, &root.join(&project.repository))
             .map_err(|failure| Failure {
                 message: format!(

@@ -2,7 +2,7 @@
 use super::{Abort, Store, is_unique_violation, workspaces, worktrees};
 use crate::{
     failure::{Failure, Word},
-    ids::Id,
+    ids::{Id, ProjectReference},
     paths::printable,
     wire::workspace::Workspace,
 };
@@ -16,6 +16,12 @@ pub(crate) struct Registration {
     /// Relative to the Workspace Root; `.` for the root itself.
     pub(crate) repository: String,
     pub(crate) setup_hook: Option<String>,
+}
+
+impl Registration {
+    pub(crate) fn reference(&self) -> ProjectReference<'_> {
+        ProjectReference::new(&self.workspace.id, &self.slug)
+    }
 }
 
 /// What adding a Project did.
@@ -65,8 +71,8 @@ impl Store {
                 Err(error) if is_unique_violation(&error) => Err(Failure::new(
                     Word::ProjectExists,
                     format!(
-                        "the Project {id}/{} or its Repository is already registered.",
-                        project.slug
+                        "the Project {} or its Repository is already registered.",
+                        project.reference()
                     ),
                 )
                 .into()),
@@ -228,38 +234,36 @@ fn unknown(workspace: &Workspace, slug: &Id) -> Failure {
 }
 
 fn registered(other: &Registration) -> Failure {
-    let id = &other.workspace.id;
+    let reference = other.reference();
     Failure::new(
         Word::RepositoryRegistered,
         format!(
-            "the Repository at {} is already registered as the Project {id}/{}.",
+            "the Repository at {} is already registered as the Project {reference}.",
             printable(&other.repository),
-            other.slug
         ),
     )
-    .hint(format!("forge-workspaces project info {id}/{}", other.slug))
+    .hint(format!("forge-workspaces project info {reference}"))
 }
 
 fn exists(existing: &Registration, repository: &str) -> Failure {
-    let id = &existing.workspace.id;
-    let slug = &existing.slug;
+    let reference = existing.reference();
     if existing.repository == repository {
         return Failure::new(
             Word::ProjectExists,
             format!(
-                "the Project {id}/{slug} is already registered with another Setup Hook. Change it with project edit."
+                "the Project {reference} is already registered with another Setup Hook. Change it with project edit."
             ),
         )
         .hint(format!(
-            "forge-workspaces project edit {id}/{slug} --setup-hook <command>"
+            "forge-workspaces project edit {reference} --setup-hook <command>"
         ));
     }
     Failure::new(
         Word::ProjectExists,
         format!(
-            "the Project {id}/{slug} is already registered with the Repository at {}. Slugs are immutable and unique in their Workspace.",
+            "the Project {reference} is already registered with the Repository at {}. Slugs are immutable and unique in their Workspace.",
             printable(&existing.repository)
         ),
     )
-    .hint(format!("forge-workspaces project info {id}/{slug}"))
+    .hint(format!("forge-workspaces project info {reference}"))
 }
