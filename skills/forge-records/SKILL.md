@@ -183,7 +183,7 @@ A failure prints `forge-records: <word>: <message>` on standard error, maybe wit
 
 Ask the Operator, naming the command, rather than running any of these:
 
-- registering or removing Workspaces and Projects, and changing a Project's Remote URL. Repeating an add of a Workspace or Project with the same facts is a no-op (`added: false`), so the Operator may rerun it freely; removing an unknown id is still refused;
+- registering or removing Workspaces and Projects, and changing a Project's Remote URL. Repeating an add of a Workspace or Project with the same facts is a no-op (`added: false`); removing an unknown id is still refused;
 - linking and unlinking folders with Workspace Markers, such as `forge-records workspace link factory /home/me/work/factory`;
 - the worktree actions the `forge-workspaces` skill leaves to them: Setup Hook edits, forced removal and `recover`;
 - starting, stopping and upgrading either daemon, through forgeup.

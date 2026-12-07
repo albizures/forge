@@ -97,7 +97,7 @@ impl ProjectRepository for SqliteStore {
                     return Err(RegistrationError::new(
                         "project-exists",
                         format!(
-                            "Project `{}` is already registered with another Remote URL; Slugs are unique in a Workspace",
+                            "Project `{}` is already registered with a different Remote URL (or none); Slugs are unique in a Workspace",
                             project.reference()
                         ),
                     ));
