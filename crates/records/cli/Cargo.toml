@@ -6,35 +6,30 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+# The CLI library. It depends on the contract crate and never on the server or store crates: the
+# `forge-records` binary links both libraries, and an independence test checks this.
 [dependencies]
-forge-build-info = { path = "../../build-info" }
 forge-records-rpc = { path = "../rpc" }
-clap = { version = "4.5.53", features = ["derive", "env"] }
-jsonrpsee = { version = "0.26.0", features = ["http-client"] }
-# Already in the workspace via forge-records-server; formats history timestamps as RFC 3339.
-time = { version = "0.3", features = ["formatting"] }
-
-[dependencies.serde]
-version = "1"
-[dependencies.serde_json]
-version = "1.0.145"
-
-[dependencies.tokio]
-version = "1.48.0"
-features = ["macros", "net", "rt-multi-thread", "time"]
+# Parses the commands and flags and prints their help; `string` for a version made at run time.
+clap = { version = "4.5.53", features = ["derive", "string"] }
+# The typed callers of the contract run over `ClientT`, which this crate implements over hyper
+# on the Unix socket. `jsonrpsee::types` comes with the contract crate's `macros`.
+jsonrpsee = { version = "0.26.0", default-features = false, features = ["client-core"] }
+# Collects a response body on the client side; hyper itself only streams frames.
+http-body-util = "0.1"
+# The HTTP client over the Unix socket; std has none.
+hyper = { version = "1", features = ["client", "http1"] }
+# Adapts tokio's socket to hyper's I/O traits.
+hyper-util = { version = "0.1", features = ["tokio"] }
+serde = { version = "1", features = ["derive"] }
+# The CLI's `--json` output; `raw_value` carries a call's parameters as jsonrpsee made them.
+serde_json = { version = "1.0.145", features = ["raw_value"] }
+# The Unix socket, the retry's timer and the runtime the calls run on.
+tokio = { version = "1.48.0", features = ["net", "rt", "time"] }
 
 [dev-dependencies]
-tempfile = "3"
-axum = "0.8.8"
-forge-records-app = { path = "../app" }
-forge-records-server = { path = "../server" }
-forge-records-store = { path = "../store" }
-rusqlite.workspace = true
+# Splits the documented example commands as a shell would, for the parse tests.
 shlex = "2.0.1"
-
-[[bin]]
-name = "forge"
-path = "src/main.rs"
 
 [lints]
 workspace = true

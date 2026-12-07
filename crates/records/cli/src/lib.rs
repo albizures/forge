@@ -1,1081 +1,258 @@
-//! Command-line adapter that calls the running Forge daemon.
+//! The forge-records CLI: parses commands, calls the daemon through the typed contract over its
+//! Unix socket, and shows the answers. It never starts the daemon and never opens the store.
+//!
+//! Output convention, shared by every command: with `--json` a success prints one JSON object on
+//! standard output. A failure prints `forge-records: <failure-word>: <message>`, and maybe a
+//! `hint:` line, on standard error, and with `--json` also `{"error":{"word":…,"message":…}}` on
+//! standard output.
+#![cfg(unix)]
 
+mod client;
+mod commands;
+mod daemon;
+mod failure;
+mod limits;
+mod paths;
 mod record_selection;
-pub use record_selection::RecordEndpoint;
-use record_selection::record_client;
+mod requests;
 
-use forge_records_rpc::{
-    AddRecordCommentRequest, DeleteRecordCommentRequest, DoneRecordRequest, EditRecordRequest,
-    ListRecordCommentsResponse, ListRecordUpdatesResponse, ListRecordsRequest, ListRecordsResponse,
-    OpenGrillingUnderWayfinderRequest, OpenRecordRequest, OpenSpecRequest, OpenTaskRequest,
-    OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest, OpenWayfinderRequest,
-    ProjectApiClient, ProjectHereRequest, ProjectHereResponse, ProjectScopeRequest,
-    RecordIdRequest, RecordResponse, RegisterProjectRequest, RegisterProjectResponse,
-    RelateRecordRequest, SystemApiClient, SystemStatusResponse,
+pub use client::Client;
+pub use daemon::Server;
+pub use failure::{Failure, REFUSED, UNAVAILABLE, UNKNOWN, USAGE};
+pub use forge_records_rpc::{Build, PROTOCOL};
+pub use limits::Limits;
+
+use clap::{CommandFactory, FromArgMatches, error::ErrorKind};
+use commands::{Cli, Command};
+use paths::Env;
+use record_selection::RecordEndpoint;
+use serde::Serialize;
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    io::Write,
+    path::{Path, PathBuf},
 };
-use jsonrpsee::http_client::HttpClientBuilder;
-use std::time::Duration;
-pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+use tokio::runtime::Runtime;
 
-/// The error when neither `--server-url` nor `FORGE_SERVER_URL` names a daemon.
-pub const NO_ENDPOINT: &str = "no Forge daemon endpoint: pass --server-url or set FORGE_SERVER_URL";
+/// The program's name, as every piece of advice names it.
+const PROGRAM: &str = "forge-records";
 
-/// Chooses the daemon endpoint: the flag, else the environment value.
-///
-/// # Errors
-///
-/// Returns [`NO_ENDPOINT`] when neither is given.
-pub fn server_url(flag: Option<&str>, environment: Option<&str>) -> Result<String, String> {
-    flag.or(environment)
-        .map(str::to_owned)
-        .ok_or_else(|| NO_ENDPOINT.to_owned())
+/// Everything a command takes from the process that runs it.
+pub struct Invocation<'a> {
+    /// The program's name and its arguments.
+    pub args: Vec<OsString>,
+    /// The environment.
+    pub env: BTreeMap<OsString, OsString>,
+    /// The working directory, if there is one.
+    pub directory: Option<PathBuf>,
+    /// Time limits. The binary always uses the defaults.
+    pub limits: Limits,
+    /// Which build to be. The binary is always its own build.
+    pub build: Build,
+    /// Runs the daemon for `daemon run`.
+    pub server: &'a dyn Server,
 }
 
-fn client(url: &str) -> Result<jsonrpsee::http_client::HttpClient, String> {
-    HttpClientBuilder::default()
-        .request_timeout(REQUEST_TIMEOUT)
-        .build(url)
-        .map_err(|error| format!("could not configure Forge daemon endpoint `{url}`: {error}"))
-}
-
-/// Requests Project registration through the daemon.
-///
-/// # Errors
-///
-/// Returns an endpoint or daemon error.
-pub async fn request_register_project(
-    url: &str,
-    folder: &str,
-    slug: &str,
-) -> Result<RegisterProjectResponse, String> {
-    request_register_project_selected(url, folder, slug, None).await
-}
-
-/// Registers with explicit Workspace routing; cwd is always supplied by the client.
-/// # Errors
-/// Returns missing cwd, conflicting selectors or daemon validation failures.
-pub async fn request_register_project_selected(
-    url: &str,
-    folder: &str,
-    slug: &str,
+/// What a running command needs from its caller.
+pub(crate) struct Caller<'a> {
+    env: &'a Env,
+    directory: Option<PathBuf>,
+    limits: Limits,
+    build: &'a Build,
+    server: &'a dyn Server,
+    json: bool,
+    /// `--workspace`, as given.
     workspace: Option<String>,
-) -> Result<RegisterProjectResponse, String> {
-    client(url)?
-        .register(RegisterProjectRequest {
-            folder: folder.into(),
-            slug: slug.into(),
-            workspace,
-            cwd: std::env::current_dir()
-                .map_err(|error| error.to_string())?
-                .to_string_lossy()
-                .into_owned(),
-        })
-        .await
-        .map_err(|error| format!("could not register Project through Forge daemon: {error}"))
+    stdout: &'a mut dyn Write,
+    stderr: &'a mut dyn Write,
 }
 
-#[must_use]
-pub fn render_project_registered(project: &RegisterProjectResponse) -> String {
-    format!(
-        "Registered Project `{}` at `{}`. Run `forge here` to confirm it.",
-        project.reference, project.project_root
-    )
-}
-/// Requests the Project containing `folder` through the daemon.
-///
-/// # Errors
-///
-/// Returns an endpoint or daemon error.
-pub async fn request_project_here(url: &str, folder: &str) -> Result<ProjectHereResponse, String> {
-    request_select_project(url, folder, None, None).await
-}
-
-/// Resolves explicit selectors or the deepest containing Project root.
-/// # Errors
-/// Returns endpoint, selection or daemon failures.
-pub async fn request_select_project(
-    url: &str,
-    folder: &str,
-    workspace: Option<String>,
-    project: Option<String>,
-) -> Result<ProjectHereResponse, String> {
-    client(url)?
-        .here(ProjectHereRequest {
-            folder: folder.into(),
-            workspace,
-            project,
-        })
-        .await
-        .map_err(|error| format!("could not find Project through Forge daemon: {error}"))
-}
-#[must_use]
-pub fn render_project_here(project: &ProjectHereResponse) -> String {
-    format!(
-        "Project `{}` is registered at `{}` (origin: `{}`).",
-        project.reference, project.project_root, project.origin_url
-    )
-}
-/// Opens a generic Record through the daemon.
-///
-/// # Errors
-///
-/// Returns an endpoint or daemon validation error.
-pub async fn request_open_record(
-    url: impl Into<RecordEndpoint>,
-    body: &str,
-    project_slugs: Vec<String>,
-    generated_by_ids: Vec<u64>,
-) -> Result<RecordResponse, String> {
-    record_client(url)?
-        .open(OpenRecordRequest {
-            body: body.into(),
-            project_scope: ProjectScopeRequest { project_slugs },
-            generated_by_ids,
-        })
-        .await
-        .map_err(|error| format!("could not open Record through Forge daemon: {error}"))
-}
-#[must_use]
-pub fn render_record_opened(record: &RecordResponse) -> String {
-    format!(
-        "Opened {} {} ({})",
-        record.record_type, record.id, record.status
-    )
-}
-
-/// Opens a Workspace-owned Initiative through the daemon.
-/// # Errors
-/// Returns selection, endpoint or validation errors.
-pub async fn request_open_initiative(
-    url: impl Into<RecordEndpoint>,
-    body: &str,
-    project_slugs: Vec<String>,
-    generated_by_ids: Vec<u64>,
-) -> Result<RecordResponse, String> {
-    record_client(url)?
-        .open_initiative(OpenRecordRequest {
-            body: body.into(),
-            project_scope: ProjectScopeRequest { project_slugs },
-            generated_by_ids,
-        })
-        .await
-        .map_err(record_error("open Initiative"))
-}
-
-/// Lists workflow readiness without requiring provider configuration.
-/// # Errors
-/// Returns selection, endpoint or validation errors.
-pub async fn request_ready_records(
-    url: impl Into<RecordEndpoint>,
-    planning: bool,
-    include_hitl: bool,
-    blocked: bool,
-) -> Result<forge_records_rpc::ReadyRecordsResponse, String> {
-    record_client(url)?
-        .ready(forge_records_rpc::ReadyRecordsRequest {
-            planning,
-            include_hitl,
-            blocked,
-        })
-        .await
-        .map_err(record_error("ready"))
-}
-
-/// Opens a Spec through the daemon.
-///
-/// # Errors
-///
-/// Returns an endpoint or daemon validation error.
-pub async fn request_open_spec(
-    url: impl Into<RecordEndpoint>,
-    body: &str,
-    project_slug: String,
-    generated_by_ids: Vec<u64>,
-) -> Result<RecordResponse, String> {
-    record_client(url)?
-        .open_spec(OpenSpecRequest {
-            body: body.into(),
-            project_slug,
-            generated_by_ids,
-        })
-        .await
-        .map_err(record_error("open Spec"))
-}
-
-/// Opens a Wayfinder through the daemon.
-///
-/// # Errors
-///
-/// Returns an endpoint or daemon validation error.
-pub async fn request_open_wayfinder(
-    url: impl Into<RecordEndpoint>,
-    body: &str,
-    project_slugs: Vec<String>,
-    generated_by_ids: Vec<u64>,
-) -> Result<RecordResponse, String> {
-    record_client(url)?
-        .open_wayfinder(OpenWayfinderRequest {
-            body: body.into(),
-            project_scope: ProjectScopeRequest { project_slugs },
-            generated_by_ids,
-        })
-        .await
-        .map_err(record_error("open Wayfinder"))
-}
-
-/// Opens a standalone Task through the daemon.
-///
-/// # Errors
-///
-/// Returns an endpoint or daemon validation error.
-pub async fn request_open_task(
-    url: impl Into<RecordEndpoint>,
-    body: &str,
-    project_slug: Option<String>,
-    generated_by_ids: Vec<u64>,
-) -> Result<RecordResponse, String> {
-    record_client(url)?
-        .open_task(OpenTaskRequest {
-            body: body.into(),
-            project_slug,
-
-            generated_by_ids,
-        })
-        .await
-        .map_err(record_error("open Task"))
-}
-
-/// Opens a Task under a Spec through the daemon.
-///
-/// # Errors
-///
-/// Returns an endpoint or daemon validation error.
-pub async fn request_open_task_under_spec(
-    url: impl Into<RecordEndpoint>,
-    body: &str,
-    spec_id: u64,
-    generated_by_ids: Vec<u64>,
-) -> Result<RecordResponse, String> {
-    record_client(url)?
-        .open_task_under_spec(OpenTaskUnderSpecRequest {
-            body: body.into(),
-            spec_id,
-            generated_by_ids,
-        })
-        .await
-        .map_err(record_error("open Task under Spec"))
-}
-
-/// Opens a Task under a Wayfinder through the daemon.
-///
-/// # Errors
-///
-/// Returns an endpoint or daemon validation error.
-pub async fn request_open_task_under_wayfinder(
-    url: impl Into<RecordEndpoint>,
-    body: &str,
-    wayfinder_id: u64,
-    project_slug: Option<String>,
-    generated_by_ids: Vec<u64>,
-) -> Result<RecordResponse, String> {
-    record_client(url)?
-        .open_task_under_wayfinder(OpenTaskUnderWayfinderRequest {
-            body: body.into(),
-            wayfinder_id,
-            project_slug,
-
-            generated_by_ids,
-        })
-        .await
-        .map_err(record_error("open Task under Wayfinder"))
-}
-
-/// Opens a Grilling under a Wayfinder through the daemon.
-///
-/// # Errors
-///
-/// Returns an endpoint or daemon validation error.
-pub async fn request_open_grilling_under_wayfinder(
-    url: impl Into<RecordEndpoint>,
-    body: &str,
-    wayfinder_id: u64,
-    project_slugs: Option<Vec<String>>,
-    generated_by_ids: Vec<u64>,
-) -> Result<RecordResponse, String> {
-    record_client(url)?
-        .open_grilling_under_wayfinder(OpenGrillingUnderWayfinderRequest {
-            body: body.into(),
-            wayfinder_id,
-            project_scope: project_slugs.map(|project_slugs| ProjectScopeRequest { project_slugs }),
-            generated_by_ids,
-        })
-        .await
-        .map_err(record_error("open Grilling under Wayfinder"))
-}
-
-/// Lists Records through the daemon using optional scope, status, and type filters.
-///
-/// # Errors
-///
-/// Returns an endpoint or daemon validation error.
-pub async fn request_list_records(
-    url: impl Into<RecordEndpoint>,
-    project_slug: Option<String>,
-    status: Option<String>,
-    record_type: Option<String>,
-) -> Result<ListRecordsResponse, String> {
-    record_client(url)?
-        .list(ListRecordsRequest {
-            project_slug,
-            status,
-            record_type,
-        })
-        .await
-        .map_err(record_error("list"))
-}
-
-/// Adds a Check to any Record.
-///
-/// # Errors
-/// Returns endpoint, Workspace selection or validation errors.
-pub async fn request_check_add(
-    url: impl Into<RecordEndpoint>,
-    record: u64,
-    check: forge_records_rpc::NewCheck,
-) -> Result<forge_records_rpc::Check, String> {
-    record_client(url)?
-        .check_add(forge_records_rpc::CheckAddRequest { record, check })
-        .await
-        .map_err(record_error("add a Check to"))
-}
-/// Deletes a Check added by mistake.
-///
-/// # Errors
-/// Returns endpoint, missing or migrated Check errors.
-pub async fn request_check_delete(
-    url: impl Into<RecordEndpoint>,
-    id: u64,
-) -> Result<forge_records_rpc::Check, String> {
-    record_client(url)?
-        .check_delete(forge_records_rpc::NoteIdRequest { id })
-        .await
-        .map_err(record_error("delete a Check of"))
-}
-/// Lists a Record's Checks, newest first.
-///
-/// # Errors
-/// Returns endpoint or Workspace selection errors.
-pub async fn request_check_list(
-    url: impl Into<RecordEndpoint>,
-    record: u64,
-) -> Result<Vec<forge_records_rpc::Check>, String> {
-    record_client(url)?
-        .check_list(forge_records_rpc::CheckListRequest { record })
-        .await
-        .map_err(record_error("list the Checks of"))
-}
-/// Raises a Finding on any Record.
-///
-/// # Errors
-/// Returns endpoint, Workspace selection or validation errors.
-pub async fn request_finding_raise(
-    url: impl Into<RecordEndpoint>,
-    record: u64,
-    note: forge_records_rpc::FindingNote,
-) -> Result<forge_records_rpc::Finding, String> {
-    record_client(url)?
-        .finding_raise(forge_records_rpc::FindingRaiseRequest { record, note })
-        .await
-        .map_err(record_error("raise a Finding on"))
-}
-/// Moves a Finding to `to`: resolves an Open one or reopens a Resolved one.
-///
-/// # Errors
-/// Returns endpoint, validation or state errors.
-pub async fn request_finding_change(
-    url: impl Into<RecordEndpoint>,
-    id: u64,
-    to: forge_records_rpc::FindingState,
-    note: forge_records_rpc::FindingNote,
-) -> Result<forge_records_rpc::Finding, String> {
-    let client = record_client(url)?;
-    let request = forge_records_rpc::FindingChangeRequest { id, note };
-    match to {
-        forge_records_rpc::FindingState::Resolved => client
-            .finding_resolve(request)
-            .await
-            .map_err(record_error("resolve a Finding of")),
-        forge_records_rpc::FindingState::Open => client
-            .finding_reopen(request)
-            .await
-            .map_err(record_error("reopen a Finding of")),
+impl Caller<'_> {
+    fn client(&self) -> Result<Client, Failure> {
+        Client::new(self.env, self.limits, self.build)
     }
-}
-/// Lists a Record's Findings with their activities, newest first.
-///
-/// # Errors
-/// Returns endpoint or Workspace selection errors.
-pub async fn request_finding_list(
-    url: impl Into<RecordEndpoint>,
-    record: u64,
-    open: bool,
-) -> Result<Vec<forge_records_rpc::Finding>, String> {
-    record_client(url)?
-        .finding_list(forge_records_rpc::FindingListRequest { record, open })
-        .await
-        .map_err(record_error("list the Findings of"))
-}
 
-/// Requests a Record lifecycle operation through the daemon.
-///
-/// # Errors
-///
-/// Returns an endpoint or daemon validation error.
-pub async fn request_show_record(
-    url: impl Into<RecordEndpoint>,
-    id: u64,
-) -> Result<RecordResponse, String> {
-    record_client(url)?
-        .show(RecordIdRequest { id })
-        .await
-        .map_err(record_error("show"))
-}
-/// # Errors
-///
-/// Returns an endpoint or daemon validation error.
-pub async fn request_edit_record(
-    url: impl Into<RecordEndpoint>,
-    id: u64,
-    body: &str,
-) -> Result<RecordResponse, String> {
-    record_client(url)?
-        .edit(EditRecordRequest {
-            id,
-            body: body.into(),
+    /// Where Record calls go, routed by `--workspace` and the working directory.
+    fn endpoint(&self) -> Result<RecordEndpoint, Failure> {
+        Ok(RecordEndpoint {
+            client: self.client()?,
+            workspace: self.workspace.clone(),
+            cwd: Some(self.cwd()?),
         })
-        .await
-        .map_err(record_error("edit"))
-}
-/// # Errors
-/// Returns an endpoint or daemon validation error.
-pub async fn request_start_record(
-    url: impl Into<RecordEndpoint>,
-    id: u64,
-) -> Result<RecordResponse, String> {
-    record_client(url)?
-        .start(RecordIdRequest { id })
-        .await
-        .map_err(record_error("start"))
-}
-/// Completes an Open or In Progress Record; from Open the resolution is required.
-///
-/// # Errors
-///
-/// Returns an endpoint or daemon validation error.
-pub async fn request_done_record(
-    url: impl Into<RecordEndpoint>,
-    id: u64,
-    completion_resolution: Option<String>,
-) -> Result<RecordResponse, String> {
-    record_client(url)?
-        .done(DoneRecordRequest {
-            id,
-            completion_resolution,
-        })
-        .await
-        .map_err(record_error("done"))
-}
-/// Returns an In Progress or Done Record to Open with an explanation.
-///
-/// # Errors
-///
-/// Returns an endpoint or daemon validation error.
-pub async fn request_reopen_record(
-    url: impl Into<RecordEndpoint>,
-    id: u64,
-    message: String,
-) -> Result<RecordResponse, String> {
-    record_client(url)?
-        .reopen(forge_records_rpc::ReopenRecordRequest { id, message })
-        .await
-        .map_err(record_error("reopen"))
-}
-/// Links a directional Record Relationship through the daemon.
-///
-/// # Errors
-///
-/// Returns an endpoint or daemon validation error.
-pub async fn request_relate_record(
-    url: impl Into<RecordEndpoint>,
-    from_id: u64,
-    to_id: u64,
-    kind: String,
-) -> Result<RecordResponse, String> {
-    record_client(url)?
-        .relate(RelateRecordRequest {
-            from_id,
-            to_id,
-            kind,
-        })
-        .await
-        .map_err(record_error("relate"))
-}
-/// Removes a directional Record Relationship through the daemon.
-///
-/// # Errors
-///
-/// Returns an endpoint or daemon validation error.
-pub async fn request_unrelate_record(
-    url: impl Into<RecordEndpoint>,
-    from_id: u64,
-    to_id: u64,
-    kind: String,
-) -> Result<RecordResponse, String> {
-    record_client(url)?
-        .unrelate(RelateRecordRequest {
-            from_id,
-            to_id,
-            kind,
-        })
-        .await
-        .map_err(record_error("unrelate"))
-}
-/// Requests a Record's Forge-authored Update Log through the daemon.
-///
-/// # Errors
-///
-/// Returns an endpoint or daemon validation error.
-pub async fn request_add_record_comment(
-    url: impl Into<RecordEndpoint>,
-    record_id: u64,
-    body: &str,
-    author: Option<String>,
-) -> Result<forge_records_rpc::RecordCommentResponse, String> {
-    record_client(url)?
-        .comment(AddRecordCommentRequest {
-            record_id,
-            body: body.into(),
-            author,
-        })
-        .await
-        .map_err(record_error("comment"))
-}
-/// # Errors
-/// Returns an endpoint or daemon validation error.
-pub async fn request_record_comments(
-    url: impl Into<RecordEndpoint>,
-    id: u64,
-) -> Result<ListRecordCommentsResponse, String> {
-    record_client(url)?
-        .comments(RecordIdRequest { id })
-        .await
-        .map_err(record_error("comments"))
-}
-/// # Errors
-/// Returns an endpoint or daemon validation error.
-pub async fn request_delete_record_comment(
-    url: impl Into<RecordEndpoint>,
-    record_id: u64,
-    comment_id: u64,
-) -> Result<(), String> {
-    record_client(url)?
-        .comment_delete(DeleteRecordCommentRequest {
-            record_id,
-            comment_id,
-        })
-        .await
-        .map_err(record_error("comment delete"))
-}
-/// # Errors
-/// Returns an endpoint or daemon validation error.
-pub async fn request_record_updates(
-    url: impl Into<RecordEndpoint>,
-    id: u64,
-) -> Result<ListRecordUpdatesResponse, String> {
-    record_client(url)?
-        .updates(RecordIdRequest { id })
-        .await
-        .map_err(record_error("updates"))
-}
-fn record_error(operation: &'static str) -> impl FnOnce(jsonrpsee::core::client::Error) -> String {
-    move |error| format!("could not {operation} Record through Forge daemon: {error}")
-}
-fn render_completion(record: &RecordResponse, text: &mut String) {
-    use std::fmt::Write as _;
-    if let Some(evidence) = &record.forced_completion {
-        let _ = write!(
-            text,
-            "\nForced completion by {} (update {}): {}",
-            evidence.actor, evidence.update_id, evidence.resolution
-        );
-        for gate in &evidence.bypassed_gates {
-            let _ = write!(text, "\nBypassed {}: {}", gate.code, gate.message);
-        }
     }
-}
 
-fn verdict_name(verdict: Option<forge_records_rpc::Verdict>) -> &'static str {
-    match verdict {
-        Some(forge_records_rpc::Verdict::Pass) => "pass",
-        Some(forge_records_rpc::Verdict::Fail) => "fail",
-        None => "no current verdict",
+    /// A path given on the command line: a relative one is inside the working directory.
+    fn absolute(&self, path: &Path) -> Result<PathBuf, Failure> {
+        self.directory
+            .as_ref()
+            .map(|current| current.join(path))
+            .or_else(|| path.is_absolute().then(|| path.to_owned()))
+            .ok_or_else(|| Failure::refused("refused", "the current directory cannot be read."))
     }
-}
 
-/// The one line `done` prints when the Record has open Findings or failing current
-/// Checks; `None` when it has neither.
-#[must_use]
-pub fn completion_notice(record: &RecordResponse) -> Option<String> {
-    let open = record.open_findings.unwrap_or(0);
-    let failing = record
-        .checks
-        .iter()
-        .flatten()
-        .filter(|check| check.verdict == Some(forge_records_rpc::Verdict::Fail))
-        .count();
-    let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
-    let open = usize::try_from(open).unwrap_or(usize::MAX);
-    match (open, failing) {
-        (0, 0) => None,
-        (open, 0) => Some(format!("Done with {}.", plural(open, "open Finding"))),
-        (0, failing) => Some(format!("Done with {}.", plural(failing, "failing Check"))),
-        (open, failing) => Some(format!(
-            "Done with {} and {}.",
-            plural(open, "open Finding"),
-            plural(failing, "failing Check")
-        )),
-    }
-}
-
-/// One line per Check: ID, name, verdict, author and text, then any labels.
-#[must_use]
-pub fn render_checks(checks: &[forge_records_rpc::Check]) -> String {
-    checks
-        .iter()
-        .map(|check| {
-            let verdict = match check.verdict {
-                forge_records_rpc::Verdict::Pass => "pass",
-                forge_records_rpc::Verdict::Fail => "fail",
-            };
-            format!(
-                "Check {} {} [{verdict}{}]{}: {}{}",
-                check.id,
-                check.name,
-                if check.invalidated {
-                    ", invalidated"
-                } else {
-                    ""
-                },
-                check
-                    .author
-                    .as_deref()
-                    .map_or(String::new(), |author| format!(" by {author}")),
-                check.message,
-                render_labels(&check.labels),
+    /// The canonical working directory, as text, which is all the wire carries. The daemon never
+    /// uses its own.
+    fn cwd(&self) -> Result<String, Failure> {
+        let current = self.absolute(Path::new("."))?;
+        let cwd = std::fs::canonicalize(&current).map_err(|error| {
+            Failure::refused(
+                "refused",
+                format!(
+                    "the current directory {} cannot be resolved ({error}).",
+                    paths::printable(&current.to_string_lossy())
+                ),
+            )
+        })?;
+        cwd.to_str().map(str::to_owned).ok_or_else(|| {
+            Failure::refused(
+                "invalid-folder",
+                format!("{} is not UTF-8.", paths::printable(&cwd.to_string_lossy())),
             )
         })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
+    }
 
-/// Each Finding with its state and text, then its activities newest first.
-#[must_use]
-pub fn render_findings(findings: &[forge_records_rpc::Finding]) -> String {
-    use std::fmt::Write as _;
-    findings
-        .iter()
-        .map(|finding| {
-            let state = match finding.state {
-                forge_records_rpc::FindingState::Open => "open",
-                forge_records_rpc::FindingState::Resolved => "resolved",
-            };
-            let mut text = format!(
-                "Finding {} [{state}]: {}{}",
-                finding.id,
-                finding.message,
-                render_labels(&finding.labels)
-            );
-            for activity in &finding.activities {
-                let action = match activity.action {
-                    forge_records_rpc::FindingAction::Raise => "raise",
-                    forge_records_rpc::FindingAction::Resolve => "resolve",
-                    forge_records_rpc::FindingAction::Reopen => "reopen",
-                    forge_records_rpc::FindingAction::Note => "note",
-                };
-                let _ = write!(
-                    text,
-                    "\n  {action}{}: {}{}",
-                    activity
-                        .author
-                        .as_deref()
-                        .map_or(String::new(), |author| format!(" by {author}")),
-                    activity.message,
-                    render_labels(&activity.labels)
-                );
-            }
-            text
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n")
-}
-
-fn render_labels(labels: &[forge_records_rpc::Label]) -> String {
-    if labels.is_empty() {
-        return String::new();
-    }
-    format!(
-        " ({})",
-        labels
-            .iter()
-            .map(|label| format!("{}={}", label.name, label.value))
-            .collect::<Vec<_>>()
-            .join(", ")
-    )
-}
-
-#[must_use]
-pub fn render_record(record: &RecordResponse) -> String {
-    use std::fmt::Write as _;
-    let mut text = format!(
-        "{} {} ({})\n\n{}",
-        record.record_type, record.id, record.status, record.body
-    );
-    render_completion(record, &mut text);
-    for relationship in &record.relationships {
-        let _ = write!(
-            text,
-            "\nRelationship {} {} -> {}",
-            relationship.kind, relationship.from_id, relationship.to_id,
-        );
-    }
-    if let Some(open) = record.open_findings {
-        let _ = write!(text, "\nOpen Findings: {open}");
-    }
-    for check in record.checks.iter().flatten() {
-        let _ = write!(
-            text,
-            "\nCheck {}: {}",
-            check.name,
-            verdict_name(check.verdict)
-        );
-    }
-    text
-}
-#[must_use]
-pub fn render_record_list(records: &ListRecordsResponse) -> String {
-    records
-        .records
-        .iter()
-        .map(render_record)
-        .collect::<Vec<_>>()
-        .join("\n\n")
-}
-#[must_use]
-pub fn render_record_comments(comments: &ListRecordCommentsResponse) -> String {
-    comments
-        .comments
-        .iter()
-        .map(|comment| {
-            format!(
-                "Comment {} {}{}\n{}",
-                comment.id,
-                comment.created_at_millis,
-                comment
-                    .author
-                    .as_deref()
-                    .map_or(String::new(), |author| format!(" {author}")),
-                comment.body
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n\n")
-}
-#[must_use]
-pub fn render_record_updates(updates: &ListRecordUpdatesResponse) -> String {
-    updates
-        .updates
-        .iter()
-        .map(|update| {
-            let detail = if let Some(id) = update.check_id {
-                format!(" Check {id}")
-            } else if let Some(id) = update.finding_id {
-                format!(" Finding {id}")
-            } else if let Some(id) = update.finding_activity_id {
-                format!(" Finding Activity {id}")
-            } else if let Some(id) = update.assessment_id {
-                format!(" Assessment {id}")
-            } else if let (Some(from), Some(to)) = (&update.from_mode, &update.to_mode) {
-                format!(
-                    " {from} -> {to} by {}: {}",
-                    update.mode_actor.as_deref().unwrap_or(""),
-                    update.mode_message.as_deref().unwrap_or("")
-                )
-            } else if let Some(message) = &update.message {
-                format!(
-                    " {} -> open: {message}{}",
-                    update.from_status.as_deref().unwrap_or(""),
-                    update
-                        .previous_resolution
-                        .as_deref()
-                        .map_or(String::new(), |r| format!(" (was resolved: {r})"))
-                )
+    /// Prints a result: as JSON with `--json`, else as text for people.
+    fn show(
+        &mut self,
+        json: &impl Serialize,
+        human: impl FnOnce() -> String,
+    ) -> Result<(), Failure> {
+        if self.json {
+            let json =
+                serde_json::to_string(json).map_err(|error| Failure::unknown(error.to_string()))?;
+            self.line(&json)
+        } else {
+            let human = human();
+            if human.is_empty() {
+                Ok(())
             } else {
-                match (
-                    &update.from_status,
-                    &update.to_status,
-                    update.related_record_id.or(update.comment_id),
-                ) {
-                    (Some(from), Some(to), _) => format!(" {from} -> {to}"),
-                    (_, _, Some(id)) => format!(
-                        " Record {id}{}",
-                        update
-                            .relationship_kind
-                            .as_deref()
-                            .map_or(String::new(), |kind| format!(" ({kind})"))
-                    ),
-                    _ => String::new(),
-                }
-            };
-            format!(
-                "Update {} {} {}{}",
-                update.id, update.created_at_millis, update.kind, detail
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-/// Requests daemon status.
-///
-/// # Errors
-///
-/// Returns an endpoint or daemon error.
-pub async fn request_status(url: &str) -> Result<SystemStatusResponse, String> {
-    client(url)?.status().await.map_err(|error| {
-        format!("could not reach Forge daemon at `{url}` within 10 seconds: {error}")
-    })
-}
-#[must_use]
-pub fn render_human_status(status: &SystemStatusResponse) -> String {
-    format!(
-        "{} {} ({})",
-        status.name,
-        status.version,
-        if status.ready { "ready" } else { "not ready" }
-    )
-}
-/// Renders the stable JSON representation of daemon status.
-///
-/// # Panics
-///
-/// Panics only if serializing the fixed response type unexpectedly fails.
-#[must_use]
-pub fn render_json_status(status: &SystemStatusResponse) -> String {
-    serde_json::to_string(status).expect("SystemStatusResponse must serialize")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use forge_records_app::{Application, Project, RegistrationError, RepositoryInspector};
-    use forge_records_rpc::{ListRecordUpdatesResponse, RecordResponse, RecordUpdateResponse};
-    use forge_records_server::{Daemon, router};
-    use forge_records_store::SqliteProjectRepository;
-    use std::path::{Path, PathBuf};
-
-    struct TestInspector;
-
-    impl RepositoryInspector for TestInspector {
-        fn inspect(&self, folder: &Path) -> Result<Project, RegistrationError> {
-            Ok(Project {
-                reference: String::new(),
-                workspace_id: String::new(),
-                slug: String::new(),
-                project_root: PathBuf::from(folder),
-                origin_url: "https://example.test/origin.git".into(),
-            })
+                self.line(&human)
+            }
         }
     }
 
-    fn test_application() -> Application {
-        let db = std::env::temp_dir().join(format!(
-            "forge-cli-rpc-{}-{}.sqlite",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let workspace = SqliteProjectRepository::open(&db).unwrap();
-        forge_records_app::WorkspaceRepository::create_workspace(
-            &workspace,
-            "test",
-            "Test",
-            Path::new("/"),
-        )
-        .unwrap();
-        Application::new(
-            Box::new(SqliteProjectRepository::open(&db).unwrap()),
-            Box::new(TestInspector),
-        )
-        .with_workspace_repository(Box::new(workspace))
-    }
-    #[test]
-    fn endpoint_configuration_prioritizes_flag_then_environment() {
-        assert_eq!(
-            server_url(Some("http://flag/rpc"), Some("http://environment/rpc")).unwrap(),
-            "http://flag/rpc"
-        );
-        assert_eq!(
-            server_url(None, Some("http://environment/rpc")).unwrap(),
-            "http://environment/rpc"
-        );
-        assert_eq!(
-            server_url(None, None).unwrap_err(),
-            "no Forge daemon endpoint: pass --server-url or set FORGE_SERVER_URL"
-        );
+    /// Prints one line on standard output.
+    fn line(&mut self, line: &str) -> Result<(), Failure> {
+        writeln!(self.stdout, "{line}").map_err(|error| unwritable(&error))
     }
 
-    #[tokio::test]
-    async fn typed_cli_requests_round_trip_through_the_daemon() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            axum::serve(listener, router(Daemon::new(test_application())))
-                .await
-                .unwrap();
-        });
-        let url = format!("http://{address}/rpc");
-        let folder = std::env::current_dir()
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
-        request_register_project(&url, &folder, "test/cli-test-project")
-            .await
-            .unwrap();
-
-        let spec = request_open_spec(&url, "Spec body", "test/cli-test-project".into(), vec![])
-            .await
-            .unwrap();
-        assert_eq!(spec.record_type, "spec");
-        assert_eq!(spec.project_scope.project_slugs, ["test/cli-test-project"]);
-        let wayfinder = request_open_wayfinder(
-            &url,
-            "Wayfinder body",
-            vec!["test/cli-test-project".into()],
-            vec![],
-        )
-        .await
-        .unwrap();
-        assert_eq!(wayfinder.record_type, "wayfinder");
-        let wayfinder_task = request_open_task_under_wayfinder(
-            &url,
-            "Scoped Child Task",
-            wayfinder.id,
-            None,
-            vec![],
-        )
-        .await
-        .unwrap();
-        assert_eq!(wayfinder_task.project_scope, wayfinder.project_scope);
-
-        let standalone = request_open_task(&url, "Standalone Task", None, vec![])
-            .await
-            .unwrap();
-        assert_eq!(standalone.record_type, "task");
-        assert!(standalone.project_scope.project_slugs.is_empty());
-        let child = request_open_task_under_spec(&url, "Child Task", spec.id, vec![])
-            .await
-            .unwrap();
-        assert_eq!(child.record_type, "task");
-        assert_eq!(child.project_scope, spec.project_scope);
-        assert_eq!(child.relationships[0].parent_id, spec.id);
-
-        let listed = request_list_records(&url, None, None, Some("task".into()))
-            .await
-            .unwrap();
-        assert_eq!(listed.records.len(), 3);
-        assert!(
-            listed
-                .records
-                .iter()
-                .all(|record| record.record_type == "task")
-        );
-        assert_eq!(render_record(&spec), "spec 1 (open)\n\nSpec body");
-        assert_eq!(render_record_opened(&child), "Opened task 5 (open)");
-
-        server.abort();
+    /// Prints a line beside the result: on standard error with `--json`, which keeps standard
+    /// output one JSON object.
+    fn notice(&mut self, line: &str) -> Result<(), Failure> {
+        if self.json {
+            writeln!(self.stderr, "{line}").map_err(|error| unwritable(&error))
+        } else {
+            self.line(line)
+        }
     }
+}
 
-    #[test]
-    fn record_list_renders_records_in_response_order() {
-        let records = ListRecordsResponse {
-            records: vec![RecordResponse {
-                forced_completion: None,
-                checks: None,
-                open_findings: None,
-                workspace_id: "test".into(),
-                id: 4,
-                record_type: "generic".into(),
-                body: "body".into(),
-                project_scope: ProjectScopeRequest {
-                    project_slugs: vec![],
-                },
-                status: "open".into(),
-                completion_resolution: None,
-                relationships: vec![],
-            }],
-        };
-        assert_eq!(render_record_list(&records), "generic 4 (open)\n\nbody");
-    }
+fn unwritable(error: &std::io::Error) -> Failure {
+    Failure::unknown(format!("the output could not be written ({error})."))
+}
 
-    #[test]
-    fn update_log_rendering_keeps_response_order_and_omits_content() {
-        assert_eq!(
-            render_record_updates(&ListRecordUpdatesResponse {
-                updates: vec![RecordUpdateResponse {
-                    from_mode: None,
-                    to_mode: None,
-                    mode_actor: None,
-                    mode_message: None,
-                    message: None,
-                    previous_resolution: None,
-                    assessment_id: None,
-                    finding_activity_id: None,
-                    check_id: None,
-                    finding_id: None,
-                    id: 7,
-                    created_at_millis: 42,
-                    kind: "status-transition".into(),
-                    from_status: Some("open".into()),
-                    to_status: Some("in_progress".into()),
-                    related_record_id: None,
-                    relationship_kind: None,
-                    comment_id: None,
-                }],
-            }),
-            "Update 7 42 status-transition open -> in_progress"
-        );
-    }
+/// The runtime a command's calls run on.
+pub(crate) fn runtime() -> Result<Runtime, Failure> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| Failure::unknown(error.to_string()))
+}
 
-    #[test]
-    fn record_output_identifies_the_new_record() {
-        assert_eq!(
-            render_record_opened(&RecordResponse {
-                forced_completion: None,
-                checks: None,
-                open_findings: None,
-                workspace_id: "test".into(),
-                id: 4,
-                record_type: "generic".into(),
-                body: "body".into(),
-                project_scope: ProjectScopeRequest {
-                    project_slugs: vec![]
-                },
-                status: "open".into(),
-                completion_resolution: None,
-                relationships: vec![],
-            }),
-            "Opened generic 4 (open)"
-        );
+/// Runs one command and returns its exit code.
+pub fn run(invocation: Invocation<'_>, stdout: &mut dyn Write, stderr: &mut dyn Write) -> u8 {
+    let Invocation {
+        args,
+        env,
+        directory,
+        limits,
+        build,
+        server,
+    } = invocation;
+    let args: Vec<String> = args
+        .into_iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let json = asks_for_json(&args);
+    let args = commands::normalize_comment_delete(args);
+    let done = match parse(args, &build) {
+        Ok(Parsed::Command(cli)) => {
+            let mut caller = Caller {
+                env: &env,
+                directory,
+                limits,
+                build: &build,
+                server,
+                json: cli.json,
+                workspace: cli.workspace,
+                stdout: &mut *stdout,
+                stderr: &mut *stderr,
+            };
+            match cli.command {
+                Command::Daemon(args) => daemon::run(args, &mut caller),
+                Command::Contract(args) => daemon::contract(&args, &mut caller),
+                command => runtime()
+                    .and_then(|runtime| runtime.block_on(commands::run(command, &mut caller))),
+            }
+        }
+        Ok(Parsed::Printed(text)) => write!(stdout, "{text}").map_err(|error| unwritable(&error)),
+        Err(failure) => Err(failure),
+    };
+    let done = done.and_then(|()| stdout.flush().map_err(|error| unwritable(&error)));
+    let Err(failure) = done else {
+        return 0;
+    };
+    if json {
+        /// The failure as `--json` prints it: the word first, then the message.
+        #[derive(Serialize)]
+        struct Printed<'a> {
+            error: &'a Failure,
+        }
+        if let Ok(error) = serde_json::to_string(&Printed { error: &failure }) {
+            // Standard error below says the same.
+            let _ = writeln!(stdout, "{error}").and_then(|()| stdout.flush());
+        }
     }
+    // Nowhere is left to report that standard error cannot be written; the exit code remains.
+    let _ = writeln!(stderr, "{PROGRAM}: {failure}");
+    failure.exit_code
+}
+
+/// Whether `--json` is among the arguments, even ones that do not parse.
+fn asks_for_json(args: &[String]) -> bool {
+    args.iter()
+        .skip(1)
+        .take_while(|arg| *arg != "--")
+        .any(|arg| arg == "--json")
+}
+
+/// Arguments that parse.
+enum Parsed {
+    Command(Cli),
+    /// Help or the version, which was asked for.
+    Printed(String),
+}
+
+fn parse(args: Vec<String>, build: &Build) -> Result<Parsed, Failure> {
+    if let Some(help) = commands::recursive_help(&args) {
+        return help.map(Parsed::Printed).map_err(|error| usage(&error));
+    }
+    Cli::command()
+        .version(build.to_string())
+        .try_get_matches_from(args)
+        .and_then(|matches| Cli::from_arg_matches(&matches))
+        .map(Parsed::Command)
+        .or_else(|error| match error.kind() {
+            ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => {
+                Ok(Parsed::Printed(error.to_string()))
+            }
+            _ => Err(usage(&error)),
+        })
+}
+
+fn usage(error: &clap::Error) -> Failure {
+    let text = error.to_string();
+    let text = text.strip_prefix("error: ").unwrap_or(&text);
+    Failure::usage(text.trim_end())
 }

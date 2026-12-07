@@ -1,4 +1,4 @@
-use super::{Daemon, rpc_error};
+use super::{Service, rpc_error};
 use forge_records_rpc::{
     WorkspaceApiServer, WorkspaceCreateRequest, WorkspaceIdRequest, WorkspaceRenameRequest,
     WorkspaceResponse, WorkspaceSelectRequest,
@@ -8,7 +8,7 @@ use jsonrpsee::core::async_trait;
 use std::path::Path;
 
 #[async_trait]
-impl WorkspaceApiServer for Daemon {
+impl WorkspaceApiServer for Service {
     async fn create(&self, request: WorkspaceCreateRequest) -> RpcResult<WorkspaceResponse> {
         self.application
             .create_workspace(&request.id, &request.name, Path::new(&request.root))

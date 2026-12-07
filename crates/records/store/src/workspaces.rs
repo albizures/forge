@@ -22,7 +22,7 @@ pub(super) fn get(connection: &Connection, id: &str) -> Result<Workspace, Regist
         .ok_or_else(|| {
             RegistrationError::new(
                 "workspace-not-found",
-                format!("Workspace '{id}' is not registered; use forge workspace list"),
+                format!("Workspace '{id}' is not registered; use forge-records workspace list"),
             )
         })
 }

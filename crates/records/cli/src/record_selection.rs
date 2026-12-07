@@ -1,4 +1,5 @@
 //! Client-side routing: capture cwd here, never at the daemon.
+use crate::client::Client;
 use forge_records_rpc::{
     AddRecordCommentRequest, DeleteRecordCommentRequest, DoneRecordRequest, EditRecordRequest,
     ListRecordCommentsResponse, ListRecordUpdatesResponse, ListRecordsRequest, ListRecordsResponse,
@@ -7,55 +8,34 @@ use forge_records_rpc::{
     ReadyRecordsRequest, ReadyRecordsResponse, RecordApiClient, RecordCommentResponse,
     RecordIdRequest, RecordResponse, RecordSelection, RelateRecordRequest, SelectedRecordRequest,
 };
-use jsonrpsee::http_client::HttpClient;
 
+/// Where Record calls go and how they are routed: the daemon's client, `--workspace` and the
+/// client's canonical working directory.
 #[derive(Clone, Debug)]
-pub struct RecordEndpoint {
-    pub url: String,
-    pub workspace: Option<String>,
-}
-impl From<&str> for RecordEndpoint {
-    fn from(url: &str) -> Self {
-        Self {
-            url: url.into(),
-            workspace: None,
-        }
-    }
-}
-impl From<&String> for RecordEndpoint {
-    fn from(url: &String) -> Self {
-        Self::from(url.as_str())
-    }
-}
-impl From<(&str, Option<&str>)> for RecordEndpoint {
-    fn from((url, workspace): (&str, Option<&str>)) -> Self {
-        Self {
-            url: url.into(),
-            workspace: workspace.map(str::to_owned),
-        }
-    }
+pub(crate) struct RecordEndpoint {
+    pub(crate) client: Client,
+    pub(crate) workspace: Option<String>,
+    pub(crate) cwd: Option<String>,
 }
 
-pub(super) struct RecordClient {
-    client: HttpClient,
+pub(crate) struct RecordClient<'a> {
+    client: &'a Client,
     selection: RecordSelection,
 }
-pub(super) fn record_client(endpoint: impl Into<RecordEndpoint>) -> Result<RecordClient, String> {
-    let endpoint = endpoint.into();
-    let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
-    Ok(RecordClient {
-        client: super::client(&endpoint.url)?,
+pub(crate) fn record_client(endpoint: &RecordEndpoint) -> RecordClient<'_> {
+    RecordClient {
+        client: &endpoint.client,
         selection: RecordSelection {
-            workspace: endpoint.workspace,
-            cwd: Some(cwd.to_string_lossy().into_owned()),
+            workspace: endpoint.workspace.clone(),
+            cwd: endpoint.cwd.clone(),
         },
-    })
+    }
 }
 macro_rules! requests {
     ($($method:ident($request:ty) -> $response:ty;)+) => {
-        impl RecordClient {
-            $(pub(super) async fn $method(&self, record: $request) -> Result<$response, jsonrpsee::core::client::Error> {
-                RecordApiClient::$method(&self.client, SelectedRecordRequest { selection: self.selection.clone(), record }).await
+        impl RecordClient<'_> {
+            $(pub(crate) async fn $method(&self, record: $request) -> Result<$response, jsonrpsee::core::client::Error> {
+                RecordApiClient::$method(self.client, SelectedRecordRequest { selection: self.selection.clone(), record }).await
             })+
         }
     }
