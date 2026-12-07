@@ -2,24 +2,24 @@
 
 Break a published Spec into a **Linear Task Plan**: tracer-bullet Tasks in one chain, each Waits-For the one before. The request authorizes creating the Tasks and starting an Open Spec; no further approval is needed. Working the Tasks is a separate workflow.
 
-Examples use illustrative IDs and selectors; substitute inspected values and preserve Workspace selection.
+Examples use illustrative IDs and selectors; substitute inspected values. A Record id alone never selects a Workspace: run every command where the same Workspace Marker selects it, or add the same `--workspace` to each, as the `forge-records` skill says.
 
 ## 1. Read the Spec and its Tasks
 
-Resolve the Spec from the request or unambiguous conversation context. Use the Forge skill to select CLI, endpoint and Workspace, then read the Spec, its Comments, Update Log and child Tasks with their relationships:
+Resolve the Spec from the request or unambiguous conversation context. Select the Workspace as the `forge-records` skill says, then read the Spec, its Comments, Update Log and child Tasks with their relationships:
 
 ```sh
-forge record show 42 --json
-forge record comments 42
-forge record updates 42
-forge record list --project personal/alpha --type task --json
+forge-records record show 42 --json
+forge-records record comments 42
+forge-records record updates 42
+forge-records record list --project factory/forge --type task --json
 ```
 
 Confirm the Spec's single Project and its direct children, Done Tasks included. If the target or scope is ambiguous, ask before writing. Return material contradictions or missing decisions to grilling rather than redefining the outcome.
 
 Choose the branch by what you find:
 
-- **Done Spec**: refuse. It takes no new Tasks; tell the user that `forge record reopen` returns it to Open if the plan must grow.
+- **Done Spec**: refuse. It takes no new Tasks; tell the user that `forge-records record reopen <id> --message <reason>` returns it to Open if the plan must grow.
 - **No Tasks** (Open or In Progress): plan the whole Spec.
 - **Has Tasks**: add to the plan only when the user asked for that; otherwise report the existing Tasks and ask. When adding, read every existing Task. They must form one chain: one first Task, and each other Task Waits-For exactly the one before it. If they do not, stop and ask. Find the chain's **last Task**, even a Done one, and what the Spec still needs that no Task covers.
 
@@ -53,7 +53,7 @@ Plan shape:
 - Assign proposed glossary and ADR changes to their owning slices.
 - **When adding**: draft only what is missing. Existing Tasks stay exactly as they are, never edited or deleted. The first new Task Waits-For the chain's last Task.
 
-Each Body gives a descriptive outcome, context and settled decisions, scope boundaries, numbered Spec criteria, observable acceptance checks, and how to verify. It names its predecessor's ID and branch; the first Task's Body names the plan's starting branch instead. Every Task uses the default branch `feat/forge-<id>`; another branch is the user's choice. Avoid file paths and code snippets that go stale, unless a prototype snippet encodes a decision more precisely than prose (state machine, schema, type shape).
+Each Body gives a descriptive outcome, context and settled decisions, scope boundaries, numbered Spec criteria, observable acceptance checks, and how to verify. It names its predecessor's ID and branch; the first Task's Body names the plan's starting branch instead. Every Task uses the default branch `task/<id>`; another branch is the user's choice. Avoid file paths and code snippets that go stale, unless a prototype snippet encodes a decision more precisely than prose (state machine, schema, type shape).
 
 Finish drafting when every Spec criterion and domain change is covered and the plan is one chain with one first Task.
 
@@ -62,13 +62,13 @@ Finish drafting when every Spec criterion and domain change is covered and the p
 Create each Task under the Spec with its Markdown Body on stdin:
 
 ```sh
-forge task under-spec --spec 42 --body - --json
+forge-records task under-spec --spec 42 --body - --json
 ```
 
 Use the returned IDs, even when non-consecutive; never assume `N-1`. Link each Task to the one before it before creating the next. For example, if the previous Task is 44 and the new one returned 49:
 
 ```sh
-forge record relate 49 --kind waits-for --to 44
+forge-records record relate 49 --kind waits-for --to 44
 ```
 
 A Body names its predecessor's branch, so write it after you know that ID. On any failed write or unexpected child, stop. Report the exact created IDs, links and the operations left undone. Leave the Spec as it is; do not retry creation blindly or repair through this mode.
@@ -78,15 +78,15 @@ A Body names its predecessor's branch, so write it after you know that ID. On an
 Read every Task and its relationships. Verify the Spec's exact children, criterion coverage, and the single Waits-For chain without forks:
 
 ```sh
-forge record show 44 --json
-forge record show 49 --json
+forge-records record show 44 --json
+forge-records record show 49 --json
 ```
 
 If the Spec is Open, start it once the plan matches; its Tasks become startable as their prerequisites finish:
 
 ```sh
-forge record start 42
-forge record show 42 --json
+forge-records record start 42
+forge-records record show 42 --json
 ```
 
 An In Progress Spec stays as it is. Report the ordered Task IDs, their links, the starting branch and the Spec status. Stop: working the Tasks, preparing worktrees and opening PRs belong to other workflows.

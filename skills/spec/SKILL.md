@@ -1,6 +1,6 @@
 ---
 name: spec
-description: Define a Forge Spec from settled grilling or Wayfinder findings, or plan a published Spec into Tasks, including adding missing Tasks to an existing plan.
+description: Define a forge-records Spec from settled grilling or Wayfinder findings, or plan a published Spec into Tasks, including adding missing Tasks to an existing plan.
 ---
 
 # Spec
@@ -16,7 +16,7 @@ For a request to define and create Tasks, run define, then to tasks on the new S
 
 ## Shared boundaries
 
-- **Required skill: `forge`.** Resolve it through the agent's available skills and read it for CLI/endpoint selection, scope, relationships, and Record operations. If unavailable, stop and ask the user to install it with `npx skills add albizures/forge --skill forge`; installation is user-controlled.
+- **Required skill: `forge-records`.** Resolve it through the agent's available skills and read it for Workspace and Project scope, relationships, and Record operations. If unavailable, stop and ask the user to install it with `npx skills add albizures/forge --skill forge-records`; installation is user-controlled.
 - Use the project's domain glossary and relevant ADRs.
-- Forge owns workflow Records and relationships; change them through its public commands, not backing storage or GitHub issues.
+- forge-records owns workflow Records and relationships; change them through its public commands, not backing storage or GitHub issues.
 - This skill publishes definitions and plans. Working the Tasks, worktrees, PRs and completing the Spec belong outside it.
