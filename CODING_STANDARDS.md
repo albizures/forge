@@ -11,15 +11,20 @@ changes to safety policy require separate, explicit approval before implementati
 
 ## Architecture and code structure
 
-- **ARCH-1 — Policy ownership.** Keep domain types, policies, and application
-  interfaces in `app`; SQLite persistence and transactional enforcement in `store`;
-  wire contracts in `rpc`; request adaptation and dependency wiring in `server`;
-  command parsing and presentation in `cli`. Adapters delegate business policy
-  rather than independently redefining it. Defensive validation may repeat at
-  distinct trust or consistency boundaries.
-  Every Tool crate (today `forge-broker` and `forge-workspaces`) and `forgeup` are
-  exempt: each depends on none of these crates and layers itself.
-- **ARCH-2 — Integration boundaries.** Isolate Git, filesystem, process, and
+- **ARCH-1 — Policy ownership.** The records Tool (`crates/records/`) layers
+  itself across five internal crates: keep domain types, policies, and application
+  interfaces in `forge-records-app`; SQLite persistence and transactional
+  enforcement in `forge-records-store`; wire contracts in `forge-records-rpc`;
+  request adaptation and dependency wiring in `forge-records-server`; command
+  parsing and presentation in `forge-records-cli`, which never depends on the
+  server or store crates. The thin `forge-records` binary crate only links the
+  CLI and server libraries. Adapters delegate business
+  policy rather than independently redefining it. Defensive validation may repeat
+  at distinct trust or consistency boundaries.
+  Every other Tool crate that layers itself (today `forge-broker` and
+  `forge-workspaces`) and `forgeup` are exempt: each depends on none of the
+  records crates and layers itself.
+- **ARCH-2 — Integration boundaries.** Isolate filesystem, process, and
   provider operations behind explicit interfaces so policy can be tested without
   those external systems. Keep Profiles, pinning and service lifecycle in
   `forgeup`; keep the platform's service manager behind its seam; forgeup knows
@@ -77,9 +82,6 @@ changes to safety policy require separate, explicit approval before implementati
   boundaries before cleanup. Missing evidence does not grant permission. Preserve
   resources for explicit repair when ownership or removal safety is uncertain.
 
-When changing cleanup, consult
-[Managed worktrees](docs/worktrees.md) for the applicable product rules.
-
 ## Security
 
 - **SEC-1 — Workspace selection is routing, not authentication.** Selecting a
@@ -88,10 +90,8 @@ When changing cleanup, consult
 - **SEC-2 — Secrets.** Keep secrets out of logs, errors, and ordinary output; test
   redaction on changed exposure paths.
 - **SEC-3 — Processes.** Invoke programs with explicit argument arrays. Use shell
-  execution only for intentional shell-command features, such as Project Setup
-  Hooks, and preserve their documented trust boundary.
-
-For listener exposure, consult [Security](README.md#security).
+  execution only for intentional shell-command features, and preserve their
+  documented trust boundary.
 
 ## Storage and interface contracts
 
@@ -146,14 +146,13 @@ For listener exposure, consult [Security](README.md#security).
   git diff --check
   ```
 
-  `cargo test --workspace` needs `python3`: it also runs the independent schema
-  20 → 21 comparison script (`tests/compare_schema_20_to_21.py`) on the synthetic
-  store, from `crates/store/tests/storage_upgrades.rs`.
+  `cargo test --workspace` needs `python3`: the Tool Contract's tests in
+  `crates/tool-contract/tests/` run stand-in Tools written in Python.
 
   For shipped skill changes, also run:
 
   ```sh
-  cargo test -p forge-cli --bin forge documented_skill
+  cargo test -p forge-records-cli documented_skill
   python3 -m unittest discover -s tests -p 'test_skill_*.py'
   ```
 

@@ -1,0 +1,1792 @@
+//! Application-owned operations and persistence contracts.
+
+pub mod checkout;
+pub mod checks;
+pub mod completion;
+pub mod findings;
+pub mod prerequisites;
+mod workspaces;
+pub use workspaces::{Workspace, WorkspaceRepository};
+mod ids;
+pub use ids::{check_slug, check_workspace_id, is_valid_id};
+mod projects;
+pub use projects::{Project, ProjectReference, ProjectRepository};
+mod record_planning;
+pub use record_planning::{Readiness, RecordReadiness};
+
+/// The initial lifecycle status of a Record.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RecordStatus {
+    Open,
+    InProgress,
+    Done,
+}
+
+/// The currently supported kind of typed Record Relationship.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RecordRelationshipKind {
+    ParentChild,
+    /// The only prerequisite link: the `from` Record cannot start until the `to` Record is Done.
+    WaitsFor,
+    GeneratedBy,
+    /// Non-hierarchical membership of a Spec or Wayfinder in an Initiative.
+    Initiative,
+}
+
+impl RecordRelationshipKind {
+    /// Whether this kind is a prerequisite link, as Waits-For is.
+    #[must_use]
+    pub fn is_prerequisite(self) -> bool {
+        self == Self::WaitsFor
+    }
+}
+
+/// An endpoint-neutral typed Relationship between two Records.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecordRelationship {
+    pub kind: RecordRelationshipKind,
+    /// The directional source. For prerequisites, this is the blocked Record; for
+    /// `GeneratedBy`, this is the generated Record.
+    pub from_id: u64,
+    /// The directional target. For prerequisites, this is the prerequisite Record;
+    /// for `GeneratedBy`, this is the generator Record.
+    pub to_id: u64,
+    /// Hierarchy compatibility field, populated only for `ParentChild`.
+    pub parent_id: u64,
+    /// Hierarchy compatibility field, populated only for `ParentChild`.
+    pub child_id: u64,
+}
+
+/// The immutable kind selected when a Record opens.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RecordType {
+    Generic,
+    Spec,
+    Task,
+    Wayfinder,
+    Grilling,
+    Initiative,
+}
+
+impl RecordType {
+    const ALL: [Self; 6] = [
+        Self::Generic,
+        Self::Spec,
+        Self::Task,
+        Self::Wayfinder,
+        Self::Grilling,
+        Self::Initiative,
+    ];
+
+    /// The name stored, sent and shown.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Generic => "generic",
+            Self::Spec => "spec",
+            Self::Task => "task",
+            Self::Wayfinder => "wayfinder",
+            Self::Grilling => "grilling",
+            Self::Initiative => "initiative",
+        }
+    }
+
+    /// The Record Type named `name`, if any.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|record_type| record_type.as_str() == name)
+    }
+}
+
+/// A unit of work whose immutable type governs its scope and hierarchy.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Record {
+    /// Immutable owning Forge Workspace.
+    pub workspace_id: String,
+    /// Opaque, positive identity assigned by persistence.
+    pub id: u64,
+    /// Immutable type selected at opening.
+    pub record_type: RecordType,
+    /// Required Markdown content, separate from its structured metadata.
+    pub body: String,
+    /// Immutable, lexically ordered Project Scope selected at opening.
+    pub project_slugs: Vec<String>,
+    /// The Record's lifecycle status.
+    pub status: RecordStatus,
+    /// Optional explanation recorded when the Record was completed; cleared on reopen.
+    pub completion_resolution: Option<String>,
+    /// All Relationships incident to this Record.
+    pub relationships: Vec<RecordRelationship>,
+    /// Where a Task's work happens; only Tasks hold one, and Done keeps it.
+    pub checkout: Option<checkout::Checkout>,
+}
+
+/// A Record before persistence assigns its identity and initial status.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NewRecord {
+    pub body: String,
+    pub project_slugs: Vec<String>,
+    /// Records which caused this Record to be opened.
+    pub generated_by_ids: Vec<u64>,
+}
+
+/// A non-generic Record before persistence assigns its identity and initial status.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NewTypedRecord {
+    pub record_type: RecordType,
+    pub body: String,
+    pub project_slugs: Vec<String>,
+    /// Records which caused this Record to be opened.
+    pub generated_by_ids: Vec<u64>,
+}
+
+/// Optional discovery constraints for Records.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecordListFilter {
+    pub project_slug: Option<String>,
+    pub status: Option<RecordStatus>,
+    pub record_type: Option<RecordType>,
+}
+
+/// Opaque stable identity assigned to a Forge-authored Record Update.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct RecordUpdateId(pub u64);
+
+/// The minimal fact recorded for a successful Record mutation.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecordUpdate {
+    pub id: RecordUpdateId,
+    /// Unix milliseconds when Forge committed this update.
+    pub created_at_millis: u64,
+    pub kind: RecordUpdateKind,
+}
+
+/// Opaque stable identity assigned to a Record Comment.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct RecordCommentId(pub u64);
+
+/// Immutable free-text discussion attached to a Record.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RecordComment {
+    pub id: RecordCommentId,
+    pub created_at_millis: u64,
+    pub author: Option<String>,
+    pub body: String,
+}
+
+/// The change represented by a Record Update. Deliberately excludes content snapshots.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum RecordUpdateKind {
+    Created,
+    BodyEdited,
+    /// In Progress or Done back to Open, with the explanation and the cleared resolution.
+    Reopened {
+        from: RecordStatus,
+        message: String,
+        previous_resolution: Option<String>,
+    },
+    CheckAdded {
+        check_id: u64,
+    },
+    /// Content-free: the Check is gone.
+    CheckDeleted {
+        check_id: u64,
+    },
+    FindingRaised {
+        finding_id: u64,
+    },
+    FindingResolved {
+        finding_id: u64,
+    },
+    FindingReopened {
+        finding_id: u64,
+    },
+    StatusTransition {
+        from: RecordStatus,
+        to: RecordStatus,
+    },
+    RelationshipAdded {
+        related_record_id: u64,
+        relationship_kind: RecordRelationshipKind,
+    },
+    RelationshipRemoved {
+        related_record_id: u64,
+        relationship_kind: RecordRelationshipKind,
+    },
+    CommentAdded {
+        comment_id: RecordCommentId,
+    },
+    CommentDeleted {
+        comment_id: RecordCommentId,
+    },
+    /// A Task's Checkout was set, replaced or cleared: the old and new values, either empty.
+    Checkout {
+        from: Option<checkout::Checkout>,
+        to: Option<checkout::Checkout>,
+    },
+}
+
+/// A domain error which can safely be shown to a user.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RegistrationError {
+    /// Stable, transport-friendly category.
+    pub code: &'static str,
+    /// Actionable explanation.
+    pub message: String,
+}
+
+impl RegistrationError {
+    #[must_use]
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+/// Persistence operations for generic Records.
+pub trait RecordRepository: ProjectRepository {
+    /// Whether an Open Record may start: its unfinished direct prerequisites and its Open
+    /// parent Spec. `start` refuses on the same answer.
+    /// # Errors
+    /// Returns scope, storage, or unsupported-operation failures.
+    fn readiness(&self, _record: u64) -> Result<Readiness, RegistrationError> {
+        Err(RegistrationError::new(
+            "unsupported",
+            "Record readiness unavailable",
+        ))
+    }
+
+    /// Add a Check note to a Record and log a `check-added` Update.
+    /// # Errors
+    /// Returns scope, storage or unsupported-operation errors.
+    fn add_check(
+        &self,
+        _record: u64,
+        _input: &checks::NewCheck,
+    ) -> Result<checks::Check, RegistrationError> {
+        Err(RegistrationError::new(
+            "unsupported",
+            "Checks are not supported",
+        ))
+    }
+    /// Delete a new Check and log a content-free `check-deleted` Update.
+    /// # Errors
+    /// Returns `check-not-found`, scope or storage errors.
+    fn delete_check(&self, _check: u64) -> Result<checks::Check, RegistrationError> {
+        Err(RegistrationError::new(
+            "unsupported",
+            "Checks are not supported",
+        ))
+    }
+    /// A Record's Checks, newest first.
+    /// # Errors
+    /// Returns scope, storage or unsupported-operation errors.
+    fn list_checks(&self, _record: u64) -> Result<Vec<checks::Check>, RegistrationError> {
+        Err(RegistrationError::new(
+            "unsupported",
+            "Checks are not supported",
+        ))
+    }
+    /// Raise a Finding with its first activity and a `finding-raised` Update.
+    /// # Errors
+    /// Returns scope, storage or unsupported-operation errors.
+    fn raise_finding(
+        &self,
+        _record: u64,
+        _input: &findings::FindingNote,
+    ) -> Result<findings::Finding, RegistrationError> {
+        Err(RegistrationError::new(
+            "unsupported",
+            "Findings are not supported",
+        ))
+    }
+    /// Resolve or reopen a Finding with an activity and an Update.
+    /// # Errors
+    /// Returns `finding-not-found`, `finding-open`, `finding-resolved`, scope or storage
+    /// errors.
+    fn change_finding(
+        &self,
+        _finding: u64,
+        _to: findings::FindingState,
+        _input: &findings::FindingNote,
+    ) -> Result<findings::Finding, RegistrationError> {
+        Err(RegistrationError::new(
+            "unsupported",
+            "Findings are not supported",
+        ))
+    }
+    /// A Record's Findings, newest first, each with its activities newest first.
+    /// # Errors
+    /// Returns scope, storage or unsupported-operation errors.
+    fn list_findings(&self, _record: u64) -> Result<Vec<findings::Finding>, RegistrationError> {
+        Err(RegistrationError::new(
+            "unsupported",
+            "Findings are not supported",
+        ))
+    }
+    /// Returns a request-local repository confined to an existing Workspace.
+    /// # Errors
+    /// Returns an error when Workspace selection is unsupported or invalid.
+    fn records_in_workspace(
+        &self,
+        workspace: &str,
+    ) -> Result<Box<dyn RecordRepository>, RegistrationError> {
+        let _ = workspace;
+        Err(RegistrationError::new(
+            "workspace-records-unavailable",
+            "Workspace-confined Records are unavailable",
+        ))
+    }
+
+    /// Opens a Record after validating that all selected Projects exist.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing validation or storage failure.
+    fn open_record(&self, record: &NewRecord) -> Result<Record, RegistrationError>;
+    /// Opens a non-generic Record after validating its type-specific invariants.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing validation or storage failure.
+    fn open_typed_record(&self, record: &NewTypedRecord) -> Result<Record, RegistrationError>;
+    /// Opens a Task beneath a Spec, assigning the Spec's scope and membership atomically.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error when the parent is not a Spec or storage fails.
+    fn open_task_under_spec(
+        &self,
+        body: &str,
+        spec_id: u64,
+        generated_by_ids: Vec<u64>,
+    ) -> Result<Record, RegistrationError>;
+    /// Opens a Task beneath a Wayfinder, selecting one Project from its scope.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error when the parent or selected Project is invalid.
+    fn open_task_under_wayfinder(
+        &self,
+        body: &str,
+        wayfinder_id: u64,
+        project_slug: Option<String>,
+        generated_by_ids: Vec<u64>,
+    ) -> Result<Record, RegistrationError>;
+    /// Opens a Grilling beneath a Wayfinder, inheriting or selecting its Project Scope.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error when the parent or selected scope is invalid.
+    fn open_grilling_under_wayfinder(
+        &self,
+        body: &str,
+        wayfinder_id: u64,
+        project_slugs: Option<Vec<String>>,
+        generated_by_ids: Vec<u64>,
+    ) -> Result<Record, RegistrationError>;
+    /// Lists Records matching Project Scope membership and lifecycle status.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error when storage fails.
+    fn list_records(&self, filter: &RecordListFilter) -> Result<Vec<Record>, RegistrationError>;
+    /// Returns the Record identified by `id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error when the Record is absent or storage fails.
+    fn show_record(&self, id: u64) -> Result<Record, RegistrationError>;
+    /// Persists a non-Done Record Body.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error when the Record is Done, absent, or storage fails.
+    fn edit_record(&self, id: u64, body: &str) -> Result<Record, RegistrationError>;
+    /// Advances a Record from Open to In Progress.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error for an invalid transition, absent Record, or storage failure.
+    fn start_record(&self, id: u64) -> Result<Record, RegistrationError>;
+
+    /// Returns an In Progress or Done Record to Open, logging `message` and clearing the
+    /// Completion Resolution into the same Update.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error when reopening is unsupported, the transition is invalid,
+    /// a Done Record's parent is Done, the Record is absent, or storage fails.
+    fn reopen_record(&self, id: u64, message: &str) -> Result<Record, RegistrationError> {
+        let _ = (id, message);
+        Err(RegistrationError::new(
+            "reopen-unavailable",
+            "Task reopen persistence is unavailable",
+        ))
+    }
+    /// Completes an Open or In Progress Record. From Open a resolution is required.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error for an invalid transition, unfinished children, a
+    /// missing resolution from Open, an absent Record, or storage failure.
+    fn done_record(
+        &self,
+        id: u64,
+        completion_resolution: Option<&str>,
+    ) -> Result<Record, RegistrationError>;
+    /// Inspect immutable override evidence; historical ordinary completions have none.
+    ///
+    /// # Errors
+    /// Returns scope or storage errors.
+    fn forced_completion(
+        &self,
+        _id: u64,
+    ) -> Result<Option<completion::ForcedCompletion>, RegistrationError> {
+        Ok(None)
+    }
+    /// Adds a typed directional Relationship from `from_id` to `to_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error for invalid Relationship changes.
+    fn relate_records(
+        &self,
+        from_id: u64,
+        to_id: u64,
+        kind: RecordRelationshipKind,
+    ) -> Result<Record, RegistrationError>;
+    /// Removes a typed directional Relationship from `from_id` to `to_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error when the requested Relationship is absent.
+    fn unrelate_records(
+        &self,
+        from_id: u64,
+        to_id: u64,
+        kind: RecordRelationshipKind,
+    ) -> Result<Record, RegistrationError>;
+    /// Reads the Task, decides by [`checkout::CheckoutChange::applies_to`], and writes the
+    /// change with its `checkout` Update in one transaction. Unconfined: the Task decides its
+    /// Workspace.
+    ///
+    /// # Errors
+    ///
+    /// Returns `record-not-found`, the change's refusals, or a storage failure.
+    fn change_checkout(
+        &self,
+        task: u64,
+        change: &checkout::CheckoutChange,
+    ) -> Result<checkout::CheckoutChanged, RegistrationError> {
+        let _ = (task, change);
+        Err(RegistrationError::new(
+            "unsupported",
+            "Checkouts are not supported",
+        ))
+    }
+    /// Lists the Record's updates newest first, using identity to break timestamp ties.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error if the Record is absent or storage fails.
+    fn list_record_updates(&self, id: u64) -> Result<Vec<RecordUpdate>, RegistrationError>;
+    /// Adds an immutable Comment, including to a Done Record.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error when the Record is absent or storage fails.
+    fn add_record_comment(
+        &self,
+        id: u64,
+        body: &str,
+        author: Option<&str>,
+    ) -> Result<RecordComment, RegistrationError>;
+    /// Lists current (not deleted) Comments newest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error when the Record is absent or storage fails.
+    fn list_record_comments(&self, id: u64) -> Result<Vec<RecordComment>, RegistrationError>;
+
+    /// Deletes a Comment without retaining its content.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error when the Comment is absent or storage fails.
+    fn delete_record_comment(
+        &self,
+        id: u64,
+        comment_id: RecordCommentId,
+    ) -> Result<(), RegistrationError>;
+}
+
+/// The application boundary for operations shared by all transports.
+pub struct Application {
+    workspaces: Option<Box<dyn WorkspaceRepository>>,
+    records: Box<dyn RecordRepository>,
+}
+
+impl Application {
+    /// Creates an application from its infrastructure boundaries.
+    #[must_use]
+    pub fn new(records: Box<dyn RecordRepository>) -> Self {
+        Self {
+            records,
+            workspaces: None,
+        }
+    }
+
+    /// Creates a request-local application for Record operations in one Workspace.
+    /// Dispatch and provider configuration are deliberately unavailable
+    /// by this record-only composition; it never changes the daemon's default selection.
+    ///
+    /// # Errors
+    /// Returns a user-facing error for missing or unsupported Workspace selection.
+    pub fn records_in_workspace(&self, workspace: &str) -> Result<Self, RegistrationError> {
+        Ok(Self {
+            records: self.records.records_in_workspace(workspace)?,
+            workspaces: None,
+        })
+    }
+
+    /// Opens a generic Record with a required body and explicit Project Scope.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error for blank bodies, duplicate or unknown Projects, or storage failures.
+    pub fn open_record(
+        &self,
+        body: &str,
+        project_slugs: Vec<String>,
+    ) -> Result<Record, RegistrationError> {
+        self.open_record_with_generators(body, project_slugs, vec![])
+    }
+
+    /// Opens a generic Record and atomically records its provenance.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error for invalid input, missing generators, or storage failures.
+    pub fn open_record_with_generators(
+        &self,
+        body: &str,
+        project_slugs: Vec<String>,
+        generated_by_ids: Vec<u64>,
+    ) -> Result<Record, RegistrationError> {
+        if body.trim().is_empty() {
+            return Err(RegistrationError::new(
+                "invalid-body",
+                "record body must not be blank",
+            ));
+        }
+        let mut project_slugs = project_slugs;
+        project_slugs.sort();
+        if project_slugs.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(RegistrationError::new(
+                "duplicate-project",
+                "record Project Scope must not contain duplicate Project slugs",
+            ));
+        }
+        self.records.open_record(&NewRecord {
+            body: body.to_owned(),
+            project_slugs,
+            generated_by_ids,
+        })
+    }
+
+    /// Opens a Spec for exactly one Project.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error for a blank body or storage failure.
+    pub fn open_spec(&self, body: &str, project_slug: String) -> Result<Record, RegistrationError> {
+        self.open_typed_record(RecordType::Spec, body, vec![project_slug])
+    }
+
+    /// Opens a Wayfinder with immutable Project Scope, possibly Projectless within a selected Workspace.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error for a blank body, invalid scope, or storage failure.
+    pub fn open_wayfinder(
+        &self,
+        body: &str,
+        mut project_slugs: Vec<String>,
+    ) -> Result<Record, RegistrationError> {
+        project_slugs.sort();
+        if project_slugs.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(RegistrationError::new(
+                "duplicate-project",
+                "Wayfinder Project Scope must not contain duplicate Project slugs",
+            ));
+        }
+        self.open_typed_record(RecordType::Wayfinder, body, project_slugs)
+    }
+
+    /// Opens a standalone Task with zero or one Project Scope.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error for a blank body or storage failure.
+    pub fn open_task(
+        &self,
+        body: &str,
+        project_slug: Option<String>,
+    ) -> Result<Record, RegistrationError> {
+        self.open_typed_record(RecordType::Task, body, project_slug.into_iter().collect())
+    }
+
+    /// Opens a Task under `spec_id`, inheriting its scope and membership atomically.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error for a blank body, invalid parent, or storage failure.
+    pub fn open_task_under_spec(
+        &self,
+        body: &str,
+        spec_id: u64,
+        generated_by_ids: Vec<u64>,
+    ) -> Result<Record, RegistrationError> {
+        Self::require_body(body)?;
+        self.records
+            .open_task_under_spec(body, spec_id, generated_by_ids)
+    }
+
+    /// Opens a Task under a Wayfinder, selecting one Project from its scope.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error for a blank body, invalid parent or scope, or storage failure.
+    pub fn open_task_under_wayfinder(
+        &self,
+        body: &str,
+        wayfinder_id: u64,
+        project_slug: Option<String>,
+        generated_by_ids: Vec<u64>,
+    ) -> Result<Record, RegistrationError> {
+        Self::require_body(body)?;
+        self.records
+            .open_task_under_wayfinder(body, wayfinder_id, project_slug, generated_by_ids)
+    }
+
+    /// Opens a Grilling beneath a Wayfinder, inheriting or selecting its Project Scope.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error for a blank body, invalid parent, or invalid scope.
+    pub fn open_grilling_under_wayfinder(
+        &self,
+        body: &str,
+        wayfinder_id: u64,
+        project_slugs: Option<Vec<String>>,
+        generated_by_ids: Vec<u64>,
+    ) -> Result<Record, RegistrationError> {
+        Self::require_body(body)?;
+        self.records.open_grilling_under_wayfinder(
+            body,
+            wayfinder_id,
+            project_slugs,
+            generated_by_ids,
+        )
+    }
+
+    /// Lists Records matching the supplied optional discovery filters.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error when storage fails.
+    pub fn list_records(
+        &self,
+        project_slug: Option<String>,
+        status: Option<RecordStatus>,
+        record_type: Option<RecordType>,
+    ) -> Result<Vec<Record>, RegistrationError> {
+        self.records.list_records(&RecordListFilter {
+            project_slug,
+            status,
+            record_type,
+        })
+    }
+
+    /// Returns a Record by its opaque identity.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error if the Record is absent.
+    pub fn show_record(&self, id: u64) -> Result<Record, RegistrationError> {
+        self.records.show_record(id)
+    }
+
+    /// Edits a Record Body before it is Done.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error for blank Bodies or completed Records.
+    pub fn edit_record(&self, id: u64, body: &str) -> Result<Record, RegistrationError> {
+        if body.trim().is_empty() {
+            return Err(RegistrationError::new(
+                "invalid-body",
+                "record body must not be blank",
+            ));
+        }
+        self.records.edit_record(id, body)
+    }
+
+    /// Advances a Record from Open to In Progress.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error when the transition is invalid.
+    pub fn start_record(&self, id: u64) -> Result<Record, RegistrationError> {
+        self.records.start_record(id)
+    }
+
+    /// Returns an In Progress or Done Record to Open with a required explanation.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error for a blank explanation, an invalid transition or a
+    /// Done Record whose parent is Done.
+    pub fn reopen_record(&self, id: u64, message: &str) -> Result<Record, RegistrationError> {
+        if message.trim().is_empty() {
+            return Err(RegistrationError::new(
+                "invalid-message",
+                "reopening requires a nonblank explanation",
+            ));
+        }
+        self.records.reopen_record(id, message)
+    }
+
+    /// Inspect durable operator override evidence.
+    ///
+    /// # Errors
+    /// Returns scope or storage errors.
+    pub fn forced_completion(
+        &self,
+        id: u64,
+    ) -> Result<Option<completion::ForcedCompletion>, RegistrationError> {
+        self.records.show_record(id)?;
+        self.records.forced_completion(id)
+    }
+
+    /// Completes an Open or In Progress Record. A Resolution is required from Open and
+    /// optional from In Progress; only unfinished children refuse completion.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error for an invalid transition, a blank or missing
+    /// Resolution, or unfinished children.
+    pub fn done_record(
+        &self,
+        id: u64,
+        completion_resolution: Option<&str>,
+    ) -> Result<Record, RegistrationError> {
+        if completion_resolution.is_some_and(|resolution| resolution.trim().is_empty()) {
+            return Err(RegistrationError::new(
+                "invalid-resolution",
+                "completion resolution must not be blank",
+            ));
+        }
+        self.records.done_record(id, completion_resolution)
+    }
+
+    /// Adds a typed directional Relationship.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error for invalid Relationship changes.
+    pub fn relate_records(
+        &self,
+        from_id: u64,
+        to_id: u64,
+        kind: RecordRelationshipKind,
+    ) -> Result<Record, RegistrationError> {
+        self.records.relate_records(from_id, to_id, kind)
+    }
+
+    /// Removes a typed directional Relationship.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error when the requested Relationship is absent.
+    pub fn unrelate_records(
+        &self,
+        from_id: u64,
+        to_id: u64,
+        kind: RecordRelationshipKind,
+    ) -> Result<Record, RegistrationError> {
+        self.records.unrelate_records(from_id, to_id, kind)
+    }
+
+    fn require_body(body: &str) -> Result<(), RegistrationError> {
+        if body.trim().is_empty() {
+            return Err(RegistrationError::new(
+                "invalid-body",
+                "record body must not be blank",
+            ));
+        }
+        Ok(())
+    }
+
+    fn open_typed_record(
+        &self,
+        record_type: RecordType,
+        body: &str,
+        project_slugs: Vec<String>,
+    ) -> Result<Record, RegistrationError> {
+        self.open_typed_record_with_generators(record_type, body, project_slugs, vec![])
+    }
+
+    /// Opens a typed Record and atomically records its provenance.
+    ///
+    /// Transport adapters use this entry point when Record-opening input names generators.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing validation, generator lookup, or storage error.
+    pub fn open_typed_record_with_generators(
+        &self,
+        record_type: RecordType,
+        body: &str,
+        project_slugs: Vec<String>,
+        generated_by_ids: Vec<u64>,
+    ) -> Result<Record, RegistrationError> {
+        Self::require_body(body)?;
+        self.records.open_typed_record(&NewTypedRecord {
+            record_type,
+            body: body.to_owned(),
+            project_slugs,
+            generated_by_ids,
+        })
+    }
+
+    /// Sets a Task's Checkout, or replaces it with `replace`. `marker_workspace` is the
+    /// Workspace of the Workspace Marker above the path, which must be the Task's.
+    ///
+    /// # Errors
+    ///
+    /// Returns `invalid-machine`, `invalid-path`, `record-not-found`, `checkout-not-task`,
+    /// `checkout-other-workspace`, `record-done`, `checkout-exists` or a storage failure.
+    pub fn set_checkout(
+        &self,
+        task: u64,
+        to: checkout::Checkout,
+        marker_workspace: &str,
+        replace: bool,
+    ) -> Result<checkout::CheckoutChanged, RegistrationError> {
+        checkout::check(&to)?;
+        self.records.change_checkout(
+            task,
+            &checkout::CheckoutChange {
+                to: Some(to),
+                replace,
+                marker_workspace: Some(marker_workspace.to_owned()),
+            },
+        )
+    }
+
+    /// Clears a Task's Checkout; clearing none changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns `record-not-found`, `checkout-not-task`, `record-done` or a storage failure.
+    pub fn clear_checkout(
+        &self,
+        task: u64,
+    ) -> Result<checkout::CheckoutChanged, RegistrationError> {
+        self.records.change_checkout(
+            task,
+            &checkout::CheckoutChange {
+                to: None,
+                replace: true,
+                marker_workspace: None,
+            },
+        )
+    }
+
+    /// Lists a Record's Forge-authored Update Log newest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns a user-facing error if the Record is absent or storage fails.
+    pub fn list_record_updates(&self, id: u64) -> Result<Vec<RecordUpdate>, RegistrationError> {
+        self.records.list_record_updates(id)
+    }
+
+    /// Adds a non-blank immutable Comment to a Record.
+    ///
+    /// # Errors
+    ///
+    /// Returns a validation, Record lookup, or storage error.
+    pub fn add_record_comment(
+        &self,
+        id: u64,
+        body: &str,
+        author: Option<&str>,
+    ) -> Result<RecordComment, RegistrationError> {
+        if body.trim().is_empty() {
+            return Err(RegistrationError::new(
+                "invalid-comment",
+                "comment must not be blank",
+            ));
+        }
+        if author.is_some_and(|author| author.trim().is_empty()) {
+            return Err(RegistrationError::new(
+                "invalid-comment-author",
+                "comment author must not be blank",
+            ));
+        }
+        self.records.add_record_comment(id, body, author)
+    }
+
+    /// Lists current Comments newest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns a Record lookup or storage error.
+    pub fn list_record_comments(&self, id: u64) -> Result<Vec<RecordComment>, RegistrationError> {
+        self.records.list_record_comments(id)
+    }
+
+    /// Deletes a Comment from a Record.
+    ///
+    /// # Errors
+    ///
+    /// Returns a Record/Comment lookup or storage error.
+    pub fn delete_record_comment(&self, id: u64, comment_id: u64) -> Result<(), RegistrationError> {
+        self.records
+            .delete_record_comment(id, RecordCommentId(comment_id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    struct Repository {
+        records: Mutex<Vec<Record>>,
+        comments: Mutex<Vec<RecordComment>>,
+    }
+    impl ProjectRepository for Repository {
+        fn project(&self, reference: &ProjectReference) -> Result<Project, RegistrationError> {
+            Ok(Project {
+                workspace_id: reference.workspace_id.clone(),
+                slug: reference.slug.clone(),
+                remote_url: None,
+            })
+        }
+    }
+    impl RecordRepository for Repository {
+        fn open_record(&self, record: &NewRecord) -> Result<Record, RegistrationError> {
+            let mut records = self.records.lock().unwrap();
+            let record = Record {
+                workspace_id: "test".into(),
+                id: (records.len() + 1) as u64,
+                record_type: RecordType::Generic,
+                body: record.body.clone(),
+                project_slugs: record.project_slugs.clone(),
+                status: RecordStatus::Open,
+                completion_resolution: None,
+                relationships: vec![],
+                checkout: None,
+            };
+            records.push(record.clone());
+            Ok(record)
+        }
+        fn open_typed_record(&self, record: &NewTypedRecord) -> Result<Record, RegistrationError> {
+            let mut records = self.records.lock().unwrap();
+            let record = Record {
+                workspace_id: "test".into(),
+                id: (records.len() + 1) as u64,
+                record_type: record.record_type,
+                body: record.body.clone(),
+                project_slugs: record.project_slugs.clone(),
+                status: RecordStatus::Open,
+                completion_resolution: None,
+                relationships: vec![],
+                checkout: None,
+            };
+            records.push(record.clone());
+            Ok(record)
+        }
+        fn open_task_under_spec(
+            &self,
+            body: &str,
+            spec_id: u64,
+            _generated_by_ids: Vec<u64>,
+        ) -> Result<Record, RegistrationError> {
+            let spec = self.show_record(spec_id)?;
+            if spec.record_type != RecordType::Spec {
+                return Err(RegistrationError::new(
+                    "invalid-parent-type",
+                    "a Task may be opened under a Spec only",
+                ));
+            }
+            let mut records = self.records.lock().unwrap();
+            let task_id = (records.len() + 1) as u64;
+            let relationship = RecordRelationship {
+                kind: RecordRelationshipKind::ParentChild,
+                from_id: task_id,
+                to_id: spec_id,
+                parent_id: spec_id,
+                child_id: task_id,
+            };
+            let task = Record {
+                id: task_id,
+                record_type: RecordType::Task,
+                body: body.to_owned(),
+                project_slugs: spec.project_slugs,
+                workspace_id: spec.workspace_id,
+                status: RecordStatus::Open,
+                completion_resolution: None,
+                relationships: vec![relationship.clone()],
+                checkout: None,
+            };
+            let parent = records
+                .iter_mut()
+                .find(|record| record.id == spec_id)
+                .expect("shown Spec must remain present while the repository lock is held");
+            parent.relationships.push(relationship);
+            records.push(task.clone());
+            Ok(task)
+        }
+        fn open_task_under_wayfinder(
+            &self,
+            body: &str,
+            wayfinder_id: u64,
+            project_slug: Option<String>,
+
+            _generated_by_ids: Vec<u64>,
+        ) -> Result<Record, RegistrationError> {
+            let wayfinder = self.show_record(wayfinder_id)?;
+            if wayfinder.record_type != RecordType::Wayfinder {
+                return Err(RegistrationError::new(
+                    "invalid-parent-type",
+                    "a Task may be opened under a Wayfinder only",
+                ));
+            }
+            let project_slug = match (project_slug, wayfinder.project_slugs.as_slice()) {
+                (Some(project_slug), scope) if scope.contains(&project_slug) => project_slug,
+                (Some(_), _) => {
+                    return Err(RegistrationError::new(
+                        "scope-mismatch",
+                        "Task Project must belong to the Wayfinder scope",
+                    ));
+                }
+                (None, [project_slug]) => project_slug.clone(),
+                (None, _) => {
+                    return Err(RegistrationError::new(
+                        "missing-project",
+                        "a multi-Project Wayfinder Task requires a Project",
+                    ));
+                }
+            };
+            let mut records = self.records.lock().unwrap();
+            let task_id = (records.len() + 1) as u64;
+            let relationship = RecordRelationship {
+                kind: RecordRelationshipKind::ParentChild,
+                from_id: task_id,
+                to_id: wayfinder_id,
+                parent_id: wayfinder_id,
+                child_id: task_id,
+            };
+            let task = Record {
+                id: task_id,
+                record_type: RecordType::Task,
+                body: body.to_owned(),
+                project_slugs: vec![project_slug],
+                workspace_id: wayfinder.workspace_id,
+                status: RecordStatus::Open,
+                completion_resolution: None,
+                relationships: vec![relationship.clone()],
+                checkout: None,
+            };
+            let parent = records
+                .iter_mut()
+                .find(|record| record.id == wayfinder_id)
+                .unwrap();
+            parent.relationships.push(relationship);
+            records.push(task.clone());
+            Ok(task)
+        }
+        fn open_grilling_under_wayfinder(
+            &self,
+            body: &str,
+            wayfinder_id: u64,
+            project_slugs: Option<Vec<String>>,
+            _generated_by_ids: Vec<u64>,
+        ) -> Result<Record, RegistrationError> {
+            let wayfinder = self.show_record(wayfinder_id)?;
+            if wayfinder.record_type != RecordType::Wayfinder {
+                return Err(RegistrationError::new(
+                    "invalid-parent-type",
+                    "a Grilling may be opened under a Wayfinder only",
+                ));
+            }
+            let mut project_slugs = project_slugs.unwrap_or(wayfinder.project_slugs.clone());
+            project_slugs.sort();
+            if project_slugs.is_empty() {
+                return Err(RegistrationError::new(
+                    "empty-project-scope",
+                    "a Grilling must have at least one Project in its scope",
+                ));
+            }
+            if project_slugs.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err(RegistrationError::new(
+                    "duplicate-project",
+                    "Grilling Project Scope must not contain duplicate Project slugs",
+                ));
+            }
+            if project_slugs
+                .iter()
+                .any(|slug| !wayfinder.project_slugs.contains(slug))
+            {
+                return Err(RegistrationError::new(
+                    "scope-mismatch",
+                    "Grilling Project Scope must be a subset of the Wayfinder scope",
+                ));
+            }
+            let mut records = self.records.lock().unwrap();
+            let grilling_id = (records.len() + 1) as u64;
+            let relationship = RecordRelationship {
+                kind: RecordRelationshipKind::ParentChild,
+                from_id: grilling_id,
+                to_id: wayfinder_id,
+                parent_id: wayfinder_id,
+                child_id: grilling_id,
+            };
+            let grilling = Record {
+                workspace_id: wayfinder.workspace_id,
+                id: grilling_id,
+                record_type: RecordType::Grilling,
+                body: body.to_owned(),
+                project_slugs,
+                status: RecordStatus::Open,
+                completion_resolution: None,
+                relationships: vec![relationship.clone()],
+                checkout: None,
+            };
+            records
+                .iter_mut()
+                .find(|record| record.id == wayfinder_id)
+                .expect("shown Wayfinder must remain present while the repository lock is held")
+                .relationships
+                .push(relationship);
+            records.push(grilling.clone());
+            Ok(grilling)
+        }
+        fn list_records(
+            &self,
+            filter: &RecordListFilter,
+        ) -> Result<Vec<Record>, RegistrationError> {
+            Ok(self
+                .records
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|record| {
+                    filter
+                        .project_slug
+                        .as_ref()
+                        .is_none_or(|slug| record.project_slugs.contains(slug))
+                        && filter.status.is_none_or(|status| record.status == status)
+                        && filter
+                            .record_type
+                            .is_none_or(|record_type| record.record_type == record_type)
+                })
+                .cloned()
+                .rev()
+                .collect())
+        }
+        fn show_record(&self, id: u64) -> Result<Record, RegistrationError> {
+            self.records
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|record| record.id == id)
+                .cloned()
+                .ok_or_else(|| RegistrationError::new("record-not-found", "Record does not exist"))
+        }
+        fn edit_record(&self, id: u64, body: &str) -> Result<Record, RegistrationError> {
+            let mut records = self.records.lock().unwrap();
+            let record = records
+                .iter_mut()
+                .find(|record| record.id == id)
+                .ok_or_else(|| {
+                    RegistrationError::new("record-not-found", "Record does not exist")
+                })?;
+            if record.status == RecordStatus::Done {
+                return Err(RegistrationError::new(
+                    "invalid-status-transition",
+                    "Record is Done",
+                ));
+            }
+            record.body = body.into();
+            Ok(record.clone())
+        }
+        fn start_record(&self, id: u64) -> Result<Record, RegistrationError> {
+            let mut records = self.records.lock().unwrap();
+            let unfinished = records
+                .iter()
+                .find(|record| record.id == id)
+                .ok_or_else(|| RegistrationError::new("record-not-found", "Record does not exist"))?
+                .relationships
+                .iter()
+                .filter(|relationship| {
+                    relationship.kind.is_prerequisite() && relationship.from_id == id
+                })
+                .filter_map(|relationship| {
+                    records
+                        .iter()
+                        .find(|record| record.id == relationship.to_id)
+                        .filter(|record| record.status != RecordStatus::Done)
+                        .map(|record| record.id)
+                })
+                .collect::<Vec<_>>();
+            if !unfinished.is_empty() {
+                return Err(RegistrationError::new(
+                    "dependencies-not-done",
+                    format!(
+                        "direct prerequisite Records are not Done: {}",
+                        unfinished
+                            .iter()
+                            .map(u64::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                ));
+            }
+            let record = records
+                .iter_mut()
+                .find(|record| record.id == id)
+                .ok_or_else(|| {
+                    RegistrationError::new("record-not-found", "Record does not exist")
+                })?;
+            if record.status != RecordStatus::Open {
+                return Err(RegistrationError::new(
+                    "invalid-status-transition",
+                    "invalid transition",
+                ));
+            }
+            record.status = RecordStatus::InProgress;
+            Ok(record.clone())
+        }
+        fn done_record(
+            &self,
+            id: u64,
+            completion_resolution: Option<&str>,
+        ) -> Result<Record, RegistrationError> {
+            let mut records = self.records.lock().unwrap();
+            let index = records
+                .iter()
+                .position(|record| record.id == id)
+                .ok_or_else(|| {
+                    RegistrationError::new("record-not-found", "Record does not exist")
+                })?;
+            if records[index].status != RecordStatus::InProgress {
+                return Err(RegistrationError::new(
+                    "invalid-status-transition",
+                    "invalid transition",
+                ));
+            }
+            if records[index].relationships.iter().any(|relationship| {
+                relationship.parent_id == id
+                    && records
+                        .iter()
+                        .find(|record| record.id == relationship.child_id)
+                        .is_some_and(|child| child.status != RecordStatus::Done)
+            }) {
+                return Err(RegistrationError::new(
+                    "children-not-done",
+                    "all child Records must be Done before completing a parent",
+                ));
+            }
+            records[index].status = RecordStatus::Done;
+            records[index].completion_resolution = completion_resolution.map(str::to_owned);
+            Ok(records[index].clone())
+        }
+        #[allow(clippy::too_many_lines)]
+        fn relate_records(
+            &self,
+            child_id: u64,
+            parent_id: u64,
+            kind: RecordRelationshipKind,
+        ) -> Result<Record, RegistrationError> {
+            if child_id == parent_id {
+                return Err(RegistrationError::new(
+                    "invalid-relationship",
+                    "a Record cannot be its own parent",
+                ));
+            }
+            let mut records = self.records.lock().unwrap();
+            let child = records
+                .iter()
+                .position(|record| record.id == child_id)
+                .ok_or_else(|| {
+                    RegistrationError::new("record-not-found", "Record does not exist")
+                })?;
+            let parent = records
+                .iter()
+                .position(|record| record.id == parent_id)
+                .ok_or_else(|| {
+                    RegistrationError::new("record-not-found", "Record does not exist")
+                })?;
+            if kind.is_prerequisite() {
+                if records[child].status != RecordStatus::Open {
+                    return Err(RegistrationError::new(
+                        "blocked-record-not-open",
+                        "a dependency may change only while its blocked Record is Open",
+                    ));
+                }
+                if records[child].record_type != records[parent].record_type
+                    || !matches!(
+                        records[child].record_type,
+                        RecordType::Task | RecordType::Spec
+                    )
+                {
+                    return Err(RegistrationError::new(
+                        "invalid-relationship",
+                        "prerequisites require same-type Task or Spec Records",
+                    ));
+                }
+                let relationship = RecordRelationship {
+                    kind,
+                    from_id: child_id,
+                    to_id: parent_id,
+                    parent_id: 0,
+                    child_id: 0,
+                };
+                records[child].relationships.push(relationship.clone());
+                records[parent].relationships.push(relationship);
+                return Ok(records[child].clone());
+            }
+            if records[child].record_type != RecordType::Generic
+                || !matches!(
+                    records[parent].record_type,
+                    RecordType::Generic | RecordType::Task
+                )
+            {
+                return Err(RegistrationError::new(
+                    "invalid-relationship",
+                    "only a Generic Record may be attached to a Generic or Task parent after opening",
+                ));
+            }
+            if records[child].project_slugs != records[parent].project_slugs {
+                return Err(RegistrationError::new(
+                    "scope-mismatch",
+                    "parent and child Records must have identical Project Scopes",
+                ));
+            }
+            if records.iter().any(|record| {
+                record
+                    .relationships
+                    .iter()
+                    .any(|relationship| relationship.child_id == child_id)
+            }) {
+                return Err(RegistrationError::new(
+                    "child-already-related",
+                    "a child Record can have only one parent",
+                ));
+            }
+            let mut pending = vec![child_id];
+            while let Some(current) = pending.pop() {
+                if current == parent_id {
+                    return Err(RegistrationError::new(
+                        "relationship-cycle",
+                        "parent/child Relationships cannot form a cycle",
+                    ));
+                }
+                pending.extend(
+                    records
+                        .iter()
+                        .flat_map(|record| record.relationships.iter())
+                        .filter(|relationship| relationship.parent_id == current)
+                        .map(|relationship| relationship.child_id),
+                );
+            }
+            let relationship = RecordRelationship {
+                kind: RecordRelationshipKind::ParentChild,
+                from_id: child_id,
+                to_id: parent_id,
+                parent_id,
+                child_id,
+            };
+            records[child].relationships.push(relationship.clone());
+            records[parent].relationships.push(relationship);
+            Ok(records[child].clone())
+        }
+        fn unrelate_records(
+            &self,
+            child_id: u64,
+            parent_id: u64,
+            kind: RecordRelationshipKind,
+        ) -> Result<Record, RegistrationError> {
+            if kind != RecordRelationshipKind::ParentChild {
+                return Err(RegistrationError::new(
+                    "invalid-relationship",
+                    "test repository supports parent/child only",
+                ));
+            }
+            let mut records = self.records.lock().unwrap();
+            let child = records
+                .iter()
+                .position(|record| record.id == child_id)
+                .ok_or_else(|| {
+                    RegistrationError::new("record-not-found", "Record does not exist")
+                })?;
+            let parent = records
+                .iter()
+                .position(|record| record.id == parent_id)
+                .ok_or_else(|| {
+                    RegistrationError::new("record-not-found", "Record does not exist")
+                })?;
+            if records[child].record_type != RecordType::Generic
+                || records[parent].record_type != RecordType::Generic
+            {
+                return Err(RegistrationError::new(
+                    "invalid-relationship",
+                    "only Generic Record Relationships may be removed",
+                ));
+            }
+            let exists = records[child].relationships.iter().any(|relationship| {
+                relationship.parent_id == parent_id && relationship.child_id == child_id
+            });
+            if !exists {
+                return Err(RegistrationError::new(
+                    "relationship-not-found",
+                    "parent/child Relationship does not exist",
+                ));
+            }
+            for index in [child, parent] {
+                records[index].relationships.retain(|relationship| {
+                    relationship.parent_id != parent_id || relationship.child_id != child_id
+                });
+            }
+            Ok(records[child].clone())
+        }
+        fn list_record_updates(&self, id: u64) -> Result<Vec<RecordUpdate>, RegistrationError> {
+            self.show_record(id)?;
+            Ok(vec![])
+        }
+        fn add_record_comment(
+            &self,
+            id: u64,
+            body: &str,
+            author: Option<&str>,
+        ) -> Result<RecordComment, RegistrationError> {
+            self.show_record(id)?;
+            let mut comments = self.comments.lock().unwrap();
+            let comment = RecordComment {
+                id: RecordCommentId((comments.len() + 1) as u64),
+                created_at_millis: 0,
+                author: author.map(str::to_owned),
+                body: body.to_owned(),
+            };
+            comments.push(comment.clone());
+            Ok(comment)
+        }
+        fn list_record_comments(&self, id: u64) -> Result<Vec<RecordComment>, RegistrationError> {
+            self.show_record(id)?;
+            Ok(self
+                .comments
+                .lock()
+                .unwrap()
+                .iter()
+                .cloned()
+                .rev()
+                .collect())
+        }
+        fn delete_record_comment(
+            &self,
+            id: u64,
+            comment_id: RecordCommentId,
+        ) -> Result<(), RegistrationError> {
+            self.show_record(id)?;
+            let mut comments = self.comments.lock().unwrap();
+            let before = comments.len();
+            comments.retain(|comment| comment.id != comment_id);
+            if comments.len() == before {
+                return Err(RegistrationError::new(
+                    "comment-not-found",
+                    "Comment does not exist",
+                ));
+            }
+            Ok(())
+        }
+    }
+    fn application() -> Application {
+        Application::new(Box::new(Repository {
+            records: Mutex::new(vec![]),
+            comments: Mutex::new(vec![]),
+        }))
+    }
+
+    #[test]
+    fn opening_requires_a_non_blank_body_and_a_distinct_scope() {
+        assert_eq!(
+            application().open_record(" \n", vec![]).unwrap_err().code,
+            "invalid-body"
+        );
+        assert_eq!(
+            application()
+                .open_record("body", vec!["alpha".into(), "alpha".into()])
+                .unwrap_err()
+                .code,
+            "duplicate-project"
+        );
+    }
+
+    #[test]
+    fn typed_records_have_immutable_opening_rules_and_hierarchy() {
+        let app = application();
+        let spec = app.open_spec("spec", "alpha".into()).unwrap();
+        assert_eq!(spec.record_type, RecordType::Spec);
+        assert_eq!(spec.project_slugs, ["alpha"]);
+
+        let wayfinder = app
+            .open_wayfinder("wayfinder", vec!["alpha".into()])
+            .unwrap();
+        let wayfinder_task = app
+            .open_task_under_wayfinder("wayfinder child", wayfinder.id, None, vec![])
+            .unwrap();
+        assert_eq!(wayfinder_task.project_slugs, ["alpha"]);
+        let multi_wayfinder = app
+            .open_wayfinder("multi", vec!["beta".into(), "alpha".into()])
+            .unwrap();
+        assert_eq!(multi_wayfinder.project_slugs, ["alpha", "beta"]);
+        assert_eq!(
+            app.open_task_under_wayfinder("missing", multi_wayfinder.id, None, vec![])
+                .unwrap_err()
+                .code,
+            "missing-project"
+        );
+        assert_eq!(
+            app.open_task_under_wayfinder(
+                "outside",
+                multi_wayfinder.id,
+                Some("gamma".into()),
+                vec![]
+            )
+            .unwrap_err()
+            .code,
+            "scope-mismatch"
+        );
+
+        let standalone = app.open_task("standalone", None).unwrap();
+        assert_eq!(standalone.record_type, RecordType::Task);
+        assert!(standalone.project_slugs.is_empty());
+        let task = app.open_task_under_spec("child", spec.id, vec![]).unwrap();
+        assert_eq!(task.record_type, RecordType::Task);
+        assert_eq!(task.project_slugs, ["alpha"]);
+        assert_eq!(task.relationships[0].parent_id, spec.id);
+        assert_eq!(
+            app.open_task_under_spec("invalid", standalone.id, vec![])
+                .unwrap_err()
+                .code,
+            "invalid-parent-type"
+        );
+        assert_eq!(
+            app.relate_records(task.id, spec.id, RecordRelationshipKind::ParentChild)
+                .unwrap_err()
+                .code,
+            "invalid-relationship"
+        );
+        assert_eq!(
+            app.unrelate_records(task.id, spec.id, RecordRelationshipKind::ParentChild)
+                .unwrap_err()
+                .code,
+            "invalid-relationship"
+        );
+
+        app.start_record(spec.id).unwrap();
+        assert_eq!(
+            app.done_record(spec.id, None).unwrap_err().code,
+            "children-not-done"
+        );
+    }
+
+    #[test]
+    fn application_rejects_starts_with_unfinished_direct_prerequisites() {
+        let app = application();
+        let blocked = app.open_task("blocked", None).unwrap();
+        let prerequisite = app.open_task("prerequisite", None).unwrap();
+        app.relate_records(
+            blocked.id,
+            prerequisite.id,
+            RecordRelationshipKind::WaitsFor,
+        )
+        .unwrap();
+
+        assert_eq!(
+            app.start_record(blocked.id).unwrap_err().code,
+            "dependencies-not-done"
+        );
+        app.start_record(prerequisite.id).unwrap();
+        app.done_record(prerequisite.id, None).unwrap();
+        assert_eq!(
+            app.start_record(blocked.id).unwrap().status,
+            RecordStatus::InProgress
+        );
+    }
+
+    #[test]
+    fn lists_records_by_scope_membership_and_status_newest_first() {
+        let app = application();
+        let alpha = app.open_record("alpha", vec!["alpha".into()]).unwrap();
+        let beta = app
+            .open_record("both", vec!["alpha".into(), "beta".into()])
+            .unwrap();
+        let unscoped = app.open_record("unscoped", vec![]).unwrap();
+        app.start_record(beta.id).unwrap();
+
+        assert_eq!(
+            app.list_records(Some("alpha".into()), None, None)
+                .unwrap()
+                .into_iter()
+                .map(|record| record.id)
+                .collect::<Vec<_>>(),
+            vec![beta.id, alpha.id]
+        );
+        assert_eq!(
+            app.list_records(None, Some(RecordStatus::Open), None)
+                .unwrap()
+                .into_iter()
+                .map(|record| record.id)
+                .collect::<Vec<_>>(),
+            vec![unscoped.id, alpha.id]
+        );
+    }
+
+    #[test]
+    fn record_content_and_lifecycle_advance_once_and_completion_is_immutable() {
+        let app = application();
+        let record = app.open_record("original", vec![]).unwrap();
+        assert_eq!(
+            app.edit_record(record.id, "revised").unwrap().body,
+            "revised"
+        );
+        assert_eq!(
+            app.done_record(record.id, None).unwrap_err().code,
+            "invalid-status-transition"
+        );
+        assert_eq!(
+            app.start_record(record.id).unwrap().status,
+            RecordStatus::InProgress
+        );
+        let done = app.done_record(record.id, Some("completed")).unwrap();
+        assert_eq!(done.status, RecordStatus::Done);
+        assert_eq!(done.completion_resolution.as_deref(), Some("completed"));
+        assert_eq!(
+            app.edit_record(record.id, "later").unwrap_err().code,
+            "invalid-status-transition"
+        );
+        assert_eq!(
+            app.done_record(record.id, Some("other")).unwrap_err().code,
+            "invalid-status-transition"
+        );
+        assert_eq!(
+            app.done_record(record.id, Some(" ")).unwrap_err().code,
+            "invalid-resolution"
+        );
+    }
+
+    #[test]
+    fn relationships_are_nested_and_gate_parent_completion() {
+        let app = application();
+        let parent = app.open_record("parent", vec![]).unwrap();
+        let child = app.open_record("child", vec![]).unwrap();
+        let grandchild = app.open_record("grandchild", vec![]).unwrap();
+        assert_eq!(
+            app.relate_records(child.id, parent.id, RecordRelationshipKind::ParentChild)
+                .unwrap()
+                .relationships
+                .len(),
+            1
+        );
+        app.relate_records(grandchild.id, child.id, RecordRelationshipKind::ParentChild)
+            .unwrap();
+        assert_eq!(
+            app.relate_records(
+                parent.id,
+                grandchild.id,
+                RecordRelationshipKind::ParentChild
+            )
+            .unwrap_err()
+            .code,
+            "relationship-cycle"
+        );
+        app.start_record(parent.id).unwrap();
+        assert_eq!(
+            app.done_record(parent.id, None).unwrap_err().code,
+            "children-not-done"
+        );
+        for record_id in [grandchild.id, child.id] {
+            app.start_record(record_id).unwrap();
+            app.done_record(record_id, Some("complete")).unwrap();
+        }
+        assert_eq!(
+            app.done_record(parent.id, None).unwrap().status,
+            RecordStatus::Done
+        );
+        assert_eq!(
+            app.unrelate_records(child.id, parent.id, RecordRelationshipKind::ParentChild)
+                .unwrap()
+                .relationships
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn comments_require_meaningful_content_and_are_immutable() {
+        let app = application();
+        let record = app.open_record("record", vec![]).unwrap();
+        assert_eq!(
+            app.add_record_comment(record.id, " ", None)
+                .unwrap_err()
+                .code,
+            "invalid-comment"
+        );
+        assert_eq!(
+            app.add_record_comment(record.id, "text", Some(" "))
+                .unwrap_err()
+                .code,
+            "invalid-comment-author"
+        );
+        let comment = app
+            .add_record_comment(record.id, "text", Some("agent"))
+            .unwrap();
+        assert_eq!(
+            app.list_record_comments(record.id).unwrap(),
+            vec![comment.clone()]
+        );
+        app.delete_record_comment(record.id, comment.id.0).unwrap();
+        assert!(app.list_record_comments(record.id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn opening_assigns_open_status_and_sorts_scope() {
+        assert_eq!(
+            application()
+                .open_record("body", vec!["zeta".into(), "alpha".into()])
+                .unwrap(),
+            Record {
+                workspace_id: "test".into(),
+                id: 1,
+                record_type: RecordType::Generic,
+                body: "body".into(),
+                project_slugs: vec!["alpha".into(), "zeta".into()],
+                status: RecordStatus::Open,
+                completion_resolution: None,
+                relationships: vec![],
+                checkout: None,
+            }
+        );
+    }
+}

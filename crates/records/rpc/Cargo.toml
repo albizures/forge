@@ -1,0 +1,21 @@
+[package]
+name = "forge-records-rpc"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+forge-records-app = { path = "../app" }
+# The Tool Contract's identity, which a build reports as `contract identity` and on the socket.
+forge-tool-contract = { path = "../../tool-contract" }
+serde = { version = "1.0.228", features = ["derive"] }
+# The typed contract: `#[rpc]` makes the daemon's modules (`server-core`) and the typed callers
+# (`client-core`) from one trait. No transport: the server crate serves the modules over its
+# socket and the CLI crate brings its own client.
+jsonrpsee = { version = "0.26.0", default-features = false, features = ["macros", "server-core", "client-core"] }
+serde_json = "1.0.145"
+
+[lints]
+workspace = true

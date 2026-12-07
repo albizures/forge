@@ -1,13 +1,13 @@
 [workspace]
 members = [
-    "crates/app",
     "crates/broker",
-    "crates/build-info",
-    "crates/cli",
-    "crates/rpc",
-    "crates/server",
-    "crates/store",
     "crates/forgeup",
+    "crates/records/app",
+    "crates/records/cli",
+    "crates/records/forge-records",
+    "crates/records/rpc",
+    "crates/records/server",
+    "crates/records/store",
     "crates/tool-contract",
     "crates/workspaces",
 ]
