@@ -303,8 +303,8 @@ pub fn arg(path: &Path) -> &str {
     path.to_str().unwrap()
 }
 
-/// A Workspace `test` rooted at `<root>/workspace` with one Project `test/api`, served by a
-/// daemon and driven by the real CLI with `--workspace test --json`.
+/// A Workspace `test` with one Project `test/api`, served by a daemon and driven by the real CLI
+/// with `--workspace test --json`.
 pub struct Board {
     pub world: World,
     caller: Caller,
@@ -317,10 +317,8 @@ impl Board {
 
     /// Registers the Workspace and the Project on a running daemon.
     pub fn on(world: World) -> Self {
-        let workspace = world.root().join("workspace");
-        std::fs::create_dir_all(&workspace).unwrap();
         let caller = world.person();
-        caller.json(&["workspace", "add", "test", "--root", arg(&workspace)]);
+        caller.json(&["workspace", "add", "test"]);
         caller.json(&["project", "add", "api", "--workspace", "test"]);
         Self { world, caller }
     }

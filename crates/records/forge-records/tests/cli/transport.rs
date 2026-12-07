@@ -112,10 +112,8 @@ fn a_stale_socket_is_replaced() {
 #[test]
 fn a_stopped_daemon_leaves_no_socket_and_keeps_its_records() {
     let mut world = World::new();
-    let root = world.root().join("factory");
-    fs::create_dir(&root).unwrap();
     let person = world.person();
-    person.json(&["workspace", "add", "factory", "--root", arg(&root)]);
+    person.json(&["workspace", "add", "factory"]);
     let task = person.json(&["task", "open", "--body", "Kept", "--workspace", "factory"]);
     world.stop();
     assert!(!world.socket().exists());
@@ -135,8 +133,6 @@ fn a_stopped_daemon_leaves_no_socket_and_keeps_its_records() {
 fn the_default_directory_is_in_the_home_directory_whatever_the_environment() {
     let world = World::without_daemon();
     let elsewhere = World::new();
-    let root = world.root().join("factory");
-    fs::create_dir(&root).unwrap();
     for unset in [None, Some("")] {
         let mut person = world
             .person()
@@ -153,14 +149,14 @@ fn the_default_directory_is_in_the_home_directory_whatever_the_environment() {
         assert!(!world.root().join("xdg").exists());
         // A client finds it the same way.
         if unset.is_none() {
-            person.json(&["workspace", "add", "factory", "--root", arg(&root)]);
+            person.json(&["workspace", "add", "factory"]);
         }
         let listed = person.json(&["workspace", "list"]);
-        assert_eq!(listed[0]["id"], "factory");
+        assert_eq!(listed["workspaces"][0]["id"], "factory");
         daemon.terminate().failed(0);
     }
     let elsewhere = elsewhere.person().json(&["workspace", "list"]);
-    assert_eq!(elsewhere, json!([]));
+    assert_eq!(elsewhere, json!({"workspaces": []}));
 }
 
 #[test]
@@ -172,15 +168,13 @@ fn forge_records_dir_chooses_the_directory_of_every_command_and_the_daemon() {
     assert_eq!(mode(&chosen), 0o700);
     assert!(chosen.join("records.sock").exists());
     assert!(!world.root().join(".local/share/forge-records").exists());
-    let root = world.root().join("factory");
-    fs::create_dir(&root).unwrap();
-    person.json(&["workspace", "add", "factory", "--root", arg(&root)]);
+    person.json(&["workspace", "add", "factory"]);
     // A relative one is taken from the current directory, as any path is.
     let relative = world
         .person()
         .env("FORGE_RECORDS_DIR", "../chosen")
         .json(&["workspace", "list"]);
-    assert_eq!(relative[0]["id"], "factory");
+    assert_eq!(relative["workspaces"][0]["id"], "factory");
 }
 
 #[test]

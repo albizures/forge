@@ -1,7 +1,7 @@
-//! Record commands and the typed contract are confined to the explicitly or cwd-selected
-//! Workspace.
+//! Record commands and the typed contract are confined to the Workspace chosen by
+//! `--workspace`, a Project Reference or a Workspace Marker.
 use crate::support::{World, runtime};
-use forge_records_rpc::{RecordApiClient, RecordIdRequest, RecordSelection, SelectedRecordRequest};
+use forge_records_rpc::{RecordApiClient, RecordIdRequest, SelectedRecordRequest};
 use std::{path::Path, process::Output};
 
 fn json(output: Output) -> serde_json::Value {
@@ -33,14 +33,8 @@ fn waits_for_round_trips_cli_rpc_and_human_inspection() {
             .output()
             .unwrap()
     };
-    json(run(&[
-        "workspace",
-        "add",
-        "one",
-        "--root",
-        fixture.to_str().unwrap(),
-        "--json",
-    ]));
+    json(run(&["workspace", "add", "one", "--json"]));
+    json(run(&["workspace", "link", "one", "--json"]));
     let open = || {
         json(run(&["task", "open", "--body", "work", "--json"]))["id"]
             .as_u64()
@@ -107,7 +101,7 @@ fn waits_for_round_trips_cli_rpc_and_human_inspection() {
 
 #[test]
 #[allow(clippy::too_many_lines)]
-fn record_commands_and_rpc_are_confined_by_explicit_or_client_cwd_selection() {
+fn record_commands_and_rpc_are_confined_by_explicit_or_marker_selection() {
     let mut world = World::new();
     let fixture = world.root();
     let run = |args: &[&str], cwd: &Path| {
@@ -119,19 +113,10 @@ fn record_commands_and_rpc_are_confined_by_explicit_or_client_cwd_selection() {
             .unwrap()
     };
     for workspace in ["one", "two"] {
-        let root = fixture.join(workspace);
-        std::fs::create_dir_all(&root).unwrap();
-        json(run(
-            &[
-                "workspace",
-                "add",
-                workspace,
-                "--root",
-                root.to_str().unwrap(),
-                "--json",
-            ],
-            &fixture,
-        ));
+        let linked = fixture.join(workspace);
+        std::fs::create_dir_all(&linked).unwrap();
+        json(run(&["workspace", "add", workspace, "--json"], &fixture));
+        json(run(&["workspace", "link", workspace, "--json"], &linked));
         for slug in ["api", "web"] {
             json(run(
                 &["project", "add", slug, "--workspace", workspace, "--json"],
@@ -521,28 +506,18 @@ fn record_commands_and_rpc_are_confined_by_explicit_or_client_cwd_selection() {
         &one,
     ));
 
-    // The typed RPC contract also rejects missing/relative client context and explicit conflicts.
+    // The typed contract confines a request to the Workspace it names, which must exist.
     let client = world.client();
     let runtime = runtime();
-    for selection in [
-        RecordSelection::default(),
-        RecordSelection {
-            workspace: None,
-            cwd: Some("relative".into()),
-        },
-        RecordSelection {
-            workspace: Some("two".into()),
-            cwd: None,
-        },
-    ] {
+    for workspace in ["two", "nowhere"] {
         assert!(
             runtime
-                .block_on(client.show(SelectedRecordRequest {
-                    selection,
-                    record: RecordIdRequest {
+                .block_on(client.show(SelectedRecordRequest::selected(
+                    workspace,
+                    RecordIdRequest {
                         id: task["id"].as_u64().unwrap()
                     }
-                }))
+                )))
                 .is_err()
         );
     }

@@ -1,4 +1,5 @@
-//! Client-side routing: capture cwd here, never at the daemon.
+//! Record calls in the Workspace the CLI chose. The request carries its id and nothing else
+//! about where the caller is.
 use crate::client::Client;
 use forge_records_rpc::{
     AddRecordCommentRequest, DeleteRecordCommentRequest, DoneRecordRequest, EditRecordRequest,
@@ -6,36 +7,34 @@ use forge_records_rpc::{
     OpenGrillingUnderWayfinderRequest, OpenRecordRequest, OpenSpecRequest, OpenTaskRequest,
     OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest, OpenWayfinderRequest,
     ReadyRecordsRequest, ReadyRecordsResponse, RecordApiClient, RecordCommentResponse,
-    RecordIdRequest, RecordResponse, RecordSelection, RelateRecordRequest, SelectedRecordRequest,
+    RecordIdRequest, RecordResponse, RelateRecordRequest, SelectedRecordRequest,
 };
 
-/// Where Record calls go and how they are routed: the daemon's client, `--workspace` and the
-/// client's canonical working directory.
+/// Where calls go: the daemon's client and the chosen Workspace.
 #[derive(Clone, Debug)]
 pub(crate) struct RecordEndpoint {
     pub(crate) client: Client,
-    pub(crate) workspace: Option<String>,
-    pub(crate) cwd: Option<String>,
+    pub(crate) workspace: String,
+}
+
+impl RecordEndpoint {
+    /// `record` in the chosen Workspace.
+    pub(crate) fn selected<T>(&self, record: T) -> SelectedRecordRequest<T> {
+        SelectedRecordRequest::selected(self.workspace.clone(), record)
+    }
 }
 
 pub(crate) struct RecordClient<'a> {
-    client: &'a Client,
-    selection: RecordSelection,
+    endpoint: &'a RecordEndpoint,
 }
 pub(crate) fn record_client(endpoint: &RecordEndpoint) -> RecordClient<'_> {
-    RecordClient {
-        client: &endpoint.client,
-        selection: RecordSelection {
-            workspace: endpoint.workspace.clone(),
-            cwd: endpoint.cwd.clone(),
-        },
-    }
+    RecordClient { endpoint }
 }
 macro_rules! requests {
     ($($method:ident($request:ty) -> $response:ty;)+) => {
         impl RecordClient<'_> {
             $(pub(crate) async fn $method(&self, record: $request) -> Result<$response, jsonrpsee::core::client::Error> {
-                RecordApiClient::$method(self.client, SelectedRecordRequest { selection: self.selection.clone(), record }).await
+                RecordApiClient::$method(&self.endpoint.client, self.endpoint.selected(record)).await
             })+
         }
     }

@@ -1,71 +1,118 @@
-//! Workspace management and selection through the CLI and the daemon.
+//! Workspaces are ids: `workspace add`, `list` and `remove`, and the id rule.
 use crate::support::World;
-use std::path::Path;
+use serde_json::json;
 
 #[test]
-fn workspace_management_and_selection_round_trip_through_cli_and_daemon() {
+fn a_workspace_is_added_by_id_alone_listed_and_removed() {
     let world = World::new();
-    let root = world.root().join("personal");
-    std::fs::create_dir_all(&root).unwrap();
-    let run = |args: &[&str], cwd: &Path| {
-        world
-            .person()
-            .in_directory(cwd)
-            .command(&[&["workspace"], args, &["--json"]].concat())
-            .output()
-            .unwrap()
-    };
-    let output = run(
-        &[
-            "add",
-            "personal",
-            "--root",
-            root.to_str().unwrap(),
-            "--name",
-            "Personal",
-        ],
-        Path::new("/"),
-    );
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(value["id"], "personal");
-    let output = run(&["here"], &root);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let output = run(&["show", "--workspace", "personal"], Path::new("/"));
-    assert!(output.status.success());
-    let output = run(&["show"], Path::new("/"));
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("--workspace"));
-    let output = run(&["rename", "personal", "New name"], Path::new("/"));
-    assert!(output.status.success());
-    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(value["name"], "New name");
-    let output = run(&["list"], Path::new("/"));
-    assert!(output.status.success());
-    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(value.as_array().unwrap().len(), 1);
-    let output = run(
-        &["rename", "personal", "Rejected", "--workspace", "other"],
-        Path::new("/"),
-    );
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("conflict"));
-    let output = run(&["show", "--workspace", "personal"], Path::new("/"));
-    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(value["name"], "New name");
+    let person = world.person();
     assert_eq!(
-        value["root"],
-        root.canonicalize().unwrap().to_str().unwrap()
+        person.json(&["workspace", "add", "personal"]),
+        json!({"id": "personal"})
     );
-    let output = run(&["remove", "personal"], Path::new("/"));
-    assert!(output.status.success());
-    assert!(root.is_dir());
+    assert_eq!(
+        person.run(&["workspace", "add", "factory"]).ok(),
+        "factory\n"
+    );
+    assert_eq!(
+        person.json(&["workspace", "list"]),
+        json!({"workspaces": [{"id": "factory"}, {"id": "personal"}]})
+    );
+    assert_eq!(
+        person.run(&["workspace", "list"]).ok(),
+        "factory\npersonal\n"
+    );
+    assert_eq!(
+        person.json(&["workspace", "remove", "personal"]),
+        json!({"id": "personal", "removed": true})
+    );
+    assert_eq!(
+        person.run(&["workspace", "remove", "factory"]).ok(),
+        "Removed factory\n"
+    );
+    assert_eq!(
+        person.json(&["workspace", "list"]),
+        json!({"workspaces": []})
+    );
+    person
+        .run(&["workspace", "remove", "factory"])
+        .refused(1, "unknown-workspace");
+}
+
+#[test]
+fn an_id_breaking_the_rule_or_taken_is_refused() {
+    let world = World::new();
+    let person = world.person();
+    let long = "a".repeat(65);
+    for id in ["-a", "_a", "a.b", "a/b", "a b", "é", "", long.as_str()] {
+        let message = person
+            .run(&["workspace", "add", "--", id])
+            .refused(1, "invalid-id");
+        assert!(message.contains("Workspace Id"), "{message}");
+    }
+    person.json(&["workspace", "add", &"a".repeat(64)]);
+    person.json(&["workspace", "add", "personal"]);
+    let message = person
+        .run(&["workspace", "add", "personal", "--json"])
+        .refused_json(1, "workspace-exists");
+    assert!(message.contains("personal"), "{message}");
+    // Display names and roots are gone, and so are `show` and `rename`.
+    for args in [
+        &["workspace", "add", "other", "--root", "/"][..],
+        &["workspace", "add", "other", "--name", "Other"],
+        &["workspace", "show"],
+        &["workspace", "rename", "personal", "Other"],
+    ] {
+        person.run(args).refused(2, "usage");
+    }
+}
+
+#[test]
+fn removal_takes_the_projects_and_is_refused_while_a_record_belongs_to_the_workspace() {
+    let world = World::new();
+    let person = world.person();
+    person.json(&["workspace", "add", "empty"]);
+    person.json(&["project", "add", "api", "--workspace", "empty"]);
+    person.json(&["workspace", "remove", "empty"]);
+    person.json(&["workspace", "add", "empty"]);
+    assert_eq!(
+        person.json(&["project", "list", "--workspace", "empty"]),
+        json!({"projects": []})
+    );
+
+    person.json(&["workspace", "add", "busy"]);
+    person.json(&["project", "add", "api", "--workspace", "busy"]);
+    let task =
+        person.json(&["task", "open", "--body", "Kept", "--project", "busy/api"])["id"].to_string();
+    person.json(&[
+        "record",
+        "done",
+        &task,
+        "--message",
+        "Kept anyway",
+        "--workspace",
+        "busy",
+    ]);
+    let message = person
+        .run(&["workspace", "remove", "busy"])
+        .refused(1, "workspace-in-use");
+    assert!(message.contains("busy"), "{message}");
+    person
+        .run(&["workspace", "remove", "busy", "--force"])
+        .refused(2, "usage");
+    // Nothing was removed.
+    assert_eq!(
+        person.json(&["record", "show", &task, "--workspace", "busy"])["project_scope"]["project_slugs"],
+        json!(["busy/api"])
+    );
+}
+
+#[test]
+fn an_id_given_twice_must_agree() {
+    let world = World::new();
+    let person = world.person();
+    person.json(&["workspace", "add", "one"]);
+    person
+        .run(&["workspace", "remove", "one", "--workspace", "two"])
+        .refused(1, "workspace-conflict");
 }

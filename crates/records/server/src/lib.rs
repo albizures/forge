@@ -20,14 +20,13 @@ use forge_records_rpc::{
     OpenSpecRequest, OpenTaskRequest, OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest,
     OpenWayfinderRequest, ProjectAddRequest, ProjectApiServer, ProjectEditRequest,
     ProjectListRequest, ProjectListResponse, ProjectRemoveRequest, ProjectRemoved, ProjectResponse,
-    RecordApiServer, RecordIdRequest, RecordResponse, RecordSelection, RelateRecordRequest,
-    SelectedRecordRequest,
+    RecordApiServer, RecordIdRequest, RecordResponse, RelateRecordRequest, SelectedRecordRequest,
 };
 use forge_records_store::SqliteProjectRepository;
 use jsonrpsee::core::{RpcResult, async_trait};
 
-/// Adapts the typed RPC contract to the application. Requests carry their own selection; the
-/// daemon never uses its own working directory.
+/// Adapts the typed RPC contract to the application. Requests name their Workspace; the daemon
+/// never selects one and never sees a working directory.
 #[derive(Clone)]
 pub(crate) struct Service {
     application: Arc<Application>,
@@ -63,7 +62,7 @@ impl RecordApiServer for Service {
         &self,
         request: forge_records_rpc::SelectedRecordRequest<forge_records_rpc::CheckAddRequest>,
     ) -> RpcResult<forge_records_rpc::Check> {
-        self.record_application(&request.selection, &mut [])?
+        self.record_application(&request.workspace, &mut [])?
             .add_check(request.record.record, &request.record.check)
             .map_err(rpc_error)
     }
@@ -71,7 +70,7 @@ impl RecordApiServer for Service {
         &self,
         request: forge_records_rpc::SelectedRecordRequest<forge_records_rpc::NoteIdRequest>,
     ) -> RpcResult<forge_records_rpc::Check> {
-        self.record_application(&request.selection, &mut [])?
+        self.record_application(&request.workspace, &mut [])?
             .delete_check(request.record.id)
             .map_err(rpc_error)
     }
@@ -79,7 +78,7 @@ impl RecordApiServer for Service {
         &self,
         request: forge_records_rpc::SelectedRecordRequest<forge_records_rpc::CheckListRequest>,
     ) -> RpcResult<Vec<forge_records_rpc::Check>> {
-        self.record_application(&request.selection, &mut [])?
+        self.record_application(&request.workspace, &mut [])?
             .list_checks(request.record.record)
             .map_err(rpc_error)
     }
@@ -87,7 +86,7 @@ impl RecordApiServer for Service {
         &self,
         request: forge_records_rpc::SelectedRecordRequest<forge_records_rpc::FindingRaiseRequest>,
     ) -> RpcResult<forge_records_rpc::Finding> {
-        self.record_application(&request.selection, &mut [])?
+        self.record_application(&request.workspace, &mut [])?
             .raise_finding(request.record.record, &request.record.note)
             .map_err(rpc_error)
     }
@@ -95,7 +94,7 @@ impl RecordApiServer for Service {
         &self,
         request: forge_records_rpc::SelectedRecordRequest<forge_records_rpc::FindingChangeRequest>,
     ) -> RpcResult<forge_records_rpc::Finding> {
-        self.record_application(&request.selection, &mut [])?
+        self.record_application(&request.workspace, &mut [])?
             .change_finding(
                 request.record.id,
                 forge_records_rpc::FindingState::Resolved,
@@ -107,7 +106,7 @@ impl RecordApiServer for Service {
         &self,
         request: forge_records_rpc::SelectedRecordRequest<forge_records_rpc::FindingChangeRequest>,
     ) -> RpcResult<forge_records_rpc::Finding> {
-        self.record_application(&request.selection, &mut [])?
+        self.record_application(&request.workspace, &mut [])?
             .change_finding(
                 request.record.id,
                 forge_records_rpc::FindingState::Open,
@@ -119,7 +118,7 @@ impl RecordApiServer for Service {
         &self,
         request: forge_records_rpc::SelectedRecordRequest<forge_records_rpc::FindingListRequest>,
     ) -> RpcResult<Vec<forge_records_rpc::Finding>> {
-        self.record_application(&request.selection, &mut [])?
+        self.record_application(&request.workspace, &mut [])?
             .list_findings(request.record.record, request.record.open)
             .map_err(rpc_error)
     }
@@ -128,11 +127,11 @@ impl RecordApiServer for Service {
         request: forge_records_rpc::SelectedRecordRequest<OpenRecordRequest>,
     ) -> RpcResult<RecordResponse> {
         let forge_records_rpc::SelectedRecordRequest {
-            selection,
+            workspace,
             record: mut request,
         } = request;
         let application =
-            self.record_application(&selection, &mut request.project_scope.project_slugs)?;
+            self.record_application(&workspace, &mut request.project_scope.project_slugs)?;
         application
             .open_typed_record_with_generators(
                 forge_records_app::RecordType::Initiative,
@@ -149,10 +148,10 @@ impl RecordApiServer for Service {
         request: forge_records_rpc::SelectedRecordRequest<forge_records_rpc::ReadyRecordsRequest>,
     ) -> RpcResult<forge_records_rpc::ReadyRecordsResponse> {
         let forge_records_rpc::SelectedRecordRequest {
-            selection,
+            workspace,
             record: request,
         } = request;
-        self.record_application(&selection, &mut [])?
+        self.record_application(&workspace, &mut [])?
             .ready_records(request.planning, request.include_hitl, request.blocked)
             .map(|records| forge_records_rpc::ReadyRecordsResponse {
                 records: records
@@ -172,11 +171,11 @@ impl RecordApiServer for Service {
         request: forge_records_rpc::SelectedRecordRequest<OpenRecordRequest>,
     ) -> RpcResult<RecordResponse> {
         let forge_records_rpc::SelectedRecordRequest {
-            selection,
+            workspace,
             record: mut request,
         } = request;
         let application =
-            self.record_application(&selection, &mut request.project_scope.project_slugs)?;
+            self.record_application(&workspace, &mut request.project_scope.project_slugs)?;
         application
             .open_record_with_generators(
                 &request.body,
@@ -192,11 +191,11 @@ impl RecordApiServer for Service {
         request: forge_records_rpc::SelectedRecordRequest<OpenSpecRequest>,
     ) -> RpcResult<RecordResponse> {
         let forge_records_rpc::SelectedRecordRequest {
-            selection,
+            workspace,
             record: mut request,
         } = request;
         let application =
-            self.record_application(&selection, std::slice::from_mut(&mut request.project_slug))?;
+            self.record_application(&workspace, std::slice::from_mut(&mut request.project_slug))?;
         application
             .open_typed_record_with_generators(
                 forge_records_app::RecordType::Spec,
@@ -213,11 +212,11 @@ impl RecordApiServer for Service {
         request: forge_records_rpc::SelectedRecordRequest<OpenTaskRequest>,
     ) -> RpcResult<RecordResponse> {
         let forge_records_rpc::SelectedRecordRequest {
-            selection,
+            workspace,
             record: mut request,
         } = request;
         let application =
-            self.record_application(&selection, request.project_slug.as_mut_slice())?;
+            self.record_application(&workspace, request.project_slug.as_mut_slice())?;
         application
             .open_typed_record_with_generators(
                 forge_records_app::RecordType::Task,
@@ -234,11 +233,11 @@ impl RecordApiServer for Service {
         request: forge_records_rpc::SelectedRecordRequest<OpenWayfinderRequest>,
     ) -> RpcResult<RecordResponse> {
         let forge_records_rpc::SelectedRecordRequest {
-            selection,
+            workspace,
             record: mut request,
         } = request;
         let application =
-            self.record_application(&selection, &mut request.project_scope.project_slugs)?;
+            self.record_application(&workspace, &mut request.project_scope.project_slugs)?;
         application
             .open_typed_record_with_generators(
                 forge_records_app::RecordType::Wayfinder,
@@ -255,10 +254,10 @@ impl RecordApiServer for Service {
         request: forge_records_rpc::SelectedRecordRequest<OpenTaskUnderSpecRequest>,
     ) -> RpcResult<RecordResponse> {
         let forge_records_rpc::SelectedRecordRequest {
-            selection,
+            workspace,
             record: request,
         } = request;
-        let application = self.record_application(&selection, &mut [])?;
+        let application = self.record_application(&workspace, &mut [])?;
         application
             .open_task_under_spec(&request.body, request.spec_id, request.generated_by_ids)
             .map(Into::into)
@@ -270,11 +269,11 @@ impl RecordApiServer for Service {
         request: forge_records_rpc::SelectedRecordRequest<OpenTaskUnderWayfinderRequest>,
     ) -> RpcResult<RecordResponse> {
         let forge_records_rpc::SelectedRecordRequest {
-            selection,
+            workspace,
             record: mut request,
         } = request;
         let application =
-            self.record_application(&selection, request.project_slug.as_mut_slice())?;
+            self.record_application(&workspace, request.project_slug.as_mut_slice())?;
         application
             .open_task_under_wayfinder(
                 &request.body,
@@ -291,14 +290,14 @@ impl RecordApiServer for Service {
         request: forge_records_rpc::SelectedRecordRequest<OpenGrillingUnderWayfinderRequest>,
     ) -> RpcResult<RecordResponse> {
         let forge_records_rpc::SelectedRecordRequest {
-            selection,
+            workspace,
             record: mut request,
         } = request;
         let projects = request
             .project_scope
             .as_mut()
             .map_or(&mut [][..], |scope| scope.project_slugs.as_mut_slice());
-        let application = self.record_application(&selection, projects)?;
+        let application = self.record_application(&workspace, projects)?;
         application
             .open_grilling_under_wayfinder(
                 &request.body,
@@ -315,10 +314,10 @@ impl RecordApiServer for Service {
         request: forge_records_rpc::SelectedRecordRequest<RecordIdRequest>,
     ) -> RpcResult<RecordResponse> {
         let forge_records_rpc::SelectedRecordRequest {
-            selection,
+            workspace,
             record: request,
         } = request;
-        let application = self.record_application(&selection, &mut [])?;
+        let application = self.record_application(&workspace, &mut [])?;
         let record = application.show_record(request.id).map_err(rpc_error)?;
         let mut response = RecordResponse::from(record);
         response.forced_completion = application
@@ -332,11 +331,11 @@ impl RecordApiServer for Service {
         request: forge_records_rpc::SelectedRecordRequest<ListRecordsRequest>,
     ) -> RpcResult<ListRecordsResponse> {
         let forge_records_rpc::SelectedRecordRequest {
-            selection,
+            workspace,
             record: mut request,
         } = request;
         let application =
-            self.record_application(&selection, request.project_slug.as_mut_slice())?;
+            self.record_application(&workspace, request.project_slug.as_mut_slice())?;
         let status = request.status.as_deref().map(record_status).transpose()?;
         let record_type = request
             .record_type
@@ -364,10 +363,10 @@ impl RecordApiServer for Service {
         request: forge_records_rpc::SelectedRecordRequest<EditRecordRequest>,
     ) -> RpcResult<RecordResponse> {
         let forge_records_rpc::SelectedRecordRequest {
-            selection,
+            workspace,
             record: request,
         } = request;
-        self.record_application(&selection, &mut [])?
+        self.record_application(&workspace, &mut [])?
             .edit_record(request.id, &request.body)
             .map(Into::into)
             .map_err(rpc_error)
@@ -378,10 +377,10 @@ impl RecordApiServer for Service {
         request: forge_records_rpc::SelectedRecordRequest<RecordIdRequest>,
     ) -> RpcResult<RecordResponse> {
         let forge_records_rpc::SelectedRecordRequest {
-            selection,
+            workspace,
             record: request,
         } = request;
-        self.record_application(&selection, &mut [])?
+        self.record_application(&workspace, &mut [])?
             .start_record(request.id)
             .map(Into::into)
             .map_err(rpc_error)
@@ -392,10 +391,10 @@ impl RecordApiServer for Service {
         request: forge_records_rpc::SelectedRecordRequest<DoneRecordRequest>,
     ) -> RpcResult<RecordResponse> {
         let forge_records_rpc::SelectedRecordRequest {
-            selection,
+            workspace,
             record: request,
         } = request;
-        let application = self.record_application(&selection, &mut [])?;
+        let application = self.record_application(&workspace, &mut [])?;
         let record = application
             .done_record(request.id, request.completion_resolution.as_deref())
             .map_err(rpc_error)?;
@@ -407,10 +406,10 @@ impl RecordApiServer for Service {
         request: forge_records_rpc::SelectedRecordRequest<forge_records_rpc::ReopenRecordRequest>,
     ) -> RpcResult<RecordResponse> {
         let forge_records_rpc::SelectedRecordRequest {
-            selection,
+            workspace,
             record: request,
         } = request;
-        self.record_application(&selection, &mut [])?
+        self.record_application(&workspace, &mut [])?
             .reopen_record(request.id, &request.message)
             .map(Into::into)
             .map_err(rpc_error)
@@ -421,10 +420,10 @@ impl RecordApiServer for Service {
         request: forge_records_rpc::SelectedRecordRequest<RelateRecordRequest>,
     ) -> RpcResult<RecordResponse> {
         let forge_records_rpc::SelectedRecordRequest {
-            selection,
+            workspace,
             record: request,
         } = request;
-        let application = self.record_application(&selection, &mut [])?;
+        let application = self.record_application(&workspace, &mut [])?;
         let result = application.relate_records(
             request.from_id,
             request.to_id,
@@ -438,11 +437,11 @@ impl RecordApiServer for Service {
         request: forge_records_rpc::SelectedRecordRequest<RelateRecordRequest>,
     ) -> RpcResult<RecordResponse> {
         let forge_records_rpc::SelectedRecordRequest {
-            selection,
+            workspace,
             record: request,
         } = request;
         let kind = relationship_kind(&request.kind)?;
-        self.record_application(&selection, &mut [])?
+        self.record_application(&workspace, &mut [])?
             .unrelate_records(request.from_id, request.to_id, kind)
             .map(Into::into)
             .map_err(rpc_error)
@@ -453,10 +452,10 @@ impl RecordApiServer for Service {
         request: forge_records_rpc::SelectedRecordRequest<RecordIdRequest>,
     ) -> RpcResult<ListRecordUpdatesResponse> {
         let forge_records_rpc::SelectedRecordRequest {
-            selection,
+            workspace,
             record: request,
         } = request;
-        self.record_application(&selection, &mut [])?
+        self.record_application(&workspace, &mut [])?
             .list_record_updates(request.id)
             .map(|updates| ListRecordUpdatesResponse {
                 updates: updates.into_iter().map(Into::into).collect(),
@@ -469,10 +468,10 @@ impl RecordApiServer for Service {
         request: forge_records_rpc::SelectedRecordRequest<AddRecordCommentRequest>,
     ) -> RpcResult<forge_records_rpc::RecordCommentResponse> {
         let forge_records_rpc::SelectedRecordRequest {
-            selection,
+            workspace,
             record: request,
         } = request;
-        self.record_application(&selection, &mut [])?
+        self.record_application(&workspace, &mut [])?
             .add_record_comment(request.record_id, &request.body, request.author.as_deref())
             .map(Into::into)
             .map_err(rpc_error)
@@ -483,10 +482,10 @@ impl RecordApiServer for Service {
         request: forge_records_rpc::SelectedRecordRequest<RecordIdRequest>,
     ) -> RpcResult<ListRecordCommentsResponse> {
         let forge_records_rpc::SelectedRecordRequest {
-            selection,
+            workspace,
             record: request,
         } = request;
-        self.record_application(&selection, &mut [])?
+        self.record_application(&workspace, &mut [])?
             .list_record_comments(request.id)
             .map(|comments| ListRecordCommentsResponse {
                 comments: comments.into_iter().map(Into::into).collect(),
@@ -499,84 +498,48 @@ impl RecordApiServer for Service {
         request: forge_records_rpc::SelectedRecordRequest<DeleteRecordCommentRequest>,
     ) -> RpcResult<()> {
         let forge_records_rpc::SelectedRecordRequest {
-            selection,
+            workspace,
             record: request,
         } = request;
-        self.record_application(&selection, &mut [])?
+        self.record_application(&workspace, &mut [])?
             .delete_record_comment(request.record_id, request.comment_id)
             .map_err(rpc_error)
     }
 }
 
 impl Service {
+    /// The application confined to `workspace`, the one the request names, with each Project of
+    /// the request turned into a Project Reference in it. The daemon never selects a Workspace.
     fn record_application(
         &self,
-        selection: &RecordSelection,
+        workspace: &str,
         projects: &mut [String],
     ) -> RpcResult<forge_records_app::Application> {
-        let workspace = self.record_workspace(selection, projects)?;
-        self.application
-            .records_in_workspace(&workspace)
-            .map_err(rpc_error)
-    }
-
-    fn record_workspace(
-        &self,
-        selection: &RecordSelection,
-        projects: &mut [String],
-    ) -> RpcResult<String> {
-        let mut project_workspace = None;
-        for project in projects.iter().filter(|project| project.contains('/')) {
-            let reference =
-                forge_records_app::ProjectReference::parse(project).map_err(rpc_error)?;
-            if project_workspace
-                .as_ref()
-                .is_some_and(|owner| owner != &reference.workspace_id)
-            {
-                return Err(rpc_error(RegistrationError::new(
-                    "cross-workspace-record",
-                    "Record Projects must share one Workspace",
-                )));
-            }
-            project_workspace = Some(reference.workspace_id);
-        }
-        let cwd = client_cwd(selection, project_workspace.is_some())?;
-        let workspace = self
+        let application = self
             .application
-            .select_workspace(
-                selection.workspace.as_deref(),
-                project_workspace.as_deref(),
-                cwd,
-            )
+            .records_in_workspace(workspace)
             .map_err(rpc_error)?;
-        // A bare Project is a Slug in the selected Workspace, never one found from the cwd.
         for project in projects {
             *project = self
                 .application
-                .select_project(Some(&workspace.id), project, cwd)
+                .select_project(workspace, project)
+                .map_err(|error| {
+                    if error.code == "workspace-conflict" {
+                        RegistrationError::new(
+                            "cross-workspace-record",
+                            format!(
+                                "Project `{project}` is not in Workspace `{workspace}`; a Record's Projects share its Workspace"
+                            ),
+                        )
+                    } else {
+                        error
+                    }
+                })
                 .map_err(rpc_error)?
                 .reference();
         }
-        Ok(workspace.id)
+        Ok(application)
     }
-}
-
-/// The client's cwd, which selects a Workspace when nothing else does.
-fn client_cwd(selection: &RecordSelection, qualified: bool) -> RpcResult<&Path> {
-    let cwd = selection.cwd.as_deref().map(Path::new);
-    if cwd.is_some_and(|cwd| !cwd.is_absolute()) {
-        return Err(rpc_error(RegistrationError::new(
-            "invalid-folder",
-            "client cwd must be absolute",
-        )));
-    }
-    if selection.workspace.is_none() && !qualified && cwd.is_none() {
-        return Err(rpc_error(RegistrationError::new(
-            "workspace-selection-required",
-            "supply a Workspace or an absolute client cwd",
-        )));
-    }
-    Ok(cwd.unwrap_or_else(|| Path::new("/")))
 }
 
 fn record_status(status: &str) -> RpcResult<RecordStatus> {
@@ -631,14 +594,9 @@ impl ProjectApiServer for Service {
         &self,
         request: SelectedRecordRequest<ProjectAddRequest>,
     ) -> RpcResult<ProjectResponse> {
-        let SelectedRecordRequest { selection, record } = request;
+        let SelectedRecordRequest { workspace, record } = request;
         self.application
-            .add_project(
-                selection.workspace.as_deref(),
-                &record.slug,
-                record.remote_url.as_deref(),
-                client_cwd(&selection, false)?,
-            )
+            .add_project(&workspace, &record.slug, record.remote_url.as_deref())
             .map(Into::into)
             .map_err(rpc_error)
     }
@@ -647,12 +605,8 @@ impl ProjectApiServer for Service {
         &self,
         request: SelectedRecordRequest<ProjectListRequest>,
     ) -> RpcResult<ProjectListResponse> {
-        let selection = request.selection;
         self.application
-            .projects(
-                selection.workspace.as_deref(),
-                client_cwd(&selection, false)?,
-            )
+            .projects(&request.workspace)
             .map(|projects| ProjectListResponse {
                 projects: projects.into_iter().map(Into::into).collect(),
             })
@@ -663,14 +617,9 @@ impl ProjectApiServer for Service {
         &self,
         request: SelectedRecordRequest<ProjectEditRequest>,
     ) -> RpcResult<ProjectResponse> {
-        let SelectedRecordRequest { selection, record } = request;
+        let SelectedRecordRequest { workspace, record } = request;
         self.application
-            .edit_project(
-                selection.workspace.as_deref(),
-                &record.project,
-                record.remote_url.as_deref(),
-                client_cwd(&selection, record.project.contains('/'))?,
-            )
+            .edit_project(&workspace, &record.project, record.remote_url.as_deref())
             .map(Into::into)
             .map_err(rpc_error)
     }
@@ -679,13 +628,9 @@ impl ProjectApiServer for Service {
         &self,
         request: SelectedRecordRequest<ProjectRemoveRequest>,
     ) -> RpcResult<ProjectRemoved> {
-        let SelectedRecordRequest { selection, record } = request;
+        let SelectedRecordRequest { workspace, record } = request;
         self.application
-            .remove_project(
-                selection.workspace.as_deref(),
-                &record.project,
-                client_cwd(&selection, record.project.contains('/'))?,
-            )
+            .remove_project(&workspace, &record.project)
             .map(|reference| ProjectRemoved {
                 reference: reference.qualified(),
                 removed: true,

@@ -23,9 +23,7 @@ impl Fixture {
         std::fs::create_dir_all(&root).unwrap();
         let store = SqliteProjectRepository::open(&root.join("store.sqlite")).unwrap();
         for workspace in ["one", "two"] {
-            let path = root.join(workspace);
-            std::fs::create_dir_all(&path).unwrap();
-            store.create_workspace(workspace, workspace, &path).unwrap();
+            store.create_workspace(workspace).unwrap();
             store
                 .add_project(&Project {
                     workspace_id: workspace.into(),
@@ -197,15 +195,13 @@ fn projectless_record_ownership_is_explicit_durable_and_blocks_removal() {
         store.open_record(&record).unwrap_err().code,
         "workspace-selection-required"
     );
-    let root = fixture.root.join("empty");
-    std::fs::create_dir_all(&root).unwrap();
-    store.create_workspace("empty", "Empty", &root).unwrap();
+    store.create_workspace("empty").unwrap();
     let selected = store.in_record_workspace("empty").unwrap();
     let opened = selected.open_record(&record).unwrap();
     assert_eq!(selected.record_workspace(opened.id).unwrap(), "empty");
     assert_eq!(
         store.remove_workspace("empty").unwrap_err().code,
-        "workspace-not-empty"
+        "workspace-in-use"
     );
     let reopened = SqliteProjectRepository::open(&fixture.root.join("store.sqlite")).unwrap();
     assert_eq!(reopened.record_workspace(opened.id).unwrap(), "empty");

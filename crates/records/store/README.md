@@ -150,8 +150,6 @@ references to a table defined in another view, not incomplete definitions.
 erDiagram
     workspaces {
         TEXT id PK
-        TEXT name
-        TEXT root UK
     }
     projects {
         TEXT workspace_id PK,FK

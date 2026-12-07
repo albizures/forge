@@ -126,7 +126,7 @@ fn every_other_request_without_the_protocol_header_is_refused() {
     );
     assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
     assert!(
-        answer.ends_with(r#"{"jsonrpc":"2.0","id":1,"result":[]}"#),
+        answer.ends_with(r#"{"jsonrpc":"2.0","id":1,"result":{"workspaces":[]}}"#),
         "{answer}"
     );
 }

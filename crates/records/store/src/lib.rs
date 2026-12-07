@@ -1340,7 +1340,7 @@ mod tests {
         }
         fn seed(repository: &Repository) -> Result<Repository, RegistrationError> {
             if repository.workspace("test").is_err() {
-                repository.create_workspace("test", "Test", std::path::Path::new("/"))?;
+                repository.create_workspace("test")?;
             }
             repository.in_record_workspace("test")
         }

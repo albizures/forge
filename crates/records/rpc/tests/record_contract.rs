@@ -29,11 +29,14 @@ fn check_and_finding_payloads_use_record_ownership_without_aliases() {
 }
 
 #[test]
-fn selected_requests_reject_duplicate_routing_and_owner_keys() {
+fn selected_requests_need_one_workspace_and_carry_no_cwd() {
     for input in [
         r#"{"workspace":"one","workspace":"two","record":7}"#,
         r#"{"workspace":"one","record":7,"record":8}"#,
-        r#"{"workspace":"one","cwd":"/one","cwd":"/two","record":7}"#,
+        r#"{"record":7}"#,
+        r#"{"workspace":null,"record":7}"#,
+        r#"{"workspace":"one","cwd":"/one","record":7}"#,
+        r#"{"cwd":"/one","record":7}"#,
     ] {
         assert!(
             serde_json::from_str::<SelectedRecordRequest<forge_records_rpc::CheckListRequest>>(
