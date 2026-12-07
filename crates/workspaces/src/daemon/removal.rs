@@ -1,0 +1,125 @@
+//! Removing a Managed Worktree, in the mutation lane: its safety is assessed, then the folder and
+//! git's registration go, and the row is deleted once the folder is gone. The branch is kept.
+use super::{
+    Shared, select,
+    worktrees::{present_repository, shown, unknown},
+};
+use crate::{
+    failure::{Failure, Word},
+    ids::{Id, Kind},
+    layout::WorktreeKey,
+    linked::{self, GitRegistration},
+    paths::printable,
+    store::Stored,
+    wire::worktree::{Fact, RemoveWorktree, Worktree, WorktreeRemoved},
+};
+use std::path::Path;
+
+pub(super) fn remove(
+    shared: &Shared,
+    request: &RemoveWorktree,
+) -> Result<WorktreeRemoved, Failure> {
+    let id = Id::parse(Kind::Worktree, &request.id)?;
+    let project = select::project(shared, &request.scope, &request.project)?;
+    let _lane = shared.mutation_lane();
+    let key = project.worktree(id);
+    let Some(state) = shared.store.worktree(&key)? else {
+        return Err(unknown(&project, &key.id));
+    };
+    let repository = present_repository(&project.workspace, &project.repository);
+    let stored = Stored { key, state };
+    let worktree = shown(shared, &stored, repository.as_deref());
+    let safety = &worktree.safety;
+    if !request.force && !safety.removable {
+        return Err(unsafe_removal(&worktree));
+    }
+    // Through a link or past something that is not a folder, nothing is touched: the row alone
+    // goes.
+    let deleted_folder = !safety.has(Fact::PlacementInvalid)
+        && take_off_disk(
+            shared,
+            &stored.key,
+            &worktree,
+            repository.as_deref(),
+            request.force,
+        )?;
+    let key = &stored.key;
+    shared.store.delete_worktree(key)?;
+    tracing::info!(
+        workspace = %key.workspace.id,
+        project = %key.slug,
+        worktree = %key.id,
+        forced = request.force,
+        "worktree removed"
+    );
+    Ok(WorktreeRemoved {
+        worktree,
+        deleted_folder,
+    })
+}
+
+/// Removes the folder and git's registration of it, refusing a locked worktree. Returns whether a
+/// folder was deleted.
+fn take_off_disk(
+    shared: &Shared,
+    key: &WorktreeKey,
+    worktree: &Worktree,
+    repository: Option<&Path>,
+    force: bool,
+) -> Result<bool, Failure> {
+    let path = key.path();
+    let missing = worktree.safety.has(Fact::CheckoutMissing);
+    // Without a Repository, its registration and any lock went with it.
+    if let Some(repository) = repository {
+        let registration = linked::registration(&shared.git, repository, &path)?;
+        if registration == GitRegistration::Locked {
+            return Err(linked::locked(repository, &path));
+        }
+        let usable = !missing && !worktree.safety.has(Fact::GitMetadataInvalid);
+        if registration == GitRegistration::Registered && usable {
+            match linked::remove(&shared.git, repository, &path, force)? {
+                Ok(()) => return Ok(true),
+                Err(said) if !force => {
+                    return Err(Failure::new(
+                        Word::GitFailed,
+                        format!(
+                            "git could not remove the Managed Worktree {} {}. git said: {}",
+                            worktree.project,
+                            worktree.id,
+                            printable(&said)
+                        ),
+                    ));
+                }
+                // Forced: the folder is deleted directly below.
+                Err(said) => {
+                    tracing::info!(said = printable(&said), "git could not remove a worktree");
+                }
+            }
+        }
+    }
+    // The folder, if any, then git's registration of it.
+    linked::discard(&shared.git, repository, key)?;
+    Ok(!missing)
+}
+
+fn unsafe_removal(worktree: &Worktree) -> Failure {
+    let blockers: Vec<&str> = worktree
+        .safety
+        .blockers
+        .iter()
+        .map(|fact| fact.text())
+        .collect();
+    Failure::new(
+        Word::UnsafeRemoval,
+        format!(
+            "the Managed Worktree {} {} could lose work if it were removed ({}). Nothing was removed; --force removes it anyway, and keeps its branch.",
+            worktree.project,
+            worktree.id,
+            blockers.join(", ")
+        ),
+    )
+    .hint(format!(
+        "forge-workspaces worktree info {} {}",
+        worktree.project, worktree.id
+    ))
+}

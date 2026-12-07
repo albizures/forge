@@ -1,0 +1,256 @@
+//! `forge-workspaces project`: registering the Projects of a Workspace, each with its Repository.
+use super::{Caller, Stopped, text};
+use crate::{
+    paths::printable,
+    wire::project::{
+        AddProject, EditProject, ListProjects, MoveProject, Project, RemoveProject, ShowProject,
+    },
+};
+use serde_json::json;
+use std::{fmt::Write as _, path::PathBuf};
+
+#[derive(clap::Args)]
+#[command(arg_required_else_help = false)]
+pub(super) struct Args {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(clap::Subcommand)]
+enum Command {
+    /// Register a Project with its Repository
+    Add(AddArgs),
+    /// List the Workspace's Projects
+    List,
+    /// Show one Project
+    Info(InfoArgs),
+    /// Set or clear a Project's Setup Hook
+    Edit(EditArgs),
+    /// Re-point a Project at its Repository's new place in the same Workspace Root. Refused while
+    /// the Project has Managed Worktrees
+    Move(MoveArgs),
+    /// Remove a Project's registration. Refused while the Project has Managed Worktrees; its
+    /// Repository is left as it is
+    Remove(RemoveArgs),
+}
+
+#[derive(clap::Args)]
+struct AddArgs {
+    /// The new Project's Slug, or its Project Reference <workspace-id>/<slug>. A Slug follows the
+    /// id rule: 1 to 64 ASCII letters, digits, '-' and '_', starting with a letter or digit
+    project: String,
+    /// The Repository: the top level of a repository's main worktree, inside the Workspace Root
+    /// [default: the current directory]
+    path: Option<PathBuf>,
+    /// A command that prepares each new Managed Worktree, run with `sh -c`
+    #[arg(long, value_name = "COMMAND")]
+    setup_hook: Option<String>,
+}
+
+#[derive(clap::Args)]
+struct InfoArgs {
+    /// The Project: a Slug, or a Project Reference <workspace-id>/<slug>
+    project: String,
+}
+
+#[derive(clap::Args)]
+#[command(group(clap::ArgGroup::new("hook").required(true).args(["setup_hook", "clear_setup_hook"])))]
+struct EditArgs {
+    /// The Project: a Slug, or a Project Reference <workspace-id>/<slug>
+    project: String,
+    /// Run this command, with `sh -c`, to prepare each new Managed Worktree
+    #[arg(long, value_name = "COMMAND")]
+    setup_hook: Option<String>,
+    /// Run no Setup Hook
+    #[arg(long)]
+    clear_setup_hook: bool,
+}
+
+#[derive(clap::Args)]
+struct MoveArgs {
+    /// The Project: a Slug, or a Project Reference <workspace-id>/<slug>
+    project: String,
+    /// The Repository's new place: the top level of a repository's main worktree, inside the
+    /// Workspace Root
+    new_path: PathBuf,
+}
+
+#[derive(clap::Args)]
+struct RemoveArgs {
+    /// The Project: a Slug, or a Project Reference <workspace-id>/<slug>
+    project: String,
+}
+
+pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    match args.command {
+        Command::Add(args) => add(args, caller),
+        Command::List => list(caller),
+        Command::Info(args) => info(args, caller),
+        Command::Edit(args) => edit(args, caller),
+        Command::Move(args) => r#move(args, caller),
+        Command::Remove(args) => remove(args, caller),
+    }
+}
+
+fn add(args: AddArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    let path = match args.path {
+        Some(path) => caller.absolute(&path)?,
+        None => caller.current()?,
+    };
+    let added = caller.client()?.call(&AddProject {
+        scope: caller.scope()?,
+        project: args.project,
+        path: text(&path)?,
+        setup_hook: args.setup_hook,
+    })?;
+    let project = added.project;
+    let json = json!({"project": project, "added": added.new});
+    caller.show(&json, || {
+        let (reference, repository) = (&project.reference, printable(&project.repository));
+        if added.new {
+            format!("added Project {reference} with its Repository at {repository}\n")
+        } else {
+            format!(
+                "Project {reference} was already registered with its Repository at {repository}\n"
+            )
+        }
+    })
+}
+
+fn list(caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    let listed = caller.client()?.call(&ListProjects {
+        scope: caller.scope()?,
+    })?;
+    let json = json!({"workspace": listed.workspace, "projects": listed.projects});
+    caller.show(&json, || {
+        if listed.projects.is_empty() {
+            return format!(
+                "Workspace {} has no Projects. Add one with forge-workspaces project add <slug> [<path>].\n",
+                listed.workspace
+            );
+        }
+        let rows: Vec<[String; 4]> = listed
+            .projects
+            .iter()
+            .map(|project| {
+                [
+                    project.reference.clone(),
+                    printable(&project.repository),
+                    if project.setup_hook.is_some() { "yes" } else { "no" }.to_owned(),
+                    facts(project),
+                ]
+            })
+            .collect();
+        let heading = ["PROJECT", "REPOSITORY", "SETUP HOOK", "FACTS"].map(str::to_owned);
+        let width = |column: usize| {
+            std::iter::once(&heading)
+                .chain(&rows)
+                .map(|row| row[column].chars().count())
+                .max()
+                .unwrap_or_default()
+        };
+        let widths = [width(0), width(1), width(2)];
+        let mut shown = String::new();
+        for row in std::iter::once(&heading).chain(&rows) {
+            let line = format!(
+                "{:w0$}  {:w1$}  {:w2$}  {}",
+                row[0],
+                row[1],
+                row[2],
+                row[3],
+                w0 = widths[0],
+                w1 = widths[1],
+                w2 = widths[2],
+            );
+            let _ = writeln!(shown, "{}", line.trim_end());
+        }
+        shown
+    })
+}
+
+fn info(args: InfoArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    let info = caller.client()?.call(&ShowProject {
+        scope: caller.scope()?,
+        project: args.project,
+    })?;
+    let json = json!({"project": info.project, "managed_worktrees": info.managed_worktrees});
+    caller.show(&json, || {
+        let project = &info.project;
+        let mut shown = format!(
+            "project            {}\nrepository         {}\nrepository path    {}\nsetup hook         {}\nmanaged worktrees  {}\n",
+            project.reference,
+            printable(&project.repository),
+            printable(&project.repository_path),
+            project
+                .setup_hook
+                .as_deref()
+                .map_or_else(|| "none".to_owned(), printable),
+            info.managed_worktrees,
+        );
+        if !project.facts.is_empty() {
+            let _ = writeln!(shown, "facts              {}", facts(project));
+        }
+        shown
+    })
+}
+
+fn edit(args: EditArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    // Clap allows exactly one of the two.
+    let setup_hook = if args.clear_setup_hook {
+        None
+    } else {
+        args.setup_hook
+    };
+    let project = caller.client()?.call(&EditProject {
+        scope: caller.scope()?,
+        project: args.project,
+        setup_hook,
+    })?;
+    let json = json!({"project": project});
+    caller.show(&json, || match &project.setup_hook {
+        Some(hook) => format!(
+            "Project {} now has the Setup Hook {}\n",
+            project.reference,
+            printable(hook)
+        ),
+        None => format!("Project {} now has no Setup Hook\n", project.reference),
+    })
+}
+
+fn r#move(args: MoveArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    let path = caller.absolute(&args.new_path)?;
+    let moved = caller.client()?.call(&MoveProject {
+        scope: caller.scope()?,
+        project: args.project,
+        path: text(&path)?,
+    })?;
+    let project = moved.project;
+    let json = json!({"project": project, "moved": moved.moved});
+    caller.show(&json, || {
+        let (reference, repository) = (&project.reference, printable(&project.repository));
+        if moved.moved {
+            format!("moved Project {reference} to its Repository at {repository}\n")
+        } else {
+            format!("Project {reference} was already at {repository}\n")
+        }
+    })
+}
+
+fn remove(args: RemoveArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    let removed = caller.client()?.call(&RemoveProject {
+        scope: caller.scope()?,
+        project: args.project,
+    })?;
+    // `removed` is always true: a Project that is not registered is refused.
+    let json = json!({"project": removed.reference, "removed": true});
+    caller.show(&json, || format!("removed Project {}\n", removed.reference))
+}
+
+fn facts(project: &Project) -> String {
+    project
+        .facts
+        .iter()
+        .map(|fact| fact.text())
+        .collect::<Vec<_>>()
+        .join(",")
+}
