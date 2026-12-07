@@ -413,19 +413,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
-name = "forge-app"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "serde_yaml",
- "sha2",
- "tempfile",
- "tracing",
- "yaml-rust2",
-]
-
-[[package]]
 name = "forge-broker"
 version = "0.1.0"
 dependencies = [
@@ -456,16 +443,29 @@ dependencies = [
 ]
 
 [[package]]
-name = "forge-cli"
+name = "forge-records-app"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2",
+ "tempfile",
+ "tracing",
+ "yaml-rust2",
+]
+
+[[package]]
+name = "forge-records-cli"
 version = "0.1.0"
 dependencies = [
  "axum",
  "clap",
- "forge-app",
  "forge-build-info",
- "forge-rpc",
- "forge-server",
- "forge-store",
+ "forge-records-app",
+ "forge-records-rpc",
+ "forge-records-server",
+ "forge-records-store",
  "jsonrpsee",
  "rusqlite",
  "serde",
@@ -477,26 +477,26 @@ dependencies = [
 ]
 
 [[package]]
-name = "forge-rpc"
+name = "forge-records-rpc"
 version = "0.1.0"
 dependencies = [
- "forge-app",
  "forge-build-info",
+ "forge-records-app",
  "jsonrpsee",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "forge-server"
+name = "forge-records-server"
 version = "0.1.0"
 dependencies = [
  "askama",
  "axum",
- "forge-app",
  "forge-build-info",
- "forge-rpc",
- "forge-store",
+ "forge-records-app",
+ "forge-records-rpc",
+ "forge-records-store",
  "form_urlencoded",
  "fs2",
  "getrandom 0.3.4",
@@ -513,10 +513,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "forge-store"
+name = "forge-records-store"
 version = "0.1.0"
 dependencies = [
- "forge-app",
+ "forge-records-app",
  "rusqlite",
  "serde_json",
  "sha2",

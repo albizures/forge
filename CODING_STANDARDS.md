@@ -11,14 +11,17 @@ changes to safety policy require separate, explicit approval before implementati
 
 ## Architecture and code structure
 
-- **ARCH-1 — Policy ownership.** Keep domain types, policies, and application
-  interfaces in `app`; SQLite persistence and transactional enforcement in `store`;
-  wire contracts in `rpc`; request adaptation and dependency wiring in `server`;
-  command parsing and presentation in `cli`. Adapters delegate business policy
-  rather than independently redefining it. Defensive validation may repeat at
-  distinct trust or consistency boundaries.
-  Every Tool crate (today `forge-broker` and `forge-workspaces`) and `forgeup` are
-  exempt: each depends on none of these crates and layers itself.
+- **ARCH-1 — Policy ownership.** The records Tool (`crates/records/`) layers
+  itself across five internal crates: keep domain types, policies, and application
+  interfaces in `forge-records-app`; SQLite persistence and transactional
+  enforcement in `forge-records-store`; wire contracts in `forge-records-rpc`;
+  request adaptation and dependency wiring in `forge-records-server`; command
+  parsing and presentation in `forge-records-cli`. Adapters delegate business
+  policy rather than independently redefining it. Defensive validation may repeat
+  at distinct trust or consistency boundaries.
+  Every other Tool crate that layers itself (today `forge-broker` and
+  `forge-workspaces`) and `forgeup` are exempt: each depends on none of the
+  records crates and layers itself.
 - **ARCH-2 — Integration boundaries.** Isolate Git, filesystem, process, and
   provider operations behind explicit interfaces so policy can be tested without
   those external systems. Keep Profiles, pinning and service lifecycle in
@@ -148,12 +151,12 @@ For listener exposure, consult [Security](README.md#security).
 
   `cargo test --workspace` needs `python3`: it also runs the independent schema
   20 → 21 comparison script (`tests/compare_schema_20_to_21.py`) on the synthetic
-  store, from `crates/store/tests/storage_upgrades.rs`.
+  store, from `crates/records/store/tests/storage_upgrades.rs`.
 
   For shipped skill changes, also run:
 
   ```sh
-  cargo test -p forge-cli --bin forge documented_skill
+  cargo test -p forge-records-cli --bin forge documented_skill
   python3 -m unittest discover -s tests -p 'test_skill_*.py'
   ```
 
