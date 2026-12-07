@@ -12,12 +12,15 @@ use crate::{
     wire::{
         workspace::Workspace,
         worktree::{
-            CreateWorktree, ListWorktrees, ShowWorktree, State, Worktree, WorktreeCreated,
-            WorktreeList,
+            CreateWorktree, HookSucceeded, ListWorktrees, SetupHook, ShowWorktree, State, Worktree,
+            WorktreeCreated, WorktreeList,
         },
     },
 };
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 pub(super) fn create(
     shared: &Shared,
@@ -43,7 +46,7 @@ pub(super) fn create(
     {
         None => make(shared, &project, &id, &repository, &path, &wanted),
         Some(state @ (State::Ready | State::HookPending)) => {
-            existing(shared, &project, &id, state, &path, &wanted)
+            existing(shared, &project, &id, state, (&repository, &path), &wanted)
         }
         Some(state @ (State::Creating | State::CleanupRequired)) => Err(Failure::refused(format!(
             "the Managed Worktree {} {id} is {}: an earlier create did not finish, and it cannot be repaired yet.",
@@ -51,6 +54,50 @@ pub(super) fn create(
             state.text()
         ))),
     }
+}
+
+/// Records that the Setup Hook of a `hook-pending` Managed Worktree succeeded, where the caller
+/// ran it.
+pub(super) fn hook_succeeded(
+    shared: &Shared,
+    request: &HookSucceeded,
+) -> Result<Worktree, Failure> {
+    let id = Id::parse(Kind::Worktree, &request.id)?;
+    let project = select::project(shared, &request.scope, &request.project)?;
+    let _lane = shared.mutation_lane();
+    let (workspace, slug) = (&project.workspace, &project.slug);
+    let reference = reference(workspace, slug);
+    match shared.store.worktree(workspace, slug, &id)? {
+        Some(State::HookPending) => {
+            shared
+                .store
+                .move_worktree(workspace, slug, &id, State::HookPending, State::Ready)?;
+            tracing::info!(workspace = %workspace.id, project = %slug, worktree = %id, "setup hook succeeded");
+        }
+        // Moved already, by this report sent before.
+        Some(State::Ready) => {}
+        Some(state) => {
+            return Err(Failure::refused(format!(
+                "the Managed Worktree {reference} {id} is {}, not hook-pending, so its Setup Hook cannot have succeeded in it.",
+                state.text()
+            )));
+        }
+        None => {
+            return Err(Failure::new(
+                Word::UnknownWorktree,
+                format!("the Project {reference} has no Managed Worktree {id}."),
+            ));
+        }
+    }
+    Ok(shown(
+        shared,
+        &Stored {
+            workspace: project.workspace,
+            slug: project.slug,
+            id,
+            state: State::Ready,
+        },
+    ))
 }
 
 pub(super) fn info(shared: &Shared, request: &ShowWorktree) -> Result<Worktree, Failure> {
@@ -195,16 +242,19 @@ fn make(
             },
         ),
         new: true,
+        setup_hook: setup_hook(project, id, repository, path, wanted),
     })
 }
 
-/// A rerun on a Managed Worktree git has made: unchanged if it has the branch at its HEAD.
+/// A rerun on a Managed Worktree git has made: unchanged if it has the branch at its HEAD. A
+/// `hook-pending` one is answered with its Setup Hook to run again, with the rerun's branch and
+/// base, or becomes `ready` if its Project no longer has one.
 fn existing(
     shared: &Shared,
     project: &Registration,
     id: &Id,
     state: State,
-    path: &Path,
+    (repository, path): (&Path, &Path),
     wanted: &Wanted<'_>,
 ) -> Result<WorktreeCreated, Failure> {
     let root = Path::new(&project.workspace.root);
@@ -226,9 +276,27 @@ fn existing(
         )
         .hint(format!("forge-workspaces worktree info {reference} {id}")));
     }
-    if wanted.base.is_some() {
-        return Err(base_for_existing(wanted.branch));
-    }
+    let (state, setup_hook) = match state {
+        State::HookPending => {
+            if let Some(hook) = setup_hook(project, id, repository, path, wanted) {
+                (state, Some(hook))
+            } else {
+                // Its Project's hook was cleared since: nothing is left to run.
+                let (workspace, slug) = (&project.workspace, &project.slug);
+                shared.store.move_worktree(
+                    workspace,
+                    slug,
+                    id,
+                    State::HookPending,
+                    State::Ready,
+                )?;
+                tracing::info!(workspace = %workspace.id, project = %slug, worktree = %id, "worktree ready without a setup hook");
+                (State::Ready, None)
+            }
+        }
+        _ if wanted.base.is_some() => return Err(base_for_existing(wanted.branch)),
+        _ => (state, None),
+    };
     Ok(WorktreeCreated {
         worktree: shown(
             shared,
@@ -240,7 +308,34 @@ fn existing(
             },
         ),
         new: false,
+        setup_hook,
     })
+}
+
+/// The Project's Setup Hook, if it has one, with the variables it runs with in this worktree.
+fn setup_hook(
+    project: &Registration,
+    id: &Id,
+    repository: &Path,
+    path: &Path,
+    wanted: &Wanted<'_>,
+) -> Option<SetupHook> {
+    let command = project.setup_hook.clone()?;
+    let text = |path: &Path| path.to_string_lossy().into_owned();
+    let variables = [
+        ("WORKSPACE", project.workspace.id.to_string()),
+        ("PROJECT", reference(&project.workspace, &project.slug)),
+        ("SLUG", project.slug.to_string()),
+        ("WORKTREE_ID", id.to_string()),
+        ("WORKTREE_PATH", text(path)),
+        ("REPOSITORY_PATH", text(repository)),
+        ("BRANCH", wanted.branch.to_owned()),
+        ("BASE", wanted.base.unwrap_or_default().to_owned()),
+    ]
+    .into_iter()
+    .map(|(name, value)| (format!("FORGE_WORKSPACES_{name}"), value))
+    .collect::<BTreeMap<_, _>>();
+    Some(SetupHook { command, variables })
 }
 
 fn base_for_existing(branch: &str) -> Failure {

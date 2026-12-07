@@ -31,6 +31,7 @@ pub(super) fn router(status: DaemonStatus, shared: Shared) -> Router {
     let routes = add(routes, worktrees::create);
     let routes = add(routes, worktrees::info);
     let routes = add(routes, worktrees::list);
+    let routes = add(routes, worktrees::hook_succeeded);
     let build = status.build.clone();
     let contract = forge_tool_contract::Status {
         identity: build.identity(),

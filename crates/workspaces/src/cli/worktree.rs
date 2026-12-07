@@ -1,5 +1,5 @@
 //! `forge-workspaces worktree`: Managed Worktrees of a Project's Repository, at fixed paths.
-use super::{Caller, Stopped};
+use super::{Caller, Stopped, setup_hook};
 use crate::{
     paths::printable,
     wire::worktree::{CreateWorktree, ListWorktrees, ShowWorktree, State, Worktree},
@@ -37,6 +37,10 @@ struct CreateArgs {
     /// What a new branch starts from. Refused for a branch that exists
     #[arg(long, value_name = "REV")]
     base: Option<String>,
+    /// Leave the worktree hook-pending instead of running the Project's Setup Hook. A rerun of
+    /// create without it runs the hook
+    #[arg(long)]
+    no_hook: bool,
 }
 
 #[derive(clap::Args)]
@@ -70,7 +74,10 @@ fn create(args: CreateArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         branch: args.branch,
         base: args.base,
     })?;
-    let worktree = created.worktree;
+    let worktree = match &created.setup_hook {
+        Some(hook) if !args.no_hook => setup_hook::run(caller, hook, &created.worktree)?,
+        _ => created.worktree,
+    };
     let json = json!({"worktree": worktree, "created": created.new});
     caller.show(&json, || {
         let done = if created.new {
