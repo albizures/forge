@@ -9,6 +9,7 @@ members = [
     "crates/store",
     "crates/forgeup",
     "crates/tool-contract",
+    "crates/workspaces",
 ]
 resolver = "3"
 

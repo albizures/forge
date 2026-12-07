@@ -533,6 +533,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-workspaces"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "clap",
+ "forge-tool-contract",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rusqlite",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "forgeup"
 version = "0.1.0"
 dependencies = [
