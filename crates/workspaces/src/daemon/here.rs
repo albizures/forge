@@ -3,7 +3,7 @@
 use super::{Shared, select};
 use crate::{
     failure::{Failure, Word},
-    layout,
+    layout, linked,
     paths::printable,
     repositories,
     store::Registration,
@@ -75,6 +75,7 @@ fn in_a_worktree(shared: &Shared, workspace: Workspace, cwd: &Path) -> Result<Po
         project: Some(position(project)),
         worktree: Some(WorktreePosition {
             id,
+            branch: linked::branch(&shared.git, &path),
             path: path.to_string_lossy().into_owned(),
             state,
         }),

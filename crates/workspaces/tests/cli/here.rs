@@ -1,6 +1,6 @@
 //! `here`: which Workspace, and which Project in it, the working directory is in.
-use crate::support::{World, arg, repository};
-use serde_json::json;
+use crate::support::{World, arg, git, repository};
+use serde_json::{Value, json};
 use std::{fs, os::unix::fs::symlink};
 
 #[test]
@@ -209,7 +209,7 @@ fn inside_a_managed_worktree_here_reports_it_before_any_repository_holding_it() 
             "repository": "libs/engine",
             "repository_path": arg(&engine),
         },
-        "worktree": {"id": "t1", "path": arg(&worktree), "state": "ready"},
+        "worktree": {"id": "t1", "path": arg(&worktree), "state": "ready", "branch": "t1"},
     });
     for directory in [worktree.clone(), worktree.join("src/deep")] {
         let person = world.person().in_directory(&directory);
@@ -224,11 +224,20 @@ fn inside_a_managed_worktree_here_reports_it_before_any_repository_holding_it() 
              repository path  {}\n\
              worktree         t1\n\
              worktree path    {}\n\
-             state            ready\n",
+             state            ready\n\
+             branch           t1\n",
             arg(&root),
             arg(&engine),
             arg(&worktree)
         )
+    );
+    // Read live: a HEAD detached by hand shows no branch.
+    git(&worktree, &["switch", "-q", "--detach"]);
+    let person = world.person().in_directory(&worktree);
+    assert_eq!(person.json(&["here"])["worktree"]["branch"], Value::Null);
+    assert!(
+        person.run(&["here"]).ok().ends_with("branch           (none)\n"),
+        "a detached HEAD"
     );
     // A folder beside it that no stored worktree has, and one of an unknown Project.
     let only = json!({"workspace": {"id": "single", "root": arg(&root)}});

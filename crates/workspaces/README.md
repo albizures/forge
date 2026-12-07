@@ -178,16 +178,17 @@ forge-workspaces here --json
 ```
 
 `here` reports the Workspace Id and root of the current directory. Inside a Managed Worktree it adds
-its Project and the worktree's Worktree Id, path and state. Elsewhere it adds the Project whose
+its Project and the worktree's Worktree Id, path, state and branch. Elsewhere it adds the Project whose
 Repository holds the directory, the deepest one if Repositories are nested. In the Worktree Root
 outside every Managed Worktree, and in a root outside every Project, it reports only the Workspace.
 Outside every root it fails with `not-in-workspace`. With `--json`:
 
 ```json
-{"workspace":{"id":"factory","root":"/home/a/projects/factory"},"project":{"reference":"factory/forge","repository":"forge","repository_path":"/home/a/projects/factory/forge"},"worktree":{"id":"t1","path":"/home/a/projects/factory/.forge-workspaces/forge/t1","state":"ready"}}
+{"workspace":{"id":"factory","root":"/home/a/projects/factory"},"project":{"reference":"factory/forge","repository":"forge","repository_path":"/home/a/projects/factory/forge"},"worktree":{"id":"t1","path":"/home/a/projects/factory/.forge-workspaces/forge/t1","state":"ready","branch":"t1"}}
 ```
 
-`project` and `worktree` are left out when there is none. A skill can find an agent's Task from the
+`project` and `worktree` are left out when there is none. `branch` is `null` when the worktree's
+HEAD is detached. A skill can find an agent's Task from the
 Worktree Id when it used the Record id as Worktree Id; forge-workspaces gives the Worktree Id no
 meaning of its own.
 
