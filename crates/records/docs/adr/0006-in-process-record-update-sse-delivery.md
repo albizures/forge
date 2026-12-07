@@ -1,6 +1,7 @@
 # ADR-006: Record-update SSE delivery is in-process for V1
 
-- **Status:** Amended — only the single-daemon store ownership lock remains in force
+- **Status:** Amended — only the single-daemon store ownership lock remains in force, now as the Tool Contract's directory lock
+- **Amended by:** [ADR-014](0014-forge-tracks-work-and-never-gates-it-on-judgement.md), [ADR-015](0015-one-local-daemon-over-an-owner-only-unix-socket.md)
 - **Date:** 2026-10-25
 - **Decision scope:** Daemon ownership of a store
 
@@ -11,6 +12,16 @@ only the exclusive per-store daemon ownership lock remains. Record Update
 Subscriptions and SSE delivery were removed with no replacement transport; the lock
 was first introduced because their in-process delivery state could not be shared
 between daemons.
+
+Amended by [ADR-015](0015-one-local-daemon-over-an-owner-only-unix-socket.md): the
+ownership lock is now the Tool Contract's directory lock. `forge-records daemon run`
+takes an exclusive lock on `records.lock` in its directory before it opens or
+migrates `records.sqlite3`, and holds it until it stops; `contract restore` takes
+the same lock. A second daemon or a restore on the same directory fails as an
+ordinary error. The sidecar lock beside a configured store path, and the HTTP
+listener the Decision below mentions, are gone. The rest of the Decision
+holds: the lock establishes ownership only, and direct SQLite
+access remains possible.
 
 ## Decision
 
