@@ -24,7 +24,8 @@ database `workspaces.sqlite3`, `backups/` and `set-aside/`. Under forgeup it is 
 default `~/.local/share/forge/profiles/default/workspaces/`. The examples below use that one; for
 another Profile or Forge Home, use its `profiles/<profile>/workspaces/`.
 
-No skill points agents at it yet. Until one does, agents learn it from what you tell them and from
+Agents learn it from the [`forge-workspaces` skill](../../skills/forge-workspaces/SKILL.md), which
+leaves registration, Setup Hooks, `--force` and `recover` to you, and from
 `forge-workspaces --help`.
 
 ## Install
