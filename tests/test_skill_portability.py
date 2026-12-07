@@ -65,22 +65,31 @@ class SkillPortabilityTests(unittest.TestCase):
             (package / "reference.md").write_text("# Details\n")
             validate_links(package)
 
-    def test_spec_declares_forge_dependency(self):
+    def test_spec_declares_forge_records_dependency(self):
         spec = (SKILLS / "spec" / "SKILL.md").read_text()
-        self.assertIn("Required skill: `forge`", spec)
+        self.assertIn("Required skill: `forge-records`", spec)
         self.assertIn("available skills", spec)
-        self.assertIn("npx skills add albizures/forge --skill forge", spec)
+        self.assertIn("npx skills add albizures/forge --skill forge-records", spec)
         self.assertIn("If unavailable, stop", spec)
+
+    def test_spec_runs_only_forge_records_commands(self):
+        for document in sorted((SKILLS / "spec").glob("*.md")):
+            text = document.read_text()
+            with self.subTest(document=document.name):
+                # The old `forge` CLI, on a fenced line or in inline code.
+                self.assertIsNone(re.search(r"(?m)(^\s*|`)forge\s", text))
+                self.assertNotIn("endpoint", text.lower())
 
     def test_to_tasks_plans_one_waits_for_chain(self):
         mode = (SKILLS / "spec" / "to-tasks.md").read_text()
         self.assertIn("Linear Task Plan", mode)
         self.assertIn("--kind waits-for", mode)
-        self.assertIn("forge record start", mode)
+        self.assertIn("forge-records record start", mode)
         # Adding to a plan: a Done Spec points the user to reopen.
         self.assertIn("record reopen", mode)
         # Where a Task's code starts.
-        self.assertIn("feat/forge-<id>", mode)
+        self.assertIn("task/<id>", mode)
+        self.assertNotIn("feat/forge-", mode)
         self.assertIn("starting branch", mode)
 
     def test_tracker_skills_teach_no_removed_behaviour(self):
