@@ -1,6 +1,5 @@
 //! The typed calls the commands make, and how their answers are shown to people.
 use crate::{
-    client::{Client, answer},
     failure::{Failure, from_call},
     record_selection::{RecordEndpoint, record_client},
 };
@@ -10,57 +9,9 @@ use forge_records_rpc::{
     ListRecordCommentsResponse, ListRecordUpdatesResponse, ListRecordsRequest, ListRecordsResponse,
     OpenGrillingUnderWayfinderRequest, OpenRecordRequest, OpenSpecRequest, OpenTaskRequest,
     OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest, OpenWayfinderRequest,
-    ProjectApiClient, ProjectHereRequest, ProjectHereResponse, ProjectScopeRequest,
-    RecordIdRequest, RecordResponse, RegisterProjectRequest, RegisterProjectResponse,
-    RelateRecordRequest,
+    ProjectScopeRequest, RecordIdRequest, RecordResponse, RelateRecordRequest,
 };
 
-/// Registers with explicit Workspace routing; the cwd is always the client's.
-pub(crate) async fn request_register_project_selected(
-    client: &Client,
-    folder: &str,
-    slug: &str,
-    workspace: Option<String>,
-    cwd: String,
-) -> Result<RegisterProjectResponse, Failure> {
-    answer(client.register(RegisterProjectRequest {
-        folder: folder.into(),
-        slug: slug.into(),
-        workspace,
-        cwd,
-    }))
-    .await
-}
-
-#[must_use]
-pub(crate) fn render_project_registered(project: &RegisterProjectResponse) -> String {
-    format!(
-        "Registered Project `{}` at `{}`. Run `forge-records here` to confirm it.",
-        project.reference, project.project_root
-    )
-}
-
-/// Resolves explicit selectors or the deepest containing Project root.
-pub(crate) async fn request_select_project(
-    client: &Client,
-    folder: &str,
-    workspace: Option<String>,
-    project: Option<String>,
-) -> Result<ProjectHereResponse, Failure> {
-    answer(client.here(ProjectHereRequest {
-        folder: folder.into(),
-        workspace,
-        project,
-    }))
-    .await
-}
-#[must_use]
-pub(crate) fn render_project_here(project: &ProjectHereResponse) -> String {
-    format!(
-        "Project `{}` is registered at `{}` (origin: `{}`).",
-        project.reference, project.project_root, project.origin_url
-    )
-}
 /// Opens a generic Record through the daemon.
 ///
 /// # Errors

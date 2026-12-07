@@ -219,10 +219,8 @@ fn tasks_join_an_open_or_started_spec_but_not_a_done_one_and_spec_start_validate
 }
 
 #[test]
-fn a_body_edit_logs_only_body_edited_and_opening_a_task_reads_no_git() {
+fn a_body_edit_logs_only_body_edited() {
     let world = Board::new();
-    // Opening a Task no longer resolves the Project's HEAD.
-    std::fs::remove_dir_all(world.project_root().join(".git")).unwrap();
     let task = world.task("First draft");
     world.start(&task);
     let before = world.show(&task);

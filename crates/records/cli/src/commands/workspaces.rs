@@ -8,7 +8,7 @@ use forge_records_rpc::{
 
 #[derive(Debug, Args)]
 #[command(
-    after_long_help = "A Forge Workspace has a fixed canonical filesystem root. Equal or overlapping roots (including symlink aliases) are rejected. IDs and roots are immutable; names are editable. Neither a Workspace root nor a Project root may lie under any folder named .forge. Projects must be main Git checkouts at or below the root. Removal requires no Projects or Records; it never deletes files. Root relocation and Project reparenting are unavailable."
+    after_long_help = "A Forge Workspace has a fixed canonical filesystem root. Equal or overlapping roots (including symlink aliases) are rejected. IDs and roots are immutable; names are editable. A Workspace root may not lie under any folder named .forge. Projects have no folders; see forge-records project. Removal requires no Projects or Records; it never deletes files. Root relocation is unavailable."
 )]
 pub(crate) struct WorkspaceArgs {
     #[command(subcommand)]

@@ -1,7 +1,7 @@
 //! The command tree and what each command does.
 mod help;
 mod notes;
-mod project_selection;
+mod projects;
 mod workspaces;
 
 pub(crate) use help::recursive as recursive_help;
@@ -11,15 +11,14 @@ use crate::{
     daemon::{ContractArgs, DaemonArgs},
     failure::Failure,
     requests::{
-        completion_notice, render_project_here, render_project_registered, render_record,
-        render_record_comments, render_record_list, render_record_opened, render_record_updates,
-        request_add_record_comment, request_delete_record_comment, request_done_record,
-        request_edit_record, request_list_records, request_open_grilling_under_wayfinder,
-        request_open_initiative, request_open_record, request_open_spec, request_open_task,
-        request_open_task_under_spec, request_open_task_under_wayfinder, request_open_wayfinder,
-        request_ready_records, request_record_comments, request_record_updates,
-        request_register_project_selected, request_relate_record, request_reopen_record,
-        request_select_project, request_show_record, request_start_record, request_unrelate_record,
+        completion_notice, render_record, render_record_comments, render_record_list,
+        render_record_opened, render_record_updates, request_add_record_comment,
+        request_delete_record_comment, request_done_record, request_edit_record,
+        request_list_records, request_open_grilling_under_wayfinder, request_open_initiative,
+        request_open_record, request_open_spec, request_open_task, request_open_task_under_spec,
+        request_open_task_under_wayfinder, request_open_wayfinder, request_ready_records,
+        request_record_comments, request_record_updates, request_relate_record,
+        request_reopen_record, request_show_record, request_start_record, request_unrelate_record,
     },
 };
 use clap::{Args, Parser, Subcommand};
@@ -47,16 +46,8 @@ pub(crate) struct Cli {
 pub(crate) enum Command {
     /// Manage filesystem Workspace registrations and selection.
     Workspace(workspaces::WorkspaceArgs),
-    /// Register a main Git checkout within its Workspace (origin remote required).
-    Add {
-        #[command(subcommand)]
-        command: AddCommand,
-    },
-    /// Select an explicit Project, otherwise the deepest containing Project root.
-    Here {
-        #[arg(long)]
-        project: Option<String>,
-    },
+    /// Manage the selected Workspace's Projects: Slugs with optional Remote URLs.
+    Project(projects::ProjectArgs),
     /// Run the daemon, or show which one runs
     Daemon(DaemonArgs),
     /// The Tool Contract's commands, for forgeup
@@ -93,10 +84,6 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: TaskCommand,
     },
-}
-#[derive(Debug, Subcommand)]
-pub(crate) enum AddCommand {
-    Project { folder: String, slug: String },
 }
 #[derive(Debug, Subcommand)]
 pub(crate) enum InitiativeCommand {
@@ -342,14 +329,10 @@ pub(crate) struct OpenRecordArgs {
 }
 
 /// Runs a command that talks to the daemon.
-pub(crate) async fn run(mut command: Command, caller: &mut Caller<'_>) -> Result<(), Failure> {
-    project_selection::qualify(&mut command, caller).await?;
+pub(crate) async fn run(command: Command, caller: &mut Caller<'_>) -> Result<(), Failure> {
     match command {
         Command::Workspace(args) => workspaces::run(args, caller).await,
-        Command::Add {
-            command: AddCommand::Project { folder, slug },
-        } => add_project(&folder, &slug, caller).await,
-        Command::Here { project } => here(project, caller).await,
+        Command::Project(args) => projects::run(args, caller).await,
         Command::Record { command } => run_record(command, caller).await,
         Command::Ready(args) => ready_records(args, caller).await,
         Command::Initiative {
@@ -525,32 +508,6 @@ async fn run_record(command: RecordCommand, caller: &mut Caller<'_>) -> Result<(
             caller.show(&updates, || render_record_updates(&updates))
         }
     }
-}
-
-async fn here(project: Option<String>, caller: &mut Caller<'_>) -> Result<(), Failure> {
-    let folder = caller.cwd()?;
-    let project = request_select_project(
-        &caller.client()?,
-        &folder,
-        caller.workspace.clone(),
-        project,
-    )
-    .await?;
-    caller.show(&project, || render_project_here(&project))
-}
-
-async fn add_project(folder: &str, slug: &str, caller: &mut Caller<'_>) -> Result<(), Failure> {
-    let cwd = caller.cwd()?;
-    let folder = std::path::Path::new(&cwd).join(folder);
-    let project = request_register_project_selected(
-        &caller.client()?,
-        &folder.to_string_lossy(),
-        slug,
-        caller.workspace.clone(),
-        cwd,
-    )
-    .await?;
-    caller.show(&project, || render_project_registered(&project))
 }
 
 async fn ready_records(args: ReadyRecordsArgs, caller: &mut Caller<'_>) -> Result<(), Failure> {
@@ -745,14 +702,8 @@ mod tests {
 
     #[test]
     fn operator_guide_commands_parse_without_execution() {
-        let documents = [
-            ("README.md", include_str!("../../../../README.md")),
-            (
-                "workspaces.md",
-                include_str!("../../../../docs/workspaces.md"),
-            ),
-            ("records.md", include_str!("../../../../docs/records.md")),
-        ];
+        // README.md and docs/workspaces.md document Project folders until ticket 11 rewrites them.
+        let documents = [("records.md", include_str!("../../../../docs/records.md"))];
         for (name, document) in documents {
             let mut in_shell = false;
             let mut continued = String::new();

@@ -10,22 +10,18 @@ pub use daemon::{Daemon, DaemonConfig, run_until_signalled, start_log};
 pub use forge_records_app::RegistrationError;
 pub use forge_records_store::SCHEMA;
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
-    sync::Arc,
-};
+use std::{path::Path, sync::Arc};
 
-use forge_records_app::{Application, Project, RecordStatus, RecordType, RepositoryInspector};
+use forge_records_app::{Application, RecordStatus, RecordType};
 use forge_records_rpc::{
     AddRecordCommentRequest, DaemonApiServer, DaemonStatus, DeleteRecordCommentRequest,
     DoneRecordRequest, EditRecordRequest, ListRecordCommentsResponse, ListRecordUpdatesResponse,
     ListRecordsRequest, ListRecordsResponse, OpenGrillingUnderWayfinderRequest, OpenRecordRequest,
     OpenSpecRequest, OpenTaskRequest, OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest,
-    OpenWayfinderRequest, ProjectApiServer, ProjectHereRequest, ProjectHereResponse,
-    RecordApiServer, RecordIdRequest, RecordResponse, RegisterProjectRequest,
-    RegisterProjectResponse, RelateRecordRequest,
+    OpenWayfinderRequest, ProjectAddRequest, ProjectApiServer, ProjectEditRequest,
+    ProjectListRequest, ProjectListResponse, ProjectRemoveRequest, ProjectRemoved, ProjectResponse,
+    RecordApiServer, RecordIdRequest, RecordResponse, RecordSelection, RelateRecordRequest,
+    SelectedRecordRequest,
 };
 use forge_records_store::SqliteProjectRepository;
 use jsonrpsee::core::{RpcResult, async_trait};
@@ -47,105 +43,11 @@ impl Service {
     }
 }
 
-/// Git command implementation kept at the daemon composition edge.
-pub struct GitInspector;
-
-impl RepositoryInspector for GitInspector {
-    fn inspect(&self, folder: &Path) -> Result<Project, RegistrationError> {
-        let canonical = fs::canonicalize(folder).map_err(|_| {
-            RegistrationError::new(
-                "invalid-folder",
-                format!("`{}` is not an existing folder", folder.display()),
-            )
-        })?;
-        if !canonical.is_dir() {
-            return Err(RegistrationError::new(
-                "invalid-folder",
-                format!("`{}` is not a folder", canonical.display()),
-            ));
-        }
-        let root = git(&canonical, &["rev-parse", "--show-toplevel"]).map_err(|()| {
-            RegistrationError::new(
-                "not-git",
-                format!(
-                    "`{}` is not an eligible Git repository",
-                    canonical.display()
-                ),
-            )
-        })?;
-        let root = fs::canonicalize(root).map_err(|_| {
-            RegistrationError::new("not-git", "could not resolve Git worktree root")
-        })?;
-        if root != canonical {
-            return Err(RegistrationError::new(
-                "not-main-worktree",
-                "the Project folder must be the Git main worktree root",
-            ));
-        }
-        let git_dir = resolve_git_path(
-            &root,
-            &git(&root, &["rev-parse", "--git-dir"]).map_err(|()| {
-                RegistrationError::new("not-git", "could not inspect Git directory")
-            })?,
-        );
-        let common_dir = resolve_git_path(
-            &root,
-            &git(&root, &["rev-parse", "--git-common-dir"]).map_err(|()| {
-                RegistrationError::new("not-git", "could not inspect Git common directory")
-            })?,
-        );
-        if git_dir != common_dir {
-            return Err(RegistrationError::new(
-                "not-main-worktree",
-                "only a Git main worktree may be registered as a Project",
-            ));
-        }
-        let origin_url = git(&root, &["remote", "get-url", "origin"]).map_err(|()| {
-            RegistrationError::new(
-                "missing-origin",
-                "Git remote `origin` is required to register a Project",
-            )
-        })?;
-        Ok(Project {
-            reference: String::new(),
-            workspace_id: String::new(),
-            slug: String::new(),
-            project_root: root,
-            origin_url,
-        })
-    }
-}
-
-fn git(folder: &Path, arguments: &[&str]) -> Result<String, ()> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(folder)
-        .args(arguments)
-        .output()
-        .map_err(|_| ())?;
-    if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
-    } else {
-        Err(())
-    }
-}
-
-fn resolve_git_path(root: &Path, value: &str) -> PathBuf {
-    let path = Path::new(value);
-    fs::canonicalize(if path.is_absolute() {
-        path.to_owned()
-    } else {
-        root.join(path)
-    })
-    .unwrap_or_else(|_| root.join(path))
-}
-
 /// The application over the database at `path`, which is opened, and created or migrated if
 /// needed, before anything else happens.
 pub(crate) fn application(path: &Path) -> Result<Application, RegistrationError> {
     let open = || SqliteProjectRepository::open(path);
-    Ok(Application::new(Box::new(open()?), Box::new(GitInspector))
-        .with_workspace_repository(Box::new(open()?)))
+    Ok(Application::new(Box::new(open()?)).with_workspace_repository(Box::new(open()?)))
 }
 
 #[async_trait]
@@ -609,7 +511,7 @@ impl RecordApiServer for Service {
 impl Service {
     fn record_application(
         &self,
-        selection: &forge_records_rpc::RecordSelection,
+        selection: &RecordSelection,
         projects: &mut [String],
     ) -> RpcResult<forge_records_app::Application> {
         let workspace = self.record_workspace(selection, projects)?;
@@ -620,16 +522,9 @@ impl Service {
 
     fn record_workspace(
         &self,
-        selection: &forge_records_rpc::RecordSelection,
+        selection: &RecordSelection,
         projects: &mut [String],
     ) -> RpcResult<String> {
-        let cwd = selection.cwd.as_deref().map(std::path::Path::new);
-        if cwd.is_some_and(|cwd| !cwd.is_absolute()) {
-            return Err(rpc_error(RegistrationError::new(
-                "invalid-folder",
-                "client cwd must be absolute",
-            )));
-        }
         let mut project_workspace = None;
         for project in projects.iter().filter(|project| project.contains('/')) {
             let reference =
@@ -645,13 +540,7 @@ impl Service {
             }
             project_workspace = Some(reference.workspace_id);
         }
-        if selection.workspace.is_none() && project_workspace.is_none() && cwd.is_none() {
-            return Err(rpc_error(RegistrationError::new(
-                "workspace-selection-required",
-                "supply a Workspace or an absolute client cwd",
-            )));
-        }
-        let cwd = cwd.unwrap_or_else(|| std::path::Path::new("/"));
+        let cwd = client_cwd(selection, project_workspace.is_some())?;
         let workspace = self
             .application
             .select_workspace(
@@ -660,15 +549,34 @@ impl Service {
                 cwd,
             )
             .map_err(rpc_error)?;
+        // A bare Project is a Slug in the selected Workspace, never one found from the cwd.
         for project in projects {
             *project = self
                 .application
-                .select_project(Some(&workspace.id), Some(project), cwd)
+                .select_project(Some(&workspace.id), project, cwd)
                 .map_err(rpc_error)?
-                .reference;
+                .reference();
         }
         Ok(workspace.id)
     }
+}
+
+/// The client's cwd, which selects a Workspace when nothing else does.
+fn client_cwd(selection: &RecordSelection, qualified: bool) -> RpcResult<&Path> {
+    let cwd = selection.cwd.as_deref().map(Path::new);
+    if cwd.is_some_and(|cwd| !cwd.is_absolute()) {
+        return Err(rpc_error(RegistrationError::new(
+            "invalid-folder",
+            "client cwd must be absolute",
+        )));
+    }
+    if selection.workspace.is_none() && !qualified && cwd.is_none() {
+        return Err(rpc_error(RegistrationError::new(
+            "workspace-selection-required",
+            "supply a Workspace or an absolute client cwd",
+        )));
+    }
+    Ok(cwd.unwrap_or_else(|| Path::new("/")))
 }
 
 fn record_status(status: &str) -> RpcResult<RecordStatus> {
@@ -719,41 +627,69 @@ fn relationship_kind(kind: &str) -> RpcResult<forge_records_app::RecordRelations
 
 #[async_trait]
 impl ProjectApiServer for Service {
-    async fn register(
+    async fn add(
         &self,
-        request: RegisterProjectRequest,
-    ) -> RpcResult<RegisterProjectResponse> {
-        if !Path::new(&request.folder).is_absolute() || !Path::new(&request.cwd).is_absolute() {
-            return Err(rpc_error(RegistrationError::new(
-                "invalid-project-root",
-                "Project root and client cwd must be absolute paths",
-            )));
-        }
+        request: SelectedRecordRequest<ProjectAddRequest>,
+    ) -> RpcResult<ProjectResponse> {
+        let SelectedRecordRequest { selection, record } = request;
         self.application
-            .register_selected_project(
-                request.workspace.as_deref(),
-                Path::new(&request.folder),
-                &request.slug,
-                Path::new(&request.cwd),
+            .add_project(
+                selection.workspace.as_deref(),
+                &record.slug,
+                record.remote_url.as_deref(),
+                client_cwd(&selection, false)?,
             )
             .map(Into::into)
             .map_err(rpc_error)
     }
 
-    async fn here(&self, request: ProjectHereRequest) -> RpcResult<ProjectHereResponse> {
-        if !Path::new(&request.folder).is_absolute() {
-            return Err(rpc_error(RegistrationError::new(
-                "invalid-folder",
-                "client cwd must be an absolute path",
-            )));
-        }
+    async fn list(
+        &self,
+        request: SelectedRecordRequest<ProjectListRequest>,
+    ) -> RpcResult<ProjectListResponse> {
+        let selection = request.selection;
         self.application
-            .select_project(
-                request.workspace.as_deref(),
-                request.project.as_deref(),
-                Path::new(&request.folder),
+            .projects(
+                selection.workspace.as_deref(),
+                client_cwd(&selection, false)?,
+            )
+            .map(|projects| ProjectListResponse {
+                projects: projects.into_iter().map(Into::into).collect(),
+            })
+            .map_err(rpc_error)
+    }
+
+    async fn edit(
+        &self,
+        request: SelectedRecordRequest<ProjectEditRequest>,
+    ) -> RpcResult<ProjectResponse> {
+        let SelectedRecordRequest { selection, record } = request;
+        self.application
+            .edit_project(
+                selection.workspace.as_deref(),
+                &record.project,
+                record.remote_url.as_deref(),
+                client_cwd(&selection, record.project.contains('/'))?,
             )
             .map(Into::into)
+            .map_err(rpc_error)
+    }
+
+    async fn remove(
+        &self,
+        request: SelectedRecordRequest<ProjectRemoveRequest>,
+    ) -> RpcResult<ProjectRemoved> {
+        let SelectedRecordRequest { selection, record } = request;
+        self.application
+            .remove_project(
+                selection.workspace.as_deref(),
+                &record.project,
+                client_cwd(&selection, record.project.contains('/'))?,
+            )
+            .map(|reference| ProjectRemoved {
+                reference: reference.qualified(),
+                removed: true,
+            })
             .map_err(rpc_error)
     }
 }

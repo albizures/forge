@@ -1,22 +1,23 @@
 //! SQLite implementation of the application persistence boundary.
 
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use forge_records_app::{
-    NewRecord, NewTypedRecord, Project, ProjectRepository, Record, RecordComment, RecordCommentId,
-    RecordListFilter, RecordRelationship, RecordRelationshipKind, RecordRepository, RecordStatus,
-    RecordType, RecordUpdate, RecordUpdateId, RecordUpdateKind, RegistrationError,
+    NewRecord, NewTypedRecord, Record, RecordComment, RecordCommentId, RecordListFilter,
+    RecordRelationship, RecordRelationshipKind, RecordRepository, RecordStatus, RecordType,
+    RecordUpdate, RecordUpdateId, RecordUpdateKind, RegistrationError,
 };
-use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
+use rusqlite::{Connection, ErrorCode, params};
 
 mod checks;
 mod completion;
 mod database;
 mod lifecycle;
+mod projects;
 mod record_workspaces;
 mod workspaces;
 
@@ -62,6 +63,12 @@ impl SqliteProjectRepository {
         }
     }
 
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, RegistrationError> {
+        self.connection
+            .lock()
+            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))
+    }
+
     /// Runs `change` in an immediate transaction, which reserves the writer before any
     /// read, and commits it.
     fn immediate_writer<T>(
@@ -78,167 +85,6 @@ impl SqliteProjectRepository {
         let value = change(&transaction)?;
         transaction.commit().map_err(storage_error)?;
         Ok(value)
-    }
-}
-
-impl ProjectRepository for SqliteProjectRepository {
-    fn project(&self, reference: &str) -> Result<Project, RegistrationError> {
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        connection
-            .query_row(
-                "SELECT slug, registered_folder, origin_url, workspace_id, local_slug FROM projects WHERE slug = ?1",
-                [reference],
-                |row| {
-                    Ok(Project {
-                        reference: row.get(0)?,
-                        project_root: PathBuf::from(row.get::<_, String>(1)?),
-                        origin_url: row.get(2)?,
-                        workspace_id: row.get(3)?,
-                        slug: row.get(4)?,
-                    })
-                },
-            )
-            .map_err(|error| match error {
-                rusqlite::Error::QueryReturnedNoRows => {
-                    RegistrationError::new("project-not-found", "Project does not exist")
-                }
-                error => storage_error(error),
-            })
-    }
-
-    fn project_in_workspace(
-        &self,
-        workspace: &str,
-        slug: &str,
-    ) -> Result<Project, RegistrationError> {
-        let reference: Option<String> = {
-            let connection = self.connection.lock().map_err(|_| {
-                RegistrationError::new("storage", "Project storage lock is poisoned")
-            })?;
-            connection
-                .query_row(
-                    "SELECT slug FROM projects WHERE workspace_id = ?1 AND local_slug = ?2",
-                    params![workspace, slug],
-                    |row| row.get(0),
-                )
-                .optional()
-                .map_err(storage_error)?
-        };
-        self.project(&reference.ok_or_else(|| {
-            RegistrationError::new(
-                "project-not-found",
-                "Project does not exist in the selected Workspace",
-            )
-        })?)
-    }
-
-    fn register(&self, project: &Project) -> Result<Project, RegistrationError> {
-        let folder = project.project_root.to_string_lossy();
-        let mut connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        let connection = connection
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(storage_error)?;
-        let identity =
-            forge_records_app::ProjectReference::new(&project.workspace_id, &project.slug)?;
-        if project.reference.contains('/') {
-            if forge_records_app::ProjectReference::parse(&project.reference)? != identity {
-                return Err(RegistrationError::new(
-                    "invalid-project-reference",
-                    "qualified Project identity must match its Workspace and local slug",
-                ));
-            }
-        } else {
-            // Persistence identities may be opaque, but still follow the slug rules.
-            forge_records_app::ProjectReference::new(&project.workspace_id, &project.reference)?;
-        }
-        let workspace = workspaces::get(&connection, &project.workspace_id)?;
-        let canonical =
-            forge_records_app::canonical_project_root(&workspace, &project.project_root)?;
-        if canonical != project.project_root {
-            return Err(RegistrationError::new(
-                "invalid-project-root",
-                "persisted Project roots must be canonical",
-            ));
-        }
-        let result = match connection.execute(
-            "INSERT INTO projects (slug, registered_folder, origin_url, workspace_id, local_slug) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![project.reference, folder, project.origin_url, project.workspace_id, project.slug],
-        ) {
-            Ok(_) => Ok(project.clone()),
-            Err(error)
-                if matches!(
-                    error.sqlite_error_code(),
-                    Some(ErrorCode::ConstraintViolation)
-                ) =>
-            {
-                let existing = connection.query_row("SELECT slug, registered_folder, origin_url, workspace_id, local_slug FROM projects WHERE slug = ?1 OR registered_folder = ?2 OR (workspace_id = ?3 AND local_slug = ?4)", params![project.reference, folder, project.workspace_id, project.slug], |row| Ok(Project { reference: row.get(0)?, project_root: PathBuf::from(row.get::<_, String>(1)?), origin_url: row.get(2)?, workspace_id: row.get(3)?, slug: row.get(4)? })).map_err(storage_error)?;
-                if existing == *project {
-                    Ok(existing)
-                } else if existing.reference == project.reference || (existing.workspace_id == project.workspace_id && existing.slug == project.slug) {
-                    Err(RegistrationError::new(
-                        "slug-conflict",
-                        format!(
-                            "Project slug `{}` is already registered with different values",
-                            project.slug
-                        ),
-                    ))
-                } else {
-                    Err(RegistrationError::new(
-                        "folder-conflict",
-                        format!(
-                            "Project root `{folder}` is already registered as `{}`",
-                            existing.reference
-                        ),
-                    ))
-                }
-            }
-            Err(error) => Err(storage_error(error)),
-        };
-        if result.is_ok() {
-            connection.commit().map_err(storage_error)?;
-        }
-        result
-    }
-
-    fn find_containing(&self, folder: &Path) -> Result<Project, RegistrationError> {
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        let projects = connection
-            .prepare("SELECT slug, registered_folder, origin_url, workspace_id, local_slug FROM projects")
-            .map_err(storage_error)?
-            .query_map([], |row| {
-                Ok(Project {
-                    reference: row.get(0)?,
-                    project_root: PathBuf::from(row.get::<_, String>(1)?),
-                    origin_url: row.get(2)?,
-                    workspace_id: row.get(3)?,
-                    slug: row.get(4)?,
-                })
-            })
-            .map_err(storage_error)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(storage_error)?;
-        projects
-            .into_iter()
-            .filter(|project| folder.starts_with(&project.project_root))
-            .max_by_key(|project| project.project_root.components().count())
-            .ok_or_else(|| {
-                RegistrationError::new(
-                    "project-not-found",
-                    format!(
-                        "`{}` is not a Project or within a registered Project",
-                        folder.display()
-                    ),
-                )
-            })
     }
 }
 
@@ -319,12 +165,7 @@ impl RecordRepository for SqliteProjectRepository {
         let sqlite_id = transaction.last_insert_rowid();
         let id = sqlite_id.cast_unsigned();
         for slug in &record.project_slugs {
-            transaction
-                .execute(
-                    "INSERT INTO record_projects (record_id, project_slug) VALUES (?1, ?2)",
-                    params![sqlite_id, slug],
-                )
-                .map_err(storage_error)?;
+            projects::add_to_scope(&transaction, id, slug)?;
         }
         insert_update(&transaction, id, RecordUpdateKind::Created)?;
         add_generated_by_relationships(&transaction, id, &record.generated_by_ids)?;
@@ -355,12 +196,7 @@ impl RecordRepository for SqliteProjectRepository {
             .map_err(storage_error)?;
         let id = transaction.last_insert_rowid().cast_unsigned();
         for slug in &record.project_slugs {
-            transaction
-                .execute(
-                    "INSERT INTO record_projects (record_id, project_slug) VALUES (?1, ?2)",
-                    params![id.cast_signed(), slug],
-                )
-                .map_err(storage_error)?;
+            projects::add_to_scope(&transaction, id, slug)?;
         }
         insert_update(&transaction, id, RecordUpdateKind::Created)?;
         add_generated_by_relationships(&transaction, id, &record.generated_by_ids)?;
@@ -406,7 +242,7 @@ impl RecordRepository for SqliteProjectRepository {
         let task_id = transaction.last_insert_rowid().cast_unsigned();
         transaction
             .execute(
-                "INSERT INTO record_projects (record_id, project_slug) SELECT ?1, project_slug FROM record_projects WHERE record_id = ?2",
+                "INSERT INTO record_projects (record_id, workspace_id, project_slug) SELECT ?1, workspace_id, project_slug FROM record_projects WHERE record_id = ?2",
                 params![task_id.cast_signed(), spec_id.cast_signed()],
             )
             .map_err(storage_error)?;
@@ -487,12 +323,7 @@ impl RecordRepository for SqliteProjectRepository {
             .map_err(storage_error)?;
         let task_id = transaction.last_insert_rowid().cast_unsigned();
         for project_slug in project_slugs {
-            transaction
-                .execute(
-                    "INSERT INTO record_projects (record_id, project_slug) VALUES (?1, ?2)",
-                    params![task_id.cast_signed(), project_slug],
-                )
-                .map_err(storage_error)?;
+            projects::add_to_scope(&transaction, task_id, &project_slug)?;
         }
         transaction
             .execute(
@@ -575,12 +406,7 @@ impl RecordRepository for SqliteProjectRepository {
             .map_err(storage_error)?;
         let grilling_id = transaction.last_insert_rowid().cast_unsigned();
         for project_slug in &project_slugs {
-            transaction
-                .execute(
-                    "INSERT INTO record_projects (record_id, project_slug) VALUES (?1, ?2)",
-                    params![grilling_id.cast_signed(), project_slug],
-                )
-                .map_err(storage_error)?;
+            projects::add_to_scope(&transaction, grilling_id, project_slug)?;
         }
         transaction
             .execute(
@@ -626,7 +452,7 @@ impl RecordRepository for SqliteProjectRepository {
         let ids = connection.prepare(
             "SELECT record.id FROM records record
              WHERE (?1 IS NULL OR record.workspace_id = ?1)
-               AND (?2 IS NULL OR EXISTS(SELECT 1 FROM record_projects scope WHERE scope.record_id = record.id AND scope.project_slug = ?2))
+               AND (?2 IS NULL OR EXISTS(SELECT 1 FROM record_projects scope WHERE scope.record_id = record.id AND scope.workspace_id || '/' || scope.project_slug = ?2))
                AND (?3 IS NULL OR record.status = ?3)
              ORDER BY record.id DESC"
         ).map_err(storage_error)?.query_map(params![self.record_workspace, filter.project_slug, filter.status.map(status_name)], |row| row.get::<_, i64>(0))
@@ -1308,21 +1134,9 @@ fn validate_projects(
     project_slugs: &[String],
 ) -> Result<(), RegistrationError> {
     let mut workspace = None;
-    for slug in project_slugs {
-        let owner: String = connection
-            .query_row(
-                "SELECT workspace_id FROM projects WHERE slug = ?1",
-                [slug],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(storage_error)?
-            .ok_or_else(|| {
-                RegistrationError::new(
-                    "project-not-found",
-                    format!("Project `{slug}` is not registered"),
-                )
-            })?;
+    for reference in project_slugs {
+        let reference = forge_records_app::ProjectReference::parse(reference)?;
+        let owner = projects::get(connection, &reference)?.workspace_id;
         if workspace
             .as_ref()
             .is_some_and(|workspace| workspace != &owner)
@@ -1453,15 +1267,7 @@ fn load_record(connection: &Connection, id: u64) -> Result<Record, RegistrationE
             }
             error => storage_error(error),
         })?;
-    let project_slugs = connection
-        .prepare(
-            "SELECT project_slug FROM record_projects WHERE record_id = ?1 ORDER BY project_slug",
-        )
-        .map_err(storage_error)?
-        .query_map([id.cast_signed()], |row| row.get(0))
-        .map_err(storage_error)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(storage_error)?;
+    let project_slugs = projects::scope(connection, id)?;
     let status = match status.as_str() {
         "open" => RecordStatus::Open,
         "in_progress" => RecordStatus::InProgress,
@@ -1520,8 +1326,8 @@ mod tests {
     use super::SqliteProjectRepository as Repository;
     use forge_records_app::{RegistrationError, WorkspaceRepository};
 
-    // Fixture factories return the real repository; every test Project has an
-    // explicit owner. Short persistence identities keep unrelated record tests readable.
+    // Fixture factories return the real repository, selected in Workspace `test`, which owns
+    // every test Project.
     struct SqliteProjectRepository;
     impl SqliteProjectRepository {
         fn in_memory() -> Result<Repository, RegistrationError> {
@@ -1541,18 +1347,11 @@ mod tests {
         NewRecord, NewTypedRecord, Project, ProjectRepository, Record, RecordListFilter,
         RecordRelationshipKind, RecordRepository, RecordStatus, RecordType, RecordUpdateKind,
     };
-    use std::path::Path;
-    fn project(slug: &str, folder: &str) -> Project {
-        let root = std::env::temp_dir()
-            .join(format!("forge-store-projects-{}", std::process::id()))
-            .join(folder.trim_start_matches('/'));
-        std::fs::create_dir_all(&root).unwrap();
+    fn project(slug: &str) -> Project {
         Project {
-            reference: slug.into(),
             workspace_id: "test".into(),
             slug: slug.into(),
-            project_root: root.canonicalize().unwrap(),
-            origin_url: "https://example.test/repo.git".into(),
+            remote_url: None,
         }
     }
 
@@ -1563,12 +1362,12 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("records.sqlite3");
         let store = SqliteProjectRepository::open(&path).unwrap();
-        store.register(&project("alpha", "/repos/alpha")).unwrap();
+        store.add_project(&project("alpha")).unwrap();
         let task = store
             .open_typed_record(&NewTypedRecord {
                 record_type: RecordType::Task,
                 body: "bounded contention".into(),
-                project_slugs: vec!["alpha".into()],
+                project_slugs: vec!["test/alpha".into()],
                 generated_by_ids: vec![],
             })
             .unwrap();
@@ -1662,11 +1461,11 @@ mod tests {
     #[test]
     fn persists_directional_task_prerequisites_on_both_endpoints() {
         let store = SqliteProjectRepository::in_memory().unwrap();
-        store.register(&project("alpha", "/repos/alpha")).unwrap();
+        store.add_project(&project("alpha")).unwrap();
         let task = |body: &str| NewTypedRecord {
             record_type: RecordType::Task,
             body: body.into(),
-            project_slugs: vec!["alpha".into()],
+            project_slugs: vec!["test/alpha".into()],
             generated_by_ids: vec![],
         };
         let blocked = store.open_typed_record(&task("blocked")).unwrap();
@@ -1780,65 +1579,35 @@ mod tests {
     }
 
     #[test]
-    fn finds_a_project_from_its_project_root_or_descendant() {
+    fn slugs_are_unique_per_workspace_and_never_change() {
         let store = SqliteProjectRepository::in_memory().unwrap();
-        let alpha = project("alpha", "/repos/alpha");
-        store.register(&alpha).unwrap();
-        assert_eq!(store.find_containing(&alpha.project_root).unwrap(), alpha);
+        store.add_project(&project("alpha")).unwrap();
         assert_eq!(
-            store
-                .find_containing(&alpha.project_root.join("src/module"))
-                .unwrap()
-                .slug,
-            "alpha"
+            store.add_project(&project("alpha")).unwrap_err().code,
+            "project-exists"
         );
-        assert_eq!(
-            store
-                .find_containing(Path::new("/repos/outside"))
-                .unwrap_err()
-                .code,
-            "project-not-found"
-        );
-    }
-    #[test]
-    fn stores_idempotently_and_rejects_identity_conflicts() {
-        let store = SqliteProjectRepository::in_memory().unwrap();
-        let alpha = project("alpha", "/repos/alpha");
-        assert_eq!(store.register(&alpha).unwrap(), alpha);
-        assert_eq!(store.register(&alpha).unwrap(), alpha);
-        assert_eq!(
-            store
-                .register(&project("alpha", "/repos/other"))
-                .unwrap_err()
-                .code,
-            "slug-conflict"
-        );
-        assert_eq!(
-            store
-                .register(&project("other", "/repos/alpha"))
-                .unwrap_err()
-                .code,
-            "folder-conflict"
-        );
-        let nested = project("nested", "/repos/alpha/tools");
-        assert_eq!(store.register(&nested).unwrap(), nested);
+        let connection = store.connection.lock().unwrap();
+        let error = connection
+            .execute("UPDATE projects SET slug = 'beta' WHERE slug = 'alpha'", [])
+            .unwrap_err();
+        assert!(error.to_string().contains("immutable"), "{error}");
     }
     #[test]
     fn lists_records_by_scope_membership_status_and_descending_id() {
         let store = SqliteProjectRepository::in_memory().unwrap();
-        store.register(&project("alpha", "/repos/alpha")).unwrap();
-        store.register(&project("beta", "/repos/beta")).unwrap();
+        store.add_project(&project("alpha")).unwrap();
+        store.add_project(&project("beta")).unwrap();
         let alpha = store
             .open_record(&NewRecord {
                 body: "alpha".into(),
-                project_slugs: vec!["alpha".into()],
+                project_slugs: vec!["test/alpha".into()],
                 generated_by_ids: vec![],
             })
             .unwrap();
         let both = store
             .open_record(&NewRecord {
                 body: "both".into(),
-                project_slugs: vec!["alpha".into(), "beta".into()],
+                project_slugs: vec!["test/alpha".into(), "test/beta".into()],
                 generated_by_ids: vec![],
             })
             .unwrap();
@@ -1854,7 +1623,7 @@ mod tests {
         assert_eq!(
             store
                 .list_records(&RecordListFilter {
-                    project_slug: Some("alpha".into()),
+                    project_slug: Some("test/alpha".into()),
                     status: None,
                     record_type: None,
                 })
@@ -2096,7 +1865,7 @@ mod tests {
     #[test]
     fn persists_scoped_and_unscoped_open_records() {
         let store = SqliteProjectRepository::in_memory().unwrap();
-        store.register(&project("alpha", "/repos/alpha")).unwrap();
+        store.add_project(&project("alpha")).unwrap();
         assert_eq!(
             store
                 .open_record(&NewRecord {
@@ -2111,16 +1880,16 @@ mod tests {
         let record = store
             .open_record(&NewRecord {
                 body: "scoped".into(),
-                project_slugs: vec!["alpha".into()],
+                project_slugs: vec!["test/alpha".into()],
                 generated_by_ids: vec![],
             })
             .unwrap();
-        assert_eq!(record.project_slugs, ["alpha"]);
+        assert_eq!(record.project_slugs, ["test/alpha"]);
         assert_eq!(
             store
                 .open_record(&NewRecord {
                     body: "bad".into(),
-                    project_slugs: vec!["missing".into()],
+                    project_slugs: vec!["test/missing".into()],
                     generated_by_ids: vec![],
                 })
                 .unwrap_err()
@@ -2132,18 +1901,18 @@ mod tests {
     #[test]
     fn persists_typed_records_filters_them_and_opens_tasks_atomically() {
         let store = SqliteProjectRepository::in_memory().unwrap();
-        store.register(&project("alpha", "/repos/alpha")).unwrap();
+        store.add_project(&project("alpha")).unwrap();
         let spec = store
             .open_typed_record(&NewTypedRecord {
                 record_type: RecordType::Spec,
                 body: "spec".into(),
-                project_slugs: vec!["alpha".into()],
+                project_slugs: vec!["test/alpha".into()],
                 generated_by_ids: vec![],
             })
             .unwrap();
         let task = store.open_task_under_spec("task", spec.id, vec![]).unwrap();
         assert_eq!(task.record_type, RecordType::Task);
-        assert_eq!(task.project_slugs, ["alpha"]);
+        assert_eq!(task.project_slugs, ["test/alpha"]);
         assert_eq!(task.relationships[0].parent_id, spec.id);
         assert_eq!(
             store
@@ -2194,7 +1963,12 @@ mod tests {
         let store = SqliteProjectRepository::in_memory().unwrap();
         let (wayfinder, full_scope) = opens_scoped_grillings(&store);
         let alpha_task = store
-            .open_task_under_wayfinder("alpha task", wayfinder.id, Some("alpha".into()), vec![])
+            .open_task_under_wayfinder(
+                "alpha task",
+                wayfinder.id,
+                Some("test/alpha".into()),
+                vec![],
+            )
             .unwrap();
         store
             .relate_records(
@@ -2211,7 +1985,7 @@ mod tests {
             .open_typed_record(&NewTypedRecord {
                 record_type: RecordType::Task,
                 body: "gamma task".into(),
-                project_slugs: vec!["gamma".into()],
+                project_slugs: vec!["test/gamma".into()],
                 generated_by_ids: vec![],
             })
             .unwrap();
@@ -2240,14 +2014,14 @@ mod tests {
     }
 
     fn opens_scoped_grillings(store: &Repository) -> (Record, Record) {
-        store.register(&project("alpha", "/repos/alpha")).unwrap();
-        store.register(&project("beta", "/repos/beta")).unwrap();
-        store.register(&project("gamma", "/repos/gamma")).unwrap();
+        store.add_project(&project("alpha")).unwrap();
+        store.add_project(&project("beta")).unwrap();
+        store.add_project(&project("gamma")).unwrap();
         let wayfinder = store
             .open_typed_record(&NewTypedRecord {
                 record_type: RecordType::Wayfinder,
                 body: "wayfinder".into(),
-                project_slugs: vec!["alpha".into(), "beta".into()],
+                project_slugs: vec!["test/alpha".into(), "test/beta".into()],
                 generated_by_ids: vec![],
             })
             .unwrap();
@@ -2255,18 +2029,18 @@ mod tests {
             .open_grilling_under_wayfinder("full", wayfinder.id, None, vec![])
             .unwrap();
         assert_eq!(full_scope.record_type, RecordType::Grilling);
-        assert_eq!(full_scope.project_slugs, ["alpha", "beta"]);
+        assert_eq!(full_scope.project_slugs, ["test/alpha", "test/beta"]);
         assert_eq!(
             store
                 .open_grilling_under_wayfinder(
                     "subset",
                     wayfinder.id,
-                    Some(vec!["beta".into()]),
+                    Some(vec!["test/beta".into()]),
                     vec![]
                 )
                 .unwrap()
                 .project_slugs,
-            ["beta"]
+            ["test/beta"]
         );
         assert_eq!(
             store
@@ -2280,7 +2054,7 @@ mod tests {
                 .open_grilling_under_wayfinder(
                     "outside",
                     wayfinder.id,
-                    Some(vec!["gamma".into()]),
+                    Some(vec!["test/gamma".into()]),
                     vec![]
                 )
                 .unwrap_err()

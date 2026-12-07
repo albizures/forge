@@ -27,12 +27,10 @@ impl Fixture {
             std::fs::create_dir_all(&path).unwrap();
             store.create_workspace(workspace, workspace, &path).unwrap();
             store
-                .register(&Project {
-                    reference: format!("{workspace}/api"),
+                .add_project(&Project {
                     workspace_id: workspace.into(),
                     slug: "api".into(),
-                    project_root: path.canonicalize().unwrap(),
-                    origin_url: "https://example.test/api.git".into(),
+                    remote_url: Some("https://example.test/api.git".into()),
                 })
                 .unwrap();
         }
@@ -103,15 +101,11 @@ fn waits_for_preserves_endpoint_and_project_scope_eligibility() {
     use forge_records_app::RecordRelationshipKind::WaitsFor;
     let fixture = Fixture::new();
     let store = fixture.store.in_record_workspace("one").unwrap();
-    let web = fixture.root.join("one/web");
-    std::fs::create_dir_all(&web).unwrap();
     store
-        .register(&Project {
-            reference: "one/web".into(),
+        .add_project(&Project {
             workspace_id: "one".into(),
             slug: "web".into(),
-            project_root: web.canonicalize().unwrap(),
-            origin_url: "https://example.test/web.git".into(),
+            remote_url: None,
         })
         .unwrap();
     let open = |kind, scope: &[&str]| {
@@ -482,10 +476,9 @@ fn initiatives_and_projectless_maps_are_owned_and_relationships_do_not_cross_wor
 fn readiness_and_planning_remain_local_without_dispatch_configuration() {
     use forge_records_app::{Application, RecordRelationshipKind, RecordType};
     let fixture = Fixture::new();
-    let app = Application::new(
-        Box::new(SqliteProjectRepository::open(&fixture.root.join("store.sqlite")).unwrap()),
-        Box::new(NoRepositoryInspector),
-    );
+    let app = Application::new(Box::new(
+        SqliteProjectRepository::open(&fixture.root.join("store.sqlite")).unwrap(),
+    ));
     let one = app.records_in_workspace("one").unwrap();
     let two = app.records_in_workspace("two").unwrap();
     let map = one.open_wayfinder("Projectless planning", vec![]).unwrap();
@@ -597,27 +590,13 @@ fn every_record_kind_rejects_foreign_scope_and_provenance_without_partial_writes
     assert_eq!(one.show_record(child.id).unwrap().relationships.len(), 1);
 }
 
-struct NoRepositoryInspector;
-impl forge_records_app::RepositoryInspector for NoRepositoryInspector {
-    fn inspect(
-        &self,
-        _: &std::path::Path,
-    ) -> Result<Project, forge_records_app::RegistrationError> {
-        Err(forge_records_app::RegistrationError::new(
-            "no-repository",
-            "test has no repository",
-        ))
-    }
-}
-
 #[test]
 fn application_selection_uses_the_store_contract_without_changing_other_requests() {
     use forge_records_app::Application;
     let fixture = Fixture::new();
-    let app = Application::new(
-        Box::new(SqliteProjectRepository::open(&fixture.root.join("store.sqlite")).unwrap()),
-        Box::new(NoRepositoryInspector),
-    );
+    let app = Application::new(Box::new(
+        SqliteProjectRepository::open(&fixture.root.join("store.sqlite")).unwrap(),
+    ));
     let one = app.records_in_workspace("one").unwrap();
     let two = app.records_in_workspace("two").unwrap();
     let opened = one.open_task("Projectless task", None).unwrap();

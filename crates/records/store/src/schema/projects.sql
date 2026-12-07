@@ -1,17 +1,12 @@
--- slug is the immutable persistence reference that Project Scope refers to;
--- workspace_id/local_slug is the operator-facing routing identity.
+-- One row per Project: a Slug in one Workspace, and an optional Remote URL, a label stored as
+-- typed and never checked. The Workspace and Slug are the Project's identity, which Project
+-- Scope refers to, and never change.
 CREATE TABLE projects (
-    slug TEXT PRIMARY KEY NOT NULL,
-    registered_folder TEXT UNIQUE NOT NULL,
-    origin_url TEXT NOT NULL,
     workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE RESTRICT,
-    local_slug TEXT NOT NULL
+    slug TEXT NOT NULL CHECK (length(slug) BETWEEN 1 AND 64),
+    remote_url TEXT,
+    PRIMARY KEY (workspace_id, slug)
 );
-CREATE UNIQUE INDEX workspace_project_slugs ON projects(workspace_id, local_slug);
 CREATE TRIGGER project_identity_immutable
-BEFORE UPDATE OF slug, registered_folder, workspace_id, local_slug ON projects
-BEGIN SELECT RAISE(ABORT, 'Project identity, root and Workspace are immutable'); END;
-CREATE TRIGGER project_ownership_required
-BEFORE INSERT ON projects
-WHEN NEW.workspace_id IS NULL OR NEW.local_slug IS NULL OR length(trim(NEW.local_slug)) = 0
-BEGIN SELECT RAISE(ABORT, 'Project requires Workspace ownership and a local slug'); END;
+BEFORE UPDATE OF workspace_id, slug ON projects
+BEGIN SELECT RAISE(ABORT, 'Project Workspace and Slug are immutable'); END;
