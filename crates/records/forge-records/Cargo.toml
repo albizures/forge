@@ -16,8 +16,9 @@ forge-records-cli = { path = "../cli" }
 forge-records-server = { path = "../server" }
 
 [target.'cfg(unix)'.dev-dependencies]
-# The contract's client: `contract identity` and the status query as forgeup sends them.
-forge-tool-contract = { path = "../../tool-contract" }
+# The contract's client: `contract identity` and the status query as forgeup sends them; and
+# its conformance helper, run on the built binary.
+forge-tool-contract = { path = "../../tool-contract", features = ["conformance"] }
 # The contract's typed callers, called directly by tests that check the RPC endpoint.
 forge-records-rpc = { path = "../rpc" }
 # Calls methods by name, which only tests do, through the CLI's client.

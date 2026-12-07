@@ -1,9 +1,15 @@
 //! `forge-records daemon` and `forge-records contract`: the commands of the Tool Contract.
-use crate::{Caller, client::answer, failure::Failure, paths};
+use crate::{
+    Caller,
+    client::answer,
+    failure::Failure,
+    paths::{self, DATABASE},
+};
 use forge_records_rpc::DaemonApiClient;
 use serde_json::json;
 use std::{
     ffi::OsStr,
+    io::ErrorKind,
     path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -43,6 +49,33 @@ pub(crate) struct ContractArgs {
 enum ContractCommand {
     /// Print which build this is, as JSON, for forgeup
     Identity,
+    /// Put back the newest backup this build can open, if the database is from a later build
+    Restore(RestoreArgs),
+}
+
+#[derive(Debug, clap::Args)]
+struct RestoreArgs {
+    /// The daemon's directory
+    #[arg(long, value_name = "PATH")]
+    dir: PathBuf,
+}
+
+/// What `contract restore` found, and did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Restored {
+    /// There is no database to replace.
+    NoDatabase,
+    /// The database has this schema, which this build can open, and was left as it is.
+    Openable(u32),
+    /// The database, of a later schema, was set aside and a backup put in its place.
+    Replaced {
+        /// The database's schema.
+        schema: u32,
+        /// The backup's path inside the directory.
+        backup: String,
+        /// Where the database went, inside the directory.
+        set_aside: String,
+    },
 }
 
 /// What only the daemon's code can do. The `forge-records` binary supplies it from the server
@@ -56,6 +89,15 @@ pub trait Server {
     /// Fails when the daemon cannot start, such as when another holds the directory's lock or
     /// the store is refused.
     fn run_daemon(&self, directory: PathBuf, log: Option<&OsStr>) -> Result<(), Failure>;
+
+    /// Restores the store in `directory`, which exists, under the directory's lock.
+    ///
+    /// # Errors
+    ///
+    /// Fails while a daemon holds the lock, for a store the daemon would refuse, for a newer
+    /// store without a backup this build can open, and when a file cannot be read or moved.
+    /// Never with the exit that stops a supervisor.
+    fn restore(&self, directory: PathBuf) -> Result<Restored, Failure>;
 }
 
 /// `daemon run` runs the server library's daemon in the foreground, outside any runtime of the
@@ -116,11 +158,66 @@ async fn status(caller: &mut Caller<'_>) -> Result<(), Failure> {
 /// Prints the identity on one line, as JSON with or without `--json`. It reads nothing, neither
 /// the environment nor a directory.
 pub(crate) fn contract(args: &ContractArgs, caller: &mut Caller<'_>) -> Result<(), Failure> {
-    match args.command {
+    match &args.command {
         ContractCommand::Identity => {
             let json = serde_json::to_string(&caller.build.identity())
                 .map_err(|error| Failure::unknown(error.to_string()))?;
             caller.line(&json)
+        }
+        ContractCommand::Restore(args) => restore(args, caller),
+    }
+}
+
+/// Restores the directory, and prints one line. A directory that never was gets nothing, not
+/// even a lock.
+fn restore(args: &RestoreArgs, caller: &mut Caller<'_>) -> Result<(), Failure> {
+    let directory = caller.absolute(&args.dir)?;
+    match std::fs::symlink_metadata(&directory) {
+        Ok(_) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return caller.show(&json!({"restored": false, "found": "no-directory"}), || {
+                "nothing to restore: the directory does not exist.".to_owned()
+            });
+        }
+        Err(error) => {
+            return Err(Failure::refused(
+                "storage",
+                format!("the restore could not look at its directory ({error})."),
+            ));
+        }
+    }
+    match caller.server.restore(directory)? {
+        Restored::NoDatabase => {
+            caller.show(&json!({"restored": false, "found": "no-database"}), || {
+                "nothing to restore: there is no database.".to_owned()
+            })
+        }
+        Restored::Openable(schema) => caller.show(
+            &json!({"restored": false, "found": "openable", "schema": schema}),
+            || {
+                format!(
+                    "nothing to restore: {DATABASE} has schema {schema}, which this forge-records can open."
+                )
+            },
+        ),
+        Restored::Replaced {
+            schema,
+            backup,
+            set_aside,
+        } => {
+            let json = json!({
+                "restored": true,
+                "schema": schema,
+                "backup": backup,
+                "set_aside": set_aside,
+            });
+            caller.show(&json, || {
+                format!(
+                    "restored {} in place of {DATABASE}, which had schema {schema} and is now {}.",
+                    paths::printable(&backup),
+                    paths::printable(&set_aside)
+                )
+            })
         }
     }
 }

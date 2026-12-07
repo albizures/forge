@@ -3,6 +3,8 @@
 mod checks;
 mod migration;
 mod open;
+#[cfg(unix)]
+mod restore;
 
 pub use checks::{
     DAMAGED, MIGRATION_FAILED, MISSING, NOT_A_DATABASE, NOT_RECORDS, REFUSED, UNKNOWN_SCHEMA,
@@ -10,6 +12,8 @@ pub use checks::{
 };
 pub use open::SCHEMA;
 pub(crate) use open::{in_memory, open};
+#[cfg(unix)]
+pub use restore::{Restored, SET_ASIDE, restore};
 
 use std::{
     ffi::OsString,

@@ -79,8 +79,13 @@ pub(super) fn exists(path: &Path) -> Result<bool, RegistrationError> {
 /// Reads the file's header without `SQLite`, which may write to a database by opening it, and
 /// refuses one that is not a records database or that this forge-records does not know.
 pub(super) fn header(at: &Location, newest: u32) -> Result<(), RegistrationError> {
+    known(at, header_schema(at)?, newest)
+}
+
+/// Reads the file's header as [`header`] does, and returns the schema it names, whatever it is.
+pub(super) fn header_schema(at: &Location) -> Result<u32, RegistrationError> {
     match read_header(&at.path).map_err(|error| unusable(at, &error))? {
-        Header::Schema(schema) => known(at, schema, newest),
+        Header::Schema(schema) => Ok(schema),
         Header::Not(code, what) => Err(refused(at, code, what)),
     }
 }
@@ -157,7 +162,7 @@ pub(super) fn pragma(connection: &Connection, name: &str) -> rusqlite::Result<u3
         .map(i32::cast_unsigned)
 }
 
-fn known(at: &Location, schema: u32, newest: u32) -> Result<(), RegistrationError> {
+pub(super) fn known(at: &Location, schema: u32, newest: u32) -> Result<(), RegistrationError> {
     if (1..=newest).contains(&schema) {
         return Ok(());
     }

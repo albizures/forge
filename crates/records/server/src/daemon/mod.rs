@@ -9,11 +9,12 @@ mod router;
 pub use log::start_log;
 
 use crate::{Service, application};
-use directory::{DATABASE, LockedDirectory};
+use directory::{DATABASE, Lock, LockedDirectory};
 use forge_records_app::RegistrationError;
 use forge_records_rpc::{Build, DaemonStatus};
+use forge_records_store::Restored;
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
@@ -168,6 +169,18 @@ pub fn run_until_signalled(config: DaemonConfig) -> Result<(), RegistrationError
     }
     daemon.stop();
     Ok(())
+}
+
+/// `contract restore`: under the directory's lock, so never beneath a running daemon, puts back
+/// the newest backup this build can open in place of a store from a later one, and sets that
+/// store aside. The directory must exist; nothing else is made in it but the lock.
+///
+/// # Errors
+///
+/// Refuses while a daemon holds the lock, and fails as `forge_records_store::restore` does.
+pub fn restore(directory: &Path) -> Result<Restored, RegistrationError> {
+    let _lock = Lock::take(directory)?;
+    forge_records_store::restore(&directory.join(DATABASE))
 }
 
 /// Now, in milliseconds since the Unix epoch.
