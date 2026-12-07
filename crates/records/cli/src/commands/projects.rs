@@ -54,13 +54,7 @@ pub(super) async fn run(args: ProjectArgs, caller: &mut Caller<'_>) -> Result<()
                     .add(endpoint.selected(ProjectAddRequest { slug, remote_url })),
             )
             .await
-            .map_err(|failure| {
-                if failure.word == "project-exists" {
-                    failure.hint("forge-records project list")
-                } else {
-                    failure
-                }
-            })?;
+            .map_err(|failure| failure.hint_on("project-exists", "forge-records project list"))?;
             caller.show(&project, || project.reference.clone())
         }
         ProjectCommand::List => {

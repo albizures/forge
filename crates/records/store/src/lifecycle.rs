@@ -2,7 +2,7 @@
 //! `start`, only unfinished children refuse `done`, and only a Done parent refuses
 //! reopening a Done Record. Nothing else is read.
 use super::{
-    SqliteProjectRepository, dependencies_not_done_error, insert_update, load_record,
+    SqliteStore, dependencies_not_done_error, insert_update, load_record,
     record_or_transition_error, storage_error, unfinished_prerequisite_ids,
 };
 use forge_records_app::{
@@ -36,7 +36,7 @@ pub(super) fn readiness(c: &Connection, id: u64) -> Result<Readiness, Registrati
     })
 }
 
-impl SqliteProjectRepository {
+impl SqliteStore {
     /// A writer transaction on Record `id` of this Workspace.
     fn writer<T>(
         &self,

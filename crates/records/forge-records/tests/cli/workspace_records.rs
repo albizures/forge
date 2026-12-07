@@ -1,7 +1,7 @@
 //! Record commands and the typed contract are confined to the Workspace chosen by
 //! `--workspace`, a Project Reference or a Workspace Marker.
 use crate::support::{World, runtime};
-use forge_records_rpc::{RecordApiClient, RecordIdRequest, SelectedRecordRequest};
+use forge_records_rpc::{RecordApiClient, RecordIdRequest, WorkspaceRequest};
 use std::{path::Path, process::Output};
 
 fn json(output: Output) -> serde_json::Value {
@@ -512,7 +512,7 @@ fn record_commands_and_rpc_are_confined_by_explicit_or_marker_selection() {
     for workspace in ["two", "nowhere"] {
         assert!(
             runtime
-                .block_on(client.show(SelectedRecordRequest::selected(
+                .block_on(client.show(WorkspaceRequest::new(
                     workspace,
                     RecordIdRequest {
                         id: task["id"].as_u64().unwrap()
@@ -527,7 +527,7 @@ fn record_commands_and_rpc_are_confined_by_explicit_or_marker_selection() {
     ));
     assert!(
         runtime
-            .block_on(client.open_spec(SelectedRecordRequest::selected(
+            .block_on(client.open_spec(WorkspaceRequest::new(
                 "one",
                 forge_records_rpc::OpenSpecRequest {
                     body: "API conflict".into(),
@@ -543,7 +543,7 @@ fn record_commands_and_rpc_are_confined_by_explicit_or_marker_selection() {
     ] {
         assert!(
             runtime
-                .block_on(client.open_initiative(SelectedRecordRequest::selected(
+                .block_on(client.open_initiative(WorkspaceRequest::new(
                     "one",
                     forge_records_rpc::OpenRecordRequest {
                         body: "API mixed ownership".into(),
@@ -564,7 +564,7 @@ fn record_commands_and_rpc_are_confined_by_explicit_or_marker_selection() {
         before
     );
     let selected = runtime
-        .block_on(client.show(SelectedRecordRequest::selected(
+        .block_on(client.show(WorkspaceRequest::new(
             "one",
             RecordIdRequest {
                 id: task["id"].as_u64().unwrap(),

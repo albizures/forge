@@ -423,7 +423,6 @@ The failure words are stable, and skills may test for them:
 | `finding-not-found` | 1 | no Finding has this id |
 | `finding-open` | 1 | `finding reopen` of an Open Finding |
 | `finding-resolved` | 1 | `finding resolve` of a Resolved Finding |
-| `migrated-note` | 1 | `check delete` of a Check carried over from an older store |
 | `checkout-not-task` | 1 | a Checkout for a Record that is no Task |
 | `record-done` | 1 | a Checkout change on a Done Task |
 | `checkout-exists` | 1 | `checkout set` of another Checkout without `--replace` |

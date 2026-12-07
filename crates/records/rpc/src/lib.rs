@@ -7,14 +7,14 @@ pub use daemon::*;
 
 mod workspaces;
 pub use workspaces::*;
-mod record_selection;
-pub use forge_records_app::checks::{Check, CurrentVerdict, Label, NewCheck, Verdict};
+mod workspace_request;
+pub use forge_records_app::checks::{Check, CurrentVerdict, NewCheck, Verdict};
 pub use forge_records_app::findings::{
     Finding, FindingAction, FindingActivity, FindingNote, FindingState, RecordNotes,
 };
 /// The id rule that Workspace Ids and Slugs follow, which the CLI also checks in Workspace Markers.
-pub use forge_records_app::follows_the_rule;
-pub use record_selection::*;
+pub use forge_records_app::is_valid_id;
+pub use workspace_request::*;
 
 use forge_records_app::{
     Project, Record, RecordComment, RecordRelationshipKind, RecordStatus, RecordUpdate,
@@ -28,24 +28,22 @@ use serde::{Deserialize, Serialize};
 #[rpc(client, server, namespace = "project")]
 pub trait ProjectApi {
     #[method(name = "add")]
-    async fn add(
-        &self,
-        request: SelectedRecordRequest<ProjectAddRequest>,
-    ) -> RpcResult<ProjectResponse>;
+    async fn add(&self, request: WorkspaceRequest<ProjectAddRequest>)
+    -> RpcResult<ProjectResponse>;
     #[method(name = "list")]
     async fn list(
         &self,
-        request: SelectedRecordRequest<ProjectListRequest>,
+        request: WorkspaceRequest<ProjectListRequest>,
     ) -> RpcResult<ProjectListResponse>;
     #[method(name = "edit")]
     async fn edit(
         &self,
-        request: SelectedRecordRequest<ProjectEditRequest>,
+        request: WorkspaceRequest<ProjectEditRequest>,
     ) -> RpcResult<ProjectResponse>;
     #[method(name = "remove")]
     async fn remove(
         &self,
-        request: SelectedRecordRequest<ProjectRemoveRequest>,
+        request: WorkspaceRequest<ProjectRemoveRequest>,
     ) -> RpcResult<ProjectRemoved>;
 }
 #[rpc(client, server, namespace = "record")]
@@ -53,137 +51,124 @@ pub trait RecordApi {
     #[method(name = "openInitiative")]
     async fn open_initiative(
         &self,
-        request: SelectedRecordRequest<OpenRecordRequest>,
+        request: WorkspaceRequest<OpenRecordRequest>,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "ready")]
     async fn ready(
         &self,
-        request: SelectedRecordRequest<ReadyRecordsRequest>,
+        request: WorkspaceRequest<ReadyRecordsRequest>,
     ) -> RpcResult<ReadyRecordsResponse>;
     #[method(name = "open")]
-    async fn open(
-        &self,
-        request: SelectedRecordRequest<OpenRecordRequest>,
-    ) -> RpcResult<RecordResponse>;
+    async fn open(&self, request: WorkspaceRequest<OpenRecordRequest>)
+    -> RpcResult<RecordResponse>;
     #[method(name = "openSpec")]
     async fn open_spec(
         &self,
-        request: SelectedRecordRequest<OpenSpecRequest>,
+        request: WorkspaceRequest<OpenSpecRequest>,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "checkAdd")]
-    async fn check_add(&self, request: SelectedRecordRequest<CheckAddRequest>) -> RpcResult<Check>;
+    async fn check_add(&self, request: WorkspaceRequest<CheckAddRequest>) -> RpcResult<Check>;
     #[method(name = "checkDelete")]
-    async fn check_delete(&self, request: SelectedRecordRequest<NoteIdRequest>)
-    -> RpcResult<Check>;
+    async fn check_delete(&self, request: WorkspaceRequest<NoteIdRequest>) -> RpcResult<Check>;
     #[method(name = "checkList")]
     async fn check_list(
         &self,
-        request: SelectedRecordRequest<CheckListRequest>,
+        request: WorkspaceRequest<CheckListRequest>,
     ) -> RpcResult<Vec<Check>>;
     #[method(name = "findingRaise")]
     async fn finding_raise(
         &self,
-        request: SelectedRecordRequest<FindingRaiseRequest>,
+        request: WorkspaceRequest<FindingRaiseRequest>,
     ) -> RpcResult<Finding>;
     #[method(name = "findingResolve")]
     async fn finding_resolve(
         &self,
-        request: SelectedRecordRequest<FindingChangeRequest>,
+        request: WorkspaceRequest<FindingChangeRequest>,
     ) -> RpcResult<Finding>;
     #[method(name = "findingReopen")]
     async fn finding_reopen(
         &self,
-        request: SelectedRecordRequest<FindingChangeRequest>,
+        request: WorkspaceRequest<FindingChangeRequest>,
     ) -> RpcResult<Finding>;
     #[method(name = "findingList")]
     async fn finding_list(
         &self,
-        request: SelectedRecordRequest<FindingListRequest>,
+        request: WorkspaceRequest<FindingListRequest>,
     ) -> RpcResult<Vec<Finding>>;
     #[method(name = "openTask")]
     async fn open_task(
         &self,
-        request: SelectedRecordRequest<OpenTaskRequest>,
+        request: WorkspaceRequest<OpenTaskRequest>,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "openWayfinder")]
     async fn open_wayfinder(
         &self,
-        request: SelectedRecordRequest<OpenWayfinderRequest>,
+        request: WorkspaceRequest<OpenWayfinderRequest>,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "openTaskUnderSpec")]
     async fn open_task_under_spec(
         &self,
-        request: SelectedRecordRequest<OpenTaskUnderSpecRequest>,
+        request: WorkspaceRequest<OpenTaskUnderSpecRequest>,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "openTaskUnderWayfinder")]
     async fn open_task_under_wayfinder(
         &self,
-        request: SelectedRecordRequest<OpenTaskUnderWayfinderRequest>,
+        request: WorkspaceRequest<OpenTaskUnderWayfinderRequest>,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "openGrillingUnderWayfinder")]
     async fn open_grilling_under_wayfinder(
         &self,
-        request: SelectedRecordRequest<OpenGrillingUnderWayfinderRequest>,
+        request: WorkspaceRequest<OpenGrillingUnderWayfinderRequest>,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "show")]
-    async fn show(
-        &self,
-        request: SelectedRecordRequest<RecordIdRequest>,
-    ) -> RpcResult<RecordResponse>;
+    async fn show(&self, request: WorkspaceRequest<RecordIdRequest>) -> RpcResult<RecordResponse>;
     #[method(name = "list")]
     async fn list(
         &self,
-        request: SelectedRecordRequest<ListRecordsRequest>,
+        request: WorkspaceRequest<ListRecordsRequest>,
     ) -> RpcResult<ListRecordsResponse>;
     #[method(name = "edit")]
-    async fn edit(
-        &self,
-        request: SelectedRecordRequest<EditRecordRequest>,
-    ) -> RpcResult<RecordResponse>;
+    async fn edit(&self, request: WorkspaceRequest<EditRecordRequest>)
+    -> RpcResult<RecordResponse>;
     #[method(name = "start")]
-    async fn start(
-        &self,
-        request: SelectedRecordRequest<RecordIdRequest>,
-    ) -> RpcResult<RecordResponse>;
+    async fn start(&self, request: WorkspaceRequest<RecordIdRequest>) -> RpcResult<RecordResponse>;
     #[method(name = "done")]
-    async fn done(
-        &self,
-        request: SelectedRecordRequest<DoneRecordRequest>,
-    ) -> RpcResult<RecordResponse>;
+    async fn done(&self, request: WorkspaceRequest<DoneRecordRequest>)
+    -> RpcResult<RecordResponse>;
     #[method(name = "reopen")]
     async fn reopen(
         &self,
-        request: SelectedRecordRequest<ReopenRecordRequest>,
+        request: WorkspaceRequest<ReopenRecordRequest>,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "relate")]
     async fn relate(
         &self,
-        request: SelectedRecordRequest<RelateRecordRequest>,
+        request: WorkspaceRequest<RelateRecordRequest>,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "unrelate")]
     async fn unrelate(
         &self,
-        request: SelectedRecordRequest<RelateRecordRequest>,
+        request: WorkspaceRequest<RelateRecordRequest>,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "updates")]
     async fn updates(
         &self,
-        request: SelectedRecordRequest<RecordIdRequest>,
+        request: WorkspaceRequest<RecordIdRequest>,
     ) -> RpcResult<ListRecordUpdatesResponse>;
     #[method(name = "comment")]
     async fn comment(
         &self,
-        request: SelectedRecordRequest<AddRecordCommentRequest>,
+        request: WorkspaceRequest<AddRecordCommentRequest>,
     ) -> RpcResult<RecordCommentResponse>;
     #[method(name = "comments")]
     async fn comments(
         &self,
-        request: SelectedRecordRequest<RecordIdRequest>,
+        request: WorkspaceRequest<RecordIdRequest>,
     ) -> RpcResult<ListRecordCommentsResponse>;
     #[method(name = "commentDelete")]
     async fn comment_delete(
         &self,
-        request: SelectedRecordRequest<DeleteRecordCommentRequest>,
+        request: WorkspaceRequest<DeleteRecordCommentRequest>,
     ) -> RpcResult<()>;
 }
 
@@ -419,11 +404,6 @@ impl From<RecordComment> for RecordCommentResponse {
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct RecordUpdateResponse {
-    /// Historical Execution Mode changes only.
-    pub from_mode: Option<String>,
-    pub to_mode: Option<String>,
-    pub mode_actor: Option<String>,
-    pub mode_message: Option<String>,
     /// The explanation of a reopen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
@@ -438,8 +418,6 @@ pub struct RecordUpdateResponse {
     pub related_record_id: Option<u64>,
     pub relationship_kind: Option<String>,
     pub comment_id: Option<u64>,
-    pub assessment_id: Option<u64>,
-    pub finding_activity_id: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check_id: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -451,10 +429,6 @@ pub struct RecordUpdateResponse {
 impl From<RecordUpdate> for RecordUpdateResponse {
     fn from(update: RecordUpdate) -> Self {
         let mut response = Self {
-            from_mode: None,
-            to_mode: None,
-            mode_actor: None,
-            mode_message: None,
             message: None,
             previous_resolution: None,
             id: update.id.0,
@@ -465,8 +439,6 @@ impl From<RecordUpdate> for RecordUpdateResponse {
             related_record_id: None,
             relationship_kind: None,
             comment_id: None,
-            assessment_id: None,
-            finding_activity_id: None,
             check_id: None,
             finding_id: None,
             checkout: None,
@@ -474,18 +446,6 @@ impl From<RecordUpdate> for RecordUpdateResponse {
         (response.check_id, response.finding_id) = note_ids(&update.kind);
         response.checkout = checkout_update(&update.kind);
         let kind = match update.kind {
-            RecordUpdateKind::ExecutionModeChanged {
-                from,
-                to,
-                actor,
-                message,
-            } => {
-                response.from_mode = Some(from);
-                response.to_mode = Some(to);
-                response.mode_actor = Some(actor);
-                response.mode_message = Some(message);
-                "execution-mode-changed"
-            }
             RecordUpdateKind::Reopened {
                 from,
                 message,
@@ -496,18 +456,6 @@ impl From<RecordUpdate> for RecordUpdateResponse {
                 response.message = Some(message);
                 response.previous_resolution = previous_resolution;
                 "reopened"
-            }
-            RecordUpdateKind::FindingActivity { activity_id } => {
-                response.finding_activity_id = Some(activity_id);
-                "finding-activity"
-            }
-            RecordUpdateKind::CheckInvalidated { assessment_id } => {
-                response.assessment_id = Some(assessment_id);
-                "check-invalidated"
-            }
-            RecordUpdateKind::CheckAssessed { assessment_id } => {
-                response.assessment_id = Some(assessment_id);
-                "check-assessed"
             }
             RecordUpdateKind::CheckAdded { .. } => "check-added",
             RecordUpdateKind::CheckDeleted { .. } => "check-deleted",
@@ -526,7 +474,7 @@ impl From<RecordUpdate> for RecordUpdateResponse {
                 relationship_kind,
             } => {
                 response.related_record_id = Some(related_record_id);
-                response.relationship_kind = relationship_kind.map(record_relationship_kind_name);
+                response.relationship_kind = Some(record_relationship_kind_name(relationship_kind));
                 "relationship-added"
             }
             RecordUpdateKind::RelationshipRemoved {
@@ -534,7 +482,7 @@ impl From<RecordUpdate> for RecordUpdateResponse {
                 relationship_kind,
             } => {
                 response.related_record_id = Some(related_record_id);
-                response.relationship_kind = relationship_kind.map(record_relationship_kind_name);
+                response.relationship_kind = Some(record_relationship_kind_name(relationship_kind));
                 "relationship-removed"
             }
             RecordUpdateKind::CommentAdded { comment_id } => {
@@ -576,7 +524,6 @@ fn note_ids(kind: &RecordUpdateKind) -> (Option<u64>, Option<u64>) {
 fn record_relationship_kind_name(kind: RecordRelationshipKind) -> String {
     match kind {
         RecordRelationshipKind::ParentChild => "parent-child",
-        RecordRelationshipKind::DependsOn => "depends-on",
         RecordRelationshipKind::WaitsFor => "waits-for",
         RecordRelationshipKind::GeneratedBy => "generated-by",
         RecordRelationshipKind::Initiative => "initiative",
@@ -584,17 +531,6 @@ fn record_relationship_kind_name(kind: RecordRelationshipKind) -> String {
     .into()
 }
 
-fn record_type_name(record_type: forge_records_app::RecordType) -> String {
-    match record_type {
-        forge_records_app::RecordType::Generic => "generic",
-        forge_records_app::RecordType::Spec => "spec",
-        forge_records_app::RecordType::Task => "task",
-        forge_records_app::RecordType::Wayfinder => "wayfinder",
-        forge_records_app::RecordType::Grilling => "grilling",
-        forge_records_app::RecordType::Initiative => "initiative",
-    }
-    .into()
-}
 fn record_status_name(status: RecordStatus) -> String {
     match status {
         RecordStatus::Open => "open",
@@ -670,7 +606,7 @@ impl From<Record> for RecordResponse {
             open_findings: None,
             workspace_id: record.workspace_id,
             id: record.id,
-            record_type: record_type_name(record.record_type),
+            record_type: record.record_type.as_str().into(),
             body: record.body,
             project_scope: ProjectScopeRequest {
                 project_slugs: record.project_slugs,

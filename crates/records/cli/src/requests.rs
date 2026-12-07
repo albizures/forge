@@ -135,7 +135,6 @@ pub(crate) async fn request_open_task(
         .open_task(OpenTaskRequest {
             body: body.into(),
             project_slug,
-
             generated_by_ids,
         })
         .await
@@ -180,7 +179,6 @@ pub(crate) async fn request_open_task_under_wayfinder(
             body: body.into(),
             wayfinder_id,
             project_slug,
-
             generated_by_ids,
         })
         .await
@@ -506,11 +504,10 @@ fn render_completion(record: &RecordResponse, text: &mut String) {
     }
 }
 
-fn verdict_name(verdict: Option<forge_records_rpc::Verdict>) -> &'static str {
+fn verdict_name(verdict: forge_records_rpc::Verdict) -> &'static str {
     match verdict {
-        Some(forge_records_rpc::Verdict::Pass) => "pass",
-        Some(forge_records_rpc::Verdict::Fail) => "fail",
-        None => "no current verdict",
+        forge_records_rpc::Verdict::Pass => "pass",
+        forge_records_rpc::Verdict::Fail => "fail",
     }
 }
 
@@ -523,7 +520,7 @@ pub(crate) fn completion_notice(record: &RecordResponse) -> Option<String> {
         .checks
         .iter()
         .flatten()
-        .filter(|check| check.verdict == Some(forge_records_rpc::Verdict::Fail))
+        .filter(|check| check.verdict == forge_records_rpc::Verdict::Fail)
         .count();
     let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
     let open = usize::try_from(open).unwrap_or(usize::MAX);
@@ -539,31 +536,22 @@ pub(crate) fn completion_notice(record: &RecordResponse) -> Option<String> {
     }
 }
 
-/// One line per Check: ID, name, verdict, author and text, then any labels.
+/// One line per Check: ID, name, verdict, author and text.
 #[must_use]
 pub(crate) fn render_checks(checks: &[forge_records_rpc::Check]) -> String {
     checks
         .iter()
         .map(|check| {
-            let verdict = match check.verdict {
-                forge_records_rpc::Verdict::Pass => "pass",
-                forge_records_rpc::Verdict::Fail => "fail",
-            };
             format!(
-                "Check {} {} [{verdict}{}]{}: {}{}",
+                "Check {} {} [{}]{}: {}",
                 check.id,
                 check.name,
-                if check.invalidated {
-                    ", invalidated"
-                } else {
-                    ""
-                },
+                verdict_name(check.verdict),
                 check
                     .author
                     .as_deref()
                     .map_or(String::new(), |author| format!(" by {author}")),
                 check.message,
-                render_labels(&check.labels),
             )
         })
         .collect::<Vec<_>>()
@@ -581,48 +569,27 @@ pub(crate) fn render_findings(findings: &[forge_records_rpc::Finding]) -> String
                 forge_records_rpc::FindingState::Open => "open",
                 forge_records_rpc::FindingState::Resolved => "resolved",
             };
-            let mut text = format!(
-                "Finding {} [{state}]: {}{}",
-                finding.id,
-                finding.message,
-                render_labels(&finding.labels)
-            );
+            let mut text = format!("Finding {} [{state}]: {}", finding.id, finding.message);
             for activity in &finding.activities {
                 let action = match activity.action {
                     forge_records_rpc::FindingAction::Raise => "raise",
                     forge_records_rpc::FindingAction::Resolve => "resolve",
                     forge_records_rpc::FindingAction::Reopen => "reopen",
-                    forge_records_rpc::FindingAction::Note => "note",
                 };
                 let _ = write!(
                     text,
-                    "\n  {action}{}: {}{}",
+                    "\n  {action}{}: {}",
                     activity
                         .author
                         .as_deref()
                         .map_or(String::new(), |author| format!(" by {author}")),
                     activity.message,
-                    render_labels(&activity.labels)
                 );
             }
             text
         })
         .collect::<Vec<_>>()
         .join("\n\n")
-}
-
-fn render_labels(labels: &[forge_records_rpc::Label]) -> String {
-    if labels.is_empty() {
-        return String::new();
-    }
-    format!(
-        " ({})",
-        labels
-            .iter()
-            .map(|label| format!("{}={}", label.name, label.value))
-            .collect::<Vec<_>>()
-            .join(", ")
-    )
 }
 
 #[must_use]
@@ -711,16 +678,6 @@ pub(crate) fn render_record_updates(updates: &ListRecordUpdatesResponse) -> Stri
                 format!(" Check {id}")
             } else if let Some(id) = update.finding_id {
                 format!(" Finding {id}")
-            } else if let Some(id) = update.finding_activity_id {
-                format!(" Finding Activity {id}")
-            } else if let Some(id) = update.assessment_id {
-                format!(" Assessment {id}")
-            } else if let (Some(from), Some(to)) = (&update.from_mode, &update.to_mode) {
-                format!(
-                    " {from} -> {to} by {}: {}",
-                    update.mode_actor.as_deref().unwrap_or(""),
-                    update.mode_message.as_deref().unwrap_or("")
-                )
             } else if let Some(message) = &update.message {
                 format!(
                     " {} -> open: {message}{}",
@@ -788,14 +745,8 @@ mod tests {
         assert_eq!(
             render_record_updates(&ListRecordUpdatesResponse {
                 updates: vec![RecordUpdateResponse {
-                    from_mode: None,
-                    to_mode: None,
-                    mode_actor: None,
-                    mode_message: None,
                     message: None,
                     previous_resolution: None,
-                    assessment_id: None,
-                    finding_activity_id: None,
                     check_id: None,
                     finding_id: None,
                     id: 7,

@@ -8,7 +8,7 @@ pub mod prerequisites;
 mod workspaces;
 pub use workspaces::{Workspace, WorkspaceRepository};
 mod ids;
-pub use ids::{check_slug, check_workspace_id, follows_the_rule};
+pub use ids::{check_slug, check_workspace_id, is_valid_id};
 mod projects;
 pub use projects::{Project, ProjectReference, ProjectRepository};
 mod record_planning;
@@ -26,8 +26,6 @@ pub enum RecordStatus {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RecordRelationshipKind {
     ParentChild,
-    /// The prerequisite kind older Update Log entries name; never declared or stored now.
-    DependsOn,
     /// The only prerequisite link: the `from` Record cannot start until the `to` Record is Done.
     WaitsFor,
     GeneratedBy,
@@ -68,6 +66,38 @@ pub enum RecordType {
     Wayfinder,
     Grilling,
     Initiative,
+}
+
+impl RecordType {
+    const ALL: [Self; 6] = [
+        Self::Generic,
+        Self::Spec,
+        Self::Task,
+        Self::Wayfinder,
+        Self::Grilling,
+        Self::Initiative,
+    ];
+
+    /// The name stored, sent and shown.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Generic => "generic",
+            Self::Spec => "spec",
+            Self::Task => "task",
+            Self::Wayfinder => "wayfinder",
+            Self::Grilling => "grilling",
+            Self::Initiative => "initiative",
+        }
+    }
+
+    /// The Record Type named `name`, if any.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|record_type| record_type.as_str() == name)
+    }
 }
 
 /// A unit of work whose immutable type governs its scope and hierarchy.
@@ -151,30 +181,11 @@ pub struct RecordComment {
 pub enum RecordUpdateKind {
     Created,
     BodyEdited,
-    /// Historical: Execution Mode is gone; old Updates keep their wording.
-    ExecutionModeChanged {
-        from: String,
-        to: String,
-        actor: String,
-        message: String,
-    },
     /// In Progress or Done back to Open, with the explanation and the cleared resolution.
     Reopened {
         from: RecordStatus,
         message: String,
         previous_resolution: Option<String>,
-    },
-    /// Historical: an Assessment of a schema 20 Check, now the Check with that ID.
-    CheckAssessed {
-        assessment_id: u64,
-    },
-    /// Historical: an invalidated Assessment.
-    CheckInvalidated {
-        assessment_id: u64,
-    },
-    /// Historical: a schema 20 Finding activity.
-    FindingActivity {
-        activity_id: u64,
     },
     CheckAdded {
         check_id: u64,
@@ -198,13 +209,11 @@ pub enum RecordUpdateKind {
     },
     RelationshipAdded {
         related_record_id: u64,
-        /// Absent only for legacy persisted updates whose kind is unknowable.
-        relationship_kind: Option<RecordRelationshipKind>,
+        relationship_kind: RecordRelationshipKind,
     },
     RelationshipRemoved {
         related_record_id: u64,
-        /// Absent only for legacy persisted updates whose kind is unknowable.
-        relationship_kind: Option<RecordRelationshipKind>,
+        relationship_kind: RecordRelationshipKind,
     },
     CommentAdded {
         comment_id: RecordCommentId,
@@ -266,7 +275,7 @@ pub trait RecordRepository: ProjectRepository {
     }
     /// Delete a new Check and log a content-free `check-deleted` Update.
     /// # Errors
-    /// Returns `check-not-found`, `migrated-note`, scope or storage errors.
+    /// Returns `check-not-found`, scope or storage errors.
     fn delete_check(&self, _check: u64) -> Result<checks::Check, RegistrationError> {
         Err(RegistrationError::new(
             "unsupported",
@@ -297,8 +306,8 @@ pub trait RecordRepository: ProjectRepository {
     }
     /// Resolve or reopen a Finding with an activity and an Update.
     /// # Errors
-    /// Returns `finding-not-found`, `finding-open`, `finding-resolved`, `migrated-note`,
-    /// scope or storage errors.
+    /// Returns `finding-not-found`, `finding-open`, `finding-resolved`, scope or storage
+    /// errors.
     fn change_finding(
         &self,
         _finding: u64,
@@ -797,7 +806,6 @@ impl Application {
         to_id: u64,
         kind: RecordRelationshipKind,
     ) -> Result<Record, RegistrationError> {
-        reject_legacy_prerequisite_declaration(kind)?;
         self.records.relate_records(from_id, to_id, kind)
     }
 
@@ -812,7 +820,6 @@ impl Application {
         to_id: u64,
         kind: RecordRelationshipKind,
     ) -> Result<Record, RegistrationError> {
-        reject_legacy_prerequisite_declaration(kind)?;
         self.records.unrelate_records(from_id, to_id, kind)
     }
 
@@ -955,18 +962,6 @@ impl Application {
         self.records
             .delete_record_comment(id, RecordCommentId(comment_id))
     }
-}
-
-fn reject_legacy_prerequisite_declaration(
-    kind: RecordRelationshipKind,
-) -> Result<(), RegistrationError> {
-    if kind == RecordRelationshipKind::DependsOn {
-        return Err(RegistrationError::new(
-            "unsupported-relationship-kind",
-            "depends-on is no longer a prerequisite kind; use waits-for",
-        ));
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -1614,31 +1609,6 @@ mod tests {
             app.done_record(spec.id, None).unwrap_err().code,
             "children-not-done"
         );
-    }
-
-    #[test]
-    fn public_application_rejects_legacy_prerequisite_declarations_without_mutation() {
-        let app = application();
-        let blocked = app.open_task("blocked", None).unwrap();
-        let prerequisite = app.open_task("prerequisite", None).unwrap();
-        for result in [
-            app.relate_records(
-                blocked.id,
-                prerequisite.id,
-                RecordRelationshipKind::DependsOn,
-            ),
-            app.unrelate_records(
-                blocked.id,
-                prerequisite.id,
-                RecordRelationshipKind::DependsOn,
-            ),
-        ] {
-            let error = result.unwrap_err();
-            assert_eq!(error.code, "unsupported-relationship-kind");
-            assert!(error.message.contains("waits-for"), "{}", error.message);
-        }
-        assert_eq!(app.show_record(blocked.id).unwrap(), blocked);
-        assert_eq!(app.show_record(prerequisite.id).unwrap(), prerequisite);
     }
 
     #[test]

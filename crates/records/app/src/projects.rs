@@ -33,7 +33,7 @@ impl ProjectReference {
     /// # Errors
     /// Returns `invalid-project-reference` for an invalid Workspace Id or Slug.
     pub fn new(workspace_id: &str, slug: &str) -> Result<Self, RegistrationError> {
-        if !ids::follows_the_rule(workspace_id) || !ids::follows_the_rule(slug) {
+        if !ids::is_valid_id(workspace_id) || !ids::is_valid_id(slug) {
             return Err(invalid_reference(&format!("{workspace_id}/{slug}")));
         }
         Ok(Self {
@@ -128,17 +128,29 @@ impl Application {
         self.records.projects(&self.workspace(workspace)?.id)
     }
 
-    /// Resolves a Project: a qualified reference must name `workspace`, a bare Slug is in it.
-    /// Never inferred from a folder.
+    /// Resolves a Project for the scope of a Record in `workspace`: a qualified reference must
+    /// name `workspace`, a bare Slug is in it. Never inferred from a folder.
     /// # Errors
-    /// Returns `workspace-conflict`, invalid references or `project-not-found`.
-    pub fn select_project(
+    /// Returns `cross-workspace-record` for a Project of another Workspace, since a Record's
+    /// Projects share its Workspace; invalid references or `project-not-found`.
+    pub fn select_record_project(
         &self,
         workspace: &str,
         project: &str,
     ) -> Result<Project, RegistrationError> {
-        self.records
-            .project(&project_reference(workspace, project)?)
+        let reference = project_reference(workspace, project).map_err(|error| {
+            if error.code == "workspace-conflict" {
+                RegistrationError::new(
+                    "cross-workspace-record",
+                    format!(
+                        "Project `{project}` is not in Workspace `{workspace}`; a Record's Projects share its Workspace"
+                    ),
+                )
+            } else {
+                error
+            }
+        })?;
+        self.records.project(&reference)
     }
 
     /// Sets the Remote URL, or clears it with `None`.

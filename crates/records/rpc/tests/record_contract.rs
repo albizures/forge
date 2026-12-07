@@ -1,6 +1,6 @@
 use forge_records_rpc::{
     ListRecordsRequest, OpenTaskRequest, OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest,
-    SelectedRecordRequest,
+    WorkspaceRequest,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -19,13 +19,12 @@ fn check_and_finding_payloads_use_record_ownership_without_aliases() {
         assert!(serde_json::from_value::<T>(invalid).is_err());
     }
     owner_contract::<forge_records_rpc::Check>(json!({"id":1,"record_id":7,"name":"Review",
-        "verdict":"pass","message":"Read it","author":null,"created_at_millis":123,
-        "labels":[],"invalidated":false,"migrated":false}));
+        "verdict":"pass","message":"Read it","author":null,"created_at_millis":123}));
     let activity = json!({"id":1,"finding_id":1,"action":"raise","author":"reviewer",
-        "message":"Review issue","created_at_millis":123,"labels":[]});
+        "message":"Review issue","created_at_millis":123});
     owner_contract::<forge_records_rpc::Finding>(json!({"id":1,"record_id":7,"state":"open",
-        "message":"Review issue","author":"reviewer","created_at_millis":123,"labels":[],
-        "migrated":false,"activities":[activity]}));
+        "message":"Review issue","author":"reviewer","created_at_millis":123,
+        "activities":[activity]}));
 }
 
 #[test]
@@ -39,17 +38,15 @@ fn selected_requests_need_one_workspace_and_carry_no_cwd() {
         r#"{"cwd":"/one","record":7}"#,
     ] {
         assert!(
-            serde_json::from_str::<SelectedRecordRequest<forge_records_rpc::CheckListRequest>>(
-                input
-            )
-            .is_err()
+            serde_json::from_str::<WorkspaceRequest<forge_records_rpc::CheckListRequest>>(input)
+                .is_err()
         );
     }
 }
 
 fn rejects_obsolete_classification<T: DeserializeOwned + Serialize>(valid: &Value) {
     // The supported envelope must still round-trip with explicit Workspace routing.
-    let request: SelectedRecordRequest<T> = serde_json::from_value(valid.clone()).unwrap();
+    let request: WorkspaceRequest<T> = serde_json::from_value(valid.clone()).unwrap();
     assert!(
         serde_json::to_value(request)
             .unwrap()
@@ -61,7 +58,7 @@ fn rejects_obsolete_classification<T: DeserializeOwned + Serialize>(valid: &Valu
             let mut invalid = valid.clone();
             invalid[obsolete] = value;
             assert!(
-                serde_json::from_value::<SelectedRecordRequest<T>>(invalid).is_err(),
+                serde_json::from_value::<WorkspaceRequest<T>>(invalid).is_err(),
                 "obsolete {obsolete} must be rejected, not ignored"
             );
         }
@@ -71,14 +68,14 @@ fn rejects_obsolete_classification<T: DeserializeOwned + Serialize>(valid: &Valu
 fn rejects_obsolete_owner_selector<T: DeserializeOwned + Serialize>(mut valid: Value) {
     valid["workspace"] = "test".into();
     valid["record"] = 7.into();
-    let request: SelectedRecordRequest<T> = serde_json::from_value(valid.clone()).unwrap();
+    let request: WorkspaceRequest<T> = serde_json::from_value(valid.clone()).unwrap();
     assert_eq!(serde_json::to_value(request).unwrap()["record"], 7);
     for obsolete in ["task", "task_id"] {
         let mut with_alias = valid.clone();
         with_alias[obsolete] = 7.into();
-        assert!(serde_json::from_value::<SelectedRecordRequest<T>>(with_alias.clone()).is_err());
+        assert!(serde_json::from_value::<WorkspaceRequest<T>>(with_alias.clone()).is_err());
         with_alias.as_object_mut().unwrap().remove("record");
-        assert!(serde_json::from_value::<SelectedRecordRequest<T>>(with_alias).is_err());
+        assert!(serde_json::from_value::<WorkspaceRequest<T>>(with_alias).is_err());
     }
 }
 

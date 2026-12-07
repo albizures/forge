@@ -1,9 +1,6 @@
 //! Findings: optional notes describing one problem on a Record, Open or Resolved, with an
 //! append-only activity history. They never refuse or change any operation.
-use crate::{
-    Application, RegistrationError,
-    checks::{Label, author_is_blank},
-};
+use crate::{Application, RegistrationError, checks::author_is_blank};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -47,8 +44,6 @@ pub enum FindingAction {
     Raise,
     Resolve,
     Reopen,
-    /// A migrated activity that changed no state; its old action name is a label.
-    Note,
 }
 
 impl FindingAction {
@@ -59,14 +54,13 @@ impl FindingAction {
             Self::Raise => "raise",
             Self::Resolve => "resolve",
             Self::Reopen => "reopen",
-            Self::Note => "note",
         }
     }
 
     /// The action named `name`, if any.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
-        [Self::Raise, Self::Resolve, Self::Reopen, Self::Note]
+        [Self::Raise, Self::Resolve, Self::Reopen]
             .into_iter()
             .find(|action| action.as_str() == name)
     }
@@ -81,7 +75,6 @@ pub struct FindingActivity {
     pub message: String,
     pub author: Option<String>,
     pub created_at_millis: u64,
-    pub labels: Vec<Label>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -94,10 +87,6 @@ pub struct Finding {
     pub message: String,
     pub author: Option<String>,
     pub created_at_millis: u64,
-    /// Plain labels kept by the upgrade; empty for new Findings.
-    pub labels: Vec<Label>,
-    /// A migrated Resolved Finding cannot be reopened.
-    pub migrated: bool,
     /// Newest first.
     pub activities: Vec<FindingActivity>,
 }
@@ -142,8 +131,7 @@ impl Application {
     /// Resolve an Open Finding, or reopen a Resolved one, with an explanation.
     ///
     /// # Errors
-    /// Rejects invalid input, a Finding already in `to`, reopening a migrated Finding,
-    /// or storage failures.
+    /// Rejects invalid input, a Finding already in `to`, or storage failures.
     pub fn change_finding(
         &self,
         finding: u64,

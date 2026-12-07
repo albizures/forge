@@ -1,5 +1,5 @@
 //! Durable Record ownership. A scoped handle is request-local, never a saved default.
-use super::{SqliteProjectRepository, storage_error, validate_projects};
+use super::{SqliteStore, storage_error, validate_projects};
 use forge_records_app::RegistrationError;
 use rusqlite::{Connection, OptionalExtension};
 
@@ -102,7 +102,7 @@ pub(super) fn cross_workspace() -> RegistrationError {
     )
 }
 
-impl SqliteProjectRepository {
+impl SqliteStore {
     /// Selects a request-local Record boundary while sharing the same durable store.
     ///
     /// # Errors

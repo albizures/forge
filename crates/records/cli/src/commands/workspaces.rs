@@ -1,12 +1,11 @@
 //! `forge-records workspace` and `forge-records here`: Workspaces by id, and the Workspace
 //! Markers that link folders to them.
 use crate::{
-    Caller, client::answer, failure::Failure, marker, paths::printable, selection::Source,
+    Caller, client::answer, failure::Failure, marker, paths::printable_path, selection::Source,
 };
 use clap::{Args, Subcommand};
 use forge_records_rpc::{
-    ProjectApiClient, ProjectListRequest, SelectedRecordRequest, WorkspaceApiClient,
-    WorkspaceIdRequest,
+    ProjectApiClient, ProjectListRequest, WorkspaceApiClient, WorkspaceIdRequest, WorkspaceRequest,
 };
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -63,11 +62,7 @@ pub(super) async fn run(args: WorkspaceArgs, caller: &mut Caller<'_>) -> Result<
             let added = answer(WorkspaceApiClient::add(&client, WorkspaceIdRequest { id }))
                 .await
                 .map_err(|failure| {
-                    if failure.word == "workspace-exists" {
-                        failure.hint("forge-records workspace list")
-                    } else {
-                        failure
-                    }
+                    failure.hint_on("workspace-exists", "forge-records workspace list")
                 })?;
             caller.show(&added, || added.id.clone())
         }
@@ -109,20 +104,19 @@ async fn link(id: String, dir: Option<&Path>, caller: &mut Caller<'_>) -> Result
     ))
     .await
     .map_err(|failure| {
-        if failure.word == "unknown-workspace" {
-            failure.hint(format!("forge-records workspace add {id}"))
-        } else {
-            failure
-        }
+        failure.hint_on(
+            "unknown-workspace",
+            format!("forge-records workspace add {id}"),
+        )
     })?;
     if let Some(above) = marker::above(&folder)? {
         return Err(Failure::refused(
             "marker-above",
             format!(
                 "the Workspace Marker {} (Workspace {}) already covers {}; markers never nest.",
-                printable(&above.path.to_string_lossy()),
+                printable_path(&above.path),
                 above.workspace,
-                printable(&folder.to_string_lossy())
+                printable_path(&folder)
             ),
         ));
     }
@@ -134,29 +128,26 @@ async fn link(id: String, dir: Option<&Path>, caller: &mut Caller<'_>) -> Result
                 "marker-exists",
                 format!(
                     "{} already links Workspace {}.",
-                    printable(&path.to_string_lossy()),
+                    printable_path(&path),
                     existing.workspace
                 ),
             )
             .hint(format!(
                 "forge-records workspace unlink {}",
-                printable(&folder.to_string_lossy())
+                printable_path(&folder)
             )));
         }
         None => {
             std::fs::write(&path, marker::text(&id)).map_err(|error| {
                 Failure::refused(
                     "refused",
-                    format!(
-                        "{} could not be written ({error}).",
-                        printable(&path.to_string_lossy())
-                    ),
+                    format!("{} could not be written ({error}).", printable_path(&path)),
                 )
             })?;
             true
         }
     };
-    let shown = printable(&path.to_string_lossy());
+    let shown = printable_path(&path);
     caller.show(
         &json!({"workspace": id, "marker": path, "written": written}),
         || {
@@ -176,22 +167,16 @@ fn unlink(dir: Option<&Path>, caller: &mut Caller<'_>) -> Result<(), Failure> {
         if error.kind() == std::io::ErrorKind::NotFound {
             Failure::refused(
                 "no-marker",
-                format!(
-                    "{} holds no Workspace Marker.",
-                    printable(&folder.to_string_lossy())
-                ),
+                format!("{} holds no Workspace Marker.", printable_path(&folder)),
             )
         } else {
             Failure::refused(
                 "refused",
-                format!(
-                    "{} could not be removed ({error}).",
-                    printable(&path.to_string_lossy())
-                ),
+                format!("{} could not be removed ({error}).", printable_path(&path)),
             )
         }
     })?;
-    let shown = printable(&path.to_string_lossy());
+    let shown = printable_path(&path);
     caller.show(&json!({"marker": path, "removed": true}), || {
         format!("Removed {shown}")
     })
@@ -202,11 +187,11 @@ pub(super) async fn here(caller: &mut Caller<'_>) -> Result<(), Failure> {
     let selected = caller.select(&[])?;
     let list = answer(ProjectApiClient::list(
         &caller.client()?,
-        SelectedRecordRequest::selected(selected.workspace.clone(), ProjectListRequest {}),
+        WorkspaceRequest::new(selected.workspace.clone(), ProjectListRequest {}),
     ))
     .await?;
     let source = match &selected.source {
-        Source::Marker { path } => printable(&path.to_string_lossy()),
+        Source::Marker { path } => printable_path(path),
         Source::Flag | Source::ProjectReference => "--workspace".to_owned(),
     };
     caller.show(

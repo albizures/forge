@@ -3,7 +3,10 @@
 //!
 //! The file is TOML with exactly one key, `workspace = "<id>"`. Unknown keys, a missing key or
 //! an id breaking the id rule make it malformed.
-use crate::{failure::Failure, paths::printable};
+use crate::{
+    failure::Failure,
+    paths::{printable, printable_path},
+};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -82,7 +85,7 @@ fn parse(text: &str) -> Result<String, String> {
         .ok_or("no `workspace` key")?
         .as_str()
         .ok_or("`workspace` is not a string")?;
-    if forge_records_rpc::follows_the_rule(workspace) {
+    if forge_records_rpc::is_valid_id(workspace) {
         Ok(workspace.to_owned())
     } else {
         Err(format!("{workspace:?} is no Workspace Id"))
@@ -101,10 +104,7 @@ pub(crate) fn canonical_directory(folder: &Path) -> Result<PathBuf, Failure> {
     let canonical = fs::canonicalize(folder).map_err(|error| {
         Failure::refused(
             "invalid-folder",
-            format!(
-                "{} cannot be resolved ({error}).",
-                printable(&folder.to_string_lossy())
-            ),
+            format!("{} cannot be resolved ({error}).", printable_path(folder)),
         )
     })?;
     if canonical.is_dir() {
@@ -112,10 +112,7 @@ pub(crate) fn canonical_directory(folder: &Path) -> Result<PathBuf, Failure> {
     } else {
         Err(Failure::refused(
             "invalid-folder",
-            format!(
-                "{} is not a directory.",
-                printable(&canonical.to_string_lossy())
-            ),
+            format!("{} is not a directory.", printable_path(&canonical)),
         ))
     }
 }
@@ -125,7 +122,7 @@ fn invalid(path: &Path, why: &str) -> Failure {
         "marker-invalid",
         format!(
             "the Workspace Marker {} cannot be used: {}. It must hold exactly `workspace = \"<id>\"`.",
-            printable(&path.to_string_lossy()),
+            printable_path(path),
             printable(why)
         ),
     )

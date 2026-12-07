@@ -43,8 +43,8 @@ impl CheckoutChange {
             return Err(RegistrationError::new(
                 "checkout-not-task",
                 format!(
-                    "Record {id} is a {}; only a Task holds a Checkout",
-                    type_name(record.record_type)
+                    "Record {id} is a {} Record; only a Task holds a Checkout",
+                    record.record_type.as_str()
                 ),
             ));
         }
@@ -103,15 +103,4 @@ pub(crate) fn check(checkout: &Checkout) -> Result<(), RegistrationError> {
         ));
     }
     Ok(())
-}
-
-fn type_name(record_type: RecordType) -> &'static str {
-    match record_type {
-        RecordType::Generic => "generic Record",
-        RecordType::Spec => "Spec",
-        RecordType::Task => "Task",
-        RecordType::Wayfinder => "Wayfinder",
-        RecordType::Grilling => "Grilling",
-        RecordType::Initiative => "Initiative",
-    }
 }

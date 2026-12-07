@@ -23,7 +23,7 @@ pub fn check_workspace_id(text: &str) -> Result<(), RegistrationError> {
 }
 
 fn check(text: &str, what: &str) -> Result<(), RegistrationError> {
-    if follows_the_rule(text) {
+    if is_valid_id(text) {
         Ok(())
     } else {
         Err(RegistrationError::new(
@@ -37,7 +37,7 @@ fn check(text: &str, what: &str) -> Result<(), RegistrationError> {
 
 /// Whether `text` follows the id rule.
 #[must_use]
-pub fn follows_the_rule(text: &str) -> bool {
+pub fn is_valid_id(text: &str) -> bool {
     let bytes = text.as_bytes();
     (1..=LONGEST).contains(&bytes.len())
         && bytes[0].is_ascii_alphanumeric()
@@ -48,15 +48,15 @@ pub fn follows_the_rule(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::follows_the_rule;
+    use super::is_valid_id;
 
     #[test]
     fn the_rule_allows_letters_digits_dashes_and_underscores_up_to_64() {
         for good in ["a", "9", "factory", "F-1_x", &"a".repeat(64)] {
-            assert!(follows_the_rule(good), "{good}");
+            assert!(is_valid_id(good), "{good}");
         }
         for bad in ["", "-a", "_a", "a.b", "a/b", "a b", "é", &"a".repeat(65)] {
-            assert!(!follows_the_rule(bad), "{bad}");
+            assert!(!is_valid_id(bad), "{bad}");
         }
     }
 }

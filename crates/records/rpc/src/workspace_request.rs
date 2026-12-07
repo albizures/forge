@@ -3,15 +3,16 @@ use serde::{Deserialize, Serialize};
 /// A request in one Workspace: the Workspace Id the CLI chose, flattened next to the request's
 /// own fields. It carries no cwd, no path and no marker location; the daemon never selects.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct SelectedRecordRequest<T> {
+pub struct WorkspaceRequest<T> {
     pub workspace: String,
+    /// The request's own fields; flattened, so its name is not on the wire.
     #[serde(flatten)]
-    pub record: T,
+    pub payload: T,
 }
 // Serde's flattened deserializer can discard fields before the inner request's
 // deny_unknown_fields sees them. Extract the Workspace explicitly so that obsolete inputs, such
 // as a cwd, are refused rather than ignored.
-impl<'de, T: serde::de::DeserializeOwned> Deserialize<'de> for SelectedRecordRequest<T> {
+impl<'de, T: serde::de::DeserializeOwned> Deserialize<'de> for WorkspaceRequest<T> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct RequestFields;
         impl<'de> serde::de::Visitor<'de> for RequestFields {
@@ -40,17 +41,17 @@ impl<'de, T: serde::de::DeserializeOwned> Deserialize<'de> for SelectedRecordReq
             .remove("workspace")
             .ok_or_else(|| serde::de::Error::missing_field("workspace"))?;
         let workspace = serde_json::from_value(workspace).map_err(serde::de::Error::custom)?;
-        let record = serde_json::from_value(serde_json::Value::Object(fields))
+        let payload = serde_json::from_value(serde_json::Value::Object(fields))
             .map_err(serde::de::Error::custom)?;
-        Ok(Self { workspace, record })
+        Ok(Self { workspace, payload })
     }
 }
 
-impl<T> SelectedRecordRequest<T> {
-    pub fn selected(workspace: impl Into<String>, record: T) -> Self {
+impl<T> WorkspaceRequest<T> {
+    pub fn new(workspace: impl Into<String>, payload: T) -> Self {
         Self {
             workspace: workspace.into(),
-            record,
+            payload,
         }
     }
 }
