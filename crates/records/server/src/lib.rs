@@ -3,7 +3,6 @@
 //! The daemon listens on loopback by default. Binding it to a remote address
 //! exposes an unauthenticated service, so use that only on a trusted private network.
 
-mod browser;
 mod workspaces;
 
 use std::{
@@ -17,13 +16,7 @@ use std::{
 
 use tokio::io::AsyncReadExt;
 
-use axum::{
-    Router,
-    body::Body,
-    extract::Request,
-    http::{StatusCode, header},
-    routing::{get, post},
-};
+use axum::{Router, body::Body, extract::Request, http::StatusCode, routing::post};
 use forge_records_app::{
     Application, Project, RecordStatus, RecordType, RegistrationError, RepositoryInspector,
 };
@@ -937,13 +930,12 @@ fn rpc_error(error: RegistrationError) -> jsonrpsee::types::ErrorObjectOwned {
     jsonrpsee::types::ErrorObjectOwned::owned(-32001, error.message, Some(error.code))
 }
 
-/// Builds the single listener's router, including the browser and typed RPC services.
+/// Builds the single listener's router: the typed RPC service at `/rpc`, nothing else.
 ///
 /// # Panics
 ///
 /// Panics if the statically defined RPC method sets overlap.
 pub fn router(daemon: Daemon) -> Router {
-    let browser = browser::router(daemon.application.clone());
     let mut methods = SystemApiServer::into_rpc(daemon.clone());
     methods
         .merge(forge_records_rpc::WorkspaceApiServer::into_rpc(
@@ -960,40 +952,26 @@ pub fn router(daemon: Daemon) -> Router {
     let (stop_handle, server_handle) = stop_channel();
     let server_handle = Arc::new(server_handle);
 
-    Router::new()
-        .merge(browser)
-        .route(
-            "/assets/htmx.min.js",
-            get(|| async {
-                (
-                    [(
-                        header::CONTENT_TYPE,
-                        "application/javascript; charset=utf-8",
-                    )],
-                    include_str!("../assets/htmx.min.js"),
-                )
-            }),
-        )
-        .route(
-            "/rpc",
-            post(move |request: Request| {
-                let rpc_service = service_builder
-                    .clone()
-                    .build(methods.clone(), stop_handle.clone());
-                let server_handle = Arc::clone(&server_handle);
-                async move {
-                    let _keep_server_handle_alive = server_handle;
-                    rpc_service
-                        .oneshot(request)
-                        .await
-                        .map(|response| response.map(Body::new))
-                        .map_err(|error| {
-                            warn!(%error, "RPC service request failed");
-                            StatusCode::INTERNAL_SERVER_ERROR
-                        })
-                }
-            }),
-        )
+    Router::new().route(
+        "/rpc",
+        post(move |request: Request| {
+            let rpc_service = service_builder
+                .clone()
+                .build(methods.clone(), stop_handle.clone());
+            let server_handle = Arc::clone(&server_handle);
+            async move {
+                let _keep_server_handle_alive = server_handle;
+                rpc_service
+                    .oneshot(request)
+                    .await
+                    .map(|response| response.map(Body::new))
+                    .map_err(|error| {
+                        warn!(%error, "RPC service request failed");
+                        StatusCode::INTERNAL_SERVER_ERROR
+                    })
+            }
+        }),
+    )
 }
 
 /// Runs the daemon until Ctrl-C or SIGTERM requests graceful shutdown.
@@ -1510,81 +1488,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn browser_routes_render_shared_status_without_cors() {
-        let response = router(Daemon::new(test_application()))
-            .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(response.status(), 200);
-        assert!(
-            response
-                .headers()
-                .get("access-control-allow-origin")
-                .is_none()
-        );
-        let page = String::from_utf8(
-            to_bytes(response.into_body(), usize::MAX)
+    async fn former_dashboard_paths_answer_like_any_unknown_path() {
+        async fn answer(uri: &str) -> (StatusCode, Vec<u8>) {
+            let response = router(Daemon::new(test_application()))
+                .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let status = response.status();
+            let body = to_bytes(response.into_body(), usize::MAX)
                 .await
                 .unwrap()
-                .to_vec(),
-        )
-        .unwrap();
-        assert!(page.contains("src=\"/assets/htmx.min.js\""));
-        assert!(page.contains("hx-get=\"/status\""));
-        assert!(page.contains("forge"));
-
-        let response = router(Daemon::new(test_application()))
-            .oneshot(
-                Request::builder()
-                    .uri("/status")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), 200);
-        assert!(
-            response
-                .headers()
-                .get("access-control-allow-origin")
-                .is_none()
-        );
-        let fragment = String::from_utf8(
-            to_bytes(response.into_body(), usize::MAX)
-                .await
-                .unwrap()
-                .to_vec(),
-        )
-        .unwrap();
-        assert!(fragment.contains("id=\"status\""));
-        assert!(fragment.contains("forge"));
-        assert!(fragment.contains("0.1.0"));
-    }
-
-    #[tokio::test]
-    async fn htmx_asset_is_served_locally_with_javascript_content_type() {
-        let response = router(Daemon::new(test_application()))
-            .oneshot(
-                Request::builder()
-                    .uri("/assets/htmx.min.js")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), 200);
-        assert_eq!(
-            response.headers().get(header::CONTENT_TYPE).unwrap(),
-            "application/javascript; charset=utf-8"
-        );
-        let asset = String::from_utf8(
-            to_bytes(response.into_body(), usize::MAX)
-                .await
-                .unwrap()
-                .to_vec(),
-        )
-        .unwrap();
-        assert!(asset.starts_with("var htmx="));
+                .to_vec();
+            (status, body)
+        }
+        let unknown = answer("/no-such-path").await;
+        assert_eq!(unknown.0, StatusCode::NOT_FOUND);
+        for path in [
+            "/",
+            "/status",
+            "/records",
+            "/records/1",
+            "/assets/htmx.min.js",
+        ] {
+            assert_eq!(answer(path).await, unknown, "{path}");
+        }
     }
 
     #[tokio::test]

@@ -11,7 +11,6 @@ mod workspaces;
 pub use workspaces::{Workspace, WorkspaceRepository};
 mod projects;
 pub use projects::{ProjectReference, canonical_project_root, refuse_forge_folder};
-pub mod record_browsing;
 mod record_planning;
 pub use record_planning::{Readiness, RecordReadiness};
 
@@ -296,16 +295,6 @@ pub trait RecordRepository: ProjectRepository {
         Err(RegistrationError::new(
             "unsupported",
             "Record readiness unavailable",
-        ))
-    }
-
-    /// Read opening and latest Record Update timestamps without loading the Update Log.
-    /// # Errors
-    /// Returns scope, storage, or unsupported-operation failures.
-    fn record_dates(&self, _id: u64) -> Result<record_browsing::RecordDates, RegistrationError> {
-        Err(RegistrationError::new(
-            "unsupported",
-            "Record dates unavailable",
         ))
     }
 
