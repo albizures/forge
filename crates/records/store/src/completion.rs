@@ -5,11 +5,6 @@ use forge_records_app::RegistrationError;
 use forge_records_app::completion::ForcedCompletion;
 use rusqlite::{Connection, OptionalExtension};
 
-pub(super) fn schema(c: &Connection) -> Result<(), RegistrationError> {
-    c.execute_batch(include_str!("schema/forced_completions.sql"))
-        .map_err(storage_error)
-}
-
 pub(super) fn load(c: &Connection, id: u64) -> Result<Option<ForcedCompletion>, RegistrationError> {
     c.query_row("SELECT update_id, actor, resolution, bypassed_gates_json FROM forced_completions WHERE record_id = ?1", [id.cast_signed()], |r| {
         let json: String = r.get(3)?;

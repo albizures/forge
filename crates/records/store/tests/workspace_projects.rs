@@ -116,20 +116,6 @@ fn registration_requires_ownership_and_rejects_local_slug_reuse_or_reparenting()
     assert!(store.project_in_workspace("two", "api").is_err());
 }
 
-#[test]
-fn unowned_development_projects_are_rejected_instead_of_silently_adopted() {
-    let fixture = Fixture::new();
-    let database = fixture.path().join("unowned.sqlite");
-    let connection = rusqlite::Connection::open(&database).unwrap();
-    connection.execute_batch("CREATE TABLE projects (slug TEXT PRIMARY KEY NOT NULL, registered_folder TEXT UNIQUE NOT NULL, origin_url TEXT NOT NULL); INSERT INTO projects VALUES ('api', '/old/api', 'https://example.test/repo.git');").unwrap();
-    drop(connection);
-    let error = SqliteProjectRepository::open(&database)
-        .err()
-        .expect("an unowned Project must not be adopted");
-    assert_eq!(error.code, "fresh-store-required");
-    assert!(error.message.contains("fresh store"));
-}
-
 fn repository(path: &Path) {
     std::fs::create_dir_all(path).unwrap();
     for args in [

@@ -7,11 +7,6 @@ use forge_records_app::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
-pub(super) fn schema(c: &Connection) -> Result<(), RegistrationError> {
-    c.execute_batch(include_str!("schema/notes.sql"))
-        .map_err(storage_error)
-}
-
 fn labels(text: &str) -> rusqlite::Result<Vec<Label>> {
     serde_json::from_str(text).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))

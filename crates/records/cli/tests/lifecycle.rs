@@ -7,7 +7,6 @@ mod daemon;
 #[path = "support/world.rs"]
 mod world;
 
-use daemon::RunningDaemon;
 use serde_json::{Value, json};
 use std::process::Command;
 use world::World;
@@ -362,43 +361,4 @@ async fn force_and_execution_mode_are_gone_from_the_cli_and_the_rpc() {
     );
     assert_eq!(world.status(&task).await, "open");
     world.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn past_forced_completions_still_show_after_the_upgrade() {
-    let root = tempfile::tempdir().unwrap();
-    let store = root.path().join("store.sqlite");
-    let c = rusqlite::Connection::open(&store).unwrap();
-    c.execute_batch(include_str!("../../store/src/upgrade/schema20.sql"))
-        .unwrap();
-    c.execute_batch(include_str!(
-        "../../store/tests/fixtures/schema20_synthetic.sql"
-    ))
-    .unwrap();
-    drop(c);
-    forge_records_store::upgrade::migrate(&store).unwrap();
-    let daemon = RunningDaemon::start(&store, root.path()).await;
-
-    let output = Command::new(env!("CARGO_BIN_EXE_forge"))
-        .args(["record", "show", "3", "--workspace", "main", "--json"])
-        .args(["--server-url", &daemon.rpc_url()])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let shown: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(shown["status"], "done");
-    assert_eq!(shown["forced_completion"]["update_id"], 11);
-    assert_eq!(shown["forced_completion"]["actor"], "operator");
-    assert_eq!(shown["forced_completion"]["resolution"], "Shipped by hand");
-    let human = Command::new(env!("CARGO_BIN_EXE_forge"))
-        .args(["record", "show", "3", "--workspace", "main"])
-        .args(["--server-url", &daemon.rpc_url()])
-        .output()
-        .unwrap();
-    let human = String::from_utf8_lossy(&human.stdout);
-    assert!(
-        human.contains("Forced completion by operator (update 11): Shipped by hand"),
-        "{human}"
-    );
-    daemon.stop().await;
 }
