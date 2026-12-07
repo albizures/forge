@@ -70,8 +70,6 @@ pub(crate) struct RemoveWorkspace {
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct WorkspaceRemoved {
     pub(crate) id: Id,
-    /// False when no such Workspace was registered, as after an earlier attempt.
-    pub(crate) removed: bool,
 }
 
 impl Operation for RemoveWorkspace {

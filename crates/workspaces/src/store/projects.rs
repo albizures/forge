@@ -113,20 +113,20 @@ impl Store {
         })
     }
 
-    /// Removes a Project's registration, refused while it has a Managed Worktree. Returns false
-    /// when the Workspace has no such Project.
-    pub(crate) fn remove_project(&self, workspace: &Workspace, slug: &Id) -> Result<bool, Failure> {
+    /// Removes a Project's registration, refused while it has a Managed Worktree, and refused with
+    /// `unknown-project` when the Workspace has no such Project.
+    pub(crate) fn remove_project(&self, workspace: &Workspace, slug: &Id) -> Result<(), Failure> {
         self.write(|transaction| {
             current(transaction, workspace)?;
             if find(transaction, workspace, slug)?.is_none() {
-                return Ok(false);
+                return Err(unknown(workspace, slug).into());
             }
             worktrees::none_remain(transaction, workspace, Some(slug), "removed")?;
             transaction.execute(
                 "DELETE FROM projects WHERE workspace = ?1 AND slug = ?2",
                 (workspace.id.as_str(), slug.as_str()),
             )?;
-            Ok(true)
+            Ok(())
         })
     }
 

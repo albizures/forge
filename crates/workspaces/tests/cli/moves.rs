@@ -163,11 +163,16 @@ fn a_workspace_is_removed_with_its_projects() {
         .refused(1, "unknown-workspace");
     // The Repositories stay where they are.
     assert!(root.join("forge/.git").is_dir());
-    // Sending it again, as a client does whose answer was lost, changes nothing.
+    // Removing it again, or a typo, is refused rather than reported as done.
     assert_eq!(
-        person.run(&["workspace", "remove", "factory"]).ok(),
-        "no Workspace factory is registered: nothing was removed\n"
+        person
+            .run(&["workspace", "remove", "factory"])
+            .refused(1, "unknown-workspace"),
+        "no Workspace factory is registered on this machine.\nhint: forge-workspaces workspace list\n"
     );
+    person
+        .run(&["workspace", "remove", "factory", "--json"])
+        .refused_json(1, "unknown-workspace");
     // The id and the root are free again, with none of the old Projects.
     person
         .run(&["workspace", "add", "factory", arg(&root)])
@@ -330,14 +335,14 @@ fn a_project_without_managed_worktrees_is_removed() {
         1
     );
     assert!(root.join("libs/engine/.git").is_dir());
-    // Sending it again, as a client does whose answer was lost, changes nothing.
-    assert_eq!(
-        world
-            .person()
-            .run(&["project", "remove", "factory/engine"])
-            .ok(),
-        "no Project factory/engine is registered: nothing was removed\n"
-    );
+    // Removing it again, or a typo, is refused rather than reported as done.
+    world
+        .person()
+        .run(&["project", "remove", "factory/engine"])
+        .refused(1, "unknown-project");
+    person
+        .run(&["project", "remove", "engine", "--json"])
+        .refused_json(1, "unknown-project");
     // The selector rules hold as for every Project command.
     world
         .person()

@@ -100,17 +100,17 @@ impl Store {
         })
     }
 
-    /// Removes a Workspace and its Projects together, refused while it has a Managed Worktree.
-    /// Returns false when no such Workspace was registered.
-    pub(crate) fn remove_workspace(&self, id: &Id) -> Result<bool, Failure> {
+    /// Removes a Workspace and its Projects together, refused while it has a Managed Worktree, and
+    /// refused with `unknown-workspace` when no such Workspace is registered.
+    pub(crate) fn remove_workspace(&self, id: &Id) -> Result<(), Failure> {
         self.write(|transaction| {
             let Some(workspace) = find(transaction, id)? else {
-                return Ok(false);
+                return Err(unknown(id).into());
             };
             worktrees::none_remain(transaction, &workspace, None, "removed")?;
             transaction.execute("DELETE FROM projects WHERE workspace = ?1", [id.as_str()])?;
             transaction.execute("DELETE FROM workspaces WHERE id = ?1", [id.as_str()])?;
-            Ok(true)
+            Ok(())
         })
     }
 

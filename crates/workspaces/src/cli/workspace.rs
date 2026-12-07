@@ -128,15 +128,9 @@ fn r#move(args: MoveArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
 
 fn remove(args: RemoveArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     let removed = caller.client()?.call(&RemoveWorkspace { id: args.id })?;
-    let json = json!({"workspace": removed.id, "removed": removed.removed});
+    // `removed` is always true: a Workspace that is not registered is refused.
+    let json = json!({"workspace": removed.id, "removed": true});
     caller.show(&json, || {
-        if removed.removed {
-            format!("removed Workspace {} and its Projects\n", removed.id)
-        } else {
-            format!(
-                "no Workspace {} is registered: nothing was removed\n",
-                removed.id
-            )
-        }
+        format!("removed Workspace {} and its Projects\n", removed.id)
     })
 }

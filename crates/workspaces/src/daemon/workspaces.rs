@@ -86,11 +86,9 @@ pub(super) fn remove(
 ) -> Result<WorkspaceRemoved, Failure> {
     let id = Id::parse(Kind::Workspace, &request.id)?;
     let _lane = shared.mutation_lane();
-    let removed = shared.store.remove_workspace(&id)?;
-    if removed {
-        tracing::info!(workspace = %id, "workspace removed");
-    }
-    Ok(WorkspaceRemoved { id, removed })
+    shared.store.remove_workspace(&id)?;
+    tracing::info!(workspace = %id, "workspace removed");
+    Ok(WorkspaceRemoved { id })
 }
 
 fn text(root: &Path) -> Result<&str, Failure> {

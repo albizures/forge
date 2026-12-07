@@ -90,12 +90,13 @@ forge-workspaces project info forge
 - `workspace add <id> [<root>]` takes the current directory when no root is given. The root must
   be an existing directory, is kept with symbolic links resolved, and may not lie inside another
   Workspace's root, hold one, or lie inside a Worktree Root. Adding the same id with the same root
-  again changes nothing and succeeds.
+  again changes nothing and succeeds (`"added":false`).
 - `project add <slug> [<path>]` takes the current directory when no path is given. The Repository
   must be inside the Workspace Root, at any depth, once links are resolved, and must be the top
   level of a repository's main worktree: a subdirectory of a repository, a linked worktree, a bare
   repository, a path inside the Worktree Root and a path registered as another Project are refused.
-  Its path is kept relative to the root, so `workspace move` carries it along.
+  Its path is kept relative to the root, so `workspace move` carries it along. Adding the same
+  Slug with the same path and Setup Hook again changes nothing and succeeds (`"added":false`).
 - A Workspace Root that is itself a repository's top level can be a Project with path `.`, and
   repositories nested in it further Projects.
 - The same repository in two Workspaces needs two clones, one in each root.
@@ -121,9 +122,9 @@ forge-workspaces workspace remove factory
 - All four `move` and `remove` commands are refused with `managed-worktrees-exist` while the Project
   or Workspace has Managed Worktrees, in any state. Remove those first; there is no `--force`.
 - `workspace remove` removes its Projects with it. No `remove` touches a folder.
-- Repeating a `move` or `remove` that is already done succeeds and says so (`"moved":false`,
-  `"removed":false`). A `remove` of a Workspace or Project that is not registered succeeds the same
-  way, so check the id you type.
+- Repeating a `move` that is already done succeeds and says so (`"moved":false`). A `move` or
+  `remove` of a Workspace or Project that is not registered is refused with `unknown-workspace` or
+  `unknown-project`, so repeating a `remove` that is done, or a typo'd id, never reports success.
 
 With `--json`, a Project is shown as
 

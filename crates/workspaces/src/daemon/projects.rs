@@ -98,13 +98,10 @@ pub(super) fn r#move(shared: &Shared, request: &MoveProject) -> Result<ProjectMo
 pub(super) fn remove(shared: &Shared, request: &RemoveProject) -> Result<ProjectRemoved, Failure> {
     let _lane = shared.mutation_lane();
     let (workspace, slug) = select::slug(shared, &request.scope, &request.project)?;
-    let removed = shared.store.remove_project(&workspace, &slug)?;
-    if removed {
-        tracing::info!(workspace = %workspace.id, project = %slug, "project removed");
-    }
+    shared.store.remove_project(&workspace, &slug)?;
+    tracing::info!(workspace = %workspace.id, project = %slug, "project removed");
     Ok(ProjectRemoved {
         reference: format!("{}/{slug}", workspace.id),
-        removed,
     })
 }
 
