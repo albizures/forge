@@ -47,7 +47,7 @@ class SkillPortabilityTests(unittest.TestCase):
                 validate_links(package)
 
     def test_rejects_checkout_and_sibling_dependencies(self):
-        for link in ("../../docs/manual.md", "../forge/SKILL.md", "missing.md"):
+        for link in ("../../docs/manual.md", "../forge-records/SKILL.md", "missing.md"):
             with self.subTest(link=link), tempfile.TemporaryDirectory() as root:
                 package = Path(root) / "skill"
                 package.mkdir()
@@ -85,7 +85,7 @@ class SkillPortabilityTests(unittest.TestCase):
 
     def test_tracker_skills_teach_no_removed_behaviour(self):
         documents = [
-            SKILLS / "forge" / "SKILL.md",
+            *sorted((SKILLS / "forge-records").glob("*.md")),
             *sorted((SKILLS / "forge-workspaces").glob("*.md")),
             *sorted((SKILLS / "spec").glob("*.md")),
         ]
