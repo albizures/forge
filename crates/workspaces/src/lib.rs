@@ -18,6 +18,7 @@ mod linked;
 mod paths;
 mod repositories;
 mod roots;
+mod safety;
 mod selection;
 mod store;
 mod wire;

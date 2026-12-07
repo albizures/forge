@@ -47,6 +47,11 @@ fn a_new_branch_from_a_base_makes_a_ready_linked_worktree_at_the_fixed_path() {
                 "path": arg(&path),
                 "state": "ready",
                 "branch": "feat/t1",
+                "safety": {
+                    "facts": ["clean", "head-in-remote-branch"],
+                    "blockers": [],
+                    "removable": true,
+                },
             },
             "created": true,
         })
@@ -187,7 +192,14 @@ fn rerunning_create_returns_a_ready_worktree_unchanged_unless_the_branch_differs
     let path = worktree_path(&root, "forge", "t1");
     std::fs::write(path.join("work.txt"), "kept").unwrap();
     let again = person.json(&["worktree", "create", "forge", "t1", "--branch", "b1"]);
-    assert_eq!(again["worktree"], first["worktree"]);
+    let mut unchanged = first["worktree"].clone();
+    // Only its safety reflects the new file.
+    unchanged["safety"] = json!({
+        "facts": ["dirty", "head-in-remote-branch"],
+        "blockers": ["dirty"],
+        "removable": false,
+    });
+    assert_eq!(again["worktree"], unchanged);
     assert_eq!(again["created"], false);
     assert_eq!(
         person
@@ -369,7 +381,24 @@ fn parallel_creates_of_different_worktree_ids_on_one_repository_all_succeed() {
     );
 }
 
+/// The safety of a clean Managed Worktree, by whether its HEAD was pushed.
+fn pushed_or_not(pushed: bool) -> serde_json::Value {
+    if pushed {
+        json!({"facts": ["clean", "head-in-remote-branch"], "blockers": [], "removable": true})
+    } else {
+        json!({
+            "facts": ["clean", "head-not-in-remote-branch"],
+            "blockers": ["head-not-in-remote-branch"],
+            "removable": false,
+        })
+    }
+}
+
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario: three worktrees seen through info and list"
+)]
 fn info_and_list_read_the_branch_live_and_list_filters_by_project() {
     let world = World::new();
     let (root, _) = factory(&world);
@@ -406,6 +435,7 @@ fn info_and_list_read_the_branch_live_and_list_filters_by_project() {
             "path": arg(&worktree_path(&root, slug, id)),
             "state": "ready",
             "branch": branch,
+            "safety": pushed_or_not(slug == "forge"),
         })
     };
     assert_eq!(
@@ -421,7 +451,8 @@ fn info_and_list_read_the_branch_live_and_list_filters_by_project() {
              worktree id  t2\n\
              path         {}\n\
              state        ready\n\
-             branch       (none)\n",
+             branch       (none)\n\
+             safety       clean, head-in-remote-branch: removable\n",
             arg(&worktree_path(&root, "forge", "t2"))
         )
     );
@@ -458,7 +489,7 @@ fn info_and_list_read_the_branch_live_and_list_filters_by_project() {
             .unwrap()
             .split_whitespace()
             .collect::<Vec<_>>(),
-        ["PROJECT", "WORKTREE", "STATE", "BRANCH", "PATH"]
+        ["PROJECT", "WORKTREE", "STATE", "BRANCH", "SAFETY", "PATH"]
     );
     assert!(
         listed.contains("factory/forge  t2        ready  (none)"),

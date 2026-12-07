@@ -4,7 +4,10 @@ use crate::{
     paths::printable,
     wire::{
         recover::RecoverWorktree,
-        worktree::{CreateWorktree, ListWorktrees, ShowWorktree, State, Worktree},
+        worktree::{
+            CreateWorktree, Fact, ListWorktrees, RemoveWorktree, Safety, ShowWorktree, State,
+            Worktree,
+        },
     },
 };
 use serde_json::json;
@@ -28,6 +31,8 @@ enum Command {
     Info(InfoArgs),
     /// List the Workspace's Managed Worktrees, with the branch at each HEAD
     List(ListArgs),
+    /// Remove a Managed Worktree and its folder, keeping its branch. Refused if it could lose work
+    Remove(RemoveArgs),
 }
 
 #[derive(clap::Args)]
@@ -75,13 +80,53 @@ struct ListArgs {
     project: Option<String>,
 }
 
+#[derive(clap::Args)]
+struct RemoveArgs {
+    /// The Project: a Slug, or a Project Reference <workspace-id>/<slug>
+    project: String,
+    /// The Worktree Id
+    worktree_id: String,
+    /// Remove it even if it is dirty, unpushed or unknown. Never deletes its branch, a locked
+    /// worktree, or anything through a link
+    #[arg(long)]
+    force: bool,
+}
+
 pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     match args.command {
         Command::Create(args) => create(args, caller),
         Command::Recover(args) => recover(args, caller),
         Command::Info(args) => info(args, caller),
         Command::List(args) => list(args, caller),
+        Command::Remove(args) => remove(args, caller),
     }
+}
+
+fn remove(args: RemoveArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    let removed = caller.client()?.call(&RemoveWorktree {
+        scope: caller.scope()?,
+        project: args.project,
+        id: args.worktree_id,
+        force: args.force,
+    })?;
+    let worktree = removed.worktree;
+    let json = json!({"worktree": worktree, "deleted_folder": removed.deleted_folder});
+    caller.show(&json, || {
+        let path = printable(&worktree.path);
+        let (project, id) = (&worktree.project, &worktree.id);
+        if !removed.deleted_folder {
+            return format!(
+                "removed Managed Worktree {project} {id}; nothing was deleted at {path}\n"
+            );
+        }
+        let kept = worktree
+            .branch
+            .as_deref()
+            .map_or_else(String::new, |branch| {
+                format!("; its branch {} is kept", printable(branch))
+            });
+        format!("removed Managed Worktree {project} {id} at {path}{kept}\n")
+    })
 }
 
 fn create(args: CreateArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
@@ -154,12 +199,18 @@ fn info(args: InfoArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     let json = json!({"worktree": worktree});
     caller.show(&json, || {
         format!(
-            "project      {}\nworktree id  {}\npath         {}\nstate        {}\nbranch       {}\n",
+            "project      {}\nworktree id  {}\npath         {}\nstate        {}\nbranch       {}\nsafety       {}: {}\n",
             worktree.project,
             worktree.id,
             printable(&worktree.path),
             worktree.state.text(),
             branch(&worktree),
+            facts(&worktree.safety.facts),
+            if worktree.safety.removable {
+                "removable".to_owned()
+            } else {
+                format!("blocked by {}", facts(&worktree.safety.blockers))
+            },
         )
     })
 }
@@ -177,7 +228,7 @@ fn list(args: ListArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
                 listed.workspace
             );
         }
-        let rows: Vec<[String; 5]> = listed
+        let rows: Vec<[String; 6]> = listed
             .worktrees
             .iter()
             .map(|worktree| {
@@ -186,11 +237,12 @@ fn list(args: ListArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
                     worktree.id.to_string(),
                     worktree.state.text().to_owned(),
                     branch(worktree),
+                    removable(&worktree.safety),
                     printable(&worktree.path),
                 ]
             })
             .collect();
-        let heading = ["PROJECT", "WORKTREE", "STATE", "BRANCH", "PATH"].map(str::to_owned);
+        let heading = ["PROJECT", "WORKTREE", "STATE", "BRANCH", "SAFETY", "PATH"].map(str::to_owned);
         let width = |column: usize| {
             std::iter::once(&heading)
                 .chain(&rows)
@@ -198,21 +250,23 @@ fn list(args: ListArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
                 .max()
                 .unwrap_or_default()
         };
-        let widths = [width(0), width(1), width(2), width(3)];
+        let widths = [width(0), width(1), width(2), width(3), width(4)];
         let mut shown = String::new();
         for row in std::iter::once(&heading).chain(&rows) {
             let _ = writeln!(
                 shown,
-                "{:w0$}  {:w1$}  {:w2$}  {:w3$}  {}",
+                "{:w0$}  {:w1$}  {:w2$}  {:w3$}  {:w4$}  {}",
                 row[0],
                 row[1],
                 row[2],
                 row[3],
                 row[4],
+                row[5],
                 w0 = widths[0],
                 w1 = widths[1],
                 w2 = widths[2],
                 w3 = widths[3],
+                w4 = widths[4],
             );
         }
         shown
@@ -225,4 +279,22 @@ fn branch(worktree: &Worktree) -> String {
         .branch
         .as_deref()
         .map_or_else(|| "(none)".to_owned(), printable)
+}
+
+/// Facts as they are printed, in their order.
+fn facts(facts: &[Fact]) -> String {
+    facts
+        .iter()
+        .map(|fact| fact.text())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Whether a Managed Worktree is removable without `--force`, or what blocks it.
+fn removable(safety: &Safety) -> String {
+    if safety.removable {
+        "removable".to_owned()
+    } else {
+        format!("blocked: {}", facts(&safety.blockers))
+    }
 }

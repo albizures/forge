@@ -71,6 +71,7 @@ pub(super) fn recover(
             id: id.clone(),
             state,
         },
+        Some(&repository),
     );
     let setup_hook = match state {
         State::HookPending => setup_hook(
