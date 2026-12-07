@@ -8,6 +8,7 @@ use std::{
 };
 
 pub(crate) const SOCKET: &str = "records.sock";
+pub(crate) const DATABASE: &str = "records.sqlite3";
 
 pub(crate) type Env = BTreeMap<OsString, OsString>;
 

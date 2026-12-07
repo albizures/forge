@@ -6,7 +6,7 @@ mod process;
 
 pub use process::DaemonProcess;
 
-use forge_records_cli::{Build, Client, Failure, Invocation, Limits, Server};
+use forge_records_cli::{Build, Client, Failure, Invocation, Limits, Restored, Server};
 use forge_records_server::{Daemon, DaemonConfig};
 use jsonrpsee::core::client::ClientT;
 use serde_json::Value;
@@ -152,6 +152,10 @@ struct NoServer;
 impl Server for NoServer {
     fn run_daemon(&self, _: PathBuf, _: Option<&OsStr>) -> Result<(), Failure> {
         panic!("tests run `daemon run` as a process")
+    }
+
+    fn restore(&self, _: PathBuf) -> Result<Restored, Failure> {
+        panic!("tests run `contract restore` as a process")
     }
 }
 

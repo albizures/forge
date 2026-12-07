@@ -25,6 +25,8 @@ pub use database::{
     BACKUPS, DAMAGED, MIGRATION_FAILED, MISSING, NOT_A_DATABASE, NOT_RECORDS, REFUSED, SCHEMA,
     UNKNOWN_SCHEMA, WRITE_AHEAD_LOG, needs_operator,
 };
+#[cfg(unix)]
+pub use database::{Restored, SET_ASIDE, restore};
 
 /// SQLite-backed Project and Record storage.
 pub struct SqliteProjectRepository {
