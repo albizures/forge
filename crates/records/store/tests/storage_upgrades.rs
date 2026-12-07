@@ -1,9 +1,6 @@
 //! The 20 to 21 step, driven through the store's offline upgrade entry point on a
 //! synthetic schema 20 store built from the frozen contract.
-use forge_records_app::{
-    ManagedWorktreeRepository, RecordRelationshipKind, RecordRepository, RecordStatus,
-    RecordUpdateKind, WorktreeClaimState,
-};
+use forge_records_app::{RecordRelationshipKind, RecordRepository, RecordStatus, RecordUpdateKind};
 use forge_records_store::{SqliteProjectRepository, upgrade};
 use rusqlite::Connection;
 use std::{
@@ -232,36 +229,45 @@ fn a_synthetic_schema_20_store_upgrades_to_21_and_keeps_everything_else() {
     );
     assert_eq!(store.readiness(4).unwrap().blocked_by, [2]);
     assert!(store.readiness(5).unwrap().may_start());
-    // Worktree Claims in every state and the Setup Hook come through as they were.
+    // Worktree Claims in every state and the Setup Hook come through as they were. No
+    // code reads them any more; the tables stay until the schema-1 baseline drops them.
+    let kept = Connection::open(&copy).unwrap();
+    let claims = kept
+        .prepare("SELECT record_id, path, state FROM worktree_claims ORDER BY record_id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<Vec<(i64, String, String)>, _>>()
+        .unwrap();
     assert_eq!(
-        store
-            .worktree_claims()
-            .unwrap()
-            .into_iter()
-            .map(|c| (c.record_id, c.path, c.state))
-            .collect::<Vec<_>>(),
+        claims,
         [
             (
                 2,
                 "/srv/main/alpha/.forge/worktrees/2".into(),
-                WorktreeClaimState::Active
+                "active".into()
             ),
             (
                 4,
                 "/srv/main/alpha/.forge/worktrees/4".into(),
-                WorktreeClaimState::CleanupRequired
+                "cleanup-required".into()
             ),
             (
                 10,
                 "/srv/main/alpha/.forge/worktrees/10".into(),
-                WorktreeClaimState::Reserving
+                "reserving".into()
             ),
         ]
     );
-    assert_eq!(
-        store.project_setup_hook("alpha").unwrap().as_deref(),
-        Some("scripts/setup.sh")
-    );
+    let hook: String = kept
+        .query_row(
+            "SELECT setup_hook FROM project_managed_worktree_configuration WHERE project_slug = 'alpha'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(hook, "scripts/setup.sh");
+    drop(kept);
 
     drop(store);
 

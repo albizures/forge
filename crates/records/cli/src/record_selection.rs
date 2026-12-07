@@ -60,25 +60,6 @@ macro_rules! requests {
         }
     }
 }
-macro_rules! worktree_requests {
-    ($($local:ident => $method:ident($request:ty) -> $response:ty;)+) => {
-        impl RecordClient {
-            $(pub(super) async fn $local(&self, record: $request) -> Result<$response, jsonrpsee::core::client::Error> {
-                forge_records_rpc::WorktreeApiClient::$method(&self.client, SelectedRecordRequest { selection: self.selection.clone(), record }).await
-            })+
-        }
-    }
-}
-worktree_requests! {
-    worktree_setup_hook => setup_hook_set(forge_records_rpc::SetProjectSetupHookRequest) -> ();
-    worktree_setup_hook_show => setup_hook_show(forge_records_rpc::ShowProjectSetupHookRequest) -> forge_records_rpc::ProjectSetupHookResponse;
-    worktree_create => create(forge_records_rpc::CreateManagedWorktreeRequest) -> forge_records_rpc::ManagedWorktreeResponse;
-    worktree_recover => recover(RecordIdRequest) -> forge_records_rpc::ManagedWorktreeResponse;
-    worktree_info => info(RecordIdRequest) -> forge_records_rpc::ManagedWorktreeResponse;
-    worktree_list => list(forge_records_rpc::ListManagedWorktreesRequest) -> forge_records_rpc::ListManagedWorktreesResponse;
-    worktree_remove => remove(forge_records_rpc::RemoveManagedWorktreeRequest) -> ();
-    worktree_doctor => doctor(forge_records_rpc::ListManagedWorktreesRequest) -> forge_records_rpc::WorktreeDoctorResponse;
-}
 requests! {
     check_add(forge_records_rpc::CheckAddRequest) -> forge_records_rpc::Check;
     check_delete(forge_records_rpc::NoteIdRequest) -> forge_records_rpc::Check;

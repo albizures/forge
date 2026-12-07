@@ -1,6 +1,6 @@
 use forge_records_app::{
-    Application, ManagedWorktreeRepository, Project, ProjectRepository, RegistrationError,
-    RepositoryInspector, WorkspaceRepository,
+    Application, Project, ProjectRepository, RegistrationError, RepositoryInspector,
+    WorkspaceRepository,
 };
 use forge_records_store::SqliteProjectRepository;
 use std::{
@@ -179,20 +179,6 @@ fn workspace_project_references_keep_identical_local_slugs_and_configuration_ind
     assert_eq!(
         store.project("two/api").unwrap().project_root,
         two.canonicalize().unwrap()
-    );
-    store
-        .set_project_setup_hook("one/api", Some("echo one"))
-        .unwrap();
-    store
-        .set_project_setup_hook("two/api", Some("echo two"))
-        .unwrap();
-    assert_eq!(
-        store.project_setup_hook("one/api").unwrap().as_deref(),
-        Some("echo one")
-    );
-    assert_eq!(
-        store.project_setup_hook("two/api").unwrap().as_deref(),
-        Some("echo two")
     );
     assert_eq!(
         store.remove_workspace("one").unwrap_err().code,

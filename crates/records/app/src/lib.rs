@@ -14,13 +14,6 @@ pub use projects::{ProjectReference, canonical_project_root, refuse_forge_folder
 pub mod record_browsing;
 mod record_planning;
 pub use record_planning::{Readiness, RecordReadiness};
-mod worktrees;
-pub use worktrees::{
-    ManagedWorktreeAdapter, ManagedWorktreeInfo, ManagedWorktreeRepository, WorktreeClaim,
-    WorktreeClaimState, WorktreeDoctorReport, WorktreeSafetyAssessment, WorktreeSafetyFact,
-    default_task_branch, is_worktree_eligible, managed_worktree_path,
-    validate_managed_worktree_placement,
-};
 
 /// A Project registered with Forge.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -567,8 +560,6 @@ pub trait RecordRepository: ProjectRepository {
 pub struct Application {
     workspaces: Option<Box<dyn WorkspaceRepository>>,
     records: Box<dyn RecordRepository>,
-    managed_worktrees: Option<Box<dyn ManagedWorktreeRepository>>,
-    worktree_adapter: Option<Box<dyn ManagedWorktreeAdapter>>,
     inspector: std::sync::Arc<dyn RepositoryInspector>,
 }
 
@@ -582,31 +573,12 @@ impl Application {
         Self {
             records,
             workspaces: None,
-            managed_worktrees: None,
-            worktree_adapter: None,
-            inspector: inspector.into(),
-        }
-    }
-
-    /// Creates an application with managed Worktree persistence and server operations enabled.
-    #[must_use]
-    pub fn with_managed_worktrees(
-        records: Box<dyn RecordRepository>,
-        managed_worktrees: Box<dyn ManagedWorktreeRepository>,
-        worktree_adapter: Box<dyn ManagedWorktreeAdapter>,
-        inspector: Box<dyn RepositoryInspector>,
-    ) -> Self {
-        Self {
-            records,
-            workspaces: None,
-            managed_worktrees: Some(managed_worktrees),
-            worktree_adapter: Some(worktree_adapter),
             inspector: inspector.into(),
         }
     }
 
     /// Creates a request-local application for Record operations in one Workspace.
-    /// Dispatch, provider configuration and Worktree operations are deliberately unavailable
+    /// Dispatch and provider configuration are deliberately unavailable
     /// by this record-only composition; it never changes the daemon's default selection.
     ///
     /// # Errors
@@ -615,8 +587,6 @@ impl Application {
         Ok(Self {
             records: self.records.records_in_workspace(workspace)?,
             workspaces: None,
-            managed_worktrees: None,
-            worktree_adapter: None,
             inspector: self.inspector.clone(),
         })
     }
@@ -1622,32 +1592,6 @@ mod tests {
             }),
             Box::new(Inspector),
         )
-    }
-
-    #[test]
-    fn worktree_eligibility_requires_an_unfinished_single_project_task() {
-        let mut record = Record {
-            workspace_id: "test".into(),
-            id: 7,
-            record_type: RecordType::Task,
-            body: "task".into(),
-            project_slugs: vec!["alpha".into()],
-            status: RecordStatus::Open,
-            completion_resolution: None,
-            relationships: vec![],
-        };
-        assert!(is_worktree_eligible(&record));
-        assert_eq!(
-            managed_worktree_path(Path::new("/"), "alpha", record.id),
-            PathBuf::from("/.forge/worktrees/alpha/7")
-        );
-        record.status = RecordStatus::InProgress;
-        assert!(is_worktree_eligible(&record));
-        record.status = RecordStatus::Done;
-        assert!(!is_worktree_eligible(&record));
-        record.status = RecordStatus::Open;
-        record.project_slugs.push("beta".into());
-        assert!(!is_worktree_eligible(&record));
     }
 
     #[test]

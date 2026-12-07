@@ -25,7 +25,7 @@ fn git(directory: &Path, args: &[&str]) {
     assert!(output.status.success(), "{output:?}");
 }
 
-/// A Workspace with one Project whose Setup Hook leaves a marker when it runs.
+/// A Workspace with one Project.
 struct World {
     root: tempfile::TempDir,
 }
@@ -61,14 +61,6 @@ impl World {
 
     fn store(&self) -> SqliteProjectRepository {
         SqliteProjectRepository::open(&self.path("store.sqlite")).unwrap()
-    }
-
-    fn hook_marker(&self) -> PathBuf {
-        self.path("hook-ran")
-    }
-
-    fn worktree_root(&self) -> PathBuf {
-        self.path("workspace").join(".forge")
     }
 
     async fn daemon(&self) -> Running {
@@ -144,17 +136,6 @@ impl Running {
 async fn a_restarted_daemon_with_eligible_records_starts_nothing() {
     let world = World::new();
     let daemon = world.daemon().await;
-    let marker = world.hook_marker();
-    daemon
-        .json(&[
-            "project",
-            "setup-hook",
-            "set",
-            "--project",
-            "test/api",
-            &format!("touch '{}'", marker.display()),
-        ])
-        .await;
     let first = daemon.open_task("First").await;
     let second = daemon.open_task("Second").await;
     let eligible = [first, second];
@@ -177,12 +158,6 @@ async fn a_restarted_daemon_with_eligible_records_starts_nothing() {
         for (record, before) in eligible.iter().zip(&before) {
             assert_eq!(&daemon.observed(record).await, before);
         }
-        let claims = daemon
-            .json(&["worktree", "list", "--workspace", "test"])
-            .await;
-        assert_eq!(claims, json!({"worktrees": []}));
-        assert!(!world.worktree_root().exists());
-        assert!(!marker.exists());
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     daemon.stop().await;
@@ -242,6 +217,29 @@ async fn dispatch_profiles_and_unstick_are_gone_from_the_cli_and_the_rpc() {
         "agent_profile_preview",
         "agent_profile_register",
         "record_recoverRetainedWork",
+    ] {
+        assert_eq!(
+            daemon.rpc_error_code(method).await,
+            jsonrpsee::types::error::METHOD_NOT_FOUND_CODE,
+            "{method}"
+        );
+    }
+    daemon.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn worktree_methods_are_gone_from_the_rpc() {
+    let world = World::new();
+    let daemon = world.daemon().await;
+    for method in [
+        "worktree_setupHookSet",
+        "worktree_setupHookShow",
+        "worktree_create",
+        "worktree_recover",
+        "worktree_info",
+        "worktree_list",
+        "worktree_remove",
+        "worktree_doctor",
     ] {
         assert_eq!(
             daemon.rpc_error_code(method).await,

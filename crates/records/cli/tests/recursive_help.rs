@@ -28,6 +28,8 @@ fn full_recursive_help_contains_leaf_details_and_inherited_flags_offline() {
     assert!(output.contains("=== forge record list ==="));
     assert!(output.contains("=== forge workspace"));
     assert!(!output.contains("=== forge help"));
+    assert!(!output.contains("=== forge worktree"));
+    assert!(!output.contains("=== forge project"));
     let leaf = help(&["help", "record", "list", "--all"]);
     assert!(leaf.contains("Usage: forge record list"));
     assert!(leaf.contains("--workspace"));
@@ -42,21 +44,17 @@ fn subtree_nested_and_leaf_paths_are_bounded() {
     assert!(output.starts_with("=== forge workspace ==="));
     assert!(output.contains("=== forge workspace list ==="));
     assert!(!output.contains("=== forge record"));
-    let nested = help(&["help", "project", "setup-hook", "--all"]);
-    assert!(nested.starts_with("=== forge project setup-hook ==="));
-    assert!(nested.contains("=== forge project setup-hook set ==="));
-    assert!(!nested.contains("=== forge worktree"));
+    let nested = help(&["help", "record", "check", "--all"]);
+    assert!(nested.starts_with("=== forge record check ==="));
+    assert!(nested.contains("=== forge record check add ==="));
+    assert!(!nested.contains("=== forge record finding"));
     let leaf = help(&["help", "record", "list", "--all"]);
     assert_eq!(leaf.matches("=== forge").count(), 1);
 }
 
 #[test]
 fn ordinary_help_remains_equivalent() {
-    for path in [
-        vec![],
-        vec!["workspace"],
-        vec!["project", "setup-hook", "set"],
-    ] {
+    for path in [vec![], vec!["workspace"], vec!["record", "check", "add"]] {
         let mut ordinary = path.clone();
         ordinary.push("--help");
         let mut command = vec!["help"];
@@ -89,5 +87,25 @@ fn workspace_selectors_are_parsed_but_never_resolved() {
         vec!["help", "workspace", "--all", "--workspace", "nonexistent"],
     ] {
         assert_eq!(help(&args), expected);
+    }
+}
+
+#[test]
+fn worktree_and_setup_hook_commands_are_unknown() {
+    for args in [
+        vec!["worktree", "list"],
+        vec!["worktree", "create", "42", "--base", "main"],
+        vec!["project", "setup-hook", "show", "--project", "alpha"],
+        vec!["help", "worktree", "--all"],
+        vec!["help", "project", "setup-hook", "--all"],
+    ] {
+        let output = forge(&args);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("unrecognized subcommand") || stderr.contains("unrecognized command"),
+            "{stderr}"
+        );
     }
 }

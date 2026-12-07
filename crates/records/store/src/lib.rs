@@ -7,11 +7,9 @@ use std::{
 };
 
 use forge_records_app::{
-    ManagedWorktreeRepository, NewRecord, NewTypedRecord, Project, ProjectRepository, Record,
-    RecordComment, RecordCommentId, RecordListFilter, RecordRelationship, RecordRelationshipKind,
-    RecordRepository, RecordStatus, RecordType, RecordUpdate, RecordUpdateId, RecordUpdateKind,
-    RegistrationError, WorktreeClaim, WorktreeClaimState, is_worktree_eligible,
-    managed_worktree_path,
+    NewRecord, NewTypedRecord, Project, ProjectRepository, Record, RecordComment, RecordCommentId,
+    RecordListFilter, RecordRelationship, RecordRelationshipKind, RecordRepository, RecordStatus,
+    RecordType, RecordUpdate, RecordUpdateId, RecordUpdateKind, RegistrationError,
 };
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 
@@ -168,7 +166,6 @@ impl SqliteProjectRepository {
         checks::schema(connection)?;
         migrate_record_status_schema(connection)?;
         migrate_record_updates_schema(connection)?;
-        migrate_managed_worktree_schema(connection)?;
         workspaces::initialize(connection)?;
         record_workspaces::initialize(connection)?;
         Ok(())
@@ -248,8 +245,7 @@ impl ProjectRepository for SqliteProjectRepository {
                 ));
             }
         } else {
-            // Persistence identities may be opaque, but are also used as path
-            // components by existing Worktree consumers. Keep those components safe.
+            // Persistence identities may be opaque, but still follow the slug rules.
             forge_records_app::ProjectReference::new(&project.workspace_id, &project.reference)?;
         }
         let workspace = workspaces::get(&connection, &project.workspace_id)?;
@@ -306,20 +302,6 @@ impl ProjectRepository for SqliteProjectRepository {
             .connection
             .lock()
             .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        // Inside a claimed checkout, the claim's Project; its path may lie under another
-        // Project's root, so it goes before the deepest-root rule.
-        let claimed: Option<String> = connection
-            .prepare("SELECT project_slug, path FROM worktree_claims")
-            .map_err(storage_error)?
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })
-            .map_err(storage_error)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(storage_error)?
-            .into_iter()
-            .find(|(_, path)| folder.starts_with(path))
-            .map(|(slug, _)| slug);
         let projects = connection
             .prepare("SELECT slug, registered_folder, origin_url, workspace_id, local_slug FROM projects")
             .map_err(storage_error)?
@@ -335,14 +317,6 @@ impl ProjectRepository for SqliteProjectRepository {
             .map_err(storage_error)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(storage_error)?;
-        if let Some(project) = claimed.and_then(|slug| {
-            projects
-                .iter()
-                .find(|project| project.reference == slug)
-                .cloned()
-        }) {
-            return Ok(project);
-        }
         projects
             .into_iter()
             .filter(|project| folder.starts_with(&project.project_root))
@@ -356,242 +330,6 @@ impl ProjectRepository for SqliteProjectRepository {
                     ),
                 )
             })
-    }
-}
-
-fn workspace_worktree_path(
-    connection: &Connection,
-    record_id: u64,
-) -> Result<PathBuf, RegistrationError> {
-    let record = load_record(connection, record_id)?;
-    if record.record_type != RecordType::Task || record.project_slugs.len() != 1 {
-        return Err(RegistrationError::new(
-            "worktree-ineligible-record",
-            "Managed Worktrees require a single-Project Task",
-        ));
-    }
-    let (root, slug): (String, String) = connection.query_row(
-        "SELECT w.root, p.local_slug FROM projects p JOIN workspaces w ON w.id = p.workspace_id WHERE p.slug = ?1 AND p.workspace_id = ?2",
-        params![record.project_slugs[0], record.workspace_id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    ).map_err(storage_error)?;
-    Ok(managed_worktree_path(Path::new(&root), &slug, record_id))
-}
-
-impl ManagedWorktreeRepository for SqliteProjectRepository {
-    fn worktree_path(&self, record_id: u64) -> Result<PathBuf, RegistrationError> {
-        self.record_workspace(record_id)?;
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        workspace_worktree_path(&connection, record_id)
-    }
-
-    fn set_project_setup_hook(
-        &self,
-        project_slug: &str,
-        hook: Option<&str>,
-    ) -> Result<(), RegistrationError> {
-        if hook.is_some_and(|hook| hook.trim().is_empty()) {
-            return Err(RegistrationError::new(
-                "invalid-setup-hook",
-                "Project Setup Hook must not be blank",
-            ));
-        }
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        let exists: bool = connection
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM projects WHERE slug = ?1)",
-                [project_slug],
-                |row| row.get(0),
-            )
-            .map_err(storage_error)?;
-        if !exists {
-            return Err(RegistrationError::new(
-                "project-not-found",
-                "Project does not exist",
-            ));
-        }
-        if let Some(hook) = hook {
-            connection.execute("INSERT INTO project_managed_worktree_configuration (project_slug, setup_hook) VALUES (?1, ?2) ON CONFLICT(project_slug) DO UPDATE SET setup_hook = excluded.setup_hook", params![project_slug, hook]).map_err(storage_error)?;
-        } else {
-            connection
-                .execute(
-                    "DELETE FROM project_managed_worktree_configuration WHERE project_slug = ?1",
-                    [project_slug],
-                )
-                .map_err(storage_error)?;
-        }
-        Ok(())
-    }
-
-    fn project_setup_hook(&self, project_slug: &str) -> Result<Option<String>, RegistrationError> {
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        let exists: bool = connection
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM projects WHERE slug = ?1)",
-                [project_slug],
-                |row| row.get(0),
-            )
-            .map_err(storage_error)?;
-        if !exists {
-            return Err(RegistrationError::new(
-                "project-not-found",
-                "Project does not exist",
-            ));
-        }
-        connection.query_row("SELECT setup_hook FROM project_managed_worktree_configuration WHERE project_slug = ?1", [project_slug], |row| row.get(0)).optional().map_err(storage_error)
-    }
-
-    fn recover_worktree_claim(
-        &self,
-        record_id: u64,
-        path: &Path,
-    ) -> Result<WorktreeClaim, RegistrationError> {
-        self.record_workspace(record_id)?;
-        let mut connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        let tx = connection.transaction().map_err(storage_error)?;
-        let record = load_record(&tx, record_id)?;
-        if !is_worktree_eligible(&record) {
-            return Err(RegistrationError::new(
-                "worktree-ineligible-record",
-                "Recovery requires an Open or In Progress single-Project Task",
-            ));
-        }
-        if load_worktree_claim(&tx, record_id)?.is_some() {
-            return Err(RegistrationError::new(
-                "worktree-claim-exists",
-                "Task already has a Worktree Claim",
-            ));
-        }
-        let slug = &record.project_slugs[0];
-        if workspace_worktree_path(&tx, record_id)? != path {
-            return Err(RegistrationError::new(
-                "recovery-path-changed",
-                "Recovery requires the fixed Workspace-rooted Managed Worktree path",
-            ));
-        }
-        tx.execute("INSERT INTO worktree_claims (record_id, project_slug, path, state) VALUES (?1, ?2, ?3, 'active')", params![record_id.cast_signed(), slug, path.to_string_lossy()]).map_err(storage_error)?;
-        let claim = load_worktree_claim(&tx, record_id)?.expect("inserted claim");
-        tx.commit().map_err(storage_error)?;
-        Ok(claim)
-    }
-
-    fn reserve_worktree_claim(&self, record_id: u64) -> Result<WorktreeClaim, RegistrationError> {
-        self.record_workspace(record_id)?;
-        let mut connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        let transaction = connection.transaction().map_err(storage_error)?;
-        if let Some(claim) = load_worktree_claim(&transaction, record_id)? {
-            return Ok(claim);
-        }
-        let record = load_record(&transaction, record_id)?;
-        if !is_worktree_eligible(&record) {
-            return Err(RegistrationError::new(
-                "worktree-ineligible-record",
-                "a Managed Worktree requires an Open or In Progress Task scoped to exactly one Project",
-            ));
-        }
-        let path = workspace_worktree_path(&transaction, record_id)?;
-        let project_slug = record
-            .project_slugs
-            .into_iter()
-            .next()
-            .expect("eligible Record has one Project");
-        transaction.execute("INSERT INTO worktree_claims (record_id, project_slug, path, state) VALUES (?1, ?2, ?3, 'reserving')", params![record_id.cast_signed(), project_slug, path.to_string_lossy()]).map_err(|error| if matches!(error.sqlite_error_code(), Some(ErrorCode::ConstraintViolation)) { RegistrationError::new("worktree-claim-exists", "Record already has a Worktree Claim") } else { storage_error(error) })?;
-        let claim =
-            load_worktree_claim(&transaction, record_id)?.expect("inserted Claim is visible");
-        transaction.commit().map_err(storage_error)?;
-        Ok(claim)
-    }
-
-    fn activate_worktree_claim(&self, record_id: u64) -> Result<WorktreeClaim, RegistrationError> {
-        self.record_workspace(record_id)?;
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        connection
-            .execute(
-                "UPDATE worktree_claims SET state = 'active' WHERE record_id = ?1",
-                [record_id.cast_signed()],
-            )
-            .map_err(storage_error)?;
-        load_worktree_claim(&connection, record_id)?.ok_or_else(|| {
-            RegistrationError::new("worktree-claim-not-found", "Record has no Worktree Claim")
-        })
-    }
-
-    fn require_worktree_claim_cleanup(
-        &self,
-        record_id: u64,
-    ) -> Result<WorktreeClaim, RegistrationError> {
-        self.record_workspace(record_id)?;
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        let changed = connection.execute("UPDATE worktree_claims SET state = 'cleanup-required' WHERE record_id = ?1 AND state != 'cleanup-required'", [record_id.cast_signed()]).map_err(storage_error)?;
-        if changed == 0 && load_worktree_claim(&connection, record_id)?.is_none() {
-            return Err(RegistrationError::new(
-                "worktree-claim-not-found",
-                "Record has no Worktree Claim",
-            ));
-        }
-        load_worktree_claim(&connection, record_id)?.ok_or_else(|| {
-            RegistrationError::new("worktree-claim-not-found", "Record has no Worktree Claim")
-        })
-    }
-
-    fn worktree_claim(&self, record_id: u64) -> Result<Option<WorktreeClaim>, RegistrationError> {
-        self.record_workspace(record_id)?;
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        load_worktree_claim(&connection, record_id)
-    }
-
-    fn worktree_claims(&self) -> Result<Vec<WorktreeClaim>, RegistrationError> {
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        connection.prepare("SELECT c.record_id, c.project_slug, c.path, c.state FROM worktree_claims c JOIN records r ON r.id = c.record_id WHERE (?1 IS NULL OR r.workspace_id = ?1) ORDER BY c.record_id").map_err(storage_error)?.query_map([self.record_workspace.as_deref()], worktree_claim_from_row).map_err(storage_error)?.collect::<Result<Vec<_>, _>>().map_err(storage_error)
-    }
-
-    fn delete_worktree_claim(&self, record_id: u64) -> Result<(), RegistrationError> {
-        self.record_workspace(record_id)?;
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        if connection
-            .execute(
-                "DELETE FROM worktree_claims WHERE record_id = ?1",
-                [record_id.cast_signed()],
-            )
-            .map_err(storage_error)?
-            == 0
-        {
-            return Err(RegistrationError::new(
-                "worktree-claim-not-found",
-                "Record has no Worktree Claim",
-            ));
-        }
-        Ok(())
     }
 }
 
@@ -1266,50 +1004,6 @@ impl RecordRepository for SqliteProjectRepository {
             .collect::<Result<Vec<_>, _>>()
             .map_err(storage_error)
     }
-}
-
-fn worktree_claim_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<WorktreeClaim> {
-    let state: String = row.get(3)?;
-    let state = match state.as_str() {
-        "reserving" => WorktreeClaimState::Reserving,
-        "active" => WorktreeClaimState::Active,
-        "cleanup-required" => WorktreeClaimState::CleanupRequired,
-        _ => return Err(rusqlite::Error::InvalidQuery),
-    };
-    Ok(WorktreeClaim {
-        record_id: row.get::<_, i64>(0)?.cast_unsigned(),
-        project_slug: row.get(1)?,
-        path: PathBuf::from(row.get::<_, String>(2)?),
-        state,
-    })
-}
-
-fn load_worktree_claim(
-    connection: &Connection,
-    record_id: u64,
-) -> Result<Option<WorktreeClaim>, RegistrationError> {
-    connection
-        .query_row(
-            "SELECT record_id, project_slug, path, state FROM worktree_claims WHERE record_id = ?1",
-            [record_id.cast_signed()],
-            worktree_claim_from_row,
-        )
-        .optional()
-        .map_err(storage_error)
-}
-
-fn migrate_managed_worktree_schema(connection: &Connection) -> Result<(), RegistrationError> {
-    connection.execute_batch(
-        "CREATE TABLE IF NOT EXISTS project_managed_worktree_configuration (
-            project_slug TEXT PRIMARY KEY NOT NULL REFERENCES projects(slug), setup_hook TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS worktree_claims (
-            record_id INTEGER PRIMARY KEY NOT NULL REFERENCES records(id),
-            project_slug TEXT NOT NULL REFERENCES projects(slug), path TEXT NOT NULL UNIQUE,
-            state TEXT NOT NULL CHECK (state IN ('reserving', 'active', 'cleanup-required'))
-        );
-        CREATE INDEX IF NOT EXISTS worktree_claims_requiring_cleanup ON worktree_claims(state) WHERE state = 'cleanup-required';",
-    ).map_err(storage_error)
 }
 
 fn relationship_kind_name(kind: RecordRelationshipKind) -> &'static str {
@@ -1995,12 +1689,11 @@ mod tests {
         }
     }
     use forge_records_app::{
-        ManagedWorktreeRepository, NewRecord, NewTypedRecord, Project, ProjectRepository, Record,
-        RecordListFilter, RecordRelationshipKind, RecordRepository, RecordStatus, RecordType,
-        RecordUpdateKind,
+        NewRecord, NewTypedRecord, Project, ProjectRepository, Record, RecordListFilter,
+        RecordRelationshipKind, RecordRepository, RecordStatus, RecordType, RecordUpdateKind,
     };
     use std::{
-        path::{Path, PathBuf},
+        path::Path,
         time::{SystemTime, UNIX_EPOCH},
     };
     fn project(slug: &str, folder: &str) -> Project {
@@ -2843,62 +2536,5 @@ mod tests {
         let error = SqliteProjectRepository::open(&path).err().unwrap();
         assert_eq!(error.code, "fresh-store-required");
         std::fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn persists_project_hooks_and_workspace_worktree_claim_lifecycle() {
-        let store = SqliteProjectRepository::in_memory().unwrap();
-        store.register(&project("alpha", "/repos/alpha")).unwrap();
-        store
-            .set_project_setup_hook("alpha", Some("cargo test"))
-            .unwrap();
-        assert_eq!(
-            store.project_setup_hook("alpha").unwrap().as_deref(),
-            Some("cargo test")
-        );
-
-        let task = store
-            .open_typed_record(&NewTypedRecord {
-                record_type: RecordType::Task,
-                body: "task".into(),
-                project_slugs: vec!["alpha".into()],
-                generated_by_ids: vec![],
-            })
-            .unwrap();
-        let reserved = store.reserve_worktree_claim(task.id).unwrap();
-        assert_eq!(
-            reserved.path,
-            PathBuf::from(format!("/.forge/worktrees/alpha/{}", task.id))
-        );
-        assert_eq!(
-            reserved.state,
-            forge_records_app::WorktreeClaimState::Reserving
-        );
-        assert_eq!(
-            store.reserve_worktree_claim(task.id).unwrap(),
-            reserved,
-            "reservation is recovery-safe"
-        );
-        let active = store.activate_worktree_claim(task.id).unwrap();
-        assert_eq!(active.state, forge_records_app::WorktreeClaimState::Active);
-        let cleanup = store.require_worktree_claim_cleanup(task.id).unwrap();
-        assert_eq!(
-            cleanup.state,
-            forge_records_app::WorktreeClaimState::CleanupRequired
-        );
-        assert_eq!(store.worktree_claims().unwrap(), vec![cleanup.clone()]);
-        store.start_record(task.id).unwrap();
-        store.done_record(task.id, None).unwrap();
-        assert_eq!(
-            store.worktree_claim(task.id).unwrap(),
-            Some(cleanup),
-            "completed Task claims are retained"
-        );
-        store.delete_worktree_claim(task.id).unwrap();
-        assert_eq!(store.worktree_claim(task.id).unwrap(), None);
-        assert_eq!(
-            store.delete_worktree_claim(task.id).unwrap_err().code,
-            "worktree-claim-not-found"
-        );
     }
 }

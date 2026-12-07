@@ -1,8 +1,5 @@
 //! Resolve user-facing Project selectors once, before any mutating request.
-use super::{
-    Command, GrillingCommand, ProjectCommand, ProjectSetupHookCommand, RecordCommand, SpecCommand,
-    TaskCommand, WayfinderCommand,
-};
+use super::{Command, GrillingCommand, RecordCommand, SpecCommand, TaskCommand, WayfinderCommand};
 
 #[allow(clippy::too_many_lines)]
 pub async fn qualify(command: &mut Command, workspace: Option<&str>) -> Result<(), String> {
@@ -46,16 +43,6 @@ pub async fn qualify(command: &mut Command, workspace: Option<&str>) -> Result<(
             args.project.iter_mut().collect(),
             args.server_url.as_deref(),
         ),
-        Command::Project {
-            command: ProjectCommand::SetupHook { command },
-        } => match command {
-            ProjectSetupHookCommand::Set(args) => {
-                (vec![&mut args.project], args.server_url.as_deref())
-            }
-            ProjectSetupHookCommand::Clear(args) | ProjectSetupHookCommand::Show(args) => {
-                (vec![&mut args.project], args.server_url.as_deref())
-            }
-        },
         _ => return Ok(()),
     };
     if projects.is_empty() {

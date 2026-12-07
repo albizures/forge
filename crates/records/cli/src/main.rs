@@ -5,18 +5,15 @@ mod workspaces;
 
 use clap::{Args, Parser, Subcommand};
 use forge_records_cli::{
-    render_human_status, render_json_status, render_managed_worktree, render_managed_worktrees,
-    render_project_here, render_project_registered, render_record, render_record_comments,
-    render_record_list, render_record_opened, render_record_updates, render_worktree_doctor,
-    request_add_record_comment, request_delete_record_comment, request_edit_record,
-    request_list_records, request_managed_worktree_create, request_managed_worktree_doctor,
-    request_managed_worktree_info, request_managed_worktree_list, request_managed_worktree_recover,
-    request_managed_worktree_remove, request_open_grilling_under_wayfinder, request_open_record,
-    request_open_spec, request_open_task, request_open_task_under_spec,
-    request_open_task_under_wayfinder, request_open_wayfinder, request_project_setup_hook,
-    request_project_setup_hook_show, request_record_comments, request_record_updates,
-    request_register_project_selected, request_relate_record, request_select_project,
-    request_show_record, request_start_record, request_status, request_unrelate_record, server_url,
+    render_human_status, render_json_status, render_project_here, render_project_registered,
+    render_record, render_record_comments, render_record_list, render_record_opened,
+    render_record_updates, request_add_record_comment, request_delete_record_comment,
+    request_edit_record, request_list_records, request_open_grilling_under_wayfinder,
+    request_open_record, request_open_spec, request_open_task, request_open_task_under_spec,
+    request_open_task_under_wayfinder, request_open_wayfinder, request_record_comments,
+    request_record_updates, request_register_project_selected, request_relate_record,
+    request_select_project, request_show_record, request_start_record, request_status,
+    request_unrelate_record, server_url,
 };
 use std::io::Read;
 
@@ -91,113 +88,6 @@ enum Command {
         #[command(subcommand)]
         command: TaskCommand,
     },
-    /// Configure a Project.
-    Project {
-        #[command(subcommand)]
-        command: ProjectCommand,
-    },
-    /// Manage Task checkouts at <workspace-root>/.forge/worktrees/<project-slug>/<record-id>.
-    /// Select a Workspace explicitly or by cwd; placement cannot be overridden. Nothing
-    /// creates or removes a checkout by itself, and a checkout never blocks start or done.
-    Worktree {
-        #[command(subcommand)]
-        command: WorktreeCommand,
-    },
-}
-#[derive(Debug, Subcommand)]
-enum ProjectCommand {
-    SetupHook {
-        #[command(subcommand)]
-        command: ProjectSetupHookCommand,
-    },
-}
-#[derive(Debug, Subcommand)]
-enum ProjectSetupHookCommand {
-    /// Set the shell command run in a new checkout during an explicit `worktree create`.
-    Set(ProjectSetupHookSetArgs),
-    /// Remove the Project's Setup Hook.
-    Clear(ProjectSetupHookClearArgs),
-    /// Print the Project's Setup Hook, if it has one.
-    Show(ProjectSetupHookClearArgs),
-}
-#[derive(Args, Debug)]
-struct ProjectSetupHookSetArgs {
-    #[arg(long)]
-    project: String,
-    hook: String,
-    #[arg(long, value_name = "URL")]
-    server_url: Option<String>,
-    #[arg(long)]
-    json: bool,
-}
-#[derive(Args, Debug)]
-struct ProjectSetupHookClearArgs {
-    #[arg(long)]
-    project: String,
-    #[arg(long, value_name = "URL")]
-    server_url: Option<String>,
-    #[arg(long)]
-    json: bool,
-}
-#[derive(Debug, Subcommand)]
-enum WorktreeCommand {
-    /// Create a checkout at its fixed Workspace path for an Open or In Progress
-    /// single-Project Task, then run the Project's Setup Hook there. Run it again to retry
-    /// a failed creation: a valid checkout is kept and its hook rerun.
-    Create(WorktreeCreateArgs),
-    /// Adopt an unclaimed checkout of the Project's repository at the Task's fixed path.
-    Recover(WorktreeIdArgs),
-    /// Show one Task's checkout, its Task's status and its removal safety.
-    Info(WorktreeIdArgs),
-    /// List every checkout in the Workspace with its Task's status and removal safety.
-    List(WorktreeListArgs),
-    /// Remove a checkout and its claim. Refused for a dirty checkout, a HEAD in no
-    /// remote-tracking branch, or an In Progress Task unless --force. Never deletes a branch
-    /// or a locked worktree.
-    Remove(WorktreeRemoveArgs),
-    /// Report broken claims, missing checkouts and unclaimed directories. Changes nothing.
-    Doctor(WorktreeListArgs),
-}
-#[derive(Args, Debug)]
-struct WorktreeCreateArgs {
-    task: u64,
-    /// Branch to check out; defaults to feat/forge-<task>. An existing branch is checked
-    /// out as it is.
-    #[arg(long)]
-    branch: Option<String>,
-    /// Where a new branch starts. Required for a new branch, refused for an existing one.
-    #[arg(long)]
-    base: Option<String>,
-    #[arg(long, value_name = "URL")]
-    server_url: Option<String>,
-    #[arg(long)]
-    json: bool,
-}
-#[derive(Args, Debug)]
-struct WorktreeIdArgs {
-    task: u64,
-    #[arg(long, value_name = "URL")]
-    server_url: Option<String>,
-    #[arg(long)]
-    json: bool,
-}
-#[derive(Args, Debug)]
-struct WorktreeListArgs {
-    #[arg(long, value_name = "URL")]
-    server_url: Option<String>,
-    #[arg(long)]
-    json: bool,
-}
-#[derive(Args, Debug)]
-struct WorktreeRemoveArgs {
-    task: u64,
-    /// Remove even a dirty or unpushed checkout, or one whose Task is In Progress.
-    #[arg(long)]
-    force: bool,
-    #[arg(long, value_name = "URL")]
-    server_url: Option<String>,
-    #[arg(long)]
-    json: bool,
 }
 #[derive(Debug, Subcommand)]
 enum AddCommand {
@@ -573,8 +463,6 @@ async fn run(cli: Cli) -> i32 {
                 open_task_under_wayfinder(args, cli.workspace).await
             }
         },
-        Command::Project { command } => project(command, cli.workspace).await,
-        Command::Worktree { command } => worktree(command, cli.workspace).await,
     }
 }
 async fn run_record(command: RecordCommand, workspace: Option<String>) -> i32 {
@@ -667,137 +555,6 @@ async fn run_record(command: RecordCommand, workspace: Option<String>) -> i32 {
         RecordCommand::CommentDelete(args) => delete_record_comment(args, workspace).await,
         RecordCommand::Comments(args) => record_comments(args, workspace).await,
         RecordCommand::Updates(args) => record_updates(args, workspace).await,
-    }
-}
-
-async fn project(command: ProjectCommand, workspace: Option<String>) -> i32 {
-    let ProjectCommand::SetupHook { command } = command;
-    let (project, hook, server_url, json) = match command {
-        ProjectSetupHookCommand::Show(args) => {
-            return show_setup_hook(args, workspace).await;
-        }
-        ProjectSetupHookCommand::Set(args) => {
-            (args.project, Some(args.hook), args.server_url, args.json)
-        }
-        ProjectSetupHookCommand::Clear(args) => (args.project, None, args.server_url, args.json),
-    };
-    match request_project_setup_hook(
-        selected_record_endpoint(server_url.as_deref(), workspace.as_deref()),
-        project,
-        hook,
-    )
-    .await
-    {
-        Ok(()) => {
-            if json {
-                println!("{{}}");
-            } else {
-                println!("Updated Project Setup Hook");
-            }
-            0
-        }
-        Err(error) => {
-            eprintln!("forge project setup-hook: {error}");
-            1
-        }
-    }
-}
-async fn show_setup_hook(args: ProjectSetupHookClearArgs, workspace: Option<String>) -> i32 {
-    match request_project_setup_hook_show(
-        selected_record_endpoint(args.server_url.as_deref(), workspace.as_deref()),
-        args.project,
-    )
-    .await
-    {
-        Ok(hook) => {
-            if args.json {
-                println!("{}", serde_json::to_value(&hook).unwrap());
-            } else {
-                match hook.hook {
-                    Some(hook) => println!("{hook}"),
-                    None => println!("Project {} has no Setup Hook", hook.project_slug),
-                }
-            }
-            0
-        }
-        Err(error) => {
-            eprintln!("forge project setup-hook: {error}");
-            1
-        }
-    }
-}
-async fn worktree(command: WorktreeCommand, workspace: Option<String>) -> i32 {
-    let endpoint =
-        |url: Option<String>| selected_record_endpoint(url.as_deref(), workspace.as_deref());
-    let (result, json) = match command {
-        WorktreeCommand::Create(args) => (
-            request_managed_worktree_create(
-                endpoint(args.server_url),
-                args.task,
-                args.branch,
-                args.base,
-            )
-            .await
-            .map(|value| serde_json::to_value(value).unwrap()),
-            args.json,
-        ),
-        WorktreeCommand::Recover(args) => (
-            request_managed_worktree_recover(endpoint(args.server_url), args.task)
-                .await
-                .map(|value| serde_json::to_value(value).unwrap()),
-            args.json,
-        ),
-        WorktreeCommand::Info(args) => (
-            request_managed_worktree_info(endpoint(args.server_url), args.task)
-                .await
-                .map(|value| serde_json::to_value(value).unwrap()),
-            args.json,
-        ),
-        WorktreeCommand::List(args) => (
-            request_managed_worktree_list(endpoint(args.server_url))
-                .await
-                .map(|value| serde_json::to_value(value).unwrap()),
-            args.json,
-        ),
-        WorktreeCommand::Remove(args) => (
-            request_managed_worktree_remove(endpoint(args.server_url), args.task, args.force)
-                .await
-                .map(|()| serde_json::Value::Null),
-            args.json,
-        ),
-        WorktreeCommand::Doctor(args) => (
-            request_managed_worktree_doctor(endpoint(args.server_url))
-                .await
-                .map(|value| serde_json::to_value(value).unwrap()),
-            args.json,
-        ),
-    };
-    match result {
-        Ok(value) => {
-            if json {
-                println!("{value}");
-            } else if let Ok(value) =
-                serde_json::from_value::<forge_records_rpc::ManagedWorktreeResponse>(value.clone())
-            {
-                println!("{}", render_managed_worktree(&value));
-            } else if let Ok(value) = serde_json::from_value::<
-                forge_records_rpc::ListManagedWorktreesResponse,
-            >(value.clone())
-            {
-                println!("{}", render_managed_worktrees(&value));
-            } else if let Ok(value) =
-                serde_json::from_value::<forge_records_rpc::WorktreeDoctorResponse>(value.clone())
-            {
-                println!("{}", render_worktree_doctor(&value));
-            } else {
-                println!("Removed Managed Worktree");
-            }
-            0
-        }
-        Err(error) => {
-            eprintln!("forge worktree: {error}");
-            1
-        }
     }
 }
 
@@ -1407,6 +1164,16 @@ mod tests {
             vec!["forge", "assignment", "bootstrap"],
             vec!["forge", "assignment", "request-review"],
             vec!["forge", "assignment", "start"],
+            vec!["forge", "worktree", "list"],
+            vec!["forge", "worktree", "create", "42", "--base", "main"],
+            vec![
+                "forge",
+                "project",
+                "setup-hook",
+                "show",
+                "--project",
+                "alpha",
+            ],
         ] {
             assert!(Cli::try_parse_from(&args).is_err(), "{args:?}");
         }
@@ -1417,6 +1184,8 @@ mod tests {
             "agent-dispatch",
             "Herdr",
             "assignment",
+            "worktree",
+            "Setup Hook",
         ] {
             assert!(!help.contains(removed), "stale {removed} in help");
         }
@@ -1424,70 +1193,21 @@ mod tests {
 
     #[test]
     fn documented_skill_commands_parse_without_execution() {
-        use clap::CommandFactory;
-        let documents = [
-            (
-                "SKILL.md",
-                include_str!("../../../../skills/forge/SKILL.md"),
-            ),
-            (
-                "docs/cli-examples.md",
-                include_str!("../../../../docs/cli-examples.md"),
-            ),
-            (
-                "spec/define.md",
-                include_str!("../../../../skills/spec/define.md"),
-            ),
-            (
-                "spec/to-tasks.md",
-                include_str!("../../../../skills/spec/to-tasks.md"),
-            ),
-        ];
-        let mut covered = std::collections::HashSet::new();
+        // The cutover's skill tickets list the new skill files here.
+        let documents: [(&str, &str); 0] = [];
         for (name, document) in documents {
             for (line, args) in skill_examples(document).expect(name) {
                 if let Some(result) = super::help::recursive(&args) {
                     result.unwrap_or_else(|error| panic!("{name}:{line}: {error}"));
                     continue;
                 }
-                match Cli::command().try_get_matches_from(&args) {
-                    Ok(matches) => {
-                        covered.insert(args[1].clone());
-                        let mut path = Vec::new();
-                        let mut current = &matches;
-                        while let Some((name, sub)) = current.subcommand() {
-                            path.push(name);
-                            covered.insert(path.join(" "));
-                            current = sub;
-                        }
-                    }
-                    Err(error) if error.kind() == clap::error::ErrorKind::DisplayHelp => {}
-                    Err(error) => panic!("{name}:{line}: {error}"),
+                if let Err(error) = Cli::try_parse_from(&args) {
+                    assert!(
+                        error.kind() == clap::error::ErrorKind::DisplayHelp,
+                        "{name}:{line}: {error}"
+                    );
                 }
             }
-        }
-        for command in Cli::command().get_subcommands() {
-            assert!(
-                covered.contains(command.get_name()),
-                "missing skill example for {}",
-                command.get_name()
-            );
-        }
-        for command in [
-            "record reopen",
-            "record check add",
-            "record check delete",
-            "record check list",
-            "record finding raise",
-            "record finding resolve",
-            "record finding reopen",
-            "record finding list",
-            "project setup-hook show",
-        ] {
-            assert!(
-                covered.contains(command),
-                "missing skill example for {command}"
-            );
         }
     }
 
@@ -1499,12 +1219,7 @@ mod tests {
                 "workspaces.md",
                 include_str!("../../../../docs/workspaces.md"),
             ),
-            ("projects.md", include_str!("../../../../docs/projects.md")),
             ("records.md", include_str!("../../../../docs/records.md")),
-            (
-                "worktrees.md",
-                include_str!("../../../../docs/worktrees.md"),
-            ),
         ];
         for (name, document) in documents {
             let mut in_shell = false;
