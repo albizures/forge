@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS checks (
+CREATE TABLE checks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     record_id INTEGER NOT NULL REFERENCES records(id),
     name TEXT NOT NULL,
@@ -10,16 +10,16 @@ CREATE TABLE IF NOT EXISTS checks (
     invalidated INTEGER NOT NULL DEFAULT 0 CHECK (invalidated IN (0, 1)),
     migrated INTEGER NOT NULL DEFAULT 0 CHECK (migrated IN (0, 1))
 );
-CREATE INDEX IF NOT EXISTS checks_of_record ON checks(record_id, id);
-CREATE TABLE IF NOT EXISTS findings (
+CREATE INDEX checks_of_record ON checks(record_id, id);
+CREATE TABLE findings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     record_id INTEGER NOT NULL REFERENCES records(id),
     state TEXT NOT NULL CHECK (state IN ('open', 'resolved')),
     labels TEXT NOT NULL DEFAULT '[]',
     migrated INTEGER NOT NULL DEFAULT 0 CHECK (migrated IN (0, 1))
 );
-CREATE INDEX IF NOT EXISTS findings_of_record ON findings(record_id, id);
-CREATE TABLE IF NOT EXISTS finding_activities (
+CREATE INDEX findings_of_record ON findings(record_id, id);
+CREATE TABLE finding_activities (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     finding_id INTEGER NOT NULL REFERENCES findings(id),
     action TEXT NOT NULL CHECK (action IN ('raise', 'resolve', 'reopen', 'note')),
@@ -28,4 +28,4 @@ CREATE TABLE IF NOT EXISTS finding_activities (
     created_at_millis INTEGER NOT NULL,
     labels TEXT NOT NULL DEFAULT '[]'
 );
-CREATE INDEX IF NOT EXISTS activities_of_finding ON finding_activities(finding_id, id);
+CREATE INDEX activities_of_finding ON finding_activities(finding_id, id);

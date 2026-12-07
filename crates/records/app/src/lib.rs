@@ -6,7 +6,6 @@ pub mod checks;
 pub mod completion;
 pub mod findings;
 pub mod prerequisites;
-pub mod storage_upgrade;
 mod workspaces;
 pub use workspaces::{Workspace, WorkspaceRepository};
 mod projects;

@@ -524,29 +524,6 @@ fn readiness_and_planning_remain_local_without_dispatch_configuration() {
 }
 
 #[test]
-fn owned_development_store_is_rejected_without_conversion() {
-    let fixture = Fixture::new();
-    let database = fixture.root.join("owned-development.sqlite");
-    let connection = rusqlite::Connection::open(&database).unwrap();
-    connection.execute_batch("CREATE TABLE workspaces(id TEXT PRIMARY KEY, name TEXT NOT NULL, root TEXT UNIQUE NOT NULL);
-        INSERT INTO workspaces VALUES ('one', 'One', '/');
-        CREATE TABLE projects(slug TEXT PRIMARY KEY, registered_folder TEXT UNIQUE NOT NULL, origin_url TEXT NOT NULL, workspace_id TEXT NOT NULL REFERENCES workspaces(id), local_slug TEXT NOT NULL);
-        INSERT INTO projects VALUES ('one/api', '/api', 'https://example.test/api', 'one', 'api');
-        CREATE TABLE records(id INTEGER PRIMARY KEY, record_type TEXT NOT NULL CHECK(record_type IN ('generic', 'spec', 'task', 'wayfinder', 'grilling')), task_kind TEXT, workspace_id TEXT REFERENCES workspaces(id), body TEXT NOT NULL, status TEXT NOT NULL, completion_resolution TEXT);
-        INSERT INTO records VALUES (1, 'task', 'review', 'one', 'preserved task', 'open', NULL);
-        CREATE TABLE record_projects(record_id INTEGER REFERENCES records(id), project_slug TEXT REFERENCES projects(slug), PRIMARY KEY(record_id, project_slug));
-        INSERT INTO record_projects VALUES (1, 'one/api');
-        CREATE TABLE record_relationships(from_id INTEGER REFERENCES records(id), to_id INTEGER REFERENCES records(id), parent_id INTEGER REFERENCES records(id), child_id INTEGER UNIQUE REFERENCES records(id), kind TEXT CHECK(kind IN ('parent-child', 'depends-on', 'generated-by')), PRIMARY KEY(from_id,to_id,kind));
-        CREATE TRIGGER record_project_workspace BEFORE INSERT ON record_projects WHEN (SELECT workspace_id FROM records WHERE id=NEW.record_id) != (SELECT workspace_id FROM projects WHERE slug=NEW.project_slug) BEGIN SELECT RAISE(ABORT, 'cross Workspace'); END;
-        CREATE TRIGGER record_relationship_workspace BEFORE INSERT ON record_relationships WHEN (SELECT workspace_id FROM records WHERE id=NEW.from_id) != (SELECT workspace_id FROM records WHERE id=NEW.to_id) BEGIN SELECT RAISE(ABORT, 'cross Workspace'); END;").unwrap();
-    drop(connection);
-    let before = std::fs::read(&database).unwrap();
-    let error = SqliteProjectRepository::open(&database).err().unwrap();
-    assert_eq!(error.code, "fresh-store-required");
-    assert_eq!(std::fs::read(&database).unwrap(), before);
-}
-
-#[test]
 fn every_record_kind_rejects_foreign_scope_and_provenance_without_partial_writes() {
     use forge_records_app::RecordRelationshipKind;
     let fixture = Fixture::new();

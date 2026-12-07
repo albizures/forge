@@ -15,11 +15,15 @@ use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 
 mod checks;
 mod completion;
+mod database;
 mod lifecycle;
 mod record_workspaces;
-mod schema_compatibility;
-pub mod upgrade;
 mod workspaces;
+
+pub use database::{
+    BACKUPS, DAMAGED, MIGRATION_FAILED, MISSING, NOT_A_DATABASE, NOT_RECORDS, REFUSED, SCHEMA,
+    UNKNOWN_SCHEMA, WRITE_AHEAD_LOG, needs_operator,
+};
 
 /// SQLite-backed Project and Record storage.
 pub struct SqliteProjectRepository {
@@ -28,39 +32,34 @@ pub struct SqliteProjectRepository {
 }
 
 impl SqliteProjectRepository {
-    /// Opens a database and applies its schema.
+    /// Opens the database at `path`: creates it at the current schema when it is missing, and
+    /// migrates it, after a backup in `backups/` beside it, when it is older. Any other file
+    /// is refused untouched.
     ///
     /// # Errors
     ///
-    /// Returns a storage error when SQLite cannot open or initialize the database.
+    /// Returns a refused-store or `migration-failed` error, for which [`needs_operator`] holds,
+    /// or a storage error when the file cannot be opened.
     pub fn open(path: &Path) -> Result<Self, RegistrationError> {
-        Self::from_connection(Connection::open(path).map_err(storage_error)?)
+        Ok(Self::from_connection(database::open(path)?))
     }
 
     /// Creates an in-memory repository, primarily for composition and tests.
     ///
     /// # Errors
     ///
-    /// Returns a storage error when SQLite cannot initialize the database.
+    /// Returns a storage error when SQLite cannot create the database.
     pub fn in_memory() -> Result<Self, RegistrationError> {
-        Self::from_connection(Connection::open_in_memory().map_err(storage_error)?)
+        Ok(Self::from_connection(
+            database::in_memory().map_err(storage_error)?,
+        ))
     }
 
-    fn from_connection(mut connection: Connection) -> Result<Self, RegistrationError> {
-        connection
-            .pragma_update(None, "foreign_keys", true)
-            .map_err(storage_error)?;
-        let transaction = connection
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(storage_error)?;
-        schema_compatibility::validate(&transaction)?;
-        Self::initialize_schema(&transaction)?;
-        schema_compatibility::stamp(&transaction)?;
-        transaction.commit().map_err(storage_error)?;
-        Ok(Self {
+    fn from_connection(connection: Connection) -> Self {
+        Self {
             connection: Arc::new(Mutex::new(connection)),
             record_workspace: None,
-        })
+        }
     }
 
     /// Runs `change` in an immediate transaction, which reserves the writer before any
@@ -79,95 +78,6 @@ impl SqliteProjectRepository {
         let value = change(&transaction)?;
         transaction.commit().map_err(storage_error)?;
         Ok(value)
-    }
-
-    #[allow(clippy::too_many_lines)]
-    fn initialize_schema(connection: &Connection) -> Result<(), RegistrationError> {
-        // projects.slug is the immutable persistence reference used by the existing
-        // foreign keys; workspace_id/local_slug is the operator-facing routing identity.
-        connection
-            .execute_batch(
-                "PRAGMA foreign_keys = ON;
-            CREATE TABLE IF NOT EXISTS projects (
-                slug TEXT PRIMARY KEY NOT NULL,
-                registered_folder TEXT UNIQUE NOT NULL,
-                origin_url TEXT NOT NULL,
-                workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE RESTRICT,
-                local_slug TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS records (
-                id INTEGER PRIMARY KEY NOT NULL,
-                record_type TEXT NOT NULL CHECK (record_type IN ('generic', 'spec', 'task', 'wayfinder', 'grilling', 'initiative')),
-                workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE RESTRICT,
-                body TEXT NOT NULL,
-                status TEXT NOT NULL CHECK (status IN ('open', 'in_progress', 'done')),
-                completion_resolution TEXT);
-            CREATE TABLE IF NOT EXISTS record_projects (
-                record_id INTEGER NOT NULL REFERENCES records(id),
-                project_slug TEXT NOT NULL REFERENCES projects(slug),
-                PRIMARY KEY (record_id, project_slug)
-            );
-            CREATE TABLE IF NOT EXISTS \"record_relationships\" (
-                from_id INTEGER NOT NULL REFERENCES records(id),
-                to_id INTEGER NOT NULL REFERENCES records(id),
-                parent_id INTEGER REFERENCES records(id),
-                child_id INTEGER REFERENCES records(id) UNIQUE,
-                kind TEXT NOT NULL CHECK (kind IN ('parent-child', 'waits-for', 'generated-by', 'initiative')),
-                PRIMARY KEY (from_id, to_id, kind)
-            );
-            CREATE TABLE IF NOT EXISTS \"record_updates\" (
-                id INTEGER PRIMARY KEY NOT NULL,
-                record_id INTEGER NOT NULL REFERENCES records(id),
-                created_at_millis INTEGER NOT NULL,
-                kind TEXT NOT NULL CHECK (kind IN ('created', 'body-edited', 'status-transition', 'relationship-added', 'relationship-removed', 'comment-added', 'comment-deleted', 'check-assessed', 'check-invalidated', 'finding-activity', 'execution-mode-changed', 'reopened', 'check-added', 'check-deleted', 'finding-raised', 'finding-resolved', 'finding-reopened')),
-                from_mode TEXT,
-                to_mode TEXT,
-                mode_actor TEXT,
-                mode_message TEXT,
-                assessment_id INTEGER,
-                finding_activity_id INTEGER,
-                from_status TEXT,
-                to_status TEXT,
-                related_record_id INTEGER REFERENCES records(id),
-                comment_id INTEGER,
-                relationship_kind TEXT CHECK (relationship_kind IN ('parent-child', 'depends-on', 'waits-for', 'generated-by', 'initiative')),
-                message TEXT,
-                previous_resolution TEXT,
-                check_id INTEGER,
-                finding_id INTEGER
-            );
-            CREATE TABLE IF NOT EXISTS record_comments (
-                id INTEGER PRIMARY KEY NOT NULL,
-                record_id INTEGER NOT NULL REFERENCES records(id),
-                created_at_millis INTEGER NOT NULL,
-                author TEXT,
-                body TEXT NOT NULL
-            );
-            DROP TABLE IF EXISTS record_update_subscription_targets;
-            DROP TABLE IF EXISTS record_update_subscription_filters;
-            DROP TABLE IF EXISTS record_update_subscriptions;
-            DROP INDEX IF EXISTS record_updates_global_replay;
-            CREATE TABLE IF NOT EXISTS project_managed_worktree_configuration (
-                project_slug TEXT PRIMARY KEY NOT NULL REFERENCES projects(slug),
-                setup_hook TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS worktree_claims (
-                record_id INTEGER PRIMARY KEY NOT NULL REFERENCES records(id),
-                project_slug TEXT NOT NULL REFERENCES projects(slug),
-                path TEXT NOT NULL UNIQUE,
-                state TEXT NOT NULL CHECK (state IN ('reserving', 'active', 'cleanup-required'))
-            );
-            CREATE INDEX IF NOT EXISTS worktree_claims_requiring_cleanup
-                ON worktree_claims(state) WHERE state = 'cleanup-required';",
-            )
-            .map_err(storage_error)?;
-        completion::schema(connection)?;
-        checks::schema(connection)?;
-        migrate_record_status_schema(connection)?;
-        migrate_record_updates_schema(connection)?;
-        workspaces::initialize(connection)?;
-        record_workspaces::initialize(connection)?;
-        Ok(())
     }
 }
 
@@ -1600,58 +1510,6 @@ fn now_millis() -> Result<i64, RegistrationError> {
         .map_err(|_| RegistrationError::new("storage", "system clock is out of range"))
 }
 
-fn migrate_record_updates_schema(connection: &Connection) -> Result<(), RegistrationError> {
-    let schema: String = connection
-        .query_row(
-            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'record_updates'",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(storage_error)?;
-    if !schema.contains("comment-added") {
-        connection.execute_batch("PRAGMA foreign_keys = OFF; CREATE TABLE record_updates_new (id INTEGER PRIMARY KEY NOT NULL, record_id INTEGER NOT NULL REFERENCES records(id), created_at_millis INTEGER NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('created', 'body-edited', 'status-transition', 'relationship-added', 'relationship-removed', 'comment-added', 'comment-deleted')), from_status TEXT, to_status TEXT, related_record_id INTEGER REFERENCES records(id), comment_id INTEGER); INSERT INTO record_updates_new (id, record_id, created_at_millis, kind, from_status, to_status, related_record_id) SELECT id, record_id, created_at_millis, kind, from_status, to_status, related_record_id FROM record_updates; DROP TABLE record_updates; ALTER TABLE record_updates_new RENAME TO record_updates; PRAGMA foreign_keys = ON;").map_err(storage_error)?;
-    }
-    let columns = connection
-        .prepare("PRAGMA table_info(record_updates)")
-        .map_err(storage_error)?
-        .query_map([], |row| row.get::<_, String>(1))
-        .map_err(storage_error)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(storage_error)?;
-    if !columns.iter().any(|column| column == "relationship_kind") {
-        connection.execute_batch("ALTER TABLE record_updates ADD COLUMN relationship_kind TEXT CHECK (relationship_kind IN ('parent-child', 'depends-on', 'generated-by'));").map_err(storage_error)?;
-    }
-    Ok(())
-}
-
-fn migrate_record_status_schema(connection: &Connection) -> Result<(), RegistrationError> {
-    let schema: String = connection
-        .query_row(
-            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'records'",
-            [],
-            |row| row.get(0),
-        )
-        .map_err(storage_error)?;
-    if schema.contains("status = 'open'") {
-        connection
-            .execute_batch(
-                "PRAGMA foreign_keys = OFF;
-                CREATE TABLE records_new (
-                    id INTEGER PRIMARY KEY NOT NULL,
-                    body TEXT NOT NULL,
-                    status TEXT NOT NULL CHECK (status IN ('open', 'in_progress', 'done')),
-                    completion_resolution TEXT
-                );
-                INSERT INTO records_new (id, body, status) SELECT id, body, status FROM records;
-                DROP TABLE records;
-                ALTER TABLE records_new RENAME TO records;
-                PRAGMA foreign_keys = ON;",
-            )
-            .map_err(storage_error)?;
-    }
-    Ok(())
-}
-
 #[allow(clippy::needless_pass_by_value)]
 fn storage_error(error: rusqlite::Error) -> RegistrationError {
     RegistrationError::new("storage", format!("could not persist Forge data: {error}"))
@@ -1659,7 +1517,6 @@ fn storage_error(error: rusqlite::Error) -> RegistrationError {
 
 #[cfg(test)]
 mod tests {
-    include!("subscription_removal_tests.rs");
     use super::SqliteProjectRepository as Repository;
     use forge_records_app::{RegistrationError, WorkspaceRepository};
 
@@ -1684,10 +1541,7 @@ mod tests {
         NewRecord, NewTypedRecord, Project, ProjectRepository, Record, RecordListFilter,
         RecordRelationshipKind, RecordRepository, RecordStatus, RecordType, RecordUpdateKind,
     };
-    use std::{
-        path::Path,
-        time::{SystemTime, UNIX_EPOCH},
-    };
+    use std::path::Path;
     fn project(slug: &str, folder: &str) -> Project {
         let root = std::env::temp_dir()
             .join(format!("forge-store-projects-{}", std::process::id()))
@@ -1706,14 +1560,8 @@ mod tests {
     fn task_start_exhausts_its_busy_timeout_without_partial_lifecycle_writes() {
         use std::time::Duration;
 
-        let path = std::env::temp_dir().join(format!(
-            "forge-start-timeout-{}-{}.sqlite",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("records.sqlite3");
         let store = SqliteProjectRepository::open(&path).unwrap();
         store.register(&project("alpha", "/repos/alpha")).unwrap();
         let task = store
@@ -1753,7 +1601,6 @@ mod tests {
         assert_eq!(store.list_record_updates(task.id).unwrap().len(), 2);
         drop(competing);
         drop(store);
-        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]
@@ -2452,81 +2299,5 @@ mod tests {
             2
         );
         (wayfinder, full_scope)
-    }
-
-    #[test]
-    fn rejects_pre_workspace_typed_records_without_adopting_them() {
-        let path = std::env::temp_dir().join(format!(
-            "forge-store-record-type-migration-{}.sqlite",
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let connection = rusqlite::Connection::open(&path).unwrap();
-        connection.execute_batch("PRAGMA foreign_keys = ON;
-            CREATE TABLE workspaces (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, root TEXT UNIQUE NOT NULL);
-            INSERT INTO workspaces VALUES ('test', 'Test', '/');
-            CREATE TABLE projects (slug TEXT PRIMARY KEY NOT NULL, registered_folder TEXT UNIQUE NOT NULL, origin_url TEXT NOT NULL, workspace_id TEXT NOT NULL REFERENCES workspaces(id), local_slug TEXT NOT NULL);
-            CREATE TABLE records (
-                id INTEGER PRIMARY KEY NOT NULL,
-                record_type TEXT NOT NULL CHECK (record_type IN ('generic', 'spec', 'task')),
-                body TEXT NOT NULL,
-                status TEXT NOT NULL CHECK (status IN ('open', 'in_progress', 'done')),
-                completion_resolution TEXT
-            );
-            CREATE TABLE record_projects (record_id INTEGER NOT NULL REFERENCES records(id), project_slug TEXT NOT NULL REFERENCES projects(slug), PRIMARY KEY (record_id, project_slug));
-            CREATE TABLE record_relationships (
-                from_id INTEGER NOT NULL REFERENCES records(id), to_id INTEGER NOT NULL REFERENCES records(id),
-                parent_id INTEGER REFERENCES records(id), child_id INTEGER REFERENCES records(id) UNIQUE,
-                kind TEXT NOT NULL CHECK (kind IN ('parent-child', 'depends-on', 'generated-by')), PRIMARY KEY (from_id, to_id, kind)
-            );
-            INSERT INTO projects VALUES ('alpha', '/repos/alpha', 'https://example.test/repo.git', 'test', 'alpha');
-            INSERT INTO records VALUES (1, 'generic', 'generic', 'open', NULL);
-            INSERT INTO records VALUES (2, 'spec', 'spec', 'open', NULL);
-            INSERT INTO records VALUES (3, 'task', 'task', 'done', 'complete');
-            INSERT INTO record_projects VALUES (1, 'alpha');
-            INSERT INTO record_projects VALUES (2, 'alpha');
-            INSERT INTO record_projects VALUES (3, 'alpha');
-            INSERT INTO record_relationships VALUES (3, 2, 2, 3, 'parent-child');").unwrap();
-        drop(connection);
-
-        let error = SqliteProjectRepository::open(&path).err().unwrap();
-        assert_eq!(error.code, "fresh-store-required");
-        std::fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn rejects_pre_workspace_generic_records_without_adopting_them() {
-        let path = std::env::temp_dir().join(format!(
-            "forge-store-migration-{}.sqlite",
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let connection = rusqlite::Connection::open(&path).unwrap();
-        connection.execute_batch("PRAGMA foreign_keys = ON;
-            CREATE TABLE workspaces (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, root TEXT UNIQUE NOT NULL);
-            INSERT INTO workspaces VALUES ('test', 'Test', '/');
-            CREATE TABLE projects (slug TEXT PRIMARY KEY NOT NULL, registered_folder TEXT UNIQUE NOT NULL, origin_url TEXT NOT NULL, workspace_id TEXT NOT NULL REFERENCES workspaces(id), local_slug TEXT NOT NULL);
-            CREATE TABLE records (id INTEGER PRIMARY KEY NOT NULL, body TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('open', 'in_progress', 'done')), completion_resolution TEXT);
-            CREATE TABLE record_projects (record_id INTEGER NOT NULL REFERENCES records(id), project_slug TEXT NOT NULL REFERENCES projects(slug), PRIMARY KEY (record_id, project_slug));
-            CREATE TABLE record_relationships (parent_id INTEGER NOT NULL REFERENCES records(id), child_id INTEGER NOT NULL REFERENCES records(id) UNIQUE, kind TEXT NOT NULL CHECK (kind IN ('parent-child')), PRIMARY KEY (parent_id, child_id));
-            CREATE TABLE record_updates (id INTEGER PRIMARY KEY NOT NULL, record_id INTEGER NOT NULL REFERENCES records(id), created_at_millis INTEGER NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('created', 'body-edited', 'status-transition', 'relationship-added', 'relationship-removed')), from_status TEXT, to_status TEXT, related_record_id INTEGER REFERENCES records(id), comment_id INTEGER);
-            CREATE TABLE record_comments (id INTEGER PRIMARY KEY NOT NULL, record_id INTEGER NOT NULL REFERENCES records(id), created_at_millis INTEGER NOT NULL, author TEXT, body TEXT NOT NULL);
-            INSERT INTO projects VALUES ('alpha', '/repos/alpha', 'https://example.test/repo.git', 'test', 'alpha');
-            INSERT INTO records VALUES (6, 'parent', 'open', NULL);
-            INSERT INTO records VALUES (7, 'legacy', 'done', 'complete');
-            INSERT INTO record_projects VALUES (6, 'alpha');
-            INSERT INTO record_projects VALUES (7, 'alpha');
-            INSERT INTO record_relationships VALUES (6, 7, 'parent-child');
-            INSERT INTO record_updates VALUES (9, 7, 1, 'created', NULL, NULL, NULL, NULL);
-            INSERT INTO record_comments VALUES (11, 7, 2, 'agent', 'comment');").unwrap();
-        drop(connection);
-
-        let error = SqliteProjectRepository::open(&path).err().unwrap();
-        assert_eq!(error.code, "fresh-store-required");
-        std::fs::remove_file(path).unwrap();
     }
 }

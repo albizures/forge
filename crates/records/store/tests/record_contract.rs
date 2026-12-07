@@ -3,8 +3,8 @@ use rusqlite::{Connection, OpenFlags};
 
 #[test]
 fn fresh_schema_keeps_notes_on_records_and_none_of_the_old_check_tables() {
-    let path =
-        std::env::temp_dir().join(format!("forge-record-schema-{}.sqlite", std::process::id()));
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("records.sqlite3");
     let store = SqliteProjectRepository::open(&path).unwrap();
     drop(store);
     let connection = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
@@ -35,9 +35,23 @@ fn fresh_schema_keeps_notes_on_records_and_none_of_the_old_check_tables() {
         "project_check_template_changes",
         "task_checks",
         "task_findings",
+        // Worktrees, Worktree Claims and Setup Hooks are not records' business.
+        "project_managed_worktree_configuration",
+        "worktree_claims",
     ] {
         assert!(!exists(table), "obsolete table {table}");
     }
+    let worktree_tables: Vec<String> = connection
+        .prepare(
+            "SELECT name FROM sqlite_schema
+             WHERE name LIKE '%worktree%' OR name LIKE '%claim%' OR name LIKE '%hook%'",
+        )
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(worktree_tables, Vec::<String>::new());
     for table in ["checks", "findings"] {
         let owner_fk: String = connection
             .query_row(
@@ -53,8 +67,6 @@ fn fresh_schema_keeps_notes_on_records_and_none_of_the_old_check_tables() {
             .iter()
             .any(|name| name == "task_kind")
     );
-    drop(connection);
-    std::fs::remove_file(path).unwrap();
 }
 
 fn columns(connection: &Connection, table: &str) -> Vec<String> {

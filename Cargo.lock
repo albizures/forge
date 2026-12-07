@@ -461,7 +461,9 @@ dependencies = [
  "forge-records-app",
  "rusqlite",
  "serde_json",
- "sha2",
+ "tempfile",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
