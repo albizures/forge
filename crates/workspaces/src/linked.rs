@@ -147,7 +147,7 @@ pub(crate) fn check_linked(git: &Git, repository: &Path, path: &Path) -> Result<
             printable(&common.display().to_string())
         )));
     }
-    if registration(git, repository, path)? == Registration::None {
+    if registration(git, repository, path)? == GitRegistration::Unregistered {
         return Err(not_linked(
             "a worktree the Repository has no registration of, as if it was moved there by hand"
                 .to_owned(),
@@ -159,9 +159,9 @@ pub(crate) fn check_linked(git: &Git, repository: &Path, path: &Path) -> Result<
 
 /// What a Repository's git has registered at a worktree path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Registration {
+pub(crate) enum GitRegistration {
     /// Nothing.
-    None,
+    Unregistered,
     /// A linked worktree, whether or not its folder is still there.
     Registered,
     /// A linked worktree that git has locked, which nothing may delete.
@@ -174,7 +174,7 @@ pub(crate) fn registration(
     git: &Git,
     repository: &Path,
     path: &Path,
-) -> Result<Registration, Failure> {
+) -> Result<GitRegistration, Failure> {
     let path = text(path)?;
     Ok(registered_at(&listing(git, repository)?, path))
 }
@@ -212,14 +212,14 @@ fn listing(git: &Git, repository: &Path) -> Result<String, Failure> {
 }
 
 /// Finds a path in a NUL-separated worktree listing.
-fn registered_at(listing: &str, path: &str) -> Registration {
+fn registered_at(listing: &str, path: &str) -> GitRegistration {
     match entries(listing)
         .into_iter()
         .find(|entry| entry.path == path)
     {
-        None => Registration::None,
-        Some(Registered { locked: true, .. }) => Registration::Locked,
-        Some(_) => Registration::Registered,
+        None => GitRegistration::Unregistered,
+        Some(Registered { locked: true, .. }) => GitRegistration::Locked,
+        Some(_) => GitRegistration::Registered,
     }
 }
 
@@ -262,9 +262,9 @@ pub(crate) fn discard(
     let shown = || printable(&path.display().to_string());
     let registration = match repository {
         Some(repository) => registration(git, repository, &path)?,
-        None => Registration::None,
+        None => GitRegistration::Unregistered,
     };
-    if registration == Registration::Locked {
+    if registration == GitRegistration::Locked {
         return Err(Failure::new(
             Word::WorktreeLocked,
             format!(
@@ -283,7 +283,7 @@ pub(crate) fn discard(
         }
         _ => {}
     }
-    if let (Some(repository), Registration::Registered) = (repository, registration) {
+    if let (Some(repository), GitRegistration::Registered) = (repository, registration) {
         // Only this registration: `git worktree prune` would drop others too.
         if let Outcome::Failed(said) = git.run(
             repository,
@@ -340,7 +340,7 @@ fn ceiling(directory: &Path) -> Option<&Path> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Registration, registered_at};
+    use super::{GitRegistration, registered_at};
 
     #[test]
     fn a_registration_is_found_by_its_exact_path_with_its_lock() {
@@ -348,10 +348,13 @@ mod tests {
                        worktree /w/a\0HEAD 1\0branch refs/heads/a\0\0\
                        worktree /w/b\0HEAD 1\0detached\0locked\0\0\
                        worktree /w/c\0HEAD 1\0branch refs/heads/c\0locked mine\0prunable gone\0";
-        assert_eq!(registered_at(listing, "/w/a"), Registration::Registered);
-        assert_eq!(registered_at(listing, "/w/b"), Registration::Locked);
-        assert_eq!(registered_at(listing, "/w/c"), Registration::Locked);
-        assert_eq!(registered_at(listing, "/w"), Registration::None);
-        assert_eq!(registered_at(listing, "/w/a/x"), Registration::None);
+        assert_eq!(registered_at(listing, "/w/a"), GitRegistration::Registered);
+        assert_eq!(registered_at(listing, "/w/b"), GitRegistration::Locked);
+        assert_eq!(registered_at(listing, "/w/c"), GitRegistration::Locked);
+        assert_eq!(registered_at(listing, "/w"), GitRegistration::Unregistered);
+        assert_eq!(
+            registered_at(listing, "/w/a/x"),
+            GitRegistration::Unregistered
+        );
     }
 }

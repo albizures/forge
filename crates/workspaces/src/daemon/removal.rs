@@ -7,7 +7,7 @@ use super::{
 use crate::{
     failure::{Failure, Word},
     ids::{Id, Kind},
-    linked::{self, Registration},
+    linked::{self, GitRegistration},
     paths::printable,
     store::Stored,
     wire::worktree::{Fact, RemoveWorktree, Worktree, WorktreeRemoved},
@@ -79,11 +79,11 @@ fn take_off_disk(
     // Without a Repository, its registration and any lock went with it.
     if let Some(repository) = repository {
         let registration = linked::registration(&shared.git, repository, &path)?;
-        if registration == Registration::Locked {
+        if registration == GitRegistration::Locked {
             return Err(locked(worktree, repository));
         }
         let usable = !missing && !worktree.safety.has(Fact::GitMetadataInvalid);
-        if registration == Registration::Registered && usable {
+        if registration == GitRegistration::Registered && usable {
             match linked::remove(&shared.git, repository, &path, force)? {
                 Ok(()) => return Ok(true),
                 Err(said) if !force => {
