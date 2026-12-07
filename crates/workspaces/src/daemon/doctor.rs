@@ -41,7 +41,7 @@ pub(super) fn doctor(shared: &Shared, request: &Doctor) -> Result<DoctorReport, 
     let worktrees = shared.store.worktrees(&workspace, slug)?;
     let mut findings = Vec::new();
     if !only {
-        worktree_root(shared, &workspace, &projects, &worktrees, &mut findings);
+        worktree_root(&workspace, &projects, &mut findings);
     }
     for project in &projects {
         let rows: Vec<&Stored> = worktrees
@@ -65,13 +65,7 @@ pub(super) fn doctor(shared: &Shared, request: &Doctor) -> Result<DoctorReport, 
 
 /// The Worktree Root itself: whether it is a directory, its `.gitignore`, and folders in it that
 /// belong to no Project.
-fn worktree_root(
-    shared: &Shared,
-    workspace: &Workspace,
-    projects: &[Registration],
-    worktrees: &[Stored],
-    findings: &mut Vec<Finding>,
-) {
+fn worktree_root(workspace: &Workspace, projects: &[Registration], findings: &mut Vec<Finding>) {
     let root = Path::new(&workspace.root);
     let path = layout::worktree_root(root);
     let workspace_flag = format!("--workspace {}", workspace.id);
@@ -101,16 +95,10 @@ fn worktree_root(
         Ignore::Altered => Some(Drift::GitignoreAltered),
     };
     if let Some(word) = word {
-        let (suggestion, rerun) = rewrites_gitignore(shared, workspace, worktrees);
         let what = if word == Drift::GitignoreMissing {
             "is missing".to_owned()
         } else {
             format!("no longer holds just {:?}", layout::IGNORE_RULE)
-        };
-        let fix = if word == Drift::GitignoreMissing {
-            rerun
-        } else {
-            format!("Delete it; then {rerun}")
         };
         findings.push(Finding {
             word,
@@ -118,10 +106,10 @@ fn worktree_root(
             worktree: None,
             path: Some(shown(&gitignore)),
             message: format!(
-                "{} {what}, so an enclosing repository may show the Managed Worktrees. {fix}",
+                "{} {what}, so an enclosing repository may show the Managed Worktrees. The suggested command writes it again, and changes nothing else.",
                 shown(&gitignore)
             ),
-            suggestion,
+            suggestion: rewrites_gitignore(&gitignore, word),
         });
     }
     let slugs: BTreeSet<&str> = projects
@@ -147,37 +135,15 @@ fn worktree_root(
     }
 }
 
-/// A command that writes a missing `.gitignore` back and changes nothing else: a rerun of
-/// `create` for a `ready` Managed Worktree on the branch it has. Also what to tell the Operator.
-fn rewrites_gitignore(
-    shared: &Shared,
-    workspace: &Workspace,
-    worktrees: &[Stored],
-) -> (String, String) {
-    let root = Path::new(&workspace.root);
-    let rerun = worktrees
-        .iter()
-        .filter(|stored| stored.state == State::Ready)
-        .find_map(|stored| {
-            let path = layout::worktree_path(root, &stored.slug, &stored.id);
-            let branch = linked::branch(&shared.git, &path)?;
-            Some(format!(
-                "forge-workspaces worktree create {} {} --branch {}",
-                reference(workspace, &stored.slug),
-                stored.id,
-                quote(&branch)
-            ))
-        });
-    match rerun {
-        Some(command) => (
-            command,
-            "rerunning create for a ready Managed Worktree writes it again, and changes nothing else."
-                .to_owned(),
-        ),
-        None => (
-            "forge-workspaces worktree create <project> <worktree-id> --branch <branch>".to_owned(),
-            "the next create writes it again.".to_owned(),
-        ),
+/// A shell command that writes the Worktree Root's `.gitignore` again, holding `*`. An altered
+/// one is deleted first, so that a link there is replaced rather than written through.
+fn rewrites_gitignore(gitignore: &Path, word: Drift) -> String {
+    let path = quote(&shown(gitignore));
+    let write = format!("printf '{}\\n' > {path}", layout::IGNORE_RULE);
+    if word == Drift::GitignoreMissing {
+        write
+    } else {
+        format!("rm -f {path} && {write}")
     }
 }
 

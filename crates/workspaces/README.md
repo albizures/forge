@@ -373,12 +373,15 @@ With `--json` it answers
 `{"findings":[{"message":…,"path":…,"project":…,"suggestion":…,"word":…,"worktree":…}],"workspace":"factory"}`,
 where `project`, `worktree` and `path` are `null` when the finding is not about one.
 
-For `gitignore-missing` or `gitignore-altered`, the suggestion is a `create` of a `ready` Managed
-Worktree, which rewrites the file. When the Workspace has none, write it yourself:
+For `gitignore-missing`, the suggestion is a shell command that writes the file again, with the
+path quoted for the shell:
 
 ```sh
 printf '*\n' > /home/a/projects/factory/.forge-workspaces/.gitignore
 ```
+
+For `gitignore-altered` it deletes the file first, so that a link there is replaced rather than
+written through: `rm -f <path> && printf '*\n' > <path>`.
 
 ## Output and failures
 
