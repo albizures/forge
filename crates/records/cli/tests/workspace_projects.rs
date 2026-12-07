@@ -1,9 +1,7 @@
-use forge_records_app::{
-    Application, ManagedWorktreeRepository, ProjectRepository, WorkspaceRepository,
-};
+use forge_records_app::{Application, ProjectRepository, WorkspaceRepository};
 
 use forge_records_rpc::ProjectApiClient;
-use forge_records_server::{Daemon, GitInspector, GitWorktreeAdapter, router};
+use forge_records_server::{Daemon, GitInspector, router};
 use forge_records_store::SqliteProjectRepository;
 use std::{
     path::{Path, PathBuf},
@@ -83,7 +81,7 @@ fn rejected(output: Output, diagnostic: &str) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[allow(clippy::too_many_lines)]
-async fn workspace_project_registration_selection_and_configuration_use_the_real_git_inspector() {
+async fn workspace_project_registration_and_selection_use_the_real_git_inspector() {
     let fixture = Fixture::new();
     let one = fixture.0.join("one");
     let nested = one.join("tools");
@@ -96,10 +94,8 @@ async fn workspace_project_registration_selection_and_configuration_use_the_real
     let store = SqliteProjectRepository::open(&database).unwrap();
     store.create_workspace("one", "One", &one).unwrap();
     store.create_workspace("two", "Two", &two).unwrap();
-    let app = Application::with_managed_worktrees(
+    let app = Application::new(
         Box::new(SqliteProjectRepository::open(&database).unwrap()),
-        Box::new(SqliteProjectRepository::open(&database).unwrap()),
-        Box::new(GitWorktreeAdapter),
         Box::new(GitInspector),
     )
     .with_workspace_repository(Box::new(SqliteProjectRepository::open(&database).unwrap()));
@@ -244,61 +240,6 @@ async fn workspace_project_registration_selection_and_configuration_use_the_real
         "main worktree",
     );
 
-    // Configuration commands also route Project selectors, rather than accepting
-    // a daemon-wide slug that could affect the other Workspace's api Project.
-    success(run(
-        &[
-            "project",
-            "setup-hook",
-            "set",
-            "--project",
-            "one/api",
-            "echo one",
-        ],
-        &fixture.0,
-    ));
-    success(run(
-        &[
-            "project",
-            "setup-hook",
-            "set",
-            "--project",
-            "api",
-            "echo two",
-            "--workspace",
-            "two",
-        ],
-        &fixture.0,
-    ));
-    assert_eq!(
-        store.project_setup_hook("one/api").unwrap().as_deref(),
-        Some("echo one")
-    );
-    assert_eq!(
-        store.project_setup_hook("two/api").unwrap().as_deref(),
-        Some("echo two")
-    );
-    rejected(
-        run(
-            &[
-                "project",
-                "setup-hook",
-                "set",
-                "--project",
-                "two/api",
-                "wrong",
-                "--workspace",
-                "one",
-            ],
-            &fixture.0,
-        ),
-        "conflict",
-    );
-    assert_eq!(
-        store.project_setup_hook("two/api").unwrap().as_deref(),
-        Some("echo two")
-    );
-    store.set_project_setup_hook("one/api", None).unwrap();
     let spec: serde_json::Value = serde_json::from_str(&success(run(
         &[
             "spec",
@@ -313,46 +254,6 @@ async fn workspace_project_registration_selection_and_configuration_use_the_real
     )))
     .unwrap();
     assert_eq!(spec["project_scope"]["project_slugs"][0], "one/api");
-    let spec_id = spec["id"].as_u64().unwrap().to_string();
-    let task: serde_json::Value = serde_json::from_str(&success(run(
-        &[
-            "task",
-            "under-spec",
-            "--spec",
-            &spec_id,
-            "--body",
-            "Linked checkout",
-            "--workspace",
-            "one",
-            "--json",
-        ],
-        &fixture.0,
-    )))
-    .unwrap();
-    let task_id = task["id"].as_u64().unwrap().to_string();
-    let worktree: serde_json::Value = serde_json::from_str(&success(run(
-        &[
-            "worktree",
-            "create",
-            &task_id,
-            "--workspace",
-            "one",
-            "--branch",
-            "managed",
-            "--base",
-            "HEAD",
-            "--json",
-        ],
-        &fixture.0,
-    )))
-    .unwrap();
-    let managed = Path::new(worktree["path"].as_str().unwrap());
-    assert_eq!(managed, one.join(".forge/worktrees/api").join(&task_id));
-    rejected(
-        run(&["add", "project", ".", "managed-linked"], managed),
-        "folder named .forge",
-    );
-    assert!(store.project("one/managed-linked").is_err());
     #[cfg(unix)]
     {
         let alias = fixture.0.join("alias");

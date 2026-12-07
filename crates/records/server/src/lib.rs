@@ -4,8 +4,6 @@
 //! exposes an unauthenticated service, so use that only on a trusted private network.
 
 mod workspaces;
-mod worktrees;
-pub use worktrees::GitWorktreeAdapter;
 
 use std::{
     env, fs, io,
@@ -23,16 +21,13 @@ use forge_records_app::{
     Application, Project, RecordStatus, RecordType, RegistrationError, RepositoryInspector,
 };
 use forge_records_rpc::{
-    AddRecordCommentRequest, CreateManagedWorktreeRequest, DeleteRecordCommentRequest,
-    DoneRecordRequest, EditRecordRequest, ListManagedWorktreesRequest,
-    ListManagedWorktreesResponse, ListRecordCommentsResponse, ListRecordUpdatesResponse,
-    ListRecordsRequest, ListRecordsResponse, ManagedWorktreeResponse, ManagementStatus,
-    OpenGrillingUnderWayfinderRequest, OpenRecordRequest, OpenSpecRequest, OpenTaskRequest,
-    OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest, OpenWayfinderRequest,
+    AddRecordCommentRequest, DeleteRecordCommentRequest, DoneRecordRequest, EditRecordRequest,
+    ListRecordCommentsResponse, ListRecordUpdatesResponse, ListRecordsRequest, ListRecordsResponse,
+    ManagementStatus, OpenGrillingUnderWayfinderRequest, OpenRecordRequest, OpenSpecRequest,
+    OpenTaskRequest, OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest, OpenWayfinderRequest,
     ProjectApiServer, ProjectHereRequest, ProjectHereResponse, RecordApiServer, RecordIdRequest,
     RecordResponse, RegisterProjectRequest, RegisterProjectResponse, RelateRecordRequest,
-    RemoveManagedWorktreeRequest, RevisionIdentity, SetProjectSetupHookRequest, SystemApiServer,
-    SystemStatusResponse, WorktreeApiServer,
+    RevisionIdentity, SystemApiServer, SystemStatusResponse,
 };
 use forge_records_store::SqliteProjectRepository;
 use fs2::FileExt;
@@ -303,13 +298,8 @@ fn resolve_git_path(root: &Path, value: &str) -> PathBuf {
 
 fn application_from_config(config: &DaemonConfig) -> Result<Application, String> {
     let open = || SqliteProjectRepository::open(&config.store_path).map_err(|error| error.message);
-    Ok(Application::with_managed_worktrees(
-        Box::new(open()?),
-        Box::new(open()?),
-        Box::new(GitWorktreeAdapter),
-        Box::new(GitInspector),
-    )
-    .with_workspace_repository(Box::new(open()?)))
+    Ok(Application::new(Box::new(open()?), Box::new(GitInspector))
+        .with_workspace_repository(Box::new(open()?)))
 }
 
 #[async_trait]
@@ -319,136 +309,6 @@ impl SystemApiServer for Daemon {
             &self.application.status(),
             self.management.clone(),
         ))
-    }
-}
-
-#[async_trait]
-impl WorktreeApiServer for Daemon {
-    async fn setup_hook_set(
-        &self,
-        request: forge_records_rpc::SelectedRecordRequest<SetProjectSetupHookRequest>,
-    ) -> RpcResult<()> {
-        let forge_records_rpc::SelectedRecordRequest {
-            selection,
-            record: mut request,
-        } = request;
-        self.record_application(&selection, std::slice::from_mut(&mut request.project_slug))?;
-        self.application
-            .set_project_setup_hook(&request.project_slug, request.hook.as_deref())
-            .map_err(rpc_error)
-    }
-    async fn setup_hook_show(
-        &self,
-        request: forge_records_rpc::SelectedRecordRequest<
-            forge_records_rpc::ShowProjectSetupHookRequest,
-        >,
-    ) -> RpcResult<forge_records_rpc::ProjectSetupHookResponse> {
-        let forge_records_rpc::SelectedRecordRequest {
-            selection,
-            record: mut request,
-        } = request;
-        self.record_application(&selection, std::slice::from_mut(&mut request.project_slug))?;
-        let hook = self
-            .application
-            .project_setup_hook(&request.project_slug)
-            .map_err(rpc_error)?;
-        Ok(forge_records_rpc::ProjectSetupHookResponse {
-            project_slug: request.project_slug,
-            hook,
-        })
-    }
-    async fn create(
-        &self,
-        request: forge_records_rpc::SelectedRecordRequest<CreateManagedWorktreeRequest>,
-    ) -> RpcResult<ManagedWorktreeResponse> {
-        let forge_records_rpc::SelectedRecordRequest {
-            selection,
-            record: request,
-        } = request;
-        self.record_application(&selection, &mut [])?
-            .show_record(request.record_id)
-            .map_err(rpc_error)?;
-        self.application
-            .create_managed_worktree(
-                request.record_id,
-                request.branch.as_deref(),
-                request.base.as_deref(),
-            )
-            .and_then(|_| self.application.managed_worktree_info(request.record_id))
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-    async fn recover(
-        &self,
-        request: forge_records_rpc::SelectedRecordRequest<RecordIdRequest>,
-    ) -> RpcResult<ManagedWorktreeResponse> {
-        let forge_records_rpc::SelectedRecordRequest {
-            selection,
-            record: request,
-        } = request;
-        self.record_application(&selection, &mut [])?
-            .show_record(request.id)
-            .map_err(rpc_error)?;
-        self.application
-            .recover_managed_worktree(request.id)
-            .and_then(|_| self.application.managed_worktree_info(request.id))
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-    async fn info(
-        &self,
-        request: forge_records_rpc::SelectedRecordRequest<RecordIdRequest>,
-    ) -> RpcResult<ManagedWorktreeResponse> {
-        let forge_records_rpc::SelectedRecordRequest {
-            selection,
-            record: request,
-        } = request;
-        self.record_application(&selection, &mut [])?
-            .show_record(request.id)
-            .map_err(rpc_error)?;
-        self.application
-            .managed_worktree_info(request.id)
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-    async fn list(
-        &self,
-        request: forge_records_rpc::SelectedRecordRequest<ListManagedWorktreesRequest>,
-    ) -> RpcResult<ListManagedWorktreesResponse> {
-        let forge_records_rpc::SelectedRecordRequest { selection, .. } = request;
-        let workspace = self.record_workspace(&selection, &mut [])?;
-        self.application
-            .list_workspace_managed_worktrees(&workspace)
-            .map(|worktrees| ListManagedWorktreesResponse {
-                worktrees: worktrees.into_iter().map(Into::into).collect(),
-            })
-            .map_err(rpc_error)
-    }
-    async fn remove(
-        &self,
-        request: forge_records_rpc::SelectedRecordRequest<RemoveManagedWorktreeRequest>,
-    ) -> RpcResult<()> {
-        let forge_records_rpc::SelectedRecordRequest {
-            selection,
-            record: request,
-        } = request;
-        self.record_application(&selection, &mut [])?
-            .show_record(request.record_id)
-            .map_err(rpc_error)?;
-        self.application
-            .remove_managed_worktree(request.record_id, request.force)
-            .map_err(rpc_error)
-    }
-    async fn doctor(
-        &self,
-        request: forge_records_rpc::SelectedRecordRequest<ListManagedWorktreesRequest>,
-    ) -> RpcResult<forge_records_rpc::WorktreeDoctorResponse> {
-        let forge_records_rpc::SelectedRecordRequest { selection, .. } = request;
-        let workspace = self.record_workspace(&selection, &mut [])?;
-        self.application
-            .doctor_workspace_managed_worktrees(&workspace)
-            .map(Into::into)
-            .map_err(rpc_error)
     }
 }
 
@@ -1084,9 +944,6 @@ pub fn router(daemon: Daemon) -> Router {
         .expect("Workspace RPC methods are unique");
     methods
         .merge(ProjectApiServer::into_rpc(daemon.clone()))
-        .expect("RPC method names must not overlap");
-    methods
-        .merge(WorktreeApiServer::into_rpc(daemon.clone()))
         .expect("RPC method names must not overlap");
     methods
         .merge(RecordApiServer::into_rpc(daemon))
