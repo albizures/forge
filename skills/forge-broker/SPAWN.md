@@ -1,7 +1,7 @@
 # Spawning
 
 ```sh
-forge-broker spawn claude --name reviewer --cwd /home/a/projects/app -- --model sonnet <<'EOF'
+forge-broker spawn claude --name reviewer --cwd /path/to/app -- --model sonnet <<'EOF'
 Review the diff of branch feat/x. Ask me if the base branch is unclear. Reply with the problems found, or "none".
 EOF
 ```

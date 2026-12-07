@@ -108,14 +108,32 @@ changes to safety policy require separate, explicit approval before implementati
     fields don't.
   - The identity fields `name` and `contract` never change.
   - A Tool never depends on forgeup or another Tool.
-  - A Tool uses only `FORGE_<NAME>_DIR`; it may forward `FORGE_HOME` and
-    `FORGE_PROFILE` unchanged to a process started at its request.
+  - A Tool reads exactly two Forge variables: `FORGE_<NAME>_DIR`, which selects
+    its directory, and `FORGE_<NAME>_LOG`, which only sets its daemon's log level.
+    It may forward `FORGE_HOME` and `FORGE_PROFILE` unchanged to a process
+    started at its request.
 - **CONTRACT-4 — Tool migrations.** Every Tool's daemon migrates its own store at
   start: automatically, forward only, after a checked backup, and in one
   transaction with integrity and foreign-key checks. Add a step, which raises the
   schema number, for every change to a released schema. Refuse a damaged,
   foreign, unknown or newer store untouched, and never delete a backup. A failed
   migration or a refused store exits 8. Implement `contract restore`.
+
+- **CONTRACT-5 — Failure output and exit codes.** A Tool's commands fail the
+  same way, so that a caller can treat every Tool alike:
+  - A failure prints `forge-<tool>: <word>: <message>` on stderr, with an
+    optional `hint:` line after it naming a command to run.
+  - With `--json`, a failure also prints `{"error":{"word":"…","message":"…"}}`
+    on stdout. The `hint:` line is for people and is not in it.
+  - Exit codes are families: 1 refused, 2 usage, 6 unavailable, 7 unknown,
+    8 operator (only `daemon run`, when a restart cannot help). A Tool may add
+    codes of its own for failures that fit none of these.
+
+  `forge-records` and `forge-workspaces` follow all of it. `forge-broker`
+  follows the exit families and predates the rest: it prints
+  `<word>: <message>` with no program prefix, spaces in its words, a `next:`
+  line instead of `hint:`, and no `--json` error object. A new Tool follows the
+  rule, not the broker.
 
 ## Tests and shipped skills
 
@@ -152,7 +170,8 @@ changes to safety policy require separate, explicit approval before implementati
   For shipped skill changes, also run:
 
   ```sh
-  cargo test -p forge-records-cli documented_skill
+  cargo test -p forge-records-cli -- documented skill
+  cargo test -p forge-workspaces documents
   python3 -m unittest discover -s tests -p 'test_skill_*.py'
   ```
 

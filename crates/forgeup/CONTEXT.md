@@ -20,6 +20,10 @@ _Avoid_: binary name, tool id
 The optional `forgeup` program that installs **Tools**, runs them and keeps them in **Profiles**; it is not a **Tool** and never migrates a Tool's data.
 _Avoid_: launcher, version manager, forge CLI
 
+**Operator**:
+The person who runs the **Tools** on a machine and commands them directly, not as an agent. A Tool takes a caller to be the Operator only when the caller says so.
+_Avoid_: user, admin
+
 **Tool Contract**:
 The versioned interface every **Tool** provides so the **Tool Manager** can identify, start, stop and check it.
 _Avoid_: Management Protocol, daemon API
