@@ -89,8 +89,10 @@ automatically: each step is an explicit command.
 `forgeup` is optional and Linux-only for now; it runs daemons as systemd user
 services. Every command's details are in `forgeup <command> --help`.
 
-The broker is the first Tool that `forgeup` manages ([forge-broker](crates/broker/README.md)).
-Records runs by hand as in the Quickstart until it joins the family.
+`forgeup` manages two Tools: the broker ([forge-broker](crates/broker/README.md)), and
+forge-workspaces ([forge-workspaces](crates/workspaces/README.md), terms in its
+[glossary](crates/workspaces/CONTEXT.md)), which registers this machine's Workspace Roots, Projects
+and Managed Worktrees. Records runs by hand as in the Quickstart until it joins the family.
 
 One-time setup, from the repository root. Forge Home is `$FORGE_HOME`, by
 default `~/.local/share/forge`:
@@ -127,6 +129,16 @@ forgeup install target/release/forge-broker
 forgeup pin broker <key>
 forgeup start broker
 forge-broker daemon status
+```
+
+For forge-workspaces, the same:
+
+```sh
+cargo build --release --locked -p forge-workspaces
+forgeup install target/release/forge-workspaces
+forgeup pin workspaces <key>
+forgeup start workspaces
+forge-workspaces daemon status
 ```
 
 `forge-<tool>` is the Tool Shim: it runs the build pinned in the selected
@@ -202,6 +214,7 @@ uses installed CLI help; no Forge source checkout or online manual is required.
 | [Managed worktrees](docs/worktrees.md) | Checkout creation, setup hooks, safety checks, and recovery |
 | [Tool Contract](docs/tool-contract.md) | What a Tool provides so `forgeup` can install, identify, start, stop, check and roll it back |
 | [forge-broker](crates/broker/README.md) | Messages between coding agents, a Tool under `forgeup` or standalone: installation, upgrades, backups, rollback, and accepted limits |
+| [forge-workspaces](crates/workspaces/README.md) | Workspace Roots, Projects, Managed Worktrees and Setup Hooks on this machine, a Tool under `forgeup` or standalone; terms in its [glossary](crates/workspaces/CONTEXT.md) |
 | [Development](docs/development.md) | Source setup, running the daemon, endpoints, browser/RPC, and verification |
 | [Database structure](crates/store/README.md) | SQLite tables, relationships, constraints, indexes, and initialization |
 
