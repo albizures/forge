@@ -4,8 +4,10 @@ use std::process::ExitCode;
 
 #[cfg(unix)]
 mod records {
-    use forge_records_cli::{Build, Failure, NEEDS_OPERATOR, REFUSED, Server, USAGE};
-    use forge_records_server::{DaemonConfig, needs_operator, run_until_signalled, start_log};
+    use forge_records_cli::{Build, Failure, NEEDS_OPERATOR, REFUSED, Restored, Server, USAGE};
+    use forge_records_server::{
+        DaemonConfig, Restored as Found, needs_operator, run_until_signalled, start_log,
+    };
     use std::{ffi::OsStr, path::PathBuf};
 
     /// The build this binary was compiled as.
@@ -31,6 +33,26 @@ mod records {
                 build: self.0.clone(),
             })
             .map_err(failure)
+        }
+
+        fn restore(&self, directory: PathBuf) -> Result<Restored, Failure> {
+            // A store it refuses is the Operator's to look at, but a supervisor never runs a
+            // restore: every failure is an ordinary one.
+            let found = forge_records_server::restore(&directory)
+                .map_err(|error| Failure::refused(error.code, error.message))?;
+            Ok(match found {
+                Found::NoDatabase => Restored::NoDatabase,
+                Found::Openable(schema) => Restored::Openable(schema),
+                Found::Replaced {
+                    schema,
+                    backup,
+                    set_aside,
+                } => Restored::Replaced {
+                    schema,
+                    backup,
+                    set_aside,
+                },
+            })
         }
     }
 

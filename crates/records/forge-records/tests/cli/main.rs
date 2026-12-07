@@ -10,6 +10,7 @@ mod output;
 mod record_contract;
 mod record_notes;
 mod recursive_help;
+mod restore;
 mod running_daemon;
 mod storage;
 mod support;
