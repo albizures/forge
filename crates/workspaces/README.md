@@ -300,7 +300,9 @@ forge-workspaces worktree recover forge t4 --run-hook
 
 - `recover` adopts it as `ready` on whatever branch it has, detached or not, without the Setup
   Hook. `--run-hook` runs the hook in it as `create` does, and leaves it `hook-pending` if the hook
-  fails.
+  fails. `--run-hook` is refused with `detached-head`, before anything is registered, when its HEAD
+  is detached, since no `create` could then name its branch to run the hook again: check out a
+  branch in it first, or recover it without `--run-hook`.
 - It is refused for a Worktree Id the Project already has (`worktree-exists`), for nothing at the
   path (`path-missing`), for a git worktree of another repository, a repository of its own or a
   registration at another path (`not-a-linked-worktree`, with a `git worktree repair` hint), for
@@ -430,6 +432,7 @@ The failure words are stable, and skills may test for them:
 | `placement-invalid` | 1 | a link or a file redirects the layout |
 | `worktree-path-occupied` | 1 | something that is no Managed Worktree is at the fixed path |
 | `worktree-exists` | 1 | `recover` of a Worktree Id the Project already has |
+| `detached-head` | 1 | `recover --run-hook` of a worktree whose HEAD is detached |
 | `not-a-linked-worktree` | 1 | `recover` of a git worktree that is no linked worktree of the Repository at that path |
 | `managed-worktrees-exist` | 1 | a `move` or `remove` while Managed Worktrees remain, which it lists |
 | `git-failed` | 1 | a git command failed; the message holds git's text |

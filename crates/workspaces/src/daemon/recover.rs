@@ -51,6 +51,18 @@ pub(super) fn recover(
         });
     }
     linked::check_linked(&shared.git, &repository, &path)?;
+    // A hook run on a detached HEAD that failed would leave it `hook-pending` with no branch a
+    // create could name to run it again.
+    let branch = linked::branch(&shared.git, &path);
+    if request.run_hook && branch.is_none() {
+        return Err(Failure::new(
+            Word::DetachedHead,
+            format!(
+                "the worktree at {} has a detached HEAD, so its Setup Hook cannot run with a branch that create could repeat. Check out a branch in it first, or recover it without --run-hook.",
+                printable(&path.display().to_string())
+            ),
+        ));
+    }
     // Rewrites the `.gitignore` if it went missing.
     layout::prepare(root, slug)?;
     let state = if request.run_hook && project.setup_hook.is_some() {
@@ -80,8 +92,8 @@ pub(super) fn recover(
             &repository,
             &path,
             &Wanted {
-                // Whatever branch it has: none when its HEAD is detached.
-                branch: worktree.branch.as_deref().unwrap_or_default(),
+                // Whatever branch it has, which a create rerun names.
+                branch: branch.as_deref().unwrap_or_default(),
                 base: None,
             },
         ),

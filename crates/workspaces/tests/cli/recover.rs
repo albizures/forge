@@ -194,6 +194,38 @@ fn run_hook_for_a_project_without_a_hook_adopts_it_ready() {
     assert_eq!(recovered["worktree"]["state"], "ready");
 }
 
+/// A hook run on a detached HEAD would leave the worktree `hook-pending` with no branch that a
+/// `create` rerun could name, so `--run-hook` is refused there before anything is registered.
+#[test]
+fn run_hook_on_a_detached_head_is_refused_and_plain_recover_adopts_it_ready() {
+    let world = World::new();
+    let out = world.root().join("hook-ran");
+    let (root, forge) = factory(&world, Some(&format!(": > '{}'", arg(&out))));
+    let path = worktree_path(&root, "t1");
+    by_hand(&forge, &path, "feat/by-hand");
+    git(&path, &["switch", "-q", "--detach"]);
+    let person = world.person().in_directory(&root);
+    let ran = person.run(&["worktree", "recover", "forge", "t1", "--run-hook"]);
+    assert_eq!(
+        ran.refused(1, "detached-head"),
+        format!(
+            "the worktree at {} has a detached HEAD, so its Setup Hook cannot run with a branch that create could repeat. Check out a branch in it first, or recover it without --run-hook.\n",
+            arg(&path)
+        )
+    );
+    person
+        .run(&["worktree", "recover", "forge", "t1", "--run-hook", "--json"])
+        .refused_json(1, "detached-head");
+    person
+        .run(&["worktree", "info", "forge", "t1", "--json"])
+        .refused_json(1, "unknown-worktree");
+    assert!(!out.exists(), "the Setup Hook ran");
+    let recovered = person.json(&["worktree", "recover", "forge", "t1"]);
+    assert_eq!(recovered["worktree"]["state"], "ready");
+    assert_eq!(recovered["worktree"]["branch"], Value::Null);
+    assert!(!out.exists(), "the Setup Hook ran");
+}
+
 /// Asserts that recovering `t1` is refused with this word, and that nothing was registered.
 #[track_caller]
 fn refused(world: &World, root: &Path, failure_word: &str) -> String {

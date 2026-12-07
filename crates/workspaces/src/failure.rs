@@ -85,6 +85,9 @@ pub enum Word {
     /// What is at the fixed path is a git worktree, but no linked worktree of the Project's
     /// Repository.
     NotALinkedWorktree,
+    /// `recover --run-hook` of a worktree whose HEAD is detached: no `create` could repeat its
+    /// hook with a branch.
+    DetachedHead,
     /// The Workspace or Project still has Managed Worktrees, so it cannot be moved or removed.
     ManagedWorktreesExist,
     /// A git command failed; the message holds git's own text.
@@ -151,6 +154,7 @@ impl Word {
             | Self::WorktreePathOccupied
             | Self::WorktreeExists
             | Self::NotALinkedWorktree
+            | Self::DetachedHead
             | Self::ManagedWorktreesExist
             | Self::GitFailed
             | Self::SetupHookFailed
@@ -207,6 +211,7 @@ impl Word {
             Self::WorktreePathOccupied => "worktree-path-occupied",
             Self::WorktreeExists => "worktree-exists",
             Self::NotALinkedWorktree => "not-a-linked-worktree",
+            Self::DetachedHead => "detached-head",
             Self::ManagedWorktreesExist => "managed-worktrees-exist",
             Self::GitFailed => "git-failed",
             Self::SetupHookFailed => "setup-hook-failed",
@@ -270,7 +275,7 @@ impl std::error::Error for Failure {}
 mod tests {
     use super::Word;
 
-    const EVERY_WORD: [Word; 48] = [
+    const EVERY_WORD: [Word; 49] = [
         Word::Refused,
         Word::Usage,
         Word::InvalidId,
@@ -307,6 +312,7 @@ mod tests {
         Word::WorktreePathOccupied,
         Word::WorktreeExists,
         Word::NotALinkedWorktree,
+        Word::DetachedHead,
         Word::ManagedWorktreesExist,
         Word::GitFailed,
         Word::SetupHookFailed,
