@@ -713,49 +713,6 @@ mod tests {
     }
 
     #[test]
-    fn operator_guide_commands_parse_without_execution() {
-        // README.md and docs/workspaces.md document Project folders until ticket 11 rewrites them.
-        let documents = [("records.md", include_str!("../../../../docs/records.md"))];
-        for (name, document) in documents {
-            let mut in_shell = false;
-            let mut continued = String::new();
-            let mut count = 0;
-            for (index, line) in document.lines().enumerate() {
-                let line = line.trim();
-                if line == "```sh" {
-                    in_shell = true;
-                } else if line == "```" {
-                    assert!(continued.is_empty(), "{name}: unfinished command");
-                    in_shell = false;
-                } else if in_shell && (line.starts_with("forge ") || !continued.is_empty()) {
-                    if let Some(prefix) = line.strip_suffix('\\') {
-                        continued.push_str(prefix);
-                        continued.push(' ');
-                        continue;
-                    }
-                    continued.push_str(line);
-                    let args: Vec<String> = shlex::split(&continued)
-                        .expect("valid shell quoting")
-                        .into_iter()
-                        .map(|arg| match arg.as_str() {
-                            "<spec-id>" | "<task-id>" | "<record-id>" | "<check-id>" => "42".into(),
-                            _ => arg,
-                        })
-                        .collect();
-                    Cli::try_parse_from(&args)
-                        .unwrap_or_else(|error| panic!("{name}:{}: {error}", index + 1));
-                    continued.clear();
-                    count += 1;
-                }
-            }
-            assert!(
-                !in_shell && count > 0,
-                "{name}: missing/unfinished examples"
-            );
-        }
-    }
-
-    #[test]
     fn workspace_contract_is_visible_in_generated_help() {
         use clap::CommandFactory;
         let mut command = Cli::command();
