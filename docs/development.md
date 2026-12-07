@@ -15,19 +15,34 @@ directory, with the Tool's `FORGE_<NAME>_DIR` pointing its CLI there, never touc
 
 ## Maintaining skills
 
-When explicitly developing Forge, inspect the source CLI with
-`cargo run -p forge-records -- --help` from the repository root. Installed
-skills use the installed executable instead.
+When explicitly developing Forge, inspect the source CLIs with
+`cargo run -p forge-records -- --help` and `cargo run -p forge-workspaces -- --help`
+from the repository root. Installed skills use the installed executables instead.
 
 Keep required skill references inside their skill directory and resolve other
 skills by name. Use installed CLI help for syntax rather than duplicating the
 manual in a skill. The fenced `sh` blocks in the skills that call `forge-records`
-contain one complete command per line, with concrete illustrative arguments and
-shell quoting; they are parser fixtures, not a batch script.
-`cargo test -p forge-records-cli documented_skill` checks their syntax without
-invoking handlers; it does not establish operational safety or authorization.
-The [forge-records user guide](../crates/records/README.md) is checked against the
-built binary by `cargo test -p forge-records docs`.
+or `forge-workspaces` contain one complete command per line, with concrete
+illustrative arguments and shell quoting; they are parser fixtures, not a batch
+script. Each Tool's test reads every skill's Markdown files, skips other
+programs' lines, and parses its own commands, in blocks and in code in running
+text, where placeholders such as `<id>` are allowed, without invoking handlers;
+it does not establish operational safety or authorization:
+
+```sh
+cargo test -p forge-records-cli -- documented skill
+cargo test -p forge-workspaces documents
+```
+
+Both also parse their Tool's own README, and each checks that its skill shows
+the commands an agent runs; the forge-workspaces test also requires every
+top-level command to appear somewhere. Each README is also run against its
+built binary, every command with `--help`:
+
+```sh
+cargo test -p forge-records docs
+cargo test -p forge-workspaces docs
+```
 
 The `forge-broker` skill and the broker's [README](../crates/broker/README.md) are
 checked the same way against the broker's commands by
@@ -38,7 +53,9 @@ The binary embeds the skill, and `cargo test -p forge-broker guide` compares the
 `python3 -m unittest discover -s tests -p 'test_skill_*.py'` copies each skill into
 an isolated directory and checks local documentation links without sibling skills
 or repository docs. Fenced examples describe destination-project files rather
-than installation dependencies and are excluded from link checks.
+than installation dependencies and are excluded from link checks. It also checks
+what the `spec`, `forge-records` and `forge-workspaces` skills must and must not
+say.
 
 ## Verification
 
