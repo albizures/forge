@@ -84,6 +84,8 @@ pub enum Word {
     GitFailed,
     /// The Setup Hook did not succeed, and the Managed Worktree stays `hook-pending`.
     SetupHookFailed,
+    /// git has the worktree at the path locked, so nothing there is deleted.
+    WorktreeLocked,
     /// No daemon answers.
     DaemonUnavailable,
     VersionMismatch,
@@ -138,7 +140,8 @@ impl Word {
             | Self::PlacementInvalid
             | Self::WorktreePathOccupied
             | Self::GitFailed
-            | Self::SetupHookFailed => 1,
+            | Self::SetupHookFailed
+            | Self::WorktreeLocked => 1,
             Self::Usage => 2,
             Self::DaemonUnavailable
             | Self::VersionMismatch
@@ -190,6 +193,7 @@ impl Word {
             Self::WorktreePathOccupied => "worktree-path-occupied",
             Self::GitFailed => "git-failed",
             Self::SetupHookFailed => "setup-hook-failed",
+            Self::WorktreeLocked => "worktree-locked",
             Self::DaemonUnavailable => "daemon-unavailable",
             Self::VersionMismatch => "version-mismatch",
             Self::StorageError => "storage-error",
@@ -288,6 +292,7 @@ mod tests {
             Word::WorktreePathOccupied,
             Word::GitFailed,
             Word::SetupHookFailed,
+            Word::WorktreeLocked,
             Word::DaemonUnavailable,
             Word::VersionMismatch,
             Word::StorageError,

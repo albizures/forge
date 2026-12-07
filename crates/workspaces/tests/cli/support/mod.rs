@@ -1,9 +1,11 @@
 //! A daemon in a temporary directory, temporary Workspace Roots, and callers who run the real CLI
 //! against them with a chosen working directory and environment.
 
+mod fault;
 mod git;
 mod process;
 
+pub use fault::{Fault, GitWrapper, INJECTED};
 pub use git::{branch, git, repository};
 pub use process::DaemonProcess;
 
@@ -44,12 +46,22 @@ impl World {
     }
 
     pub fn start_build(&mut self, limits: Limits, build: Build) {
+        self.launch(limits, build, None);
+    }
+
+    /// Starts the daemon in this process with another git program, such as a wrapper.
+    pub fn start_with_git(&mut self, git: &Path) {
+        self.launch(Limits::default(), Build::current(), Some(git.to_owned()));
+    }
+
+    fn launch(&mut self, limits: Limits, build: Build, git: Option<PathBuf>) {
         assert!(self.daemon.is_none(), "this World already runs a daemon");
         self.daemon = Some(
             Daemon::start(DaemonConfig {
                 directory: self.daemon_directory(),
                 limits,
                 build,
+                git,
             })
             .unwrap(),
         );

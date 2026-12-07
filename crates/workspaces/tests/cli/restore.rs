@@ -66,6 +66,7 @@ fn an_empty_directory_and_a_current_database_are_left_as_they_are() {
         directory: directory.clone(),
         limits: short(),
         build: Build::current(),
+        git: None,
     })
     .unwrap()
     .stop();

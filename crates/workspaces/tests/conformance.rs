@@ -22,6 +22,7 @@ impl WorkspacesStore {
             directory: directory.clone(),
             limits: Limits::default(),
             build: Build::current(),
+            git: None,
         })
         .unwrap()
         .stop();

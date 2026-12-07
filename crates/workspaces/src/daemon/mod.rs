@@ -42,6 +42,9 @@ pub struct DaemonConfig {
     pub limits: Limits,
     /// Which build to be. The binary is always its own build.
     pub build: Build,
+    /// The git program it runs; none means `git`, found on its `PATH`. The binary always uses
+    /// that, and tests name a wrapper here to make git fail or hang.
+    pub git: Option<PathBuf>,
 }
 
 /// A running daemon. Dropping it stops it.
@@ -96,7 +99,9 @@ impl Daemon {
             directory,
             limits,
             build,
+            git,
         } = config;
+        let git = git.map_or_else(Git::default, Git::new);
         let locked = LockedDirectory::lock(&directory)?;
         let store = Store::open(&directory, limits.database)?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -123,7 +128,7 @@ impl Daemon {
         let server = runtime.spawn(
             axum::serve(
                 listener::OwnerOnly::new(listener),
-                router::router(status, Shared::new(store, Git::default())),
+                router::router(status, Shared::new(store, git)),
             )
             .with_graceful_shutdown(async {
                 // A dropped sender also means stop.
