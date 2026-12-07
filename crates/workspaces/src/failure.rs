@@ -270,63 +270,75 @@ impl std::error::Error for Failure {}
 mod tests {
     use super::Word;
 
+    const EVERY_WORD: [Word; 48] = [
+        Word::Refused,
+        Word::Usage,
+        Word::InvalidId,
+        Word::InvalidPath,
+        Word::WorkspaceExists,
+        Word::RootMissing,
+        Word::RootNotDirectory,
+        Word::RootOverlap,
+        Word::RootInWorktreeRoot,
+        Word::NoWorkspace,
+        Word::OtherWorkspace,
+        Word::NotInWorkspace,
+        Word::SelectorConflict,
+        Word::UnknownWorkspace,
+        Word::UnknownProject,
+        Word::ProjectExists,
+        Word::RepositoryRegistered,
+        Word::PathMissing,
+        Word::RepositoryOutsideRoot,
+        Word::RepositoryInWorktreeRoot,
+        Word::NotARepository,
+        Word::NotRepositoryTopLevel,
+        Word::LinkedWorktree,
+        Word::BareRepository,
+        Word::InvalidSetupHook,
+        Word::RepositoryMissing,
+        Word::UnknownWorktree,
+        Word::InvalidBranch,
+        Word::InvalidBase,
+        Word::BranchExists,
+        Word::BaseRequired,
+        Word::BranchMismatch,
+        Word::PlacementInvalid,
+        Word::WorktreePathOccupied,
+        Word::WorktreeExists,
+        Word::NotALinkedWorktree,
+        Word::ManagedWorktreesExist,
+        Word::GitFailed,
+        Word::SetupHookFailed,
+        Word::UnsafeRemoval,
+        Word::WorktreeLocked,
+        Word::DaemonUnavailable,
+        Word::VersionMismatch,
+        Word::StorageError,
+        Word::Unsupported,
+        Word::Unknown,
+        Word::MigrationFailed,
+        Word::StoreRefused,
+    ];
+
     /// The printed word and the JSON word are one word.
     #[test]
     fn every_word_is_printed_as_it_is_serialised() {
-        for word in [
-            Word::Refused,
-            Word::Usage,
-            Word::InvalidId,
-            Word::InvalidPath,
-            Word::WorkspaceExists,
-            Word::RootMissing,
-            Word::RootNotDirectory,
-            Word::RootOverlap,
-            Word::RootInWorktreeRoot,
-            Word::NoWorkspace,
-            Word::OtherWorkspace,
-            Word::NotInWorkspace,
-            Word::SelectorConflict,
-            Word::UnknownWorkspace,
-            Word::UnknownProject,
-            Word::ProjectExists,
-            Word::RepositoryRegistered,
-            Word::PathMissing,
-            Word::RepositoryOutsideRoot,
-            Word::RepositoryInWorktreeRoot,
-            Word::NotARepository,
-            Word::NotRepositoryTopLevel,
-            Word::LinkedWorktree,
-            Word::BareRepository,
-            Word::InvalidSetupHook,
-            Word::RepositoryMissing,
-            Word::UnknownWorktree,
-            Word::InvalidBranch,
-            Word::InvalidBase,
-            Word::BranchExists,
-            Word::BaseRequired,
-            Word::BranchMismatch,
-            Word::PlacementInvalid,
-            Word::WorktreePathOccupied,
-            Word::WorktreeExists,
-            Word::NotALinkedWorktree,
-            Word::ManagedWorktreesExist,
-            Word::GitFailed,
-            Word::SetupHookFailed,
-            Word::UnsafeRemoval,
-            Word::WorktreeLocked,
-            Word::DaemonUnavailable,
-            Word::VersionMismatch,
-            Word::StorageError,
-            Word::Unsupported,
-            Word::Unknown,
-            Word::MigrationFailed,
-            Word::StoreRefused,
-        ] {
+        for word in EVERY_WORD {
             assert_eq!(
                 serde_json::to_value(word).unwrap(),
                 serde_json::Value::from(word.text())
             );
+        }
+    }
+
+    /// Skills test for the words, so the user guide lists every one with its exit code.
+    #[test]
+    fn the_readme_lists_every_word_with_its_exit_code() {
+        let readme = include_str!("../README.md");
+        for word in EVERY_WORD {
+            let row = format!("| `{}` | {} |", word.text(), word.exit_code());
+            assert!(readme.contains(&row), "{row}");
         }
     }
 }

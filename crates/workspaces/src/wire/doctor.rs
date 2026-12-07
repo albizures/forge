@@ -79,3 +79,28 @@ impl Drift {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Drift;
+
+    /// The user guide lists every finding word.
+    #[test]
+    fn the_readme_lists_every_finding_word() {
+        let readme = include_str!("../../README.md");
+        for word in [
+            Drift::WorktreeNotReady,
+            Drift::CheckoutMissing,
+            Drift::GitMetadataInvalid,
+            Drift::PlacementInvalid,
+            Drift::UnknownDirectory,
+            Drift::GitignoreMissing,
+            Drift::GitignoreAltered,
+            Drift::RepositoryMissing,
+            Drift::UnknownGitWorktree,
+        ] {
+            let row = format!("| `{}` |", word.text());
+            assert!(readme.contains(&row), "{row}");
+        }
+    }
+}

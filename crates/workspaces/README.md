@@ -1,5 +1,543 @@
 # forge-workspaces
 
+For the Operator: the person who runs forge-workspaces on a machine, and for whoever writes the
+agents' instructions for it. Terms are in its [glossary](CONTEXT.md); why Setup Hooks run in the
+caller is in [ADR-0001](docs/adr/0001-setup-hooks-run-in-the-caller.md).
+
+forge-workspaces registers the folders on this machine where agents work. A Workspace has a
+Workspace Root, the folder where agent sessions for it start. Its Projects each have a Repository
+inside that root and an optional Setup Hook. Managed Worktrees are linked git worktrees of a
+Project's Repository at a fixed place, `<workspace-root>/.forge-workspaces/<slug>/<worktree-id>`.
+It is a Tool of the Forge family, named `workspaces`, and its program is `forge-workspaces`. It
+depends on no other Tool and on no part of Forge but the
+[Tool Contract](../../docs/tool-contract.md). It never looks up Records: Workspace Ids and Project
+References mean the same in forge-records only because you register them alike
+([ADR-0005](../../docs/adr/0005-workspace-ids-and-project-references-match-by-convention.md)).
+
+The daemon is `forge-workspaces daemon run`, kept running by forgeup or by a supervisor of your
+own. No other command starts it. It alone opens the database and runs git; the CLI is its client,
+and runs only Setup Hooks. It stores no Remote URL, and runs no `git fetch` or other network
+command.
+
+Everything is kept in one directory: the socket `workspaces.sock`, the lock `workspaces.lock`, the
+database `workspaces.sqlite3`, `backups/` and `set-aside/`. Under forgeup it is the Profile's, by
+default `~/.local/share/forge/profiles/default/workspaces/`. The examples below use that one; for
+another Profile or Forge Home, use its `profiles/<profile>/workspaces/`.
+
+No skill points agents at it yet. Until one does, agents learn it from what you tell them and from
+`forge-workspaces --help`.
+
+## Install
+
+Set up forgeup once, as in the [README](../../README.md#tool-manager-forgeup). Then, from a clean
+checkout of `main` of the Forge repository, with the Rust version in `rust-toolchain.toml`:
+
+```sh
+git status --short --branch
+cargo build --release --locked -p forge-workspaces
+forgeup install target/release/forge-workspaces
+forgeup pin workspaces 0.1.0+2222222
+forgeup start workspaces
+forge-workspaces daemon status
+```
+
+- The first command must show `main` and no changed files. The binary records its commit, and a
+  build with changed files is installed as a dirty one.
+- `install` prints the build's key. Pin that key, or any unique prefix of it, here `0.1.0+2222222`.
+- `start` returns once the daemon answers with the pinned build. It starts again at login.
+- `forge-workspaces` is forgeup's Tool Shim: it runs the pinned build against the Profile's
+  directory. `forge-workspaces daemon status` shows the build of the command and of the daemon, its
+  uptime and directory, or why none is reached. `forgeup status` shows the same for every Tool.
+
+The log goes to the service manager, and holds Workspace Ids, Slugs, Worktree Ids, operations and
+results, never Setup Hooks or environment values:
+
+```sh
+forgeup logs workspaces
+```
+
+`FORGE_WORKSPACES_LOG` sets how much is logged: `off`, `error`, `warn`, `info` (the default),
+`debug` or `trace`. Any other value stops the daemon at start with `usage`. Under forgeup, add it to
+`~/.config/environment.d/forge.conf`, where forgeup's setup puts the service manager's `PATH`:
+
+```ini
+FORGE_WORKSPACES_LOG=debug
+```
+
+Then have the service manager read that file again, and restart the daemon:
+
+```sh
+systemctl --user daemon-reload
+forgeup restart workspaces
+```
+
+## Workspaces and Projects
+
+Register a Workspace with its root, then its Projects with their Repositories. From the root:
+
+```sh
+cd /home/a/projects/factory
+forge-workspaces workspace add factory
+forge-workspaces project add forge forge
+forge-workspaces project add life-engine life-engine --setup-hook 'pnpm install --frozen-lockfile'
+forge-workspaces project list
+forge-workspaces project info forge
+```
+
+- Workspace Ids, Slugs and Worktree Ids follow one rule: 1 to 64 ASCII letters, digits, `-` and
+  `_`, starting with a letter or digit. None of them can be renamed, and a Workspace has no other
+  name.
+- `workspace add <id> [<root>]` takes the current directory when no root is given. The root must
+  be an existing directory, is kept with symbolic links resolved, and may not lie inside another
+  Workspace's root, hold one, or lie inside a Worktree Root. Adding the same id with the same root
+  again changes nothing and succeeds.
+- `project add <slug> [<path>]` takes the current directory when no path is given. The Repository
+  must be inside the Workspace Root, at any depth, once links are resolved, and must be the top
+  level of a repository's main worktree: a subdirectory of a repository, a linked worktree, a bare
+  repository, a path inside the Worktree Root and a path registered as another Project are refused.
+  Its path is kept relative to the root, so `workspace move` carries it along.
+- A Workspace Root that is itself a repository's top level can be a Project with path `.`, and
+  repositories nested in it further Projects.
+- The same repository in two Workspaces needs two clones, one in each root.
+- `project list` shows the fact `repository-missing` for a Project whose Repository is no longer at
+  its path. Its Managed Worktrees can't be created or recovered, until `project move` points it at
+  the Repository's new place or `project remove` drops it.
+
+Change or drop registrations:
+
+```sh
+forge-workspaces project edit forge --setup-hook 'cargo fetch'
+forge-workspaces project edit forge --clear-setup-hook
+forge-workspaces project move forge tools/forge
+forge-workspaces project remove forge
+forge-workspaces workspace list
+forge-workspaces workspace move factory /home/a/work/factory
+forge-workspaces workspace remove factory
+```
+
+- `project move` applies the `project add` rules at the new path, in the same root.
+  `workspace move` applies the `workspace add` rules to the new root, and refuses unless every
+  Project's Repository is at its same relative path under it.
+- All four `move` and `remove` commands are refused with `managed-worktrees-exist` while the Project
+  or Workspace has Managed Worktrees, in any state. Remove those first; there is no `--force`.
+- `workspace remove` removes its Projects with it. No `remove` touches a folder.
+- Repeating a `move` or `remove` that is already done succeeds and says so (`"moved":false`,
+  `"removed":false`). A `remove` of a Workspace or Project that is not registered succeeds the same
+  way, so check the id you type.
+
+With `--json`, a Project is shown as
+
+```json
+{"facts":[],"reference":"factory/forge","repository":"forge","repository_path":"/home/a/projects/factory/forge","setup_hook":null,"slug":"forge","workspace":"factory"}
+```
+
+where `repository` is relative to the root, `setup_hook` is the command or `null`, and `facts` holds
+`repository-missing` when it applies. The commands answer:
+
+| Command | `--json` answer |
+| --- | --- |
+| `workspace add` | `{"added":true,"workspace":{"id":"factory","root":"/home/a/projects/factory"}}` |
+| `workspace list` | `{"workspaces":[{"id":"factory","root":"/home/a/projects/factory"}]}` |
+| `workspace move` | `{"moved":true,"workspace":{"id":…,"root":…}}` |
+| `workspace remove` | `{"removed":true,"workspace":"factory"}` |
+| `project add` | `{"added":true,"project":{…}}` |
+| `project list` | `{"projects":[{…}],"workspace":"factory"}` |
+| `project info` | `{"managed_worktrees":0,"project":{…}}` |
+| `project edit` | `{"project":{…}}` |
+| `project move` | `{"moved":true,"project":{…}}` |
+| `project remove` | `{"project":"factory/forge","removed":true}` |
+
+### Choosing the Workspace and Project
+
+Commands that work on a Project take a selector: a bare Slug (`forge`) or a Project Reference
+(`factory/forge`). `--workspace <id>` names the Workspace for commands such as `project list`. The
+CLI sends the current directory, with links resolved, and the daemon finds the Workspace Root that
+holds it:
+
+- Inside a root, a bare Slug means that Workspace's Project. A Project Reference or `--workspace`
+  naming another Workspace is refused with `other-workspace`, so an agent in one Workspace can't
+  reach into another.
+- Outside every root, a Project Reference or `--workspace` is needed. A bare Slug, or nothing, is
+  refused with `no-workspace`.
+- `--workspace` and a Project Reference that name different Workspaces are refused with
+  `selector-conflict`.
+- `workspace` and `daemon` commands, and `here`, ignore `--workspace`.
+
+```sh
+cd /tmp
+forge-workspaces project info factory/forge
+forge-workspaces project list --workspace factory
+forge-workspaces worktree list --workspace factory --project forge
+```
+
+### Where am I
+
+```sh
+forge-workspaces here
+forge-workspaces here --json
+```
+
+`here` reports the Workspace Id and root of the current directory. Inside a Managed Worktree it adds
+its Project and the worktree's Worktree Id, path and state. Elsewhere it adds the Project whose
+Repository holds the directory, the deepest one if Repositories are nested. In the Worktree Root
+outside every Managed Worktree, and in a root outside every Project, it reports only the Workspace.
+Outside every root it fails with `not-in-workspace`. With `--json`:
+
+```json
+{"workspace":{"id":"factory","root":"/home/a/projects/factory"},"project":{"reference":"factory/forge","repository":"forge","repository_path":"/home/a/projects/factory/forge"},"worktree":{"id":"t1","path":"/home/a/projects/factory/.forge-workspaces/forge/t1","state":"ready"}}
+```
+
+`project` and `worktree` are left out when there is none. A skill can find an agent's Task from the
+Worktree Id when it used the Record id as Worktree Id; forge-workspaces gives the Worktree Id no
+meaning of its own.
+
+## Managed Worktrees
+
+```sh
+forge-workspaces worktree create forge t1 --branch t1 --base main
+forge-workspaces worktree create forge t2 --branch feature/existing
+forge-workspaces worktree info forge t1
+forge-workspaces worktree list
+forge-workspaces worktree list --project forge
+```
+
+- `create <project> <worktree-id> --branch <branch>` makes a linked worktree of the Project's
+  Repository at `<workspace-root>/.forge-workspaces/<slug>/<worktree-id>`. `--branch` has no
+  default. A branch that exists is checked out as it is, and `--base` is then refused with
+  `branch-exists`; a new branch needs `--base <rev>` to start from, else `base-required`.
+- The daemon writes `.forge-workspaces/.gitignore` holding `*` when it makes the Worktree Root, and
+  `create` writes it again when it is missing, so no enclosing repository's `git status` shows the
+  Managed Worktrees. Your own `.gitignore` and `.git/info/exclude` are left alone.
+- A symbolic link at `.forge-workspaces`, at the Slug folder or at the worktree's path, even a
+  dangling one, makes the layout `placement-invalid`, and nothing is made or deleted through it.
+- A Worktree Id is unique within its Project and can be used again once its Managed Worktree is
+  removed.
+- `info`, `list` and `here` read the branch live from the worktree's HEAD. The database keeps
+  neither branch nor base. A detached HEAD shows no branch.
+- Creates in one daemon run one at a time, so parallel agents never race on a Repository's git
+  metadata. Reading commands run alongside them.
+
+`create` is safe to repeat with the same arguments. A Managed Worktree is in one of four states,
+which `info`, `list` and `here` show:
+
+- `ready`: a rerun returns it unchanged, without running the Setup Hook, if `--branch` names the
+  branch at its HEAD. Another branch gives `branch-mismatch`, and nothing changes.
+- `hook-pending`: git made it and its Setup Hook has not yet succeeded. A rerun with the branch at
+  its HEAD runs the hook again.
+- `cleanup-required`: a git step failed, and the failure carried git's own text (`git-failed`). A
+  rerun deletes what is left at the fixed path, unless git has it locked, and git's registration of
+  it, then makes it again.
+- `creating`: the daemon stopped while making it. A rerun repairs it as for `cleanup-required`.
+
+Something at the fixed path that no Managed Worktree of the database owns is refused with
+`worktree-path-occupied`; see `recover` below.
+
+With `--json`, `create`, `recover` and `info` answer with the Managed Worktree, and `create` also
+says whether this run made it:
+
+```json
+{"created":true,"worktree":{"branch":"t1","id":"t1","path":"/home/a/projects/factory/.forge-workspaces/forge/t1","project":"factory/forge","safety":{"blockers":[],"facts":["clean","head-in-remote-branch"],"removable":true},"slug":"forge","state":"ready","workspace":"factory"}}
+```
+
+`list` answers `{"workspace":"factory","worktrees":[…]}` with one such worktree each. `branch` is
+`null` for a detached HEAD or a missing checkout.
+
+### Setup Hooks
+
+A Project's Setup Hook prepares each new Managed Worktree, such as with `pnpm install`. It is kept
+in the database only, set by `project add --setup-hook` or `project edit`, never read from the
+repository.
+
+The CLI that runs `create`, not the daemon, runs it once git has made the worktree:
+
+- with `/bin/sh -c <hook>`, in the new worktree, with no standard input and no timeout;
+- in your own environment, so your `PATH` and toolchains are there, plus these variables, which win
+  over any of the same name you have:
+
+  | Variable | Value |
+  | --- | --- |
+  | `FORGE_WORKSPACES_WORKSPACE` | the Workspace Id |
+  | `FORGE_WORKSPACES_PROJECT` | the Project Reference, `<workspace-id>/<slug>` |
+  | `FORGE_WORKSPACES_SLUG` | the Slug |
+  | `FORGE_WORKSPACES_WORKTREE_ID` | the Worktree Id |
+  | `FORGE_WORKSPACES_WORKTREE_PATH` | the Managed Worktree's absolute path |
+  | `FORGE_WORKSPACES_REPOSITORY_PATH` | the Repository's absolute path, its main checkout |
+  | `FORGE_WORKSPACES_BRANCH` | `--branch` of this run |
+  | `FORGE_WORKSPACES_BASE` | `--base` of this run, empty when none was given |
+
+- with its standard output and standard error both copied to the CLI's standard error, so the
+  `--json` answer on standard output stays one JSON object.
+
+No old `FORGE_*` hook variable is set. When the hook succeeds, the worktree becomes `ready`. When it
+fails, or the CLI dies first, it stays `hook-pending`, and `create` fails with `setup-hook-failed`
+and a hint to run it again. Fix the hook with `project edit`, then repeat `create` with the branch
+at its HEAD:
+
+```sh
+forge-workspaces worktree create forge t1 --branch t1
+```
+
+- `create --no-hook` stops at `hook-pending` without running the hook; a later `create` without it
+  runs the hook.
+- A Project with no Setup Hook goes straight to `ready`. Clearing the hook lets a `hook-pending`
+  worktree become `ready` on its next `create`.
+- One Worktree Id belongs to one caller. Nothing stops two callers from running the same worktree's
+  hook at once, so don't.
+- A hook's result depends on who runs `create`, since it runs in that caller's environment.
+
+### Recover a worktree
+
+A linked worktree made by hand at the fixed path, or one whose Managed Worktree was lost from the
+database, can be registered again:
+
+```sh
+git -C forge worktree add ../.forge-workspaces/forge/t3 -b t3
+forge-workspaces worktree recover forge t3
+forge-workspaces worktree recover forge t4 --run-hook
+```
+
+- `recover` adopts it as `ready` on whatever branch it has, detached or not, without the Setup
+  Hook. `--run-hook` runs the hook in it as `create` does, and leaves it `hook-pending` if the hook
+  fails.
+- It is refused for a Worktree Id the Project already has (`worktree-exists`), for nothing at the
+  path (`path-missing`), for a git worktree of another repository, a repository of its own or a
+  registration at another path (`not-a-linked-worktree`, with a `git worktree repair` hint), for
+  anything that is no git worktree (`not-a-repository`), for a redirected layout
+  (`placement-invalid`) and for a Project whose Repository is missing (`repository-missing`).
+
+### Safety and removal
+
+`info` and `list` show each Managed Worktree's Worktree Safety Assessment, found from git without
+fetching:
+
+| Fact | Blocks removal |
+| --- | --- |
+| `checkout-missing`: nothing is at its path, so nothing can be lost | no |
+| `git-metadata-invalid`: what is there is no linked worktree of the Repository, or the Repository is missing | yes |
+| `placement-invalid`: a link or a file redirects its layout | yes |
+| `clean` | no |
+| `dirty`: a change, an untracked file, or a tracked file git was told not to look at | yes |
+| `head-in-remote-branch`: its HEAD commit is in some remote-tracking branch | no |
+| `head-not-in-remote-branch` | yes |
+| `head-containment-unknown`: git can't say, as with an unborn HEAD | yes |
+
+A worktree is removable when none of its facts blocks removal. Nothing checks whether an agent works
+in it: a clean, pushed worktree in use is removed without `--force`.
+
+```sh
+forge-workspaces worktree remove forge t1
+forge-workspaces worktree remove forge t2 --force
+git -C forge branch -D t1
+```
+
+- Without `--force`, any blocker refuses removal with `unsafe-removal`, naming the blockers. Nothing
+  is removed.
+- `--force` removes it anyway. If git can't remove it, because its metadata is invalid or the
+  Repository is missing, `--force` deletes the folder itself and drops git's registration of that
+  one path where the Repository exists. For a `placement-invalid` worktree it removes only the
+  registration in the database and touches nothing on disk.
+- Neither ever deletes a branch, so delete it with git yourself if you want to, nor anything git has
+  locked (`worktree-locked`, even with `--force`).
+- A worktree whose checkout is missing is removed without `--force`, with git's registration of it.
+- With `--json`, `remove` answers `{"deleted_folder":true,"worktree":{…}}`. Removing it again fails
+  with `unknown-worktree`.
+
+### Doctor
+
+```sh
+forge-workspaces worktree doctor
+forge-workspaces worktree doctor --project forge --json
+```
+
+`doctor` reports drift between the database, the Worktree Root and git, and changes nothing. Each
+finding has a word, a message and a command to run, and doctor exits 0 whether or not it finds any.
+`--project` reports only that Project's, leaving out the Worktree Root's own.
+
+| Word | Found |
+| --- | --- |
+| `worktree-not-ready` | a Managed Worktree `creating`, `hook-pending` or `cleanup-required`, with the `create` that repairs it |
+| `checkout-missing` | nothing at a `ready` or `hook-pending` Managed Worktree's path |
+| `git-metadata-invalid` | a `ready` or `hook-pending` Managed Worktree's path holds no linked worktree of the Repository |
+| `placement-invalid` | a link or a file redirects the layout |
+| `unknown-directory` | a folder in the Worktree Root that no Project or Managed Worktree has, with a `recover` hint |
+| `gitignore-missing` | no `.forge-workspaces/.gitignore` |
+| `gitignore-altered` | a `.forge-workspaces/.gitignore` holding anything but `*` |
+| `repository-missing` | a Project whose Repository is gone |
+| `unknown-git-worktree` | a worktree git has registered in the Worktree Root that the database does not |
+
+With `--json` it answers
+`{"findings":[{"message":…,"path":…,"project":…,"suggestion":…,"word":…,"worktree":…}],"workspace":"factory"}`,
+where `project`, `worktree` and `path` are `null` when the finding is not about one.
+
+For `gitignore-missing` or `gitignore-altered`, the suggestion is a `create` of a `ready` Managed
+Worktree, which rewrites the file. When the Workspace has none, write it yourself:
+
+```sh
+printf '*\n' > /home/a/projects/factory/.forge-workspaces/.gitignore
+```
+
+## Output and failures
+
+Every command takes `--json`, before or after the command's own arguments.
+
+- A success prints one JSON object on standard output, shaped as in the sections above.
+- A failure prints `forge-workspaces: <word>: <message>` on standard error, sometimes followed by a
+  `hint:` line naming a command to run. With `--json` it also prints
+  `{"error":{"message":"…","word":"<word>"}}` on standard output.
+- Setup Hook output goes to standard error only.
+
+Exit codes: 0 for success, 1 for a refusal, 2 for `usage`, 6 when the daemon can't be used, 7 for
+`unknown`, and 8 only from `daemon run`, when a restart can't help.
+
+The failure words are stable, and skills may test for them:
+
+| Word | Exit | Meaning |
+| --- | --- | --- |
+| `refused` | 1 | another rule refused it, such as a daemon running during `contract restore` |
+| `usage` | 2 | the arguments are not a command, or `FORGE_WORKSPACES_LOG` is no level |
+| `invalid-id` | 1 | an id breaks the id rule |
+| `invalid-path` | 1 | a path can't be carried as text |
+| `workspace-exists` | 1 | the Workspace Id is registered with another root |
+| `root-missing` | 1 | the root does not exist |
+| `root-not-directory` | 1 | the root is no directory |
+| `root-overlap` | 1 | the root is inside another Workspace's root, or holds one |
+| `root-in-worktree-root` | 1 | the root is inside a Worktree Root |
+| `no-workspace` | 1 | outside every root, and no Project Reference or `--workspace` names a Workspace |
+| `other-workspace` | 1 | inside a root, a selector names another Workspace |
+| `not-in-workspace` | 1 | `here` outside every root |
+| `selector-conflict` | 1 | `--workspace` and a Project Reference disagree |
+| `unknown-workspace` | 1 | no Workspace has this id |
+| `unknown-project` | 1 | the Workspace has no Project with this Slug |
+| `project-exists` | 1 | the Slug is registered with another Repository or Setup Hook |
+| `repository-registered` | 1 | the Repository is already another Project of the Workspace |
+| `path-missing` | 1 | the path does not exist |
+| `repository-outside-root` | 1 | the Repository resolves outside the Workspace Root |
+| `repository-in-worktree-root` | 1 | the Repository is inside the Worktree Root |
+| `not-a-repository` | 1 | the path is no git repository |
+| `not-repository-top-level` | 1 | the path is below a repository's top level |
+| `linked-worktree` | 1 | the path is a linked worktree, not a main worktree |
+| `bare-repository` | 1 | the path is a bare repository |
+| `invalid-setup-hook` | 1 | the Setup Hook is empty |
+| `repository-missing` | 1 | the Project's Repository is no longer at its path |
+| `unknown-worktree` | 1 | the Project has no Managed Worktree with this Worktree Id |
+| `invalid-branch` | 1 | git allows no branch of this name, it starts with `-`, or git would expand it, as `@{-1}` |
+| `invalid-base` | 1 | the base starts with `-`, so it can't be a revision |
+| `branch-exists` | 1 | `--base` given for a branch that exists |
+| `base-required` | 1 | a new branch without `--base` |
+| `branch-mismatch` | 1 | the Managed Worktree has another branch at its HEAD |
+| `placement-invalid` | 1 | a link or a file redirects the layout |
+| `worktree-path-occupied` | 1 | something that is no Managed Worktree is at the fixed path |
+| `worktree-exists` | 1 | `recover` of a Worktree Id the Project already has |
+| `not-a-linked-worktree` | 1 | `recover` of a git worktree that is no linked worktree of the Repository at that path |
+| `managed-worktrees-exist` | 1 | a `move` or `remove` while Managed Worktrees remain, which it lists |
+| `git-failed` | 1 | a git command failed; the message holds git's text |
+| `setup-hook-failed` | 1 | the Setup Hook failed, and the worktree stays `hook-pending` |
+| `unsafe-removal` | 1 | `remove` without `--force` of a worktree with blockers |
+| `worktree-locked` | 1 | git has the worktree locked, so nothing is deleted |
+| `daemon-unavailable` | 6 | no daemon answered |
+| `version-mismatch` | 6 | the CLI and the daemon speak different protocols |
+| `storage-error` | 6 | the daemon could not use its database, such as on a full disk |
+| `unsupported` | 6 | not on this platform |
+| `unknown` | 7 | anything else |
+| `migration-failed` | 8 | `daemon run`: the database could not be moved to its schema |
+| `store-refused` | 8 | `daemon run`: the database is not one it may use; see [Restore a backup](#restore-a-backup) |
+
+When no daemon answers, every command retries for 5 s, then fails with `daemon-unavailable` and
+exit 6. The message says `no socket` when there is no `workspaces.sock`, and `stale socket` when the
+daemon that made it no longer runs, and asks the Operator to run `forgeup start workspaces`. The CLI
+never starts the daemon or opens the database itself.
+
+## Upgrade
+
+In a clean checkout of `main`:
+
+```sh
+git pull --ff-only
+cargo build --release --locked -p forge-workspaces
+forgeup install target/release/forge-workspaces
+forgeup pin workspaces 0.1.0+3333333
+forgeup restart workspaces
+```
+
+- The pin replaced becomes the one that `forgeup rollback workspaces` returns to.
+- `forge-workspaces daemon status` then shows whether the daemon has the commit of this binary.
+- Between the pin and the restart, commands run the new build against the old daemon, and fail with
+  `version-mismatch` if the protocol numbers differ.
+- A newer daemon moves an older database to its schema at start, forward only, after a checked copy
+  in `backups/`. forge-workspaces never deletes a backup.
+- Managed Worktrees and their folders are untouched by an upgrade.
+
+## Stop and remove
+
+```sh
+forgeup stop workspaces
+forgeup start workspaces
+```
+
+While it is stopped, commands fail after 5 s with `daemon-unavailable` and exit code 6. Registrations
+stay. A stopped daemon does not start again at login.
+
+To remove it, stop and unpin it, then remove each build that `forgeup list` shows:
+
+```sh
+forgeup stop workspaces
+forgeup unpin workspaces
+forgeup list
+forgeup remove workspaces 0.1.0+3333333
+```
+
+Then remove what you want of the rest: a `FORGE_WORKSPACES_LOG` line in
+`~/.config/environment.d/forge.conf`, and the directory, which holds every registration and its
+backups. A later `pin` picks that directory up again. Managed Worktrees stay on disk as ordinary
+linked worktrees; remove them with `git worktree remove` if you want them gone.
+
+## Standalone
+
+forge-workspaces needs no forgeup. Run the daemon in the foreground under a supervisor of your own,
+such as a systemd user service you write:
+
+```sh
+cargo install --locked --path crates/workspaces --root ~/.local
+forge-workspaces daemon run --dir ~/.local/share/forge-workspaces
+```
+
+- `daemon run` needs no environment. Without `--dir`, it uses `FORGE_WORKSPACES_DIR` if that is set
+  and not empty, else `~/.local/share/forge-workspaces`. `XDG_DATA_HOME` is ignored. It makes the
+  directory, at mode 0700, if it is missing.
+- Every other command finds the daemon's socket in that same directory, so set
+  `FORGE_WORKSPACES_DIR` for them when the daemon has another `--dir`.
+- `FORGE_WORKSPACES_LOG` sets the log level, as above. The log goes to standard error.
+- The daemon runs `git` from its own `PATH`, so a supervisor must give it one with git on it.
+- SIGTERM or SIGINT stops it, with exit 0.
+- Exit 8 means another start cannot help: a migration failed (`migration-failed`), or the database
+  was refused (`store-refused`), as in [Restore a backup](#restore-a-backup). Do not restart it
+  then. Any other failure, such as a second daemon on the same directory, may pass.
+- `FORGE_WORKSPACES_DIR` is the only Forge variable forge-workspaces reads. The `FORGE_WORKSPACES_*`
+  variables of a Setup Hook are set for the hook, never read.
+
+Upgrades and rollbacks are then yours: stop the daemon, put the other binary in place, run
+`forge-workspaces contract restore --dir ~/.local/share/forge-workspaces` with it when going back,
+and start it again.
+
+## Back up
+
+Only a migration makes a backup by itself, named `schema-`, the schema the database had and the
+time. To make one by hand, stop the daemon, look for a `workspaces.sqlite3-journal`, and copy the
+database:
+
+```sh
+forgeup stop workspaces
+cd ~/.local/share/forge/profiles/default/workspaces
+ls
+cp workspaces.sqlite3 backups/by-hand-2026-12-01.sqlite3
+forgeup start workspaces
+```
+
+If that journal exists, a transaction was interrupted and the database alone is not whole. Start the
+daemon, which undoes that transaction, and begin again. A lost disk loses the backups on it, so copy
+them elsewhere too. The database holds only registrations; the Repositories and Managed Worktrees
+are your folders, backed up however you back up the rest.
+
 ## Restore a backup
 
 The daemon refuses to start, and leaves everything untouched, when `workspaces.sqlite3` is damaged,
@@ -13,9 +551,8 @@ forgeup logs workspaces --lines 20
 
 Restoring is not always the answer:
 
-- A database of a newer schema needs the newer binary. To go back to the older one instead, roll
-  back with forgeup: it runs `forge-workspaces contract restore`, which puts back the newest backup
-  this build can open and sets the newer database aside in `set-aside/`.
+- A database of a newer schema needs the newer binary: see [Upgrade](#upgrade). To go back
+  instead, see [Roll back](#roll-back).
 - A failed migration left the database unchanged. The previous build still runs on it, so roll back
   without restoring.
 
@@ -40,7 +577,65 @@ forge-workspaces daemon status
   there that is not taken.
 - A backup of an older schema is migrated at start, after another backup.
 - Workspaces, Projects and Managed Worktrees registered since the backup are gone from the database,
-  though their folders stay on disk. Register them again.
+  though their folders stay on disk. Register them again: `forge-workspaces worktree doctor` lists
+  the folders in a Worktree Root that the database no longer has, with the `recover` that adopts
+  each.
 
 To start with an empty database instead, put `workspaces.sqlite3` and its journal in `set-aside/`,
 and everything in `backups/` too, since no new database is made while backups exist.
+
+## Roll back
+
+To go back to the build pinned before the last `pin`:
+
+```sh
+forgeup rollback workspaces
+```
+
+It stops the daemon and has the previous build run its `contract restore`. That does nothing if the
+database has a schema the previous build can open. If the database is newer, it moves the database
+to `set-aside/`, named `schema-`, its schema and the time, and copies the newest backup in
+`backups/` that the previous build can open into its place. The backup stays. Without such a backup
+it changes nothing and the rollback fails. Then the previous build is pinned and started again.
+
+Rolling back **across a migration** therefore loses every registration since it. The set-aside
+database keeps them, but only a build of its schema can open it.
+
+To go back further, install and pin the older build, here of commit `1111111`, and restore with it
+before it starts:
+
+```sh
+git switch --detach 1111111
+cargo build --release --locked -p forge-workspaces
+forgeup install target/release/forge-workspaces
+forgeup pin workspaces 0.1.0+1111111
+forgeup stop workspaces
+forge-workspaces contract restore --dir ~/.local/share/forge/profiles/default/workspaces
+forgeup start workspaces
+```
+
+`contract restore` refuses while the daemon runs, and prints one line: what it found, or which
+backup it used and where the database went. With `--json` it prints the same as an object, such as
+`{"found":"openable","restored":false,"schema":1}`. `forge-workspaces contract identity` prints a
+build's name, version, commit and Tool Contract as JSON, which forgeup reads on `install`.
+
+If a restore is interrupted after it set the database aside and before the backup was in place,
+there is no `workspaces.sqlite3` while backups exist, so the daemon refuses with exit 8. Finish by
+hand: delete any `workspaces.sqlite3.new`, then copy the backup the restore chose, the newest
+`schema-` one the build can open, to `workspaces.sqlite3`, or move the set-aside database back.
+
+## Accepted limits
+
+- **Registrations are matched with forge-records by convention only.** A Workspace or Project
+  registered in one Tool and not the other, or under another id, is noticed by neither.
+- **A Setup Hook runs whatever its Project says, as the caller.** Anyone who can run `project edit`
+  chooses what every later `create` runs in an agent's environment.
+- **A hook's result depends on the caller's environment**, and two callers running one Worktree
+  Id's hook at once are not stopped.
+- **No fetch.** `head-in-remote-branch` is as fresh as the Repository's remote-tracking branches.
+- **Nothing knows whether a worktree is in use.** A clean, pushed worktree is removed even while an
+  agent works in it.
+- **A rollback across a migration loses every registration since it. Losing the disk loses them
+  all.** The folders themselves are untouched by either.
+- Linux only. forgeup does not run elsewhere, and on other platforms the program reports
+  `unsupported`.

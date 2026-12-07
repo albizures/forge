@@ -241,3 +241,40 @@ impl Operation for RemoveWorktree {
     const PATH: &'static str = "/worktree/remove";
     type Answer = WorktreeRemoved;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Fact, State};
+
+    /// The user guide lists every fact, saying whether it blocks removal, and every state.
+    #[test]
+    fn the_readme_lists_every_fact_and_state() {
+        let readme = include_str!("../../README.md");
+        for fact in [
+            Fact::CheckoutMissing,
+            Fact::GitMetadataInvalid,
+            Fact::PlacementInvalid,
+            Fact::Clean,
+            Fact::Dirty,
+            Fact::HeadInRemoteBranch,
+            Fact::HeadNotInRemoteBranch,
+            Fact::HeadContainmentUnknown,
+        ] {
+            let blocks = if fact.blocks_removal() { "yes" } else { "no" };
+            let row = readme
+                .lines()
+                .find(|line| line.starts_with(&format!("| `{}`", fact.text())))
+                .unwrap_or_else(|| panic!("{}", fact.text()));
+            assert!(row.ends_with(&format!(" | {blocks} |")), "{row}");
+        }
+        for state in [
+            State::Creating,
+            State::HookPending,
+            State::Ready,
+            State::CleanupRequired,
+        ] {
+            let item = format!("- `{}`: ", state.text());
+            assert!(readme.contains(&item), "{item}");
+        }
+    }
+}
