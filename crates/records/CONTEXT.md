@@ -11,6 +11,7 @@ opaque data. Decisions are in its [ADRs](docs/adr/).
 **Workspace**:
 A **Workspace Id** that partitions Records and groups **Projects**. It has no root, no display name
 and no fact that only makes sense on one machine; a folder selects it through a **Workspace Marker**.
+Adding one that is registered already changes nothing, so a resend is safe.
 _Avoid_: Forge Workspace, workspace folder, task workspace
 
 **Workspace Id**:
@@ -28,7 +29,8 @@ _Avoid_: workspace file, link file, root marker
 **Project**:
 A **Slug** within exactly one **Workspace**, with an optional **Remote URL**, to which Specs belong.
 It has no folder, and Records never resolves a Project from the cwd. The same word, and the same
-**Project Reference**, name a Project in other Tools.
+**Project Reference**, name a Project in other Tools. Adding a Project again with the same
+**Remote URL** changes nothing; another Remote URL is refused.
 _Avoid_: repo, project folder
 
 **Slug**:

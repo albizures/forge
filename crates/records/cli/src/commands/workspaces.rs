@@ -59,12 +59,14 @@ pub(super) async fn run(args: WorkspaceArgs, caller: &mut Caller<'_>) -> Result<
     match args.command {
         WorkspaceCommand::Add { id } => {
             let client = caller.client()?;
-            let added = answer(WorkspaceApiClient::add(&client, WorkspaceIdRequest { id }))
-                .await
-                .map_err(|failure| {
-                    failure.hint_on("workspace-exists", "forge-records workspace list")
-                })?;
-            caller.show(&added, || added.id.clone())
+            let added = answer(WorkspaceApiClient::add(&client, WorkspaceIdRequest { id })).await?;
+            caller.show(&added, || {
+                if added.added {
+                    added.id.clone()
+                } else {
+                    format!("{} (already registered)", added.id)
+                }
+            })
         }
         WorkspaceCommand::List => {
             let list = answer(WorkspaceApiClient::list(&caller.client()?)).await?;

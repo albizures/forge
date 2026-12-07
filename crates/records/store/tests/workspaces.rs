@@ -39,15 +39,37 @@ fn invalid_and_duplicate_ids_leave_the_store_unchanged() {
         assert_eq!(store.create_workspace(id).unwrap_err().code, "invalid-id");
     }
     store.create_workspace("valid").unwrap();
-    assert_eq!(
-        store.create_workspace("valid").unwrap_err().code,
-        "workspace-exists"
-    );
     assert_eq!(store.workspaces().unwrap().len(), 1);
     assert_eq!(
         store.workspace("missing").unwrap_err().code,
         "unknown-workspace"
     );
+}
+
+#[test]
+fn adding_the_same_facts_again_is_a_no_op_and_other_facts_are_refused() {
+    let store = SqliteStore::in_memory().unwrap();
+    assert!(store.create_workspace("one").unwrap().added);
+    assert!(!store.create_workspace("one").unwrap().added);
+    assert_eq!(store.workspaces().unwrap().len(), 1);
+
+    let mut api = project("one", "api");
+    api.remote_url = Some("git@example.test:Api.git".into());
+    assert!(store.add_project(&api).unwrap().added);
+    let again = store.add_project(&api).unwrap();
+    assert!(!again.added);
+    assert_eq!(again.item, api);
+    for remote_url in [None, Some("git@example.test:Other.git".into())] {
+        let other = Project {
+            remote_url,
+            ..api.clone()
+        };
+        assert_eq!(
+            store.add_project(&other).unwrap_err().code,
+            "project-exists"
+        );
+    }
+    assert_eq!(store.projects("one").unwrap(), [api]);
 }
 
 #[test]

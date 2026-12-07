@@ -1,7 +1,7 @@
 //! Projects, and Project Scope's references to them. A Project's identity is its Workspace and
 //! Slug, which Project Scope rows carry; Project References cross the boundary as text.
 use super::{SqliteStore, storage_error};
-use forge_records_app::{Project, ProjectReference, ProjectRepository, RegistrationError};
+use forge_records_app::{Added, Project, ProjectReference, ProjectRepository, RegistrationError};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 
 fn row_project(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
@@ -75,10 +75,36 @@ impl ProjectRepository for SqliteStore {
         get(&connection, reference)
     }
 
-    fn add_project(&self, project: &Project) -> Result<Project, RegistrationError> {
+    fn add_project(&self, project: &Project) -> Result<Added<Project>, RegistrationError> {
         forge_records_app::check_slug(&project.slug)?;
         self.immediate_writer(|transaction| {
             super::workspaces::get(transaction, &project.workspace_id)?;
+            let existing = get(
+                transaction,
+                &ProjectReference {
+                    workspace_id: project.workspace_id.clone(),
+                    slug: project.slug.clone(),
+                },
+            );
+            match existing {
+                Ok(existing) if existing == *project => {
+                    return Ok(Added {
+                        item: existing,
+                        added: false,
+                    });
+                }
+                Ok(_) => {
+                    return Err(RegistrationError::new(
+                        "project-exists",
+                        format!(
+                            "Project `{}` is already registered with a different Remote URL (or none); Slugs are unique in a Workspace",
+                            project.reference()
+                        ),
+                    ));
+                }
+                Err(error) if error.code == "project-not-found" => {}
+                Err(error) => return Err(error),
+            }
             transaction
                 .execute(
                     "INSERT INTO projects (workspace_id, slug, remote_url) VALUES (?1, ?2, ?3)",
@@ -97,7 +123,10 @@ impl ProjectRepository for SqliteStore {
                         storage_error(error)
                     }
                 })?;
-            Ok(project.clone())
+            Ok(Added {
+                item: project.clone(),
+                added: true,
+            })
         })
     }
 

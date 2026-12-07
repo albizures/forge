@@ -46,7 +46,7 @@ For each Workspace Id:
 
 1. **Workspace Ids in only one Tool.**
    - Only in forge-records: a note, not drift. forge-records serves every machine, and this one may hold no root for it.
-   - Only in forge-workspaces: drift. Fix: `forge-records workspace add <id>`, then `forge-records workspace link <id> <root>`.
+   - Only in forge-workspaces: drift. Fix: `forge-records workspace add <id>` (a repeat changes nothing), then `forge-records workspace link <id> <root>`.
 2. **Project References in only one Tool**, for every Workspace both Tools know. Drift either way.
    - Only in forge-workspaces. Fix: `forge-records project add <slug> --workspace <id>`, with the Slug, not the reference.
    - Only in forge-records. Fix: `forge-workspaces project add <reference> <repository-path>`, with the Repository's path on this machine.

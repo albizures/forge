@@ -17,7 +17,7 @@ pub use forge_records_app::is_valid_id;
 pub use workspace_request::*;
 
 use forge_records_app::{
-    Project, Record, RecordComment, RecordRelationshipKind, RecordStatus, RecordUpdate,
+    Added, Project, Record, RecordComment, RecordRelationshipKind, RecordStatus, RecordUpdate,
     RecordUpdateKind, RegistrationError,
 };
 use jsonrpsee::{core::RpcResult, proc_macros::rpc};
@@ -27,9 +27,12 @@ use serde::{Deserialize, Serialize};
 /// Slug in the selected Workspace.
 #[rpc(client, server, namespace = "project")]
 pub trait ProjectApi {
+    /// Registers the Slug; an exact repeat answers `added: false`.
     #[method(name = "add")]
-    async fn add(&self, request: WorkspaceRequest<ProjectAddRequest>)
-    -> RpcResult<ProjectResponse>;
+    async fn add(
+        &self,
+        request: WorkspaceRequest<ProjectAddRequest>,
+    ) -> RpcResult<ProjectAddedResponse>;
     #[method(name = "list")]
     async fn list(
         &self,
@@ -246,6 +249,21 @@ pub struct ProjectResponse {
     pub workspace: String,
     pub slug: String,
     pub remote_url: Option<String>,
+}
+/// A Project just registered, with `added` false when the same Project was registered already.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct ProjectAddedResponse {
+    #[serde(flatten)]
+    pub project: ProjectResponse,
+    pub added: bool,
+}
+impl From<Added<Project>> for ProjectAddedResponse {
+    fn from(value: Added<Project>) -> Self {
+        Self {
+            project: value.item.into(),
+            added: value.added,
+        }
+    }
 }
 impl From<Project> for ProjectResponse {
     fn from(project: Project) -> Self {

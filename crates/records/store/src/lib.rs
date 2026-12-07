@@ -1595,8 +1595,10 @@ mod tests {
     fn slugs_are_unique_per_workspace_and_never_change() {
         let store = SqliteStore::in_memory().unwrap();
         store.add_project(&project("alpha")).unwrap();
+        let mut other = project("alpha");
+        other.remote_url = Some("git@example.test:Other.git".into());
         assert_eq!(
-            store.add_project(&project("alpha")).unwrap_err().code,
+            store.add_project(&other).unwrap_err().code,
             "project-exists"
         );
         let connection = store.connection.lock().unwrap();

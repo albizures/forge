@@ -1,6 +1,6 @@
 //! Projects: a Slug in one Workspace with an optional Remote URL, named by a Project Reference.
 //! Records keeps no folder for a Project, never reads git and never infers a Project from a cwd.
-use crate::{Application, RegistrationError, ids};
+use crate::{Added, Application, RegistrationError, ids};
 
 /// A Project registered in a Workspace.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -72,8 +72,10 @@ fn invalid_reference(value: &str) -> RegistrationError {
 pub trait ProjectRepository: Send + Sync {
     /// Returns a registered Project, or `project-not-found`.
     fn project(&self, reference: &ProjectReference) -> Result<Project, RegistrationError>;
-    /// Registers a new Project; a taken Slug in the Workspace is `project-exists`.
-    fn add_project(&self, project: &Project) -> Result<Project, RegistrationError> {
+    /// Registers a new Project. A Slug taken in the Workspace by the same Remote URL is the same
+    /// Project: that changes nothing and answers `added: false`. A taken Slug with another
+    /// Remote URL is `project-exists`.
+    fn add_project(&self, project: &Project) -> Result<Added<Project>, RegistrationError> {
         let _ = project;
         Err(unsupported())
     }
@@ -104,7 +106,7 @@ fn unsupported() -> RegistrationError {
 }
 
 impl Application {
-    /// Registers `slug` in `workspace`.
+    /// Registers `slug` in `workspace`; an exact repeat is a no-op.
     /// # Errors
     /// Returns `invalid-id`, `unknown-workspace`, `project-exists` or storage failures.
     pub fn add_project(
@@ -112,7 +114,7 @@ impl Application {
         workspace: &str,
         slug: &str,
         remote_url: Option<&str>,
-    ) -> Result<Project, RegistrationError> {
+    ) -> Result<Added<Project>, RegistrationError> {
         ids::check_slug(slug)?;
         self.records.add_project(&Project {
             workspace_id: self.workspace(workspace)?.id,
