@@ -1,10 +1,11 @@
 //! Registered Workspaces.
-use super::{Abort, Store, is_unique_violation};
+use super::{Abort, Store, is_unique_violation, projects, worktrees};
 use crate::{
     failure::{Failure, Word},
     ids::Id,
     paths::printable,
     roots::{self, Overlap},
+    store::Registration,
     wire::workspace::Workspace,
 };
 use rusqlite::{OptionalExtension, Transaction};
@@ -35,11 +36,7 @@ impl Store {
                 }
                 return Err(exists(&existing).into());
             }
-            for other in all(transaction)? {
-                if let Some(overlap) = roots::overlap(Path::new(root), Path::new(&other.root)) {
-                    return Err(overlapping(root, &other, &overlap).into());
-                }
-            }
+            apart(transaction, None, root)?;
             match transaction.execute(
                 "INSERT INTO workspaces (id, root) VALUES (?1, ?2)",
                 (id.as_str(), root),
@@ -60,6 +57,68 @@ impl Store {
         })
     }
 
+    /// One Workspace.
+    pub(crate) fn workspace(&self, id: &Id) -> Result<Workspace, Failure> {
+        self.read(|transaction| find(transaction, id)?.ok_or_else(|| unknown(id).into()))
+    }
+
+    /// Re-points a Workspace at a new canonical root, where each of its Projects' Repositories was
+    /// found at the same relative path. Refused while it has a Managed Worktree, if the new root
+    /// overlaps another Workspace's, or if anything changed since it was selected and checked.
+    pub(crate) fn move_workspace(
+        &self,
+        workspace: &Workspace,
+        checked: &[Registration],
+        root: &str,
+    ) -> Result<Workspace, Failure> {
+        self.write(|transaction| {
+            projects::current(transaction, workspace)?;
+            let now = projects::all(transaction, workspace)?;
+            let paths = |projects: &[Registration]| {
+                projects
+                    .iter()
+                    .map(|project| (project.slug.clone(), project.repository.clone()))
+                    .collect::<Vec<_>>()
+            };
+            if paths(&now) != paths(checked) {
+                return Err(Failure::refused(format!(
+                    "the Projects of Workspace {} changed while this ran. Nothing was changed; run it again.",
+                    workspace.id
+                ))
+                .into());
+            }
+            worktrees::none_remain(transaction, workspace, None, "moved")?;
+            apart(transaction, Some(&workspace.id), root)?;
+            transaction.execute(
+                "UPDATE workspaces SET root = ?2 WHERE id = ?1",
+                (workspace.id.as_str(), root),
+            )?;
+            Ok(Workspace {
+                id: workspace.id.clone(),
+                root: root.to_owned(),
+            })
+        })
+    }
+
+    /// Removes a Workspace and its Projects together, refused while it has a Managed Worktree.
+    /// Returns false when no such Workspace was registered.
+    pub(crate) fn remove_workspace(&self, id: &Id) -> Result<bool, Failure> {
+        self.write(|transaction| {
+            let Some(workspace) = find(transaction, id)? else {
+                return Ok(false);
+            };
+            worktrees::none_remain(transaction, &workspace, None, "removed")?;
+            transaction.execute("DELETE FROM projects WHERE workspace = ?1", [id.as_str()])?;
+            transaction.execute("DELETE FROM workspaces WHERE id = ?1", [id.as_str()])?;
+            Ok(true)
+        })
+    }
+
+    /// Refuses a root for a Workspace that would overlap another Workspace's root.
+    pub(crate) fn check_apart(&self, id: &Id, root: &str) -> Result<(), Failure> {
+        self.read(|transaction| apart(transaction, Some(id), root))
+    }
+
     /// Every Workspace, by id.
     pub(crate) fn workspaces(&self) -> Result<Vec<Workspace>, Failure> {
         self.read(all)
@@ -74,6 +133,19 @@ pub(super) fn find(transaction: &Transaction<'_>, id: &Id) -> Result<Option<Work
             row,
         )
         .optional()?)
+}
+
+/// Refuses a root that overlaps the root of a Workspace other than this one.
+fn apart(transaction: &Transaction<'_>, id: Option<&Id>, root: &str) -> Result<(), Abort> {
+    for other in all(transaction)? {
+        if Some(&other.id) == id {
+            continue;
+        }
+        if let Some(overlap) = roots::overlap(Path::new(root), Path::new(&other.root)) {
+            return Err(overlapping(root, &other, &overlap).into());
+        }
+    }
+    Ok(())
 }
 
 fn all(transaction: &Transaction<'_>) -> Result<Vec<Workspace>, Abort> {
@@ -91,6 +163,14 @@ fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Workspace> {
         id,
         root: row.get(1)?,
     })
+}
+
+pub(super) fn unknown(id: &Id) -> Failure {
+    Failure::new(
+        Word::UnknownWorkspace,
+        format!("no Workspace {id} is registered on this machine."),
+    )
+    .hint("forge-workspaces workspace list")
 }
 
 fn exists(existing: &Workspace) -> Failure {

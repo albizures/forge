@@ -5,8 +5,10 @@
 mod contract;
 mod daemon_status;
 mod here;
+mod moves;
 mod output;
 mod projects;
+mod repairs;
 mod restore;
 mod running_daemon;
 mod safety;

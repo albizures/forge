@@ -1,5 +1,5 @@
 //! Registered Projects.
-use super::{Abort, Store, is_unique_violation, workspaces};
+use super::{Abort, Store, is_unique_violation, workspaces, worktrees};
 use crate::{
     failure::{Failure, Word},
     ids::Id,
@@ -45,16 +45,7 @@ impl Store {
                 return Err(exists(&existing, &project.repository).into());
             }
             if let Some(other) = at(transaction, &project.workspace, &project.repository)? {
-                return Err(Failure::new(
-                    Word::RepositoryRegistered,
-                    format!(
-                        "the Repository at {} is already registered as the Project {id}/{}.",
-                        printable(&project.repository),
-                        other.slug
-                    ),
-                )
-                .hint(format!("forge-workspaces project info {id}/{}", other.slug))
-                .into());
+                return Err(registered(&other).into());
             }
             match transaction.execute(
                 "INSERT INTO projects (workspace, slug, repository, setup_hook) VALUES (?1, ?2, ?3, ?4)",
@@ -86,15 +77,7 @@ impl Store {
 
     /// A Workspace's Projects, by Slug.
     pub(crate) fn projects(&self, workspace: &Workspace) -> Result<Vec<Registration>, Failure> {
-        self.read(|transaction| {
-            let mut statement = transaction.prepare(
-                "SELECT slug, repository, setup_hook FROM projects WHERE workspace = ?1 ORDER BY slug",
-            )?;
-            let rows = statement.query_map([workspace.id.as_str()], |row| {
-                registration(workspace, row)
-            })?;
-            Ok(rows.collect::<Result<_, _>>()?)
-        })
+        self.read(|transaction| all(transaction, workspace))
     }
 
     /// One Project of a Workspace.
@@ -105,6 +88,45 @@ impl Store {
     ) -> Result<Registration, Failure> {
         self.read(|transaction| {
             find(transaction, workspace, slug)?.ok_or_else(|| unknown(workspace, slug).into())
+        })
+    }
+
+    /// Re-points a Project, as it was selected, at another Repository of its Workspace Root,
+    /// unless it has a Managed Worktree or another Project has that Repository.
+    pub(crate) fn move_project(
+        &self,
+        project: &Registration,
+        repository: &str,
+    ) -> Result<Registration, Failure> {
+        self.write(|transaction| {
+            worktrees::unchanged(transaction, project)?;
+            let (workspace, slug) = (&project.workspace, &project.slug);
+            worktrees::none_remain(transaction, workspace, Some(slug), "moved")?;
+            if let Some(other) = at(transaction, workspace, repository)? {
+                return Err(registered(&other).into());
+            }
+            transaction.execute(
+                "UPDATE projects SET repository = ?3 WHERE workspace = ?1 AND slug = ?2",
+                (workspace.id.as_str(), slug.as_str(), repository),
+            )?;
+            find(transaction, workspace, slug)?.ok_or_else(|| unknown(workspace, slug).into())
+        })
+    }
+
+    /// Removes a Project's registration, refused while it has a Managed Worktree. Returns false
+    /// when the Workspace has no such Project.
+    pub(crate) fn remove_project(&self, workspace: &Workspace, slug: &Id) -> Result<bool, Failure> {
+        self.write(|transaction| {
+            current(transaction, workspace)?;
+            if find(transaction, workspace, slug)?.is_none() {
+                return Ok(false);
+            }
+            worktrees::none_remain(transaction, workspace, Some(slug), "removed")?;
+            transaction.execute(
+                "DELETE FROM projects WHERE workspace = ?1 AND slug = ?2",
+                (workspace.id.as_str(), slug.as_str()),
+            )?;
+            Ok(true)
         })
     }
 
@@ -137,16 +159,20 @@ pub(super) fn current(transaction: &Transaction<'_>, workspace: &Workspace) -> R
             workspace.id
         ))
         .into()),
-        None => Err(Failure::new(
-            Word::UnknownWorkspace,
-            format!(
-                "no Workspace {} is registered on this machine.",
-                workspace.id
-            ),
-        )
-        .hint("forge-workspaces workspace list")
-        .into()),
+        None => Err(workspaces::unknown(&workspace.id).into()),
     }
+}
+
+/// A Workspace's Projects, by Slug.
+pub(super) fn all(
+    transaction: &Transaction<'_>,
+    workspace: &Workspace,
+) -> Result<Vec<Registration>, Abort> {
+    let mut statement = transaction.prepare(
+        "SELECT slug, repository, setup_hook FROM projects WHERE workspace = ?1 ORDER BY slug",
+    )?;
+    let rows = statement.query_map([workspace.id.as_str()], |row| registration(workspace, row))?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 pub(super) fn find(
@@ -199,6 +225,19 @@ fn unknown(workspace: &Workspace, slug: &Id) -> Failure {
         "forge-workspaces project list --workspace {}",
         workspace.id
     ))
+}
+
+fn registered(other: &Registration) -> Failure {
+    let id = &other.workspace.id;
+    Failure::new(
+        Word::RepositoryRegistered,
+        format!(
+            "the Repository at {} is already registered as the Project {id}/{}.",
+            printable(&other.repository),
+            other.slug
+        ),
+    )
+    .hint(format!("forge-workspaces project info {id}/{}", other.slug))
 }
 
 fn exists(existing: &Registration, repository: &str) -> Failure {

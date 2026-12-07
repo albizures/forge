@@ -53,6 +53,7 @@ fn run_daemon(args: RunArgs, caller: &Caller<'_>) -> Result<(), Stopped> {
         directory,
         limits: caller.limits,
         build: caller.build.clone(),
+        git: None,
     })?;
     Ok(())
 }

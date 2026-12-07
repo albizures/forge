@@ -7,8 +7,8 @@ use super::{
 use crate::{
     failure::{Failure, Word},
     ids::{Id, Kind},
+    linked::{self, Registration},
     paths::printable,
-    removal::{self, Registration},
     store::Stored,
     wire::worktree::{Fact, RemoveWorktree, Worktree, WorktreeRemoved},
 };
@@ -75,48 +75,39 @@ fn take_off_disk(
     force: bool,
 ) -> Result<bool, Failure> {
     let path = PathBuf::from(&worktree.path);
-    let registration = match repository {
-        Some(repository) => match removal::registration(&shared.git, repository, &path)? {
-            Registration::Locked => return Err(locked(worktree, repository)),
-            registration => registration,
-        },
-        // Its registration, and any lock, went with the Repository.
-        None => Registration::Unregistered,
-    };
-    let registered = registration == Registration::Registered;
-    if worktree.safety.has(Fact::CheckoutMissing) {
-        if let (Some(repository), true) = (repository, registered) {
-            removal::drop_registration(&shared.git, repository, &path)?;
+    let missing = worktree.safety.has(Fact::CheckoutMissing);
+    // Without a Repository, its registration and any lock went with it.
+    if let Some(repository) = repository {
+        let registration = linked::registration(&shared.git, repository, &path)?;
+        if registration == Registration::Locked {
+            return Err(locked(worktree, repository));
         }
-        return Ok(false);
-    }
-    let usable = !worktree.safety.has(Fact::GitMetadataInvalid);
-    if let (Some(repository), true, true) = (repository, registered, usable) {
-        match removal::remove_with_git(&shared.git, repository, &path, force)? {
-            Ok(()) => return Ok(true),
-            Err(said) if !force => {
-                return Err(Failure::new(
-                    Word::GitFailed,
-                    format!(
-                        "git could not remove the Managed Worktree {} {}. git said: {}",
-                        worktree.project,
-                        worktree.id,
-                        printable(&said)
-                    ),
-                ));
-            }
-            // Forced: the folder is deleted directly below.
-            Err(said) => {
-                tracing::info!(said = printable(&said), "git could not remove a worktree");
+        let usable = !missing && !worktree.safety.has(Fact::GitMetadataInvalid);
+        if registration == Registration::Registered && usable {
+            match linked::remove(&shared.git, repository, &path, force)? {
+                Ok(()) => return Ok(true),
+                Err(said) if !force => {
+                    return Err(Failure::new(
+                        Word::GitFailed,
+                        format!(
+                            "git could not remove the Managed Worktree {} {}. git said: {}",
+                            worktree.project,
+                            worktree.id,
+                            printable(&said)
+                        ),
+                    ));
+                }
+                // Forced: the folder is deleted directly below.
+                Err(said) => {
+                    tracing::info!(said = printable(&said), "git could not remove a worktree");
+                }
             }
         }
     }
+    // The folder, if any, then git's registration of it.
     let root = Path::new(&stored.workspace.root);
-    removal::delete_folder(root, &stored.slug, &stored.id)?;
-    if let (Some(repository), true) = (repository, registered) {
-        removal::drop_registration(&shared.git, repository, &path)?;
-    }
-    Ok(true)
+    linked::discard(&shared.git, repository, root, &stored.slug, &stored.id)?;
+    Ok(!missing)
 }
 
 fn unsafe_removal(worktree: &Worktree) -> Failure {

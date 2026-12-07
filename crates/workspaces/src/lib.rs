@@ -16,7 +16,6 @@ mod layout;
 mod limits;
 mod linked;
 mod paths;
-mod removal;
 mod repositories;
 mod roots;
 mod safety;

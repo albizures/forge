@@ -1,13 +1,14 @@
-//! Registering, listing, inspecting and editing Projects. The Repository is checked on the
-//! filesystem and with git before the store's transaction, which checks the registrations.
+//! Registering, listing, inspecting, editing, moving and removing Projects. The Repository is
+//! checked on the filesystem and with git before the store's transaction, which checks the
+//! registrations and the Managed Worktrees.
 use super::{Shared, select};
 use crate::{
     failure::{Failure, Word},
     repositories,
     store::Registration,
     wire::project::{
-        AddProject, EditProject, Fact, ListProjects, Project, ProjectAdded, ProjectInfo,
-        ProjectList, ShowProject,
+        AddProject, EditProject, Fact, ListProjects, MoveProject, Project, ProjectAdded,
+        ProjectInfo, ProjectList, ProjectMoved, ProjectRemoved, RemoveProject, ShowProject,
     },
 };
 use std::path::Path;
@@ -66,6 +67,45 @@ pub(super) fn edit(shared: &Shared, request: &EditProject) -> Result<Project, Fa
     // Not the hook itself, which may hold anything.
     tracing::info!(workspace = %edited.workspace.id, project = %edited.slug, "setup hook changed");
     Ok(shown(edited))
+}
+
+/// Re-points a Project at another Repository in its Workspace Root, under the same checks as
+/// adding one. In the mutation lane, so that no create runs from the old Repository meanwhile.
+pub(super) fn r#move(shared: &Shared, request: &MoveProject) -> Result<ProjectMoved, Failure> {
+    let _lane = shared.mutation_lane();
+    let project = select::project(shared, &request.scope, &request.project)?;
+    let repository = repositories::check(
+        &shared.git,
+        Path::new(&project.workspace.root),
+        Path::new(&request.path),
+    )?;
+    if repository == project.repository {
+        return Ok(ProjectMoved {
+            project: shown(project),
+            moved: false,
+        });
+    }
+    let moved = shared.store.move_project(&project, &repository)?;
+    tracing::info!(workspace = %moved.workspace.id, project = %moved.slug, "project moved");
+    Ok(ProjectMoved {
+        project: shown(moved),
+        moved: true,
+    })
+}
+
+/// Removes a Project's registration, leaving its Repository as it is. In the mutation lane, so
+/// that no create runs in it meanwhile.
+pub(super) fn remove(shared: &Shared, request: &RemoveProject) -> Result<ProjectRemoved, Failure> {
+    let _lane = shared.mutation_lane();
+    let (workspace, slug) = select::slug(shared, &request.scope, &request.project)?;
+    let removed = shared.store.remove_project(&workspace, &slug)?;
+    if removed {
+        tracing::info!(workspace = %workspace.id, project = %slug, "project removed");
+    }
+    Ok(ProjectRemoved {
+        reference: format!("{}/{slug}", workspace.id),
+        removed,
+    })
 }
 
 /// Refuses a Setup Hook that would do nothing.

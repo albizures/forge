@@ -80,11 +80,14 @@ pub enum Word {
     PlacementInvalid,
     /// Something no Managed Worktree of the store is already at the fixed path.
     WorktreePathOccupied,
+    /// The Workspace or Project still has Managed Worktrees, so it cannot be moved or removed.
+    ManagedWorktreesExist,
     /// A git command failed; the message holds git's own text.
     GitFailed,
     /// The Managed Worktree's safety has blockers, and `--force` was not given.
     UnsafeRemoval,
-    /// git has the Managed Worktree locked, which even `--force` respects.
+    /// git has the worktree at the path locked, so nothing there is deleted, even with
+    /// `--force`.
     WorktreeLocked,
     /// No daemon answers.
     DaemonUnavailable,
@@ -139,6 +142,7 @@ impl Word {
             | Self::BranchMismatch
             | Self::PlacementInvalid
             | Self::WorktreePathOccupied
+            | Self::ManagedWorktreesExist
             | Self::GitFailed
             | Self::UnsafeRemoval
             | Self::WorktreeLocked => 1,
@@ -191,6 +195,7 @@ impl Word {
             Self::BranchMismatch => "branch-mismatch",
             Self::PlacementInvalid => "placement-invalid",
             Self::WorktreePathOccupied => "worktree-path-occupied",
+            Self::ManagedWorktreesExist => "managed-worktrees-exist",
             Self::GitFailed => "git-failed",
             Self::UnsafeRemoval => "unsafe-removal",
             Self::WorktreeLocked => "worktree-locked",
@@ -290,6 +295,7 @@ mod tests {
             Word::BranchMismatch,
             Word::PlacementInvalid,
             Word::WorktreePathOccupied,
+            Word::ManagedWorktreesExist,
             Word::GitFailed,
             Word::UnsafeRemoval,
             Word::WorktreeLocked,

@@ -23,6 +23,7 @@ fn refused_start(world: &World) -> Failure {
         directory: world.daemon_directory(),
         limits: short(),
         build: Build::current(),
+        git: None,
     })
     .err()
     .expect("a refusal")

@@ -135,7 +135,10 @@ impl Store {
 }
 
 /// Refuses a Project that is gone or has another Repository since it was selected.
-fn unchanged(transaction: &Transaction<'_>, project: &Registration) -> Result<(), Abort> {
+pub(super) fn unchanged(
+    transaction: &Transaction<'_>,
+    project: &Registration,
+) -> Result<(), Abort> {
     projects::current(transaction, &project.workspace)?;
     match projects::find(transaction, &project.workspace, &project.slug)? {
         Some(now) if now.repository == project.repository => Ok(()),
@@ -187,4 +190,46 @@ fn stored_state(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<Stat
             format!("{text:?} is no Managed Worktree state").into(),
         )
     })
+}
+
+/// Refuses to move or remove a Workspace, or one Project of it, while it has a Managed Worktree in
+/// any state: moving would leave the worktree behind, and removing would orphan it.
+pub(super) fn none_remain(
+    transaction: &Transaction<'_>,
+    workspace: &Workspace,
+    slug: Option<&Id>,
+    doing: &str,
+) -> Result<(), Abort> {
+    let mut statement = transaction.prepare(
+        "SELECT slug, worktree FROM worktrees
+         WHERE workspace = ?1 AND (?2 IS NULL OR slug = ?2)
+         ORDER BY slug, worktree",
+    )?;
+    let remaining = statement
+        .query_map((workspace.id.as_str(), slug.map(Id::as_str)), |row| {
+            Ok(format!("{}/{} {}", workspace.id, id(row, 0)?, id(row, 1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    if remaining.is_empty() {
+        return Ok(());
+    }
+    let (what, list) = match slug {
+        Some(slug) => (
+            format!("the Project {}/{slug}", workspace.id),
+            format!("--project {}/{slug}", workspace.id),
+        ),
+        None => (
+            format!("Workspace {}", workspace.id),
+            format!("--workspace {}", workspace.id),
+        ),
+    };
+    Err(Failure::new(
+        Word::ManagedWorktreesExist,
+        format!(
+            "{what} cannot be {doing} while it has Managed Worktrees: {}. Remove them with worktree remove first.",
+            remaining.join(", ")
+        ),
+    )
+    .hint(format!("forge-workspaces worktree list {list}"))
+    .into())
 }
