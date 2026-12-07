@@ -9,6 +9,7 @@ mod output;
 mod projects;
 mod restore;
 mod running_daemon;
+mod safety;
 mod selectors;
 mod storage;
 mod support;

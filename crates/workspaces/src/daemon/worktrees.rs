@@ -7,7 +7,7 @@ use crate::{
     ids::{Id, Kind},
     layout, linked,
     paths::printable,
-    repositories,
+    repositories, safety,
     store::{Begun, Registration, Stored},
     wire::{
         workspace::Workspace,
@@ -17,7 +17,10 @@ use crate::{
         },
     },
 };
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 pub(super) fn create(
     shared: &Shared,
@@ -60,15 +63,9 @@ pub(super) fn info(shared: &Shared, request: &ShowWorktree) -> Result<Worktree, 
         .store
         .worktree(&project.workspace, &project.slug, &id)?
     else {
-        let reference = reference(&project.workspace, &project.slug);
-        return Err(Failure::new(
-            Word::UnknownWorktree,
-            format!("the Project {reference} has no Managed Worktree {id}."),
-        )
-        .hint(format!(
-            "forge-workspaces worktree list --project {reference}"
-        )));
+        return Err(unknown(&project, &id));
     };
+    let repository = present_repository(&project.workspace, &project.repository);
     Ok(shown(
         shared,
         &Stored {
@@ -77,6 +74,7 @@ pub(super) fn info(shared: &Shared, request: &ShowWorktree) -> Result<Worktree, 
             id,
             state,
         },
+        repository.as_deref(),
     ))
 }
 
@@ -88,11 +86,23 @@ pub(super) fn list(shared: &Shared, request: &ListWorktrees) -> Result<WorktreeL
         }
         None => (select::workspace(shared, &request.scope)?, None),
     };
+    let repositories: BTreeMap<Id, Option<PathBuf>> = shared
+        .store
+        .projects(&workspace)?
+        .into_iter()
+        .map(|project| {
+            let repository = present_repository(&workspace, &project.repository);
+            (project.slug, repository)
+        })
+        .collect();
     let worktrees = shared
         .store
         .worktrees(&workspace, slug.as_ref())?
         .iter()
-        .map(|stored| shown(shared, stored))
+        .map(|stored| {
+            let repository = repositories.get(&stored.slug).cloned().flatten();
+            shown(shared, stored, repository.as_deref())
+        })
         .collect();
     Ok(WorktreeList {
         workspace: workspace.id,
@@ -193,6 +203,7 @@ fn make(
                 id: id.clone(),
                 state,
             },
+            Some(repository),
         ),
         new: true,
     })
@@ -238,6 +249,7 @@ fn existing(
                 id: id.clone(),
                 state,
             },
+            present_repository(&project.workspace, &project.repository).as_deref(),
         ),
         new: false,
     })
@@ -269,13 +281,33 @@ fn repository(project: &Registration) -> Result<PathBuf, Failure> {
     Ok(PathBuf::from(path))
 }
 
-fn reference(workspace: &Workspace, slug: &Id) -> String {
+/// The Project has no Managed Worktree with this Worktree Id.
+pub(super) fn unknown(project: &Registration, id: &Id) -> Failure {
+    let reference = reference(&project.workspace, &project.slug);
+    Failure::new(
+        Word::UnknownWorktree,
+        format!("the Project {reference} has no Managed Worktree {id}."),
+    )
+    .hint(format!(
+        "forge-workspaces worktree list --project {reference}"
+    ))
+}
+
+pub(super) fn reference(workspace: &Workspace, slug: &Id) -> String {
     format!("{}/{slug}", workspace.id)
 }
 
-/// A Managed Worktree as its caller sees it, with its branch read now.
-fn shown(shared: &Shared, stored: &Stored) -> Worktree {
-    let path = layout::worktree_path(Path::new(&stored.workspace.root), &stored.slug, &stored.id);
+/// The Repository of a Project, if it is still there.
+pub(super) fn present_repository(workspace: &Workspace, relative: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(repositories::absolute(&workspace.root, relative));
+    repositories::is_present(&path).then_some(path)
+}
+
+/// A Managed Worktree as its caller sees it, with its branch and safety assessed now. The
+/// Repository is its Project's, none if missing.
+pub(super) fn shown(shared: &Shared, stored: &Stored, repository: Option<&Path>) -> Worktree {
+    let root = Path::new(&stored.workspace.root);
+    let path = layout::worktree_path(root, &stored.slug, &stored.id);
     Worktree {
         project: reference(&stored.workspace, &stored.slug),
         workspace: stored.workspace.id.clone(),
@@ -284,5 +316,6 @@ fn shown(shared: &Shared, stored: &Stored) -> Worktree {
         branch: linked::branch(&shared.git, &path),
         path: path.to_string_lossy().into_owned(),
         state: stored.state,
+        safety: safety::assess(&shared.git, root, &stored.slug, &stored.id, repository),
     }
 }
