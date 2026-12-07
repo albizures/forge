@@ -15,9 +15,9 @@ Every command takes `--json` and then prints one JSON object on standard output.
 forge-workspaces here --json
 ```
 
-- It gives `workspace` (`id`, `root`). Inside a Repository it adds `project` (`reference`, `repository_path`). Inside a Managed Worktree it also adds `worktree` (`id`, `path`, `state`, `branch`).
+- It names the `workspace`, plus the `project` inside a Repository and the `worktree` inside a Managed Worktree, whose `.worktree.id` is the Worktree Id.
 - `not-in-workspace`: the folder is outside every Workspace Root. Ask which Workspace is meant; don't guess.
-- A Worktree Id means only what its caller chose. The `forge-records` skill uses a Task's Record id as the Worktree Id, so follow that skill to get from a worktree to its Task.
+- A Worktree Id means only what its caller chose. The `forge-records` skill uses a Task's Record Identifier as the Worktree Id, so follow that skill to get from a worktree to its Task.
 
 ## Choose the Project
 
@@ -44,8 +44,7 @@ forge-workspaces worktree create forge fix-login --branch fix/login --json
 
 - `--branch` has no default: your workflow names it. The `forge-records` skill says which branch a Task uses.
 - A new branch needs `--base`, the commit or branch it starts from, else `base-required`. A branch that exists is checked out as it is, and `--base` is then refused with `branch-exists`.
-- A Worktree Id is 1 to 64 ASCII letters, digits, `-` and `_`, starting with a letter or digit. It is unique in its Project and free again once that worktree is removed.
-- The answer is `{"created":…,"worktree":{…}}`. Work in `.worktree.path`, and only once `.worktree.state` is `ready`.
+- Work in `.worktree.path`, and only once `.worktree.state` is `ready`.
 - The Setup Hook runs in your environment, and its output goes to standard error.
 
 ### Run it again to repair
@@ -56,7 +55,7 @@ forge-workspaces worktree create forge fix-login --branch fix/login --json
 forge-workspaces worktree create forge 44 --branch task/44 --json
 ```
 
-- `ready`: it is returned unchanged, with `"created":false`. With `--base` that rerun is refused (`branch-exists`).
+- `ready`: it is returned unchanged. With `--base` that rerun is refused (`branch-exists`).
 - `hook-pending`: the Setup Hook runs again.
 - `cleanup-required` (a git step failed, `git-failed` with git's text) or `creating` (the daemon stopped midway): what was left is cleared and it is made again.
 - `branch-mismatch`: another branch is at its HEAD, and nothing changed. Look with `worktree info` before choosing.
@@ -112,78 +111,15 @@ forge-workspaces worktree remove forge 44 --json
 
 ## Failures
 
-A failure prints `forge-workspaces: <word>: <message>` on standard error, maybe with a `hint:` line naming a command. With `--json`, standard output also holds `{"error":{"message":…,"word":…}}`.
+A failure prints `forge-workspaces: <word>: <message>` on standard error, maybe with a `hint:` line naming a command; with `--json`, the word is also in `.error.word`. Most words are refusals or failed steps: fix the cause and rerun, as above, or follow the hint. These need more:
 
-| Exit | Meaning | Do |
-|---|---|---|
-| 0 | Done | Read the answer |
-| 1 | Refused or failed, as the word says | Fix the cause and rerun, as above, or follow the hint |
-| 2 | `usage`: wrong arguments | `--help` |
-| 6 | `daemon-unavailable`, `version-mismatch`, `storage-error` or `unsupported` | Stop and tell the Operator |
-| 7 | `unknown`: it may or may not have happened | `worktree info` before repeating anything |
-
-**`daemon-unavailable`** is the Operator's to fix, with `forgeup start workspaces`. Never start a daemon yourself. When it says the operation may have completed, check with `worktree info` before running it again.
+- `usage`: wrong arguments. Check `--help`.
+- `daemon-unavailable`, `version-mismatch`, `storage-error`, `unsupported`: stop and tell the Operator. `daemon-unavailable` is theirs to fix, with `forgeup start workspaces`; never start a daemon yourself.
+- `unknown`, or a `daemon-unavailable` that says the operation may have completed: it may or may not have happened. Check with `worktree info` before running it again.
 
 ## Drift check
 
-forge-workspaces and forge-records name the same Workspaces and Projects by convention only, and neither reads the other. Check that they agree on this machine when the Operator asks, and after a Workspace or Project was registered or moved. Never run it at session start.
-
-The check only reports. It never registers, links or edits anything, not even to fix what it finds: each finding names the command that would fix it, for the Operator to run.
-
-### Gather
-
-From any folder:
-
-```sh
-forge-workspaces workspace list --json
-forge-records workspace list --json
-```
-
-forge-workspaces gives each Workspace's `id` and `root`; forge-records gives only `id`s.
-
-If either Tool fails with `daemon-unavailable`, stop and tell the Operator: a check without both Tools proves nothing.
-
-For each Workspace Id both Tools know, go to its Workspace Root. Inside another Workspace's root, `--workspace` is refused with `other-workspace`.
-
-```sh
-cd /home/a/projects/factory
-forge-workspaces project list --workspace factory --json
-forge-records project list --workspace factory --json
-forge-records here --json
-```
-
-- forge-workspaces gives each Project's `reference`, `repository_path` and `facts`; forge-records gives each `reference` and its Remote URL, `remote_url`, null when unset.
-- `here` takes no folder: it reads the current one and gives the `workspace` its Workspace Marker selects, with the marker at `source.path`. Don't add `--workspace` to it, which would hide the marker.
-
-Then go to the `repository_path` of each Project forge-workspaces lists:
-
-```sh
-cd /home/a/projects/factory/forge
-forge-records here --json
-git remote get-url origin
-```
-
-- `git` fails with `No such remote 'origin'` when the Repository has none.
-- A Project whose `facts` hold `repository-missing` has no folder to visit: report it and skip checks 3 and 4 for it.
-
-### Checks
-
-For each Workspace Id:
-
-1. **Workspace Ids in only one Tool.**
-   - Only in forge-records: a note, not drift. forge-records serves every machine, and this one may hold no root for it.
-   - Only in forge-workspaces: drift. Fix: `forge-records workspace add <id>`, then `forge-records workspace link <id> <root>`.
-2. **Project References in only one Tool**, for every Workspace both Tools know. Drift either way.
-   - Only in forge-workspaces. Fix: `forge-records project add <slug> --workspace <id>`, with the Slug, not the reference.
-   - Only in forge-records. Fix: `forge-workspaces project add <reference> <repository-path>`, with the Repository's path on this machine.
-3. **Markers.** `here` from the root and from each Repository must give that same Workspace Id. Where the marker sits isn't fixed: one at the root and committed ones inside Repositories both pass.
-   - `workspace-selection-required`: no marker. Fix: `forge-records workspace link <id> <root>`. Managed Worktrees need it at the root anyway.
-   - Another Workspace Id: the marker at `source.path` links the wrong Workspace. Fix: `forge-records workspace unlink <folder>` for the folder holding it; if it is committed, removing it is a commit in that Repository.
-4. **Remote URL.** A set `remote_url` must equal the live `origin` exactly; an unset one passes. A different `origin`, or none, is drift. Fix: `forge-records project edit <reference> --remote-url <origin>`, or `forge-records project edit <reference> --clear-remote-url`.
-
-### Report
-
-List each drift finding with its Workspace Id, its Project Reference where there is one, what each Tool or git said, and its fix command. List the notes apart. If nothing disagrees, say so. Leave every fix to the Operator, even one that looks safe.
+forge-workspaces and forge-records name the same Workspaces and Projects by convention only, and neither reads the other. When the Operator asks, and after a Workspace or Project was registered or moved, check that they agree by following [DRIFT-CHECK.md](DRIFT-CHECK.md). Never run it at session start. It only reports: every fix is the Operator's.
 
 ## Left to the Operator
 
@@ -193,7 +129,7 @@ Ask the Operator, naming the command, rather than running any of these:
 - setting or clearing a Setup Hook, with `forge-workspaces project edit <slug> --setup-hook <command>` or `--clear-setup-hook`;
 - forced removal, `forge-workspaces worktree remove <slug> <worktree-id> --force`;
 - adopting a worktree made by hand or lost from the database, `forge-workspaces worktree recover <slug> <worktree-id>`;
-- fixing what the [drift check](#drift-check) finds;
+- fixing what the [drift check](DRIFT-CHECK.md) finds;
 - starting, stopping and upgrading the daemon, through forgeup.
 
 If a command you need is missing, report the gap rather than inventing one.

@@ -604,6 +604,32 @@ mod tests {
     use super::{Cli, Command, RecordCommand, SpecCommand, TaskCommand, WayfinderCommand};
     use clap::Parser;
 
+    /// Where a line of a document sits: in running text, in a `sh` block, or in another block.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    enum Fence {
+        Outside,
+        Shell,
+        Other,
+    }
+
+    impl Fence {
+        /// The state after a line that opens or closes a block with `language`.
+        fn toggled(self, language: &str) -> Self {
+            match self {
+                Self::Outside if language.trim() == "sh" => Self::Shell,
+                Self::Outside => Self::Other,
+                Self::Shell | Self::Other => Self::Outside,
+            }
+        }
+    }
+
+    /// A command as a document has it.
+    #[derive(Debug, Eq, PartialEq)]
+    struct Example {
+        line: usize,
+        words: Vec<String>,
+    }
+
     /// The program whose commands are checked here.
     const PROGRAM: &str = "forge-records";
 
@@ -613,8 +639,8 @@ mod tests {
     /// other programs, and the bodies of quoted heredocs, are skipped before anything else is
     /// checked, so a document may hold other Tools' commands or none of this one. In running text
     /// a word such as `<id>` stands for a value and is read as `1`; on a fenced line it is refused.
-    fn skill_examples(document: &str) -> Result<Vec<(usize, Vec<String>)>, String> {
-        let mut fence: Option<bool> = None;
+    fn skill_examples(document: &str) -> Result<Vec<Example>, String> {
+        let mut fence = Fence::Outside;
         let mut heredoc: Option<String> = None;
         let mut examples = Vec::new();
         for (index, text) in document.lines().enumerate() {
@@ -630,14 +656,11 @@ mod tests {
                 continue;
             }
             if let Some(language) = trimmed.strip_prefix("```") {
-                fence = match fence {
-                    None => Some(language.trim() == "sh"),
-                    Some(_) => None,
-                };
+                fence = fence.toggled(language);
                 continue;
             }
             match fence {
-                Some(true) => {
+                Fence::Shell => {
                     let (command, end) = match trimmed.split_once(" <<") {
                         Some((command, end)) => (command, Some(end.trim_start_matches('-'))),
                         None => (trimmed, None),
@@ -662,13 +685,13 @@ mod tests {
                         if words.iter().any(|word| is_placeholder(word)) {
                             return Err(at("a placeholder on a fenced line"));
                         }
-                        examples.push((line, words));
+                        examples.push(Example { line, words });
                     } else if hides_a_command(command) {
                         return Err(at("a command hidden behind another"));
                     }
                 }
-                Some(false) => {}
-                None => {
+                Fence::Other => {}
+                Fence::Outside => {
                     if !text.matches('`').count().is_multiple_of(2) {
                         return Err(at("code that goes on to the next line"));
                     }
@@ -687,7 +710,7 @@ mod tests {
                                     }
                                 })
                                 .collect();
-                            examples.push((line, words));
+                            examples.push(Example { line, words });
                         } else if hides_a_command(code) {
                             return Err(at("a command hidden behind another"));
                         }
@@ -695,7 +718,7 @@ mod tests {
                 }
             }
         }
-        if fence.is_some() || heredoc.is_some() {
+        if fence != Fence::Outside || heredoc.is_some() {
             return Err("a block without its end".into());
         }
         Ok(examples)
@@ -710,8 +733,10 @@ mod tests {
     }
 
     /// The words of a command, with `cargo run -p forge-records --` read as `forge-records`.
+    /// The line may hold nothing for the shell to change but plain single quotes, so a `$`, a
+    /// backtick, a double quote or a backslash is refused, as the forge-workspaces test does.
     fn arguments(line: &str) -> Option<Vec<String>> {
-        let words = shlex::split(line)?;
+        let words = plain_words(line)?;
         Some(
             if words
                 .iter()
@@ -726,6 +751,31 @@ mod tests {
                 words
             },
         )
+    }
+
+    /// Splits a line into words at whitespace, keeping what single quotes hold as one word.
+    /// `None` when a quote is unclosed or a word outside quotes holds a character the shell
+    /// would change. A word such as `<id>` is kept, for the caller to judge.
+    fn plain_words(line: &str) -> Option<Vec<String>> {
+        if !line.matches('\'').count().is_multiple_of(2) {
+            return None;
+        }
+        let mut words = Vec::new();
+        for (index, part) in line.split('\'').enumerate() {
+            if index % 2 == 1 {
+                words.push(part.to_owned());
+                continue;
+            }
+            for word in part.split_whitespace() {
+                if !is_placeholder(word)
+                    && word.contains(['"', '\\', '$', '`', ';', '|', '&', '<', '>', '*', '('])
+                {
+                    return None;
+                }
+                words.push(word.to_owned());
+            }
+        }
+        (!words.is_empty()).then_some(words)
     }
 
     /// Whether a line of another program runs this one after `&&`, `||`, `|` or `;`.
@@ -836,7 +886,7 @@ mod tests {
         );
         documents.push((README.0.to_owned(), README.1.to_owned()));
         for (name, document) in &documents {
-            for (line, args) in skill_examples(document).expect(name) {
+            for Example { line, words: args } in skill_examples(document).expect(name) {
                 parses(&args).unwrap_or_else(|error| panic!("{name}:{line}: {error}"));
             }
         }
@@ -853,7 +903,7 @@ mod tests {
         let shown: std::collections::BTreeSet<String> = skill_examples(&skill)
             .unwrap()
             .into_iter()
-            .map(|(_, words)| {
+            .map(|Example { words, .. }| {
                 words[1..]
                     .iter()
                     .take(2)
@@ -922,7 +972,7 @@ mod tests {
         let examples =
             skill_examples("```sh\nforge-records record comment 42 --message 'two words'\n```")
                 .unwrap();
-        assert_eq!(examples[0].1.last().unwrap(), "two words");
+        assert_eq!(examples[0].words.last().unwrap(), "two words");
         for document in [
             "```sh\nforge-records here",
             "```sh\nforge-records record comment 42 --message 'unclosed\n```",
@@ -930,11 +980,16 @@ mod tests {
             "```sh\ncd /tmp && forge-records here\n```",
             "```sh\nforge-records record start <id>\n```",
             "Run `forge-records\nhere`.",
+            "```sh\nforge-records record comment 42 --message \"two words\"\n```",
+            "```sh\nforge-records record show $ID\n```",
+            "```sh\nforge-records record show `id`\n```",
+            "```sh\nforge-records record comment 42 --message it\\'s\n```",
+            "Run `forge-records record show $ID`.",
         ] {
             assert!(skill_examples(document).is_err(), "{document}");
         }
         let examples = skill_examples("```sh\nforge-records nonexistent\n```").unwrap();
-        assert!(Cli::try_parse_from(&examples[0].1).is_err());
+        assert!(Cli::try_parse_from(&examples[0].words).is_err());
     }
 
     #[test]
@@ -962,7 +1017,7 @@ mod tests {
         .unwrap();
         let examples: Vec<(usize, String)> = examples
             .into_iter()
-            .map(|(line, words)| (line, words.join("+")))
+            .map(|Example { line, words }| (line, words.join("+")))
             .collect();
         assert_eq!(
             examples,

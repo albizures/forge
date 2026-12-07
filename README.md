@@ -164,8 +164,8 @@ three steps in order:
 1. **Start the Task.** `forge-records record start` claims it; a refused start
    means the Task is taken or not ready, and nothing is built.
 2. **Create its worktree.** `forge-workspaces worktree create` makes a Managed
-   Worktree of the Task's Project, with the Task's Record id as the Worktree Id
-   and `task/<id>` as its branch unless the Task names another.
+   Worktree of the Task's Project, with the Task's Record Identifier as the
+   Worktree Id and `task/<id>` as its branch unless the Task names another.
 3. **Record the Checkout.** `forge-records checkout set` stores the worktree's
    path as the Task's Checkout, so anyone reading the Task can find its work.
 

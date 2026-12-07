@@ -41,6 +41,25 @@ struct Example {
     words: Vec<String>,
 }
 
+/// Where a line of a document sits: in running text, in a `sh` block, or in another block.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Fence {
+    Outside,
+    Shell,
+    Other,
+}
+
+impl Fence {
+    /// The state after a line that opens or closes a block with `language`.
+    fn toggled(self, language: &str) -> Self {
+        match self {
+            Self::Outside if language.trim() == "sh" => Self::Shell,
+            Self::Outside => Self::Other,
+            Self::Shell | Self::Other => Self::Outside,
+        }
+    }
+}
+
 /// The program whose commands are checked here.
 const PROGRAM: &str = "forge-workspaces";
 
@@ -50,7 +69,7 @@ const PROGRAM: &str = "forge-workspaces";
 /// of other Tools or none of this one. A command hidden after `&&`, `|` or `;` is refused.
 fn examples(document: &str) -> Result<Vec<Example>, String> {
     let mut found = Vec::new();
-    let mut fence: Option<bool> = None;
+    let mut fence = Fence::Outside;
     let mut heredoc: Option<String> = None;
     for (line, text) in (1..).zip(document.lines()) {
         let at = |wrong: &str| format!("line {line}: {wrong}: {text}");
@@ -64,14 +83,11 @@ fn examples(document: &str) -> Result<Vec<Example>, String> {
             continue;
         }
         if let Some(language) = trimmed.strip_prefix("```") {
-            fence = match fence {
-                None => Some(language.trim() == "sh"),
-                Some(_) => None,
-            };
+            fence = fence.toggled(language);
             continue;
         }
         match fence {
-            Some(true) => {
+            Fence::Shell => {
                 let (command, end) = match trimmed.split_once(" <<") {
                     Some((command, end)) => (command, Some(end.trim_start_matches('-'))),
                     None => (trimmed, None),
@@ -97,8 +113,8 @@ fn examples(document: &str) -> Result<Vec<Example>, String> {
                     return Err(at("a command hidden behind another"));
                 }
             }
-            Some(false) => {}
-            None => {
+            Fence::Other => {}
+            Fence::Outside => {
                 if !text.matches('`').count().is_multiple_of(2) {
                     return Err(at("code that goes on to the next line"));
                 }
@@ -113,7 +129,7 @@ fn examples(document: &str) -> Result<Vec<Example>, String> {
             }
         }
     }
-    if fence.is_some() || heredoc.is_some() {
+    if fence != Fence::Outside || heredoc.is_some() {
         return Err("a block without its end".to_owned());
     }
     Ok(found)

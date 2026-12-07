@@ -98,10 +98,10 @@ A folder is linked to a Workspace by a Workspace Marker: a file named `.forge-re
 only `workspace = "factory"`. Commands run in that folder, or below it, work in that Workspace.
 
 ```sh
-cd /home/a/projects/factory
+cd /home/me/work/factory
 forge-records workspace link factory
-forge-records workspace link factory /home/a/projects/factory-notes
-forge-records workspace unlink /home/a/projects/factory-notes
+forge-records workspace link factory /home/me/work/factory-notes
+forge-records workspace unlink /home/me/work/factory-notes
 forge-records here
 ```
 
@@ -117,8 +117,8 @@ forge-records here
   `marker-invalid`: replace it with `workspace unlink` and `workspace link`.
 
 With `--json`, `link` answers
-`{"marker":"/home/a/projects/factory/.forge-records","workspace":"factory","written":true}` and
-`unlink` `{"marker":"/home/a/projects/factory/.forge-records","removed":true}`.
+`{"marker":"/home/me/work/factory/.forge-records","workspace":"factory","written":true}` and
+`unlink` `{"marker":"/home/me/work/factory/.forge-records","removed":true}`.
 
 ### Choosing the Workspace
 
@@ -143,7 +143,7 @@ forge-records record list --project factory/forge
 `here` shows the selected Workspace, where it was chosen from, and its Projects. With `--json`:
 
 ```json
-{"projects":[{"reference":"factory/forge","workspace":"factory","slug":"forge","remote_url":"git@github.com:albizures/forge.git"}],"source":{"kind":"marker","path":"/home/a/projects/factory/.forge-records"},"workspace":"factory"}
+{"projects":[{"reference":"factory/forge","workspace":"factory","slug":"forge","remote_url":"git@github.com:albizures/forge.git"}],"source":{"kind":"marker","path":"/home/me/work/factory/.forge-records"},"workspace":"factory"}
 ```
 
 `source.kind` is `marker`, with the marker's path, `--workspace` or `project-reference`.
@@ -324,10 +324,10 @@ A Task's Checkout records where its work happens: a Machine, and the canonical p
 it. Records stores it and shows it, and never creates, checks or removes the folder.
 
 ```sh
-cd /home/a/projects/factory/forge
+cd /home/me/work/factory/forge
 forge-records checkout set 44
-forge-records checkout set 44 /home/a/projects/factory/forge-t44 --replace
-forge-records checkout set 44 /home/a/projects/factory/forge --machine build-box --replace
+forge-records checkout set 44 /home/me/work/factory/forge-t44 --replace
+forge-records checkout set 44 /home/me/work/factory/forge --machine build-box --replace
 forge-records checkout clear 44
 ```
 
@@ -345,7 +345,7 @@ forge-records checkout clear 44
 With `--json`, `set` and `clear` answer
 
 ```json
-{"task":44,"workspace":"factory","checkout":{"machine":"al","path":"/home/a/projects/factory/forge"},"changed":true}
+{"task":44,"workspace":"factory","checkout":{"machine":"al","path":"/home/me/work/factory/forge"},"changed":true}
 ```
 
 where `checkout` is `null` once cleared. The Record's own `checkout` field shows the same pair.
