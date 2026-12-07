@@ -12,12 +12,14 @@ const LONGEST: usize = 64;
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Kind {
     Workspace,
+    Slug,
 }
 
 impl Kind {
     fn noun(self) -> &'static str {
         match self {
             Self::Workspace => "Workspace Id",
+            Self::Slug => "Slug",
         }
     }
 }

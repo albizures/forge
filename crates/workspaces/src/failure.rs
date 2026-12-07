@@ -30,6 +30,36 @@ pub enum Word {
     RootOverlap,
     /// The root is inside a Worktree Root.
     RootInWorktreeRoot,
+    /// The working directory is inside no Workspace Root, and nothing names a Workspace.
+    NoWorkspace,
+    /// Inside a Workspace Root, a selector names another Workspace.
+    OtherWorkspace,
+    /// `--workspace` and a Project Reference name different Workspaces.
+    SelectorConflict,
+    /// No Workspace is registered with this id.
+    UnknownWorkspace,
+    /// The Workspace has no Project with this Slug.
+    UnknownProject,
+    /// The Slug is registered in the Workspace with another Repository or Setup Hook.
+    ProjectExists,
+    /// The Repository is already registered as another Project of the Workspace.
+    RepositoryRegistered,
+    /// The path does not exist.
+    PathMissing,
+    /// The Repository resolves to a path outside the Workspace Root.
+    RepositoryOutsideRoot,
+    /// The Repository is inside a Worktree Root.
+    RepositoryInWorktreeRoot,
+    /// The path is no git repository.
+    NotARepository,
+    /// The path is inside a repository, below its top level.
+    NotRepositoryTopLevel,
+    /// The path is a linked worktree, not a repository's main worktree.
+    LinkedWorktree,
+    /// The path is a bare repository, which has no worktree.
+    BareRepository,
+    /// A Setup Hook is empty.
+    InvalidSetupHook,
     /// No daemon answers.
     DaemonUnavailable,
     VersionMismatch,
@@ -57,7 +87,22 @@ impl Word {
             | Self::RootMissing
             | Self::RootNotDirectory
             | Self::RootOverlap
-            | Self::RootInWorktreeRoot => 1,
+            | Self::RootInWorktreeRoot
+            | Self::NoWorkspace
+            | Self::OtherWorkspace
+            | Self::SelectorConflict
+            | Self::UnknownWorkspace
+            | Self::UnknownProject
+            | Self::ProjectExists
+            | Self::RepositoryRegistered
+            | Self::PathMissing
+            | Self::RepositoryOutsideRoot
+            | Self::RepositoryInWorktreeRoot
+            | Self::NotARepository
+            | Self::NotRepositoryTopLevel
+            | Self::LinkedWorktree
+            | Self::BareRepository
+            | Self::InvalidSetupHook => 1,
             Self::Usage => 2,
             Self::DaemonUnavailable
             | Self::VersionMismatch
@@ -82,6 +127,21 @@ impl Word {
             Self::RootNotDirectory => "root-not-directory",
             Self::RootOverlap => "root-overlap",
             Self::RootInWorktreeRoot => "root-in-worktree-root",
+            Self::NoWorkspace => "no-workspace",
+            Self::OtherWorkspace => "other-workspace",
+            Self::SelectorConflict => "selector-conflict",
+            Self::UnknownWorkspace => "unknown-workspace",
+            Self::UnknownProject => "unknown-project",
+            Self::ProjectExists => "project-exists",
+            Self::RepositoryRegistered => "repository-registered",
+            Self::PathMissing => "path-missing",
+            Self::RepositoryOutsideRoot => "repository-outside-root",
+            Self::RepositoryInWorktreeRoot => "repository-in-worktree-root",
+            Self::NotARepository => "not-a-repository",
+            Self::NotRepositoryTopLevel => "not-repository-top-level",
+            Self::LinkedWorktree => "linked-worktree",
+            Self::BareRepository => "bare-repository",
+            Self::InvalidSetupHook => "invalid-setup-hook",
             Self::DaemonUnavailable => "daemon-unavailable",
             Self::VersionMismatch => "version-mismatch",
             Self::StorageError => "storage-error",
@@ -153,6 +213,21 @@ mod tests {
             Word::RootNotDirectory,
             Word::RootOverlap,
             Word::RootInWorktreeRoot,
+            Word::NoWorkspace,
+            Word::OtherWorkspace,
+            Word::SelectorConflict,
+            Word::UnknownWorkspace,
+            Word::UnknownProject,
+            Word::ProjectExists,
+            Word::RepositoryRegistered,
+            Word::PathMissing,
+            Word::RepositoryOutsideRoot,
+            Word::RepositoryInWorktreeRoot,
+            Word::NotARepository,
+            Word::NotRepositoryTopLevel,
+            Word::LinkedWorktree,
+            Word::BareRepository,
+            Word::InvalidSetupHook,
             Word::DaemonUnavailable,
             Word::VersionMismatch,
             Word::StorageError,

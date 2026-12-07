@@ -10,11 +10,14 @@ mod client;
 mod clock;
 mod daemon;
 mod failure;
+mod git;
 mod ids;
 mod layout;
 mod limits;
 mod paths;
+mod repositories;
 mod roots;
+mod selection;
 mod store;
 mod wire;
 

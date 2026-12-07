@@ -1,6 +1,8 @@
 //! What the CLI and the daemon say to each other: HTTP/1.1 with JSON bodies, one operation per
 //! path. The CLI is the only supported client, so this is no public contract; an incompatible
 //! change raises the protocol number.
+pub(crate) mod project;
+pub(crate) mod scope;
 pub(crate) mod status;
 pub(crate) mod workspace;
 
