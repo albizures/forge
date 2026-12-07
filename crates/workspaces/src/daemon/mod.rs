@@ -98,6 +98,15 @@ impl Daemon {
     /// Fails if another daemon holds the lock, the directory or the database is not fit for use,
     /// or the socket cannot be made.
     pub fn start(config: DaemonConfig) -> Result<Self, Failure> {
+        Self::launch(config, |_| Ok(())).map(|(daemon, ())| daemon)
+    }
+
+    /// Starts as [`Daemon::start`] does, running `before_bind` inside the daemon's runtime once
+    /// the store is open and before the socket exists.
+    fn launch<T>(
+        config: DaemonConfig,
+        before_bind: impl FnOnce(&Runtime) -> Result<T, Failure>,
+    ) -> Result<(Self, T), Failure> {
         let DaemonConfig {
             directory,
             limits,
@@ -111,6 +120,7 @@ impl Daemon {
             .enable_all()
             .build()
             .map_err(|error| cannot("start", &error))?;
+        let prepared = before_bind(&runtime)?;
         let listener = {
             let _entered = runtime.enter();
             UnixListener::from_std(locked.bind()?)
@@ -139,7 +149,7 @@ impl Daemon {
             })
             .into_future(),
         );
-        Ok(Self {
+        let daemon = Self {
             running: Some(Running {
                 runtime,
                 stop,
@@ -147,7 +157,8 @@ impl Daemon {
                 directory: locked,
             }),
             limits,
-        })
+        };
+        Ok((daemon, prepared))
     }
 
     /// Stops: accepts nothing more, gives received commands a moment to finish, closes the
@@ -187,24 +198,27 @@ impl Drop for Daemon {
     }
 }
 
-/// Runs a daemon until the process gets SIGTERM or SIGINT.
+/// Runs a daemon until the process gets SIGTERM or SIGINT, then stops it cleanly. The signals are
+/// taken before the socket is bound, so either one any time after the socket exists stops it
+/// cleanly too.
 pub(crate) fn run_until_signalled(config: DaemonConfig) -> Result<(), Failure> {
-    let daemon = Daemon::start(config)?;
+    // Everything the daemon creates from here on is owner-only, whatever it inherited.
+    rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
+    let (daemon, (mut terminate, mut interrupt)) = Daemon::launch(config, |runtime| {
+        let _entered = runtime.enter();
+        let take = |kind| signal(kind).map_err(|error| cannot("take signals", &error));
+        Ok((
+            take(SignalKind::terminate())?,
+            take(SignalKind::interrupt())?,
+        ))
+    })?;
     if let Some(running) = &daemon.running {
-        running.runtime.block_on(async {
-            let mut terminate =
-                signal(SignalKind::terminate()).map_err(|error| cannot("take signals", &error))?;
-            let mut interrupt =
-                signal(SignalKind::interrupt()).map_err(|error| cannot("take signals", &error))?;
-            std::future::poll_fn(|context| {
-                if terminate.poll_recv(context).is_ready() {
-                    return std::task::Poll::Ready(());
-                }
-                interrupt.poll_recv(context).map(|_| ())
-            })
-            .await;
-            Ok(())
-        })?;
+        running.runtime.block_on(std::future::poll_fn(|context| {
+            if terminate.poll_recv(context).is_ready() {
+                return std::task::Poll::Ready(());
+            }
+            interrupt.poll_recv(context).map(|_| ())
+        }));
     }
     daemon.stop();
     Ok(())

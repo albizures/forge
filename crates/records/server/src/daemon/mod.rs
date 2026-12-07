@@ -157,12 +157,14 @@ impl Drop for Daemon {
 
 /// Runs a daemon until the process gets SIGTERM or SIGINT, then stops it cleanly. The signals are
 /// taken before the socket is bound, so either one any time after the socket exists stops it
-/// cleanly too.
+/// cleanly too. It first sets umask 077, so every file it creates is owner-only.
 ///
 /// # Errors
 ///
 /// Fails as [`Daemon::start`] does, or when the signals cannot be taken.
 pub fn run_until_signalled(config: DaemonConfig) -> Result<(), RegistrationError> {
+    // Everything the daemon creates from here on is owner-only, whatever it inherited.
+    rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
     let (daemon, (mut terminate, mut interrupt)) = Daemon::launch(config, |runtime| {
         let _entered = runtime.enter();
         let take = |kind| signal(kind).map_err(|error| cannot("take signals", &error));
