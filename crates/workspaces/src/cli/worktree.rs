@@ -2,8 +2,12 @@
 use super::{Caller, Stopped, setup_hook};
 use crate::{
     paths::printable,
-    wire::worktree::{
-        CreateWorktree, Fact, ListWorktrees, RemoveWorktree, Safety, ShowWorktree, State, Worktree,
+    wire::{
+        recover::RecoverWorktree,
+        worktree::{
+            CreateWorktree, Fact, ListWorktrees, RemoveWorktree, Safety, ShowWorktree, State,
+            Worktree,
+        },
     },
 };
 use serde_json::json;
@@ -20,6 +24,9 @@ pub(super) struct Args {
 enum Command {
     /// Create a Managed Worktree at <workspace-root>/.forge-workspaces/<slug>/<worktree-id>
     Create(CreateArgs),
+    /// Register again a linked worktree of the Project's Repository found at the fixed path, made
+    /// by hand or lost from the store, on whatever branch it has
+    Recover(RecoverArgs),
     /// Show one Managed Worktree, with the branch at its HEAD
     Info(InfoArgs),
     /// List the Workspace's Managed Worktrees, with the branch at each HEAD
@@ -45,6 +52,17 @@ struct CreateArgs {
     /// create without it runs the hook
     #[arg(long)]
     no_hook: bool,
+}
+
+#[derive(clap::Args)]
+struct RecoverArgs {
+    /// The Project: a Slug, or a Project Reference <workspace-id>/<slug>
+    project: String,
+    /// The Worktree Id whose fixed path holds the worktree
+    worktree_id: String,
+    /// Run the Project's Setup Hook in it, as create does. Without it, it is ready at once
+    #[arg(long)]
+    run_hook: bool,
 }
 
 #[derive(clap::Args)]
@@ -77,6 +95,7 @@ struct RemoveArgs {
 pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     match args.command {
         Command::Create(args) => create(args, caller),
+        Command::Recover(args) => recover(args, caller),
         Command::Info(args) => info(args, caller),
         Command::List(args) => list(args, caller),
         Command::Remove(args) => remove(args, caller),
@@ -136,6 +155,33 @@ fn create(args: CreateArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         };
         format!(
             "{done} {} {}{already} at {} on branch {}{state}\n",
+            worktree.project,
+            worktree.id,
+            printable(&worktree.path),
+            branch(&worktree),
+        )
+    })
+}
+
+fn recover(args: RecoverArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    let recovered = caller.client()?.call(&RecoverWorktree {
+        scope: caller.scope()?,
+        project: args.project,
+        id: args.worktree_id,
+        run_hook: args.run_hook,
+    })?;
+    let worktree = match &recovered.setup_hook {
+        Some(hook) => setup_hook::run(caller, hook, &recovered.worktree)?,
+        None => recovered.worktree,
+    };
+    let json = json!({"worktree": worktree});
+    caller.show(&json, || {
+        let state = match worktree.state {
+            State::Ready => String::new(),
+            state => format!(" ({})", state.text()),
+        };
+        format!(
+            "recovered Managed Worktree {} {} at {} on branch {}{state}\n",
             worktree.project,
             worktree.id,
             printable(&worktree.path),

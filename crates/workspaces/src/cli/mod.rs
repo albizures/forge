@@ -70,7 +70,7 @@ enum Command {
     Workspace(workspace::Args),
     /// Register, list, inspect, edit, move and remove the Projects of a Workspace
     Project(project::Args),
-    /// Create, inspect, list and remove the Managed Worktrees of Projects
+    /// Create, recover, inspect, list and remove the Managed Worktrees of Projects
     Worktree(worktree::Args),
     /// Show which Workspace, and which Project and Managed Worktree in it, the current directory
     /// is in
