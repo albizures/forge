@@ -146,9 +146,9 @@ pub(super) fn list(shared: &Shared, request: &ListWorktrees) -> Result<WorktreeL
 }
 
 /// What a create asks for.
-struct Wanted<'a> {
-    branch: &'a str,
-    base: Option<&'a str>,
+pub(super) struct Wanted<'a> {
+    pub(super) branch: &'a str,
+    pub(super) base: Option<&'a str>,
 }
 
 /// Makes a Managed Worktree that has no row: the branch and base rules, the layout, a committed
@@ -169,7 +169,9 @@ fn make(
                 "{} already holds something, and the Project {reference} has no Managed Worktree {id} there.",
                 printable(&path.display().to_string())
             ),
-        ));
+        )
+        // Adopting a linked worktree found there is recover's job.
+        .hint(format!("forge-workspaces worktree recover {reference} {id}")));
     }
     branch_rules(shared, repository, wanted)?;
     let root = Path::new(&project.workspace.root);
@@ -358,7 +360,7 @@ fn existing(
 }
 
 /// The Project's Setup Hook, if it has one, with the variables it runs with in this worktree.
-fn setup_hook(
+pub(super) fn setup_hook(
     project: &Registration,
     id: &Id,
     repository: &Path,
@@ -394,7 +396,7 @@ fn base_for_existing(branch: &str) -> Failure {
 }
 
 /// The Project's Repository, refused if it is gone.
-fn repository(project: &Registration) -> Result<PathBuf, Failure> {
+pub(super) fn repository(project: &Registration) -> Result<PathBuf, Failure> {
     let path = repositories::absolute(&project.workspace.root, &project.repository);
     if !repositories::is_present(Path::new(&path)) {
         return Err(Failure::new(
@@ -409,12 +411,12 @@ fn repository(project: &Registration) -> Result<PathBuf, Failure> {
     Ok(PathBuf::from(path))
 }
 
-fn reference(workspace: &Workspace, slug: &Id) -> String {
+pub(super) fn reference(workspace: &Workspace, slug: &Id) -> String {
     format!("{}/{slug}", workspace.id)
 }
 
 /// A Managed Worktree as its caller sees it, with its branch read now.
-fn shown(shared: &Shared, stored: &Stored) -> Worktree {
+pub(super) fn shown(shared: &Shared, stored: &Stored) -> Worktree {
     let path = layout::worktree_path(Path::new(&stored.workspace.root), &stored.slug, &stored.id);
     Worktree {
         project: reference(&stored.workspace, &stored.slug),

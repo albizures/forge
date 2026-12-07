@@ -80,6 +80,11 @@ pub enum Word {
     PlacementInvalid,
     /// Something no Managed Worktree of the store is already at the fixed path.
     WorktreePathOccupied,
+    /// The Project already has a Managed Worktree with this Worktree Id, so it is not adopted.
+    WorktreeExists,
+    /// What is at the fixed path is a git worktree, but no linked worktree of the Project's
+    /// Repository.
+    NotALinkedWorktree,
     /// The Workspace or Project still has Managed Worktrees, so it cannot be moved or removed.
     ManagedWorktreesExist,
     /// A git command failed; the message holds git's own text.
@@ -141,6 +146,8 @@ impl Word {
             | Self::BranchMismatch
             | Self::PlacementInvalid
             | Self::WorktreePathOccupied
+            | Self::WorktreeExists
+            | Self::NotALinkedWorktree
             | Self::ManagedWorktreesExist
             | Self::GitFailed
             | Self::SetupHookFailed
@@ -194,6 +201,8 @@ impl Word {
             Self::BranchMismatch => "branch-mismatch",
             Self::PlacementInvalid => "placement-invalid",
             Self::WorktreePathOccupied => "worktree-path-occupied",
+            Self::WorktreeExists => "worktree-exists",
+            Self::NotALinkedWorktree => "not-a-linked-worktree",
             Self::ManagedWorktreesExist => "managed-worktrees-exist",
             Self::GitFailed => "git-failed",
             Self::SetupHookFailed => "setup-hook-failed",
@@ -294,6 +303,8 @@ mod tests {
             Word::BranchMismatch,
             Word::PlacementInvalid,
             Word::WorktreePathOccupied,
+            Word::WorktreeExists,
+            Word::NotALinkedWorktree,
             Word::ManagedWorktreesExist,
             Word::GitFailed,
             Word::SetupHookFailed,

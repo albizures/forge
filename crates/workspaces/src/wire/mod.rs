@@ -3,6 +3,7 @@
 //! change raises the protocol number.
 pub(crate) mod here;
 pub(crate) mod project;
+pub(crate) mod recover;
 pub(crate) mod scope;
 pub(crate) mod status;
 pub(crate) mod workspace;

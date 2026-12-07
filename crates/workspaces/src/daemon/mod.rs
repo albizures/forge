@@ -6,6 +6,7 @@ mod listener;
 pub(crate) mod log;
 mod peer;
 mod projects;
+mod recover;
 mod router;
 mod select;
 mod workspaces;

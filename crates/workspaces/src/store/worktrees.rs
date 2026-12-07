@@ -18,10 +18,10 @@ pub(crate) struct Stored {
     pub(crate) state: State,
 }
 
-/// What starting a create found.
+/// What starting a create, or adopting a worktree, found.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Begun {
-    /// There was no row, and now one is committed as `creating`.
+    /// There was no row, and now one is committed: `creating` for a create.
     New,
     /// A row was there already, in this state, and is unchanged.
     Existing(State),
@@ -31,6 +31,27 @@ impl Store {
     /// Commits a `creating` row for a Managed Worktree of a Project, unless one exists, before
     /// anything is done on disk. The Project was selected as it was then, which must still be so.
     pub(crate) fn begin_worktree(&self, project: &Registration, id: &Id) -> Result<Begun, Failure> {
+        self.insert_worktree(project, id, State::Creating)
+    }
+
+    /// Commits a row for a Managed Worktree that git already has at its fixed path, in the state
+    /// it is adopted in, unless one exists. The Project was selected as it was then, which must
+    /// still be so.
+    pub(crate) fn adopt_worktree(
+        &self,
+        project: &Registration,
+        id: &Id,
+        state: State,
+    ) -> Result<Begun, Failure> {
+        self.insert_worktree(project, id, state)
+    }
+
+    fn insert_worktree(
+        &self,
+        project: &Registration,
+        id: &Id,
+        new: State,
+    ) -> Result<Begun, Failure> {
         self.write(|transaction| {
             unchanged(transaction, project)?;
             if let Some(state) = state(transaction, &project.workspace, &project.slug, id)? {
@@ -42,7 +63,7 @@ impl Store {
                     project.workspace.id.as_str(),
                     project.slug.as_str(),
                     id.as_str(),
-                    State::Creating.text(),
+                    new.text(),
                 ),
             )?;
             Ok(Begun::New)

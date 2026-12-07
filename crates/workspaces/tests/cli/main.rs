@@ -8,6 +8,7 @@ mod here;
 mod moves;
 mod output;
 mod projects;
+mod recover;
 mod repairs;
 mod restore;
 mod running_daemon;
