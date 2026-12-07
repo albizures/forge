@@ -10,7 +10,7 @@ use crate::{
 use clap::{Args, Subcommand};
 use forge_records_rpc::{
     CheckoutApiClient, CheckoutChangedResponse, CheckoutClearRequest, CheckoutSetRequest,
-    SelectedRecordRequest,
+    WorkspaceRequest,
 };
 use std::path::{Path, PathBuf};
 
@@ -95,7 +95,7 @@ async fn set(
     let machine = machine.unwrap_or_else(host);
     answer(CheckoutApiClient::set(
         &caller.client()?,
-        SelectedRecordRequest::selected(
+        WorkspaceRequest::new(
             marker.workspace,
             CheckoutSetRequest {
                 task,

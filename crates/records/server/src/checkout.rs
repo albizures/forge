@@ -1,7 +1,7 @@
 use super::{Service, rpc_error};
 use forge_records_rpc::{
     CheckoutApiServer, CheckoutChangedResponse, CheckoutClearRequest, CheckoutSetRequest,
-    SelectedRecordRequest,
+    WorkspaceRequest,
 };
 use jsonrpsee::core::{RpcResult, async_trait};
 
@@ -11,18 +11,18 @@ use jsonrpsee::core::{RpcResult, async_trait};
 impl CheckoutApiServer for Service {
     async fn set(
         &self,
-        request: SelectedRecordRequest<CheckoutSetRequest>,
+        request: WorkspaceRequest<CheckoutSetRequest>,
     ) -> RpcResult<CheckoutChangedResponse> {
-        let SelectedRecordRequest { workspace, record } = request;
+        let WorkspaceRequest { workspace, payload } = request;
         self.application
             .set_checkout(
-                record.task,
+                payload.task,
                 forge_records_app::checkout::Checkout {
-                    machine: record.machine,
-                    path: record.path,
+                    machine: payload.machine,
+                    path: payload.path,
                 },
                 &workspace,
-                record.replace,
+                payload.replace,
             )
             .map(Into::into)
             .map_err(rpc_error)

@@ -2,7 +2,7 @@ use forge_records_app::{
     NewRecord, NewTypedRecord, Project, ProjectRepository, RecordListFilter, RecordRepository,
     RecordType, WorkspaceRepository,
 };
-use forge_records_store::SqliteProjectRepository;
+use forge_records_store::SqliteStore;
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicU64, Ordering},
@@ -11,7 +11,7 @@ use std::{
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 struct Fixture {
     root: PathBuf,
-    store: SqliteProjectRepository,
+    store: SqliteStore,
 }
 impl Fixture {
     fn new() -> Self {
@@ -21,7 +21,7 @@ impl Fixture {
             SEQUENCE.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&root).unwrap();
-        let store = SqliteProjectRepository::open(&root.join("store.sqlite")).unwrap();
+        let store = SqliteStore::open(&root.join("store.sqlite")).unwrap();
         for workspace in ["one", "two"] {
             store.create_workspace(workspace).unwrap();
             store
@@ -203,7 +203,7 @@ fn projectless_record_ownership_is_explicit_durable_and_blocks_removal() {
         store.remove_workspace("empty").unwrap_err().code,
         "workspace-in-use"
     );
-    let reopened = SqliteProjectRepository::open(&fixture.root.join("store.sqlite")).unwrap();
+    let reopened = SqliteStore::open(&fixture.root.join("store.sqlite")).unwrap();
     assert_eq!(reopened.record_workspace(opened.id).unwrap(), "empty");
     let wrong = reopened.in_record_workspace("one").unwrap();
     assert_eq!(
@@ -220,7 +220,7 @@ fn relationships_and_child_creation_are_confined_and_transactional() {
     let store = &fixture.store;
     let one = store.in_record_workspace("one").unwrap();
     let two = store.in_record_workspace("two").unwrap();
-    let open = |selected: &SqliteProjectRepository, record_type, projects| {
+    let open = |selected: &SqliteStore, record_type, projects| {
         selected
             .open_typed_record(&NewTypedRecord {
                 record_type,
@@ -390,7 +390,7 @@ fn initiatives_and_projectless_maps_are_owned_and_relationships_do_not_cross_wor
     let fixture = Fixture::new();
     let one = fixture.store.in_record_workspace("one").unwrap();
     let two = fixture.store.in_record_workspace("two").unwrap();
-    let open = |store: &SqliteProjectRepository, kind| {
+    let open = |store: &SqliteStore, kind| {
         store
             .open_typed_record(&NewTypedRecord {
                 record_type: kind,
@@ -457,7 +457,7 @@ fn initiatives_and_projectless_maps_are_owned_and_relationships_do_not_cross_wor
             .code,
         "cross-workspace-record"
     );
-    let reopened = SqliteProjectRepository::open(&fixture.root.join("store.sqlite")).unwrap();
+    let reopened = SqliteStore::open(&fixture.root.join("store.sqlite")).unwrap();
     assert_eq!(
         reopened.show_record(initiative.id).unwrap().record_type,
         RecordType::Initiative
@@ -473,7 +473,7 @@ fn readiness_and_planning_remain_local_without_dispatch_configuration() {
     use forge_records_app::{Application, RecordRelationshipKind, RecordType};
     let fixture = Fixture::new();
     let app = Application::new(Box::new(
-        SqliteProjectRepository::open(&fixture.root.join("store.sqlite")).unwrap(),
+        SqliteStore::open(&fixture.root.join("store.sqlite")).unwrap(),
     ));
     let one = app.records_in_workspace("one").unwrap();
     let two = app.records_in_workspace("two").unwrap();
@@ -591,7 +591,7 @@ fn application_selection_uses_the_store_contract_without_changing_other_requests
     use forge_records_app::Application;
     let fixture = Fixture::new();
     let app = Application::new(Box::new(
-        SqliteProjectRepository::open(&fixture.root.join("store.sqlite")).unwrap(),
+        SqliteStore::open(&fixture.root.join("store.sqlite")).unwrap(),
     ));
     let one = app.records_in_workspace("one").unwrap();
     let two = app.records_in_workspace("two").unwrap();

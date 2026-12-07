@@ -31,12 +31,12 @@ pub use database::{Restored, SET_ASIDE, restore};
 
 /// SQLite-backed Project and Record storage. A clone shares the same connection.
 #[derive(Clone)]
-pub struct SqliteProjectRepository {
+pub struct SqliteStore {
     connection: Arc<Mutex<Connection>>,
     record_workspace: Option<String>,
 }
 
-impl SqliteProjectRepository {
+impl SqliteStore {
     /// Opens the database at `path`: creates it at the current schema when it is missing, and
     /// migrates it, after a backup in `backups/` beside it, when it is older. Any other file
     /// is refused untouched.
@@ -92,7 +92,7 @@ impl SqliteProjectRepository {
     }
 }
 
-impl RecordRepository for SqliteProjectRepository {
+impl RecordRepository for SqliteStore {
     fn readiness(&self, record: u64) -> Result<forge_records_app::Readiness, RegistrationError> {
         self.record_workspace(record)?;
         let connection = self
@@ -107,26 +107,26 @@ impl RecordRepository for SqliteProjectRepository {
         record: u64,
         input: &forge_records_app::checks::NewCheck,
     ) -> Result<forge_records_app::checks::Check, RegistrationError> {
-        SqliteProjectRepository::add_check(self, record, input)
+        SqliteStore::add_check(self, record, input)
     }
     fn delete_check(
         &self,
         check: u64,
     ) -> Result<forge_records_app::checks::Check, RegistrationError> {
-        SqliteProjectRepository::delete_check(self, check)
+        SqliteStore::delete_check(self, check)
     }
     fn list_checks(
         &self,
         record: u64,
     ) -> Result<Vec<forge_records_app::checks::Check>, RegistrationError> {
-        SqliteProjectRepository::list_checks(self, record)
+        SqliteStore::list_checks(self, record)
     }
     fn raise_finding(
         &self,
         record: u64,
         input: &forge_records_app::findings::FindingNote,
     ) -> Result<forge_records_app::findings::Finding, RegistrationError> {
-        SqliteProjectRepository::raise_finding(self, record, input)
+        SqliteStore::raise_finding(self, record, input)
     }
     fn change_finding(
         &self,
@@ -134,13 +134,13 @@ impl RecordRepository for SqliteProjectRepository {
         to: forge_records_app::findings::FindingState,
         input: &forge_records_app::findings::FindingNote,
     ) -> Result<forge_records_app::findings::Finding, RegistrationError> {
-        SqliteProjectRepository::change_finding(self, finding, to, input)
+        SqliteStore::change_finding(self, finding, to, input)
     }
     fn list_findings(
         &self,
         record: u64,
     ) -> Result<Vec<forge_records_app::findings::Finding>, RegistrationError> {
-        SqliteProjectRepository::list_findings(self, record)
+        SqliteStore::list_findings(self, record)
     }
     fn records_in_workspace(
         &self,
@@ -1336,13 +1336,13 @@ fn storage_error(error: rusqlite::Error) -> RegistrationError {
 
 #[cfg(test)]
 mod tests {
-    use super::SqliteProjectRepository as Repository;
+    use super::SqliteStore as Repository;
     use forge_records_app::{RegistrationError, WorkspaceRepository};
 
     // Fixture factories return the real repository, selected in Workspace `test`, which owns
     // every test Project.
-    struct SqliteProjectRepository;
-    impl SqliteProjectRepository {
+    struct SqliteStore;
+    impl SqliteStore {
         fn in_memory() -> Result<Repository, RegistrationError> {
             Self::seed(&Repository::in_memory()?)
         }
@@ -1374,7 +1374,7 @@ mod tests {
 
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("records.sqlite3");
-        let store = SqliteProjectRepository::open(&path).unwrap();
+        let store = SqliteStore::open(&path).unwrap();
         store.add_project(&project("alpha")).unwrap();
         let task = store
             .open_typed_record(&NewTypedRecord {
@@ -1417,7 +1417,7 @@ mod tests {
 
     #[test]
     fn atomically_opens_and_corrects_generated_by_provenance() {
-        let store = SqliteProjectRepository::in_memory().unwrap();
+        let store = SqliteStore::in_memory().unwrap();
         let generator = store
             .open_record(&NewRecord {
                 body: "generator".into(),
@@ -1473,7 +1473,7 @@ mod tests {
 
     #[test]
     fn persists_directional_task_prerequisites_on_both_endpoints() {
-        let store = SqliteProjectRepository::in_memory().unwrap();
+        let store = SqliteStore::in_memory().unwrap();
         store.add_project(&project("alpha")).unwrap();
         let task = |body: &str| NewTypedRecord {
             record_type: RecordType::Task,
@@ -1551,7 +1551,7 @@ mod tests {
 
     #[test]
     fn dependencies_gate_starts_until_each_direct_prerequisite_is_done() {
-        let store = SqliteProjectRepository::in_memory().unwrap();
+        let store = SqliteStore::in_memory().unwrap();
         let task = |body: &str| NewTypedRecord {
             record_type: RecordType::Task,
             body: body.into(),
@@ -1593,7 +1593,7 @@ mod tests {
 
     #[test]
     fn slugs_are_unique_per_workspace_and_never_change() {
-        let store = SqliteProjectRepository::in_memory().unwrap();
+        let store = SqliteStore::in_memory().unwrap();
         store.add_project(&project("alpha")).unwrap();
         assert_eq!(
             store.add_project(&project("alpha")).unwrap_err().code,
@@ -1607,7 +1607,7 @@ mod tests {
     }
     #[test]
     fn lists_records_by_scope_membership_status_and_descending_id() {
-        let store = SqliteProjectRepository::in_memory().unwrap();
+        let store = SqliteStore::in_memory().unwrap();
         store.add_project(&project("alpha")).unwrap();
         store.add_project(&project("beta")).unwrap();
         let alpha = store
@@ -1663,7 +1663,7 @@ mod tests {
 
     #[test]
     fn persists_content_changes_and_strict_lifecycle() {
-        let store = SqliteProjectRepository::in_memory().unwrap();
+        let store = SqliteStore::in_memory().unwrap();
         let record = store
             .open_record(&NewRecord {
                 body: "original".into(),
@@ -1694,7 +1694,7 @@ mod tests {
 
     #[test]
     fn persists_hierarchies_and_enforces_their_rules() {
-        let store = SqliteProjectRepository::in_memory().unwrap();
+        let store = SqliteStore::in_memory().unwrap();
         let parent = store
             .open_record(&NewRecord {
                 body: "parent".into(),
@@ -1763,7 +1763,7 @@ mod tests {
 
     #[test]
     fn records_minimal_updates_for_each_successful_record_change() {
-        let store = SqliteProjectRepository::in_memory().unwrap();
+        let store = SqliteStore::in_memory().unwrap();
         let parent = store
             .open_record(&NewRecord {
                 body: "parent".into(),
@@ -1829,7 +1829,7 @@ mod tests {
 
     #[test]
     fn comments_are_immutable_newest_first_and_record_minimal_updates() {
-        let store = SqliteProjectRepository::in_memory().unwrap();
+        let store = SqliteStore::in_memory().unwrap();
         let record = store
             .open_record(&NewRecord {
                 body: "record".into(),
@@ -1877,7 +1877,7 @@ mod tests {
 
     #[test]
     fn persists_scoped_and_unscoped_open_records() {
-        let store = SqliteProjectRepository::in_memory().unwrap();
+        let store = SqliteStore::in_memory().unwrap();
         store.add_project(&project("alpha")).unwrap();
         assert_eq!(
             store
@@ -1913,7 +1913,7 @@ mod tests {
 
     #[test]
     fn persists_typed_records_filters_them_and_opens_tasks_atomically() {
-        let store = SqliteProjectRepository::in_memory().unwrap();
+        let store = SqliteStore::in_memory().unwrap();
         store.add_project(&project("alpha")).unwrap();
         let spec = store
             .open_typed_record(&NewTypedRecord {
@@ -1973,7 +1973,7 @@ mod tests {
 
     #[test]
     fn opens_scoped_grillings_and_gates_tasks_on_them() {
-        let store = SqliteProjectRepository::in_memory().unwrap();
+        let store = SqliteStore::in_memory().unwrap();
         let (wayfinder, full_scope) = opens_scoped_grillings(&store);
         let alpha_task = store
             .open_task_under_wayfinder(

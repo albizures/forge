@@ -1,4 +1,4 @@
-use crate::SelectedRecordRequest;
+use crate::WorkspaceRequest;
 use forge_records_app::checkout::{Checkout, CheckoutChanged};
 use jsonrpsee::{core::RpcResult, proc_macros::rpc};
 use serde::{Deserialize, Serialize};
@@ -35,7 +35,7 @@ pub struct CheckoutUpdateResponse {
     pub to: Option<CheckoutResponse>,
 }
 
-/// Sets a Task's Checkout. Sent in the [`SelectedRecordRequest`] envelope, whose `workspace` is
+/// Sets a Task's Checkout. Sent in the [`WorkspaceRequest`] envelope, whose `workspace` is
 /// the Workspace Id of the Workspace Marker the CLI found above `path`: the daemon finds the
 /// Task's Workspace from its id and refuses a different one. It never looks at `path`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -81,7 +81,7 @@ pub trait CheckoutApi {
     #[method(name = "set")]
     async fn set(
         &self,
-        request: SelectedRecordRequest<CheckoutSetRequest>,
+        request: WorkspaceRequest<CheckoutSetRequest>,
     ) -> RpcResult<CheckoutChangedResponse>;
     #[method(name = "clear")]
     async fn clear(&self, request: CheckoutClearRequest) -> RpcResult<CheckoutChangedResponse>;

@@ -3,7 +3,7 @@
 use forge_records_app::{
     NewRecord, Project, ProjectRepository, RecordRepository, WorkspaceRepository,
 };
-use forge_records_store::SqliteProjectRepository;
+use forge_records_store::SqliteStore;
 
 fn project(workspace: &str, slug: &str) -> Project {
     Project {
@@ -17,11 +17,11 @@ fn project(workspace: &str, slug: &str) -> Project {
 fn registrations_survive_reopen_in_id_order() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("records.sqlite3");
-    let store = SqliteProjectRepository::open(&path).unwrap();
+    let store = SqliteStore::open(&path).unwrap();
     store.create_workspace("personal").unwrap();
     store.create_workspace("factory").unwrap();
     drop(store);
-    let store = SqliteProjectRepository::open(&path).unwrap();
+    let store = SqliteStore::open(&path).unwrap();
     let ids: Vec<_> = store
         .workspaces()
         .unwrap()
@@ -34,7 +34,7 @@ fn registrations_survive_reopen_in_id_order() {
 
 #[test]
 fn invalid_and_duplicate_ids_leave_the_store_unchanged() {
-    let store = SqliteProjectRepository::in_memory().unwrap();
+    let store = SqliteStore::in_memory().unwrap();
     for id in ["", "-a", "a/b", &"a".repeat(65)] {
         assert_eq!(store.create_workspace(id).unwrap_err().code, "invalid-id");
     }
@@ -52,7 +52,7 @@ fn invalid_and_duplicate_ids_leave_the_store_unchanged() {
 
 #[test]
 fn removal_takes_the_projects_and_is_refused_while_a_record_belongs_to_the_workspace() {
-    let store = SqliteProjectRepository::in_memory().unwrap();
+    let store = SqliteStore::in_memory().unwrap();
     store.create_workspace("empty").unwrap();
     store.add_project(&project("empty", "api")).unwrap();
     store.remove_workspace("empty").unwrap();

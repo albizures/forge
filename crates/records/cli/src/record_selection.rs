@@ -7,7 +7,7 @@ use forge_records_rpc::{
     OpenGrillingUnderWayfinderRequest, OpenRecordRequest, OpenSpecRequest, OpenTaskRequest,
     OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest, OpenWayfinderRequest,
     ReadyRecordsRequest, ReadyRecordsResponse, RecordApiClient, RecordCommentResponse,
-    RecordIdRequest, RecordResponse, RelateRecordRequest, SelectedRecordRequest,
+    RecordIdRequest, RecordResponse, RelateRecordRequest, WorkspaceRequest,
 };
 
 /// Where calls go: the daemon's client and the chosen Workspace.
@@ -19,8 +19,8 @@ pub(crate) struct RecordEndpoint {
 
 impl RecordEndpoint {
     /// `record` in the chosen Workspace.
-    pub(crate) fn selected<T>(&self, record: T) -> SelectedRecordRequest<T> {
-        SelectedRecordRequest::selected(self.workspace.clone(), record)
+    pub(crate) fn selected<T>(&self, record: T) -> WorkspaceRequest<T> {
+        WorkspaceRequest::new(self.workspace.clone(), record)
     }
 }
 

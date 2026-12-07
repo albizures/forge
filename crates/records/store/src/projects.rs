@@ -1,6 +1,6 @@
 //! Projects, and Project Scope's references to them. A Project's identity is its Workspace and
 //! Slug, which Project Scope rows carry; Project References cross the boundary as text.
-use super::{SqliteProjectRepository, storage_error};
+use super::{SqliteStore, storage_error};
 use forge_records_app::{Project, ProjectReference, ProjectRepository, RegistrationError};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 
@@ -69,7 +69,7 @@ pub(super) fn scope(
         .map_err(storage_error)
 }
 
-impl ProjectRepository for SqliteProjectRepository {
+impl ProjectRepository for SqliteStore {
     fn project(&self, reference: &ProjectReference) -> Result<Project, RegistrationError> {
         let connection = self.lock()?;
         get(&connection, reference)

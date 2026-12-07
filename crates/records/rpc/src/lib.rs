@@ -7,14 +7,14 @@ pub use daemon::*;
 
 mod workspaces;
 pub use workspaces::*;
-mod record_selection;
+mod workspace_request;
 pub use forge_records_app::checks::{Check, CurrentVerdict, NewCheck, Verdict};
 pub use forge_records_app::findings::{
     Finding, FindingAction, FindingActivity, FindingNote, FindingState, RecordNotes,
 };
 /// The id rule that Workspace Ids and Slugs follow, which the CLI also checks in Workspace Markers.
-pub use forge_records_app::follows_the_rule;
-pub use record_selection::*;
+pub use forge_records_app::is_valid_id;
+pub use workspace_request::*;
 
 use forge_records_app::{
     Project, Record, RecordComment, RecordRelationshipKind, RecordStatus, RecordUpdate,
@@ -28,24 +28,22 @@ use serde::{Deserialize, Serialize};
 #[rpc(client, server, namespace = "project")]
 pub trait ProjectApi {
     #[method(name = "add")]
-    async fn add(
-        &self,
-        request: SelectedRecordRequest<ProjectAddRequest>,
-    ) -> RpcResult<ProjectResponse>;
+    async fn add(&self, request: WorkspaceRequest<ProjectAddRequest>)
+    -> RpcResult<ProjectResponse>;
     #[method(name = "list")]
     async fn list(
         &self,
-        request: SelectedRecordRequest<ProjectListRequest>,
+        request: WorkspaceRequest<ProjectListRequest>,
     ) -> RpcResult<ProjectListResponse>;
     #[method(name = "edit")]
     async fn edit(
         &self,
-        request: SelectedRecordRequest<ProjectEditRequest>,
+        request: WorkspaceRequest<ProjectEditRequest>,
     ) -> RpcResult<ProjectResponse>;
     #[method(name = "remove")]
     async fn remove(
         &self,
-        request: SelectedRecordRequest<ProjectRemoveRequest>,
+        request: WorkspaceRequest<ProjectRemoveRequest>,
     ) -> RpcResult<ProjectRemoved>;
 }
 #[rpc(client, server, namespace = "record")]
@@ -53,137 +51,124 @@ pub trait RecordApi {
     #[method(name = "openInitiative")]
     async fn open_initiative(
         &self,
-        request: SelectedRecordRequest<OpenRecordRequest>,
+        request: WorkspaceRequest<OpenRecordRequest>,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "ready")]
     async fn ready(
         &self,
-        request: SelectedRecordRequest<ReadyRecordsRequest>,
+        request: WorkspaceRequest<ReadyRecordsRequest>,
     ) -> RpcResult<ReadyRecordsResponse>;
     #[method(name = "open")]
-    async fn open(
-        &self,
-        request: SelectedRecordRequest<OpenRecordRequest>,
-    ) -> RpcResult<RecordResponse>;
+    async fn open(&self, request: WorkspaceRequest<OpenRecordRequest>)
+    -> RpcResult<RecordResponse>;
     #[method(name = "openSpec")]
     async fn open_spec(
         &self,
-        request: SelectedRecordRequest<OpenSpecRequest>,
+        request: WorkspaceRequest<OpenSpecRequest>,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "checkAdd")]
-    async fn check_add(&self, request: SelectedRecordRequest<CheckAddRequest>) -> RpcResult<Check>;
+    async fn check_add(&self, request: WorkspaceRequest<CheckAddRequest>) -> RpcResult<Check>;
     #[method(name = "checkDelete")]
-    async fn check_delete(&self, request: SelectedRecordRequest<NoteIdRequest>)
-    -> RpcResult<Check>;
+    async fn check_delete(&self, request: WorkspaceRequest<NoteIdRequest>) -> RpcResult<Check>;
     #[method(name = "checkList")]
     async fn check_list(
         &self,
-        request: SelectedRecordRequest<CheckListRequest>,
+        request: WorkspaceRequest<CheckListRequest>,
     ) -> RpcResult<Vec<Check>>;
     #[method(name = "findingRaise")]
     async fn finding_raise(
         &self,
-        request: SelectedRecordRequest<FindingRaiseRequest>,
+        request: WorkspaceRequest<FindingRaiseRequest>,
     ) -> RpcResult<Finding>;
     #[method(name = "findingResolve")]
     async fn finding_resolve(
         &self,
-        request: SelectedRecordRequest<FindingChangeRequest>,
+        request: WorkspaceRequest<FindingChangeRequest>,
     ) -> RpcResult<Finding>;
     #[method(name = "findingReopen")]
     async fn finding_reopen(
         &self,
-        request: SelectedRecordRequest<FindingChangeRequest>,
+        request: WorkspaceRequest<FindingChangeRequest>,
     ) -> RpcResult<Finding>;
     #[method(name = "findingList")]
     async fn finding_list(
         &self,
-        request: SelectedRecordRequest<FindingListRequest>,
+        request: WorkspaceRequest<FindingListRequest>,
     ) -> RpcResult<Vec<Finding>>;
     #[method(name = "openTask")]
     async fn open_task(
         &self,
-        request: SelectedRecordRequest<OpenTaskRequest>,
+        request: WorkspaceRequest<OpenTaskRequest>,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "openWayfinder")]
     async fn open_wayfinder(
         &self,
-        request: SelectedRecordRequest<OpenWayfinderRequest>,
+        request: WorkspaceRequest<OpenWayfinderRequest>,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "openTaskUnderSpec")]
     async fn open_task_under_spec(
         &self,
-        request: SelectedRecordRequest<OpenTaskUnderSpecRequest>,
+        request: WorkspaceRequest<OpenTaskUnderSpecRequest>,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "openTaskUnderWayfinder")]
     async fn open_task_under_wayfinder(
         &self,
-        request: SelectedRecordRequest<OpenTaskUnderWayfinderRequest>,
+        request: WorkspaceRequest<OpenTaskUnderWayfinderRequest>,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "openGrillingUnderWayfinder")]
     async fn open_grilling_under_wayfinder(
         &self,
-        request: SelectedRecordRequest<OpenGrillingUnderWayfinderRequest>,
+        request: WorkspaceRequest<OpenGrillingUnderWayfinderRequest>,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "show")]
-    async fn show(
-        &self,
-        request: SelectedRecordRequest<RecordIdRequest>,
-    ) -> RpcResult<RecordResponse>;
+    async fn show(&self, request: WorkspaceRequest<RecordIdRequest>) -> RpcResult<RecordResponse>;
     #[method(name = "list")]
     async fn list(
         &self,
-        request: SelectedRecordRequest<ListRecordsRequest>,
+        request: WorkspaceRequest<ListRecordsRequest>,
     ) -> RpcResult<ListRecordsResponse>;
     #[method(name = "edit")]
-    async fn edit(
-        &self,
-        request: SelectedRecordRequest<EditRecordRequest>,
-    ) -> RpcResult<RecordResponse>;
+    async fn edit(&self, request: WorkspaceRequest<EditRecordRequest>)
+    -> RpcResult<RecordResponse>;
     #[method(name = "start")]
-    async fn start(
-        &self,
-        request: SelectedRecordRequest<RecordIdRequest>,
-    ) -> RpcResult<RecordResponse>;
+    async fn start(&self, request: WorkspaceRequest<RecordIdRequest>) -> RpcResult<RecordResponse>;
     #[method(name = "done")]
-    async fn done(
-        &self,
-        request: SelectedRecordRequest<DoneRecordRequest>,
-    ) -> RpcResult<RecordResponse>;
+    async fn done(&self, request: WorkspaceRequest<DoneRecordRequest>)
+    -> RpcResult<RecordResponse>;
     #[method(name = "reopen")]
     async fn reopen(
         &self,
-        request: SelectedRecordRequest<ReopenRecordRequest>,
+        request: WorkspaceRequest<ReopenRecordRequest>,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "relate")]
     async fn relate(
         &self,
-        request: SelectedRecordRequest<RelateRecordRequest>,
+        request: WorkspaceRequest<RelateRecordRequest>,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "unrelate")]
     async fn unrelate(
         &self,
-        request: SelectedRecordRequest<RelateRecordRequest>,
+        request: WorkspaceRequest<RelateRecordRequest>,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "updates")]
     async fn updates(
         &self,
-        request: SelectedRecordRequest<RecordIdRequest>,
+        request: WorkspaceRequest<RecordIdRequest>,
     ) -> RpcResult<ListRecordUpdatesResponse>;
     #[method(name = "comment")]
     async fn comment(
         &self,
-        request: SelectedRecordRequest<AddRecordCommentRequest>,
+        request: WorkspaceRequest<AddRecordCommentRequest>,
     ) -> RpcResult<RecordCommentResponse>;
     #[method(name = "comments")]
     async fn comments(
         &self,
-        request: SelectedRecordRequest<RecordIdRequest>,
+        request: WorkspaceRequest<RecordIdRequest>,
     ) -> RpcResult<ListRecordCommentsResponse>;
     #[method(name = "commentDelete")]
     async fn comment_delete(
         &self,
-        request: SelectedRecordRequest<DeleteRecordCommentRequest>,
+        request: WorkspaceRequest<DeleteRecordCommentRequest>,
     ) -> RpcResult<()>;
 }
 

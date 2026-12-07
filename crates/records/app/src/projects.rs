@@ -33,7 +33,7 @@ impl ProjectReference {
     /// # Errors
     /// Returns `invalid-project-reference` for an invalid Workspace Id or Slug.
     pub fn new(workspace_id: &str, slug: &str) -> Result<Self, RegistrationError> {
-        if !ids::follows_the_rule(workspace_id) || !ids::follows_the_rule(slug) {
+        if !ids::is_valid_id(workspace_id) || !ids::is_valid_id(slug) {
             return Err(invalid_reference(&format!("{workspace_id}/{slug}")));
         }
         Ok(Self {

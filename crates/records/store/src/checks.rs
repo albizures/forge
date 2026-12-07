@@ -1,5 +1,5 @@
 //! Checks and Findings: optional notes on any Record. Each write logs one Update.
-use super::{SqliteProjectRepository, insert_update, load_record, now_millis, storage_error};
+use super::{SqliteStore, insert_update, load_record, now_millis, storage_error};
 use forge_records_app::{
     RecordUpdateKind, RegistrationError,
     checks::{Check, NewCheck, Verdict},
@@ -132,7 +132,7 @@ fn activity_insert(
     Ok(())
 }
 
-impl SqliteProjectRepository {
+impl SqliteStore {
     fn notes_reader<T>(
         &self,
         record: u64,

@@ -10,7 +10,7 @@ by migrations—not just the initial `CREATE TABLE` statements.
   created from in one transaction.
 - [`src/database/`](src/database/): creating, checking, migrating and restoring the database file.
   [`src/database/open.rs`](src/database/open.rs) holds the schema number and its migrations.
-- [`src/lib.rs`](src/lib.rs): `SqliteProjectRepository` and the Record operations.
+- [`src/lib.rs`](src/lib.rs): `SqliteStore` and the Record operations.
 - [`src/workspaces.rs`](src/workspaces.rs) and [`src/projects.rs`](src/projects.rs): Workspaces,
   Projects and Project Scope's references to them.
 - [`src/record_workspaces.rs`](src/record_workspaces.rs): Record ownership and cross-Workspace

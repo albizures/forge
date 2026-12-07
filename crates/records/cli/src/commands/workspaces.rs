@@ -5,8 +5,7 @@ use crate::{
 };
 use clap::{Args, Subcommand};
 use forge_records_rpc::{
-    ProjectApiClient, ProjectListRequest, SelectedRecordRequest, WorkspaceApiClient,
-    WorkspaceIdRequest,
+    ProjectApiClient, ProjectListRequest, WorkspaceApiClient, WorkspaceIdRequest, WorkspaceRequest,
 };
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -188,7 +187,7 @@ pub(super) async fn here(caller: &mut Caller<'_>) -> Result<(), Failure> {
     let selected = caller.select(&[])?;
     let list = answer(ProjectApiClient::list(
         &caller.client()?,
-        SelectedRecordRequest::selected(selected.workspace.clone(), ProjectListRequest {}),
+        WorkspaceRequest::new(selected.workspace.clone(), ProjectListRequest {}),
     ))
     .await?;
     let source = match &selected.source {

@@ -1,7 +1,7 @@
 //! Opening a store: a fresh one is a records database at schema 1, and every other kind of file
 //! is refused, untouched, with its own error code.
 use forge_records_app::{NewTypedRecord, RecordRepository, RecordType, WorkspaceRepository};
-use forge_records_store::{SqliteProjectRepository, needs_operator};
+use forge_records_store::{SqliteStore, needs_operator};
 use rusqlite::Connection;
 use std::{fs, path::PathBuf};
 
@@ -24,7 +24,7 @@ impl Directory {
     /// A records store, made by opening it.
     fn with_store() -> Self {
         let directory = Self::new();
-        drop(SqliteProjectRepository::open(&directory.database()).unwrap());
+        drop(SqliteStore::open(&directory.database()).unwrap());
         directory
     }
 
@@ -45,7 +45,7 @@ impl Directory {
     /// Opens it, expecting a refusal with this code that changes nothing on disk.
     fn refused(&self, code: &str) -> String {
         let before = self.listing();
-        let error = SqliteProjectRepository::open(&self.database())
+        let error = SqliteStore::open(&self.database())
             .err()
             .unwrap_or_else(|| panic!("expected {code}"));
         assert_eq!(error.code, code, "{}", error.message);
@@ -117,7 +117,7 @@ fn opening_a_fresh_store_seeds_nothing() {
 #[test]
 fn a_reopened_store_keeps_its_record_history() {
     let directory = Directory::new();
-    let store = SqliteProjectRepository::open(&directory.database()).unwrap();
+    let store = SqliteStore::open(&directory.database()).unwrap();
     store.create_workspace("kept").unwrap();
     let store = store.in_record_workspace("kept").unwrap();
     let record = store
@@ -130,7 +130,7 @@ fn a_reopened_store_keeps_its_record_history() {
         .unwrap();
     drop(store);
 
-    let reopened = SqliteProjectRepository::open(&directory.database())
+    let reopened = SqliteStore::open(&directory.database())
         .unwrap()
         .in_record_workspace("kept")
         .unwrap();
@@ -233,14 +233,14 @@ fn a_missing_store_is_refused_while_backups_remain() {
 fn an_empty_backups_folder_does_not_stop_a_fresh_store() {
     let directory = Directory::new();
     fs::create_dir(directory.0.path().join("backups")).unwrap();
-    drop(SqliteProjectRepository::open(&directory.database()).unwrap());
+    drop(SqliteStore::open(&directory.database()).unwrap());
     assert_eq!(directory.pragma("user_version"), 1);
 }
 
 #[test]
 fn ordinary_storage_failures_do_not_need_the_operator() {
     let directory = Directory::new();
-    let error = SqliteProjectRepository::open(&directory.0.path().join("missing/records.sqlite3"))
+    let error = SqliteStore::open(&directory.0.path().join("missing/records.sqlite3"))
         .err()
         .unwrap();
     assert_eq!(error.code, "storage", "{}", error.message);

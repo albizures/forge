@@ -8,7 +8,7 @@ pub mod prerequisites;
 mod workspaces;
 pub use workspaces::{Workspace, WorkspaceRepository};
 mod ids;
-pub use ids::{check_slug, check_workspace_id, follows_the_rule};
+pub use ids::{check_slug, check_workspace_id, is_valid_id};
 mod projects;
 pub use projects::{Project, ProjectReference, ProjectRepository};
 mod record_planning;

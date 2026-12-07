@@ -85,7 +85,7 @@ fn parse(text: &str) -> Result<String, String> {
         .ok_or("no `workspace` key")?
         .as_str()
         .ok_or("`workspace` is not a string")?;
-    if forge_records_rpc::follows_the_rule(workspace) {
+    if forge_records_rpc::is_valid_id(workspace) {
         Ok(workspace.to_owned())
     } else {
         Err(format!("{workspace:?} is no Workspace Id"))

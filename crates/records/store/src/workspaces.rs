@@ -1,5 +1,5 @@
 //! Workspaces: an id each, unique and immutable.
-use super::{SqliteProjectRepository, storage_error};
+use super::{SqliteStore, storage_error};
 use forge_records_app::{RegistrationError, Workspace, WorkspaceRepository};
 use rusqlite::{Connection, ErrorCode, OptionalExtension};
 
@@ -18,7 +18,7 @@ pub(super) fn get(connection: &Connection, id: &str) -> Result<Workspace, Regist
         })
 }
 
-impl WorkspaceRepository for SqliteProjectRepository {
+impl WorkspaceRepository for SqliteStore {
     fn create_workspace(&self, id: &str) -> Result<Workspace, RegistrationError> {
         forge_records_app::check_workspace_id(id)?;
         self.immediate_writer(|transaction| {

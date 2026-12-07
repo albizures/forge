@@ -1,11 +1,11 @@
-use forge_records_store::SqliteProjectRepository;
+use forge_records_store::SqliteStore;
 use rusqlite::{Connection, OpenFlags};
 
 #[test]
 fn fresh_schema_keeps_notes_on_records_and_none_of_the_old_check_tables() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("records.sqlite3");
-    let store = SqliteProjectRepository::open(&path).unwrap();
+    let store = SqliteStore::open(&path).unwrap();
     drop(store);
     let connection = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     let exists = |name: &str| -> bool {
@@ -105,7 +105,7 @@ fn columns(connection: &Connection, table: &str) -> Vec<String> {
 fn the_database_keeps_a_checkout_whole_and_on_tasks_only() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("records.sqlite3");
-    drop(SqliteProjectRepository::open(&path).unwrap());
+    drop(SqliteStore::open(&path).unwrap());
     let connection = Connection::open(&path).unwrap();
     connection
         .execute_batch(
