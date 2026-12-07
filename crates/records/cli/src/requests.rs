@@ -135,7 +135,6 @@ pub(crate) async fn request_open_task(
         .open_task(OpenTaskRequest {
             body: body.into(),
             project_slug,
-
             generated_by_ids,
         })
         .await
@@ -180,7 +179,6 @@ pub(crate) async fn request_open_task_under_wayfinder(
             body: body.into(),
             wayfinder_id,
             project_slug,
-
             generated_by_ids,
         })
         .await

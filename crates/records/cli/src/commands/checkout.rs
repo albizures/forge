@@ -1,6 +1,12 @@
 //! `forge-records checkout`: a Task's record of where its work happens, guarded on this side by
 //! the Workspace Marker above the path.
-use crate::{Caller, client::answer, failure::Failure, marker, paths::printable};
+use crate::{
+    Caller,
+    client::answer,
+    failure::Failure,
+    marker,
+    paths::{printable, printable_path},
+};
 use clap::{Args, Subcommand};
 use forge_records_rpc::{
     CheckoutApiClient, CheckoutChangedResponse, CheckoutClearRequest, CheckoutSetRequest,
@@ -66,7 +72,7 @@ async fn set(
     caller: &Caller<'_>,
 ) -> Result<CheckoutChangedResponse, Failure> {
     let folder = marker::canonical_directory(&caller.absolute(path.unwrap_or(Path::new(".")))?)?;
-    let shown = printable(&folder.to_string_lossy());
+    let shown = printable_path(&folder);
     let path = folder
         .to_str()
         .ok_or_else(|| {
@@ -112,13 +118,10 @@ async fn set(
 }
 
 fn with_hint(failure: Failure, task: u64) -> Failure {
-    if failure.word == "record-done" {
-        failure.hint(format!(
-            "forge-records record reopen {task} --message <why>"
-        ))
-    } else {
-        failure
-    }
+    failure.hint_on(
+        "record-done",
+        format!("forge-records record reopen {task} --message <why>"),
+    )
 }
 
 /// This host's short name, up to the first `.`, in lowercase, as the operating system reports it.

@@ -38,6 +38,11 @@ pub(crate) fn shown(path: &Path, env: &Env) -> String {
     })
 }
 
+/// A path as [`printable`] text, any part that isn't UTF-8 replaced.
+pub(crate) fn printable_path(path: &Path) -> String {
+    printable(&path.to_string_lossy())
+}
+
 /// Escapes what could imitate other output, such as a newline in a directory's name.
 pub(crate) fn printable(text: &str) -> String {
     text.chars()

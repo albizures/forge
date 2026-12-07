@@ -66,6 +66,16 @@ impl Failure {
         self.hint = Some(hint.into());
         self
     }
+
+    /// Adds what the caller could run next, if this failure has the word `word`.
+    #[must_use]
+    pub(crate) fn hint_on(self, word: &str, hint: impl Into<String>) -> Self {
+        if self.word == word {
+            self.hint(hint)
+        } else {
+            self
+        }
+    }
 }
 
 /// Without the program's name, which the CLI puts before it.

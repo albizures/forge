@@ -29,7 +29,8 @@ pub use database::{
 #[cfg(unix)]
 pub use database::{Restored, SET_ASIDE, restore};
 
-/// SQLite-backed Project and Record storage.
+/// SQLite-backed Project and Record storage. A clone shares the same connection.
+#[derive(Clone)]
 pub struct SqliteProjectRepository {
     connection: Arc<Mutex<Connection>>,
     record_workspace: Option<String>,
@@ -194,7 +195,7 @@ impl RecordRepository for SqliteProjectRepository {
         transaction
             .execute(
                 "INSERT INTO records (record_type, body, status, workspace_id) VALUES (?1, ?2, 'open', ?3)",
-                params![record_type_name(record.record_type), record.body, workspace],
+                params![record.record_type.as_str(), record.body, workspace],
             )
             .map_err(storage_error)?;
         let id = transaction.last_insert_rowid().cast_unsigned();
@@ -1252,30 +1253,9 @@ fn validate_typed_record(record: &NewTypedRecord) -> Result<(), RegistrationErro
     }
 }
 
-fn record_type_name(record_type: RecordType) -> &'static str {
-    match record_type {
-        RecordType::Generic => "generic",
-        RecordType::Spec => "spec",
-        RecordType::Task => "task",
-        RecordType::Wayfinder => "wayfinder",
-        RecordType::Grilling => "grilling",
-        RecordType::Initiative => "initiative",
-    }
-}
-
 fn record_type(value: &str) -> Result<RecordType, RegistrationError> {
-    match value {
-        "generic" => Ok(RecordType::Generic),
-        "spec" => Ok(RecordType::Spec),
-        "task" => Ok(RecordType::Task),
-        "wayfinder" => Ok(RecordType::Wayfinder),
-        "grilling" => Ok(RecordType::Grilling),
-        "initiative" => Ok(RecordType::Initiative),
-        _ => Err(RegistrationError::new(
-            "storage",
-            "stored Record has an invalid type",
-        )),
-    }
+    RecordType::from_name(value)
+        .ok_or_else(|| RegistrationError::new("storage", "stored Record has an invalid type"))
 }
 
 fn load_record(connection: &Connection, id: u64) -> Result<Record, RegistrationError> {

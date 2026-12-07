@@ -68,6 +68,38 @@ pub enum RecordType {
     Initiative,
 }
 
+impl RecordType {
+    const ALL: [Self; 6] = [
+        Self::Generic,
+        Self::Spec,
+        Self::Task,
+        Self::Wayfinder,
+        Self::Grilling,
+        Self::Initiative,
+    ];
+
+    /// The name stored, sent and shown.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Generic => "generic",
+            Self::Spec => "spec",
+            Self::Task => "task",
+            Self::Wayfinder => "wayfinder",
+            Self::Grilling => "grilling",
+            Self::Initiative => "initiative",
+        }
+    }
+
+    /// The Record Type named `name`, if any.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|record_type| record_type.as_str() == name)
+    }
+}
+
 /// A unit of work whose immutable type governs its scope and hierarchy.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Record {

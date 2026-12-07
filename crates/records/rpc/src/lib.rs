@@ -546,17 +546,6 @@ fn record_relationship_kind_name(kind: RecordRelationshipKind) -> String {
     .into()
 }
 
-fn record_type_name(record_type: forge_records_app::RecordType) -> String {
-    match record_type {
-        forge_records_app::RecordType::Generic => "generic",
-        forge_records_app::RecordType::Spec => "spec",
-        forge_records_app::RecordType::Task => "task",
-        forge_records_app::RecordType::Wayfinder => "wayfinder",
-        forge_records_app::RecordType::Grilling => "grilling",
-        forge_records_app::RecordType::Initiative => "initiative",
-    }
-    .into()
-}
 fn record_status_name(status: RecordStatus) -> String {
     match status {
         RecordStatus::Open => "open",
@@ -632,7 +621,7 @@ impl From<Record> for RecordResponse {
             open_findings: None,
             workspace_id: record.workspace_id,
             id: record.id,
-            record_type: record_type_name(record.record_type),
+            record_type: record.record_type.as_str().into(),
             body: record.body,
             project_scope: ProjectScopeRequest {
                 project_slugs: record.project_slugs,

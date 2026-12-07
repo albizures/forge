@@ -46,8 +46,8 @@ impl Service {
 /// The application over the database at `path`, which is opened, and created or migrated if
 /// needed, before anything else happens.
 pub(crate) fn application(path: &Path) -> Result<Application, RegistrationError> {
-    let open = || SqliteProjectRepository::open(path);
-    Ok(Application::new(Box::new(open()?)).with_workspace_repository(Box::new(open()?)))
+    let store = SqliteProjectRepository::open(path)?;
+    Ok(Application::new(Box::new(store.clone())).with_workspace_repository(Box::new(store)))
 }
 
 #[async_trait]
@@ -544,18 +544,12 @@ fn record_status(status: &str) -> RpcResult<RecordStatus> {
 }
 
 fn record_type(record_type: &str) -> RpcResult<RecordType> {
-    match record_type {
-        "generic" => Ok(RecordType::Generic),
-        "spec" => Ok(RecordType::Spec),
-        "task" => Ok(RecordType::Task),
-        "wayfinder" => Ok(RecordType::Wayfinder),
-        "grilling" => Ok(RecordType::Grilling),
-        "initiative" => Ok(RecordType::Initiative),
-        _ => Err(rpc_error(RegistrationError::new(
+    RecordType::from_name(record_type).ok_or_else(|| {
+        rpc_error(RegistrationError::new(
             "invalid-record-type",
             "Record type must be generic, spec, task, wayfinder, grilling, or initiative",
-        ))),
-    }
+        ))
+    })
 }
 
 fn relationship_kind(kind: &str) -> RpcResult<forge_records_app::RecordRelationshipKind> {
