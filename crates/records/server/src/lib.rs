@@ -7,6 +7,7 @@ mod daemon;
 mod workspaces;
 
 pub use daemon::{Daemon, DaemonConfig, run_until_signalled, start_log};
+pub use forge_records_app::RegistrationError;
 pub use forge_records_store::SCHEMA;
 
 use std::{
@@ -16,9 +17,7 @@ use std::{
     sync::Arc,
 };
 
-use forge_records_app::{
-    Application, Project, RecordStatus, RecordType, RegistrationError, RepositoryInspector,
-};
+use forge_records_app::{Application, Project, RecordStatus, RecordType, RepositoryInspector};
 use forge_records_rpc::{
     AddRecordCommentRequest, DaemonApiServer, DaemonStatus, DeleteRecordCommentRequest,
     DoneRecordRequest, EditRecordRequest, ListRecordCommentsResponse, ListRecordUpdatesResponse,

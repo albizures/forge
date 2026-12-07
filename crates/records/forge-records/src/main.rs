@@ -4,7 +4,7 @@ use std::process::ExitCode;
 
 #[cfg(unix)]
 mod records {
-    use forge_records_cli::{Build, Failure, Server};
+    use forge_records_cli::{Build, Failure, REFUSED, Server, USAGE};
     use forge_records_server::{DaemonConfig, run_until_signalled, start_log};
     use std::{ffi::OsStr, path::PathBuf};
 
@@ -25,13 +25,24 @@ mod records {
 
     impl Server for Daemon {
         fn run_daemon(&self, directory: PathBuf, log: Option<&OsStr>) -> Result<(), Failure> {
-            start_log(log).map_err(|error| Failure::refused(error.code, error.message))?;
+            start_log(log).map_err(failure)?;
             run_until_signalled(DaemonConfig {
                 directory,
                 build: self.0.clone(),
             })
-            .map_err(|error| Failure::refused(error.code, error.message))
+            .map_err(failure)
         }
+    }
+
+    /// How a daemon that could not start or run ends: a bad `FORGE_RECORDS_LOG` is a usage
+    /// error, everything else an ordinary refusal.
+    fn failure(error: forge_records_server::RegistrationError) -> Failure {
+        let exit = if error.code == "usage" {
+            USAGE
+        } else {
+            REFUSED
+        };
+        Failure::new(error.code, exit, error.message)
     }
 }
 

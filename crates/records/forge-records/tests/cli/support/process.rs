@@ -53,6 +53,11 @@ impl DaemonProcess {
         }
     }
 
+    /// Its process id.
+    pub fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
     /// Stops it as systemd does, and returns its exit and its log.
     pub fn terminate(self) -> Ran {
         self.signal(rustix::process::Signal::TERM)
