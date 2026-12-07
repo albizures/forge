@@ -3,9 +3,11 @@
 mod checks;
 mod migration;
 mod open;
+mod restore;
 mod workspaces;
 
 pub(crate) use open::SCHEMA;
+pub(crate) use restore::{Restored, restore};
 
 use crate::failure::{Failure, Word};
 use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
