@@ -80,12 +80,7 @@ pub(super) fn hook_succeeded(
                 state.text()
             )));
         }
-        None => {
-            return Err(Failure::new(
-                Word::UnknownWorktree,
-                format!("the Project {reference} has no Managed Worktree {id}."),
-            ));
-        }
+        None => return Err(unknown(&project, &id)),
     }
     let repository = present_repository(&project.workspace, &project.repository);
     Ok(shown(
