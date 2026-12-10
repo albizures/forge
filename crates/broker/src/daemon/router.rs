@@ -4,6 +4,7 @@ use crate::{
     build::Build,
     clock,
     failure::{Failure, Word},
+    issuers,
     store::{Accepted, Found, Whom},
     wire::{
         self, COMMIT_HEADER, Operation, PROTOCOL_HEADER,
@@ -11,6 +12,7 @@ use crate::{
         sighting::Sighting,
         spawn::Spawn,
         status::{DaemonStatus, Status},
+        trust::{TrustAdd, TrustList, TrustRemove},
         wait::Wait,
     },
 };
@@ -81,6 +83,7 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
     let routes = add(routes, |shared, request: &wire::spawn::Instructions| {
         shared.store.instructions(request)
     });
+    let routes = trust(routes);
     let routes = routes.route(
         Spawn::PATH,
         post(
@@ -116,6 +119,29 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
             Arc::new(build),
             check_protocol,
         ))
+}
+
+/// The Operator's commands on the Issuers broker trusts.
+fn trust(routes: Router<Arc<Shared>>) -> Router<Arc<Shared>> {
+    let routes = add(routes, |shared, request: &TrustAdd| {
+        let key = issuers::key(&request.key)?;
+        let nickname = request.nickname.as_deref().map(issuers::nickname);
+        let added = shared
+            .store
+            .trust(&key, nickname.transpose()?, clock::now()?)?;
+        tracing::info!(kid = added.key_id, "trusted an Issuer");
+        Ok(added)
+    });
+    let routes = add(routes, |shared, request: &TrustRemove| {
+        let removed = shared
+            .store
+            .distrust(&issuers::stored_form(&request.issuer))?;
+        tracing::info!(kid = removed.key_id, "no longer trusts an Issuer");
+        Ok(removed)
+    });
+    add(routes, |shared, TrustList {}: &TrustList| {
+        shared.store.issuers()
+    })
 }
 
 /// What is known of the Recipient of a Message that is stored, whatever becomes of this.

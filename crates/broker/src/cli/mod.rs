@@ -13,6 +13,7 @@ mod reply;
 mod send;
 mod spawn;
 mod text;
+mod trust;
 mod wait;
 
 use crate::{
@@ -79,6 +80,8 @@ enum Command {
     Spawn(spawn::Args),
     /// Print what the Operator told this Agent to do
     Instructions(instructions::Args),
+    /// Manage the Issuers whose Identity Tokens broker accepts (Operator only)
+    Trust(trust::Args),
     /// Run the daemon
     Daemon(daemon::Args),
     /// The Tool Contract's commands, for forgeup
@@ -169,6 +172,7 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
                 Command::Agents(args) => agents::run(args, &mut caller),
                 Command::Spawn(args) => spawn::run(args, &mut caller),
                 Command::Instructions(args) => instructions::run(&args, &mut caller),
+                Command::Trust(args) => trust::run(args, &mut caller),
                 Command::Daemon(args) => daemon::run(args, &mut caller),
                 Command::Contract(args) => contract::run(args, &mut caller),
             };

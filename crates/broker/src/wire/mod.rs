@@ -9,6 +9,7 @@ pub(crate) mod send;
 pub(crate) mod sighting;
 pub(crate) mod spawn;
 pub(crate) mod status;
+pub(crate) mod trust;
 pub(crate) mod wait;
 
 use serde::{Serialize, de::DeserializeOwned};

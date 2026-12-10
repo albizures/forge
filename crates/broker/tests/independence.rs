@@ -1,11 +1,12 @@
 //! The broker and Forge are independent: neither depends on the other. The broker depends only
-//! on the Tool Contract's crate.
+//! on the Tool Contract's crate and the family's identity library.
 #![cfg(unix)]
 use serde_json::{Value, json};
 use std::process::Command;
 
-/// The one workspace member the broker may depend on.
+/// The workspace members the broker may depend on.
 const CONTRACT: &str = "forge-tool-contract";
+const IDENTITY: &str = "forge-identity";
 
 /// Dependencies, in either direction, between the broker and another workspace member.
 fn dependencies_across(metadata: &Value) -> Vec<String> {
@@ -25,7 +26,7 @@ fn dependencies_across(metadata: &Value) -> Vec<String> {
             // A package's own name, whatever it is renamed to and whatever target it is for.
             let name = dependency["name"].as_str().unwrap();
             let crosses = (dependent == "forge-broker") != (name == "forge-broker");
-            let allowed = dependent == "forge-broker" && name == CONTRACT;
+            let allowed = dependent == "forge-broker" && [CONTRACT, IDENTITY].contains(&name);
             if crosses && !allowed && names.contains(&name) {
                 found.push(format!("{dependent} depends on {name}"));
             }
@@ -57,6 +58,7 @@ fn a_dependency_in_either_direction_is_found() {
     };
     assert!(dependencies_across(&workspace("serde", "serde")).is_empty());
     assert!(dependencies_across(&workspace(CONTRACT, "serde")).is_empty());
+    assert!(dependencies_across(&workspace(IDENTITY, "serde")).is_empty());
     assert_eq!(
         dependencies_across(&workspace("forge-app", "serde")),
         ["forge-broker depends on forge-app"]
