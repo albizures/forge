@@ -4,6 +4,7 @@ mod directory;
 mod identity;
 mod listener;
 pub(crate) mod log;
+mod observe;
 mod peer;
 mod router;
 mod starts;
