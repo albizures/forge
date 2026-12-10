@@ -18,6 +18,7 @@ mod lost_answers;
 mod no_session;
 mod output;
 mod read;
+mod reclaim;
 mod register;
 mod restore;
 mod restricted;
