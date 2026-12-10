@@ -16,6 +16,11 @@ pub struct Limits {
     pub at_once: Duration,
     /// How often `logs --follow` looks for more.
     pub follow: Duration,
+    /// How long `stop` gives a headless Agent's process group to end after SIGTERM, before it
+    /// sends SIGKILL.
+    pub grace: Duration,
+    /// How long `stop` waits for the group to end after SIGKILL before it says it could not.
+    pub killed: Duration,
 }
 
 impl Default for Limits {
@@ -26,6 +31,8 @@ impl Default for Limits {
             drain: Duration::from_secs(1),
             at_once: Duration::from_millis(500),
             follow: Duration::from_millis(200),
+            grace: Duration::from_secs(10),
+            killed: Duration::from_secs(5),
         }
     }
 }

@@ -21,12 +21,19 @@ pub(crate) enum Selector<'a> {
     Id(StartId),
     /// The latest Start with this Label.
     Latest(&'a str),
+    /// The Running Start with this Label.
+    Running(&'a str),
 }
 
 impl<'a> Selector<'a> {
-    /// A Start id if the text is one, else a Label.
+    /// A Start id if the text is one, else a Label for its latest Start.
     pub(crate) fn parse(text: &'a str) -> Self {
         text.parse().map_or(Self::Latest(text), Self::Id)
+    }
+
+    /// A Start id if the text is one, else a Label for its Running Start.
+    pub(crate) fn running(text: &'a str) -> Self {
+        text.parse().map_or(Self::Running(text), Self::Id)
     }
 }
 
@@ -129,6 +136,43 @@ impl Store {
         Ok(start)
     }
 
+    /// Records that a Start's Agent was observed gone, without a Stop: a Running Start is Ended.
+    /// Any other Start is left as it is.
+    pub(crate) fn ended(&self, id: StartId, now: i64) -> Result<Start, Failure> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction().map_err(storage)?;
+        let start = by_number(&transaction, id.0)?;
+        if start.state.is_running() {
+            transaction
+                .execute(
+                    "UPDATE starts SET state = 'ended', ended_at = ?2 WHERE number = ?1",
+                    params![id.0, now],
+                )
+                .map_err(storage)?;
+        }
+        let start = by_number(&transaction, id.0)?;
+        transaction.commit().map_err(storage)?;
+        Ok(start)
+    }
+
+    /// Records that a Running Start's Agent was stopped. Any other Start is left as it is.
+    pub(crate) fn stopped(&self, id: StartId, now: i64) -> Result<Start, Failure> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction().map_err(storage)?;
+        let start = by_number(&transaction, id.0)?;
+        if start.state.is_running() {
+            transaction
+                .execute(
+                    "UPDATE starts SET state = 'stopped', stopped_at = ?2 WHERE number = ?1",
+                    params![id.0, now],
+                )
+                .map_err(storage)?;
+        }
+        let start = by_number(&transaction, id.0)?;
+        transaction.commit().map_err(storage)?;
+        Ok(start)
+    }
+
     /// The Start a selector names.
     pub(crate) fn find(&self, selector: &Selector<'_>) -> Result<Start, Failure> {
         let connection = self.connection();
@@ -148,6 +192,23 @@ impl Store {
                             format!("no Start has the Label {label}."),
                         )
                         .hint("forge-crew agents --all")
+                    })
+            }
+            Selector::Running(label) => {
+                let sql = format!(
+                    "SELECT {COLUMNS} FROM starts WHERE label = ?1 \
+                     AND state IN ('started', 'uncertain') ORDER BY number DESC LIMIT 1"
+                );
+                connection
+                    .query_row(&sql, [label], read)
+                    .optional()
+                    .map_err(storage)?
+                    .ok_or_else(|| {
+                        Failure::new(
+                            Word::UnknownStart,
+                            format!("no Running Agent has the Label {label}."),
+                        )
+                        .hint("forge-crew agents")
                     })
             }
         }

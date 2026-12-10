@@ -13,7 +13,7 @@ Token, and records every Start. It is a Tool of the Forge family, named `crew`, 
 ([ADR-0006](../../docs/adr/0006-one-identity-token-for-every-tool.md)). It never names or calls
 another Tool.
 
-This release starts Agents headless on the host. Starting in a herdr tab and in a Workshop come
+This release starts, observes and stops Agents headless on the host. Starting in a herdr tab and in a Workshop come
 next.
 
 The daemon is `forge-crew daemon run`, kept running by forgeup or by a supervisor of your own. No
@@ -65,6 +65,25 @@ forge-crew logs lint [--follow]
 ```
 
 `show` and `logs` take a Start id or a Label, which means that Label's latest Start.
+
+## Running, Ended and stopping
+
+crew never watches its Agents on a timer. `agents`, `show` and `stop` look at each Start they read
+that is started or uncertain: a headless Agent whose process group's leader has gone, or is a later
+process with its number, is recorded `ended`, with the time it was seen so. Until someone asks, the
+Start stays as it was. A Start whose Place crew cannot observe stays Running until it is stopped.
+`agents` lists the Running Agents; `agents --all` lists every Start, including failed, stopped and
+ended ones.
+
+```sh
+forge-crew stop lint      # or a Start id, such as s1
+```
+
+`stop` takes a Start id, or a Label for its Running Agent. For a headless Agent it sends SIGTERM to
+the process group, then SIGKILL if the group still runs 10 s later, and records the Start
+`stopped`. A Start that has ended already is reported `ended`, and nothing is sent. A Start that is
+not Running is refused. When the group cannot be ended, `stop` fails with `stop-failed` and leaves
+the State as it was. Stopping ends the Agent's process, never its Principal.
 
 ## The signing key
 
@@ -139,6 +158,7 @@ also `{"error":{"word":"…","message":"…"}}` on standard output.
 | `folder-missing` | 1 | `start`: the working folder does not exist or is no folder |
 | `failed` | 1 | `start`: the Start failed, and nothing of it runs |
 | `uncertain` | 7 | `start`: the Agent may be running, but crew cannot tell |
+| `stop-failed` | 1 | `stop`: the Agent's process could not be ended; its State is unchanged |
 | `daemon-unavailable` | 6 | no daemon could be reached, or it closed the connection before answering |
 | `version-mismatch` | 6 | the CLI and the daemon speak different protocols |
 | `storage-error` | 6 | the daemon could not use its database or keep its key, such as on a full disk |

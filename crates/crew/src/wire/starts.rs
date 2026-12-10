@@ -223,3 +223,27 @@ impl Operation for Logs {
     const PATH: &'static str = "/starts/logs";
     type Answer = LogPiece;
 }
+
+/// A Start to stop, by its id, or by a Label for its Running Start. The answer is the Start with
+/// its Place handle: Running, or Ended if it was observed so first.
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct StopHandle {
+    pub(crate) selector: String,
+}
+
+impl Operation for StopHandle {
+    const PATH: &'static str = "/starts/stop-handle";
+    type Answer = Shown;
+}
+
+/// Records that a Start's Agent was stopped, and answers with the State stored. A Start no longer
+/// Running keeps its State.
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct Stopped {
+    pub(crate) start: String,
+}
+
+impl Operation for Stopped {
+    const PATH: &'static str = "/starts/stopped";
+    type Answer = Start;
+}

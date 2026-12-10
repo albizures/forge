@@ -5,7 +5,8 @@
 //! - `stay` (the default): stays alive, as an Agent at work;
 //! - `exit:<n>`: exits at once with status `n`, writing nothing;
 //! - `say-exit:<n>`: writes a line to standard output, then exits with status `n`;
-//! - `say-stay`: writes a line to standard output, then stays alive.
+//! - `say-stay`: writes a line to standard output, then stays alive;
+//! - `ignore-term`: stays alive, ignoring SIGTERM.
 //!
 //! The World ends every fake that stays alive when it is dropped.
 
@@ -39,6 +40,7 @@ cue="${{FAKE_KIND_CUE:-stay}}"
 case "$cue" in
   stay) exec {sleep} {STAY} ;;
   say-stay) echo "the fake ${{0##*/}} is at work"; exec {sleep} {STAY} ;;
+  ignore-term) trap '' TERM; exec {sleep} {STAY} ;;
   exit:*) exit "${{cue#exit:}}" ;;
   say-exit:*) echo "the fake ${{0##*/}} says hello"; exit "${{cue#say-exit:}}" ;;
 esac
