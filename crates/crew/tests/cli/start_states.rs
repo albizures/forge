@@ -209,8 +209,8 @@ fn refusals_come_before_any_start_exists() {
     let message = world
         .person()
         .run(&["start", "pi", "--label", "tabbed"])
-        .refused(6, "unsupported");
-    assert!(message.contains("herdr tab"), "{message}");
+        .refused(1, "refused");
+    assert!(message.starts_with("no herdr is known"), "{message}");
 
     world
         .person()

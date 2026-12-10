@@ -4,12 +4,14 @@ use super::{Caller, Stopped, show};
 use crate::{
     failure::{Failure, Word},
     headless::{self, Became},
+    herdr::tab::{self, Choice},
     ids,
     kind::{Kind, Terminal},
     launcher::{self, LaunchFile},
-    paths,
+    paths::{self, Env},
     wire::starts::{self, Place, ReportPlace, Reserve, Settle, Settled, Start},
 };
+use serde_json::{Map, Value};
 use std::{
     ffi::{OsStr, OsString},
     io::Read,
@@ -30,6 +32,18 @@ pub(super) struct Args {
     /// How the Agent is shown
     #[arg(long, value_enum, default_value = "herdr")]
     terminal: Terminal,
+    #[arg(
+        long,
+        value_name = "PATH",
+        help = "The herdr to open the tab in [default: yours, HERDR_SOCKET_PATH]"
+    )]
+    herdr_socket: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "ID",
+        help = "The herdr workspace to open the tab in [default: yours, HERDR_WORKSPACE_ID, if the herdr is yours]"
+    )]
+    workspace: Option<String>,
     /// The Agent's first prompt [default: none]
     #[arg(long, value_name = "TEXT", conflicts_with = "prompt_file")]
     prompt: Option<String>,
@@ -48,14 +62,20 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     if args.kind.find(path).is_none() {
         return Err(launcher::kind_missing(args.kind).into());
     }
-    if args.terminal == Terminal::Herdr {
-        return Err(Failure::new(
-            Word::Unsupported,
-            "this forge-crew cannot start an Agent in a herdr tab yet.",
-        )
-        .hint("forge-crew start --terminal headless")
-        .into());
-    }
+    let herdr = match args.terminal {
+        Terminal::Herdr => {
+            let here = caller.absolute(Path::new("."))?;
+            let choice = Choice::of(
+                args.herdr_socket.as_deref(),
+                args.workspace.as_deref(),
+                &here,
+                caller.env,
+            )?;
+            choice.check(&caller.limits)?;
+            Some(choice)
+        }
+        Terminal::Headless => None,
+    };
     let prompt = prompt(args, caller)?;
     let directory = paths::directory(caller.env)
         .ok_or_else(|| Failure::refused(paths::NO_DIRECTORY))
@@ -78,6 +98,7 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     let became = match launch(
         args,
         caller,
+        herdr.as_ref(),
         &directory,
         &working_folder,
         &prompt,
@@ -118,9 +139,14 @@ enum Launched {
     Unrecorded(Failure),
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what a launch needs, each taken once from the command"
+)]
 fn launch(
     args: &Args,
     caller: &Caller<'_>,
+    herdr: Option<&Choice>,
     directory: &Path,
     working_folder: &Path,
     prompt: &str,
@@ -137,17 +163,47 @@ fn launch(
     }
     .write(directory, &start.id)
     .map_err(Launched::Not)?;
+    let agent = [
+        ("FORGE_IDENTITY", token),
+        ("FORGE_CREW_LABEL", start.label.as_str()),
+        ("FORGE_CREW_START", start.id.as_str()),
+    ];
+    let client = caller.client().map_err(Launched::Unrecorded)?;
+    let report = |place: Place| {
+        client
+            .call(&ReportPlace {
+                start: start.id.clone(),
+                place,
+            })
+            .map(drop)
+    };
+    if let Some(choice) = herdr {
+        let env = tab_env(&agent, args.kind, caller.env);
+        return tab::launch(
+            &tab::Launch {
+                choice,
+                kind: args.kind,
+                label: &start.label,
+                working_folder: &start.working_folder,
+                launcher: &launcher,
+                file: &launch_file,
+                env,
+                limits: &caller.limits,
+            },
+            report,
+        )
+        .map_err(Launched::Not);
+    }
     let mut env: Vec<(OsString, OsString)> = caller
         .env
         .iter()
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
-    env.extend([
-        ("FORGE_IDENTITY".into(), token.into()),
-        ("FORGE_CREW_LABEL".into(), start.label.clone().into()),
-        ("FORGE_CREW_START".into(), start.id.clone().into()),
-    ]);
-    let client = caller.client().map_err(Launched::Unrecorded)?;
+    env.extend(
+        agent
+            .iter()
+            .map(|(name, value)| (OsString::from(name), OsString::from(value))),
+    );
     headless::launch(
         &headless::Launch {
             directory,
@@ -157,16 +213,28 @@ fn launch(
             env,
             at_once: caller.limits.at_once,
         },
-        |place: Place| {
-            client
-                .call(&ReportPlace {
-                    start: start.id.clone(),
-                    place,
-                })
-                .map(drop)
-        },
+        report,
     )
     .map_err(Launched::Unrecorded)
+}
+
+/// What a tab's environment gets: the Agent's variables, the Caller's other `FORGE_*` variables
+/// and the Kind's account variable, as the Caller has them. herdr takes text, so a value that is
+/// not UTF-8 is left out.
+fn tab_env(agent: &[(&str, &str)], kind: Kind, env: &Env) -> Map<String, Value> {
+    let mut tab = Map::new();
+    for (name, value) in env {
+        let (Some(name), Some(value)) = (name.to_str(), value.to_str()) else {
+            continue;
+        };
+        if name.starts_with("FORGE_") || name == kind.account_variable() {
+            tab.insert(name.to_owned(), value.into());
+        }
+    }
+    for (name, value) in agent {
+        tab.insert((*name).to_owned(), (*value).into());
+    }
+    tab
 }
 
 /// Prints the Start and its State. A Start that failed, or may not run, is a failure.

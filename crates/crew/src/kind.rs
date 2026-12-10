@@ -43,6 +43,14 @@ impl Kind {
         Self::ALL.into_iter().find(|kind| kind.name() == name)
     }
 
+    /// The variable that names its account folder.
+    pub(crate) const fn account_variable(self) -> &'static str {
+        match self {
+            Self::Claude => "CLAUDE_CONFIG_DIR",
+            Self::Pi => "PI_CODING_AGENT_DIR",
+        }
+    }
+
     /// The flag for its one-shot mode, which takes the prompt as its value.
     const fn one_shot(self) -> &'static str {
         match self {

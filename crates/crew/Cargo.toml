@@ -31,9 +31,10 @@ hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 # The database; `backup` copies it before a migration.
 rusqlite = { workspace = true, features = ["backup"] }
-# Reads the process's own uid, for the socket's peer check and the directory's owner; std does
-# not expose it and the workspace forbids unsafe code.
-rustix = { version = "1", features = ["fs", "process"] }
+# Reads the process's own uid, for the socket's peer check and the directory's owner, and the
+# terminal mode of a herdr pane's shell, to tell when it is at its prompt; std does not expose
+# them and the workspace forbids unsafe code.
+rustix = { version = "1", features = ["fs", "process", "termios"] }
 # The JSON bodies of requests and answers, and the CLI's `--json` output.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.145"
@@ -46,8 +47,9 @@ tracing-subscriber = { version = "0.3.20", default-features = false, features = 
 [target.'cfg(unix)'.dev-dependencies]
 # The contract's conformance helper, which checks the built binary.
 forge-tool-contract = { path = "../tool-contract", features = ["conformance"] }
-# Sends signals to a daemon started as a process.
-rustix = { version = "1", features = ["fs", "process"] }
+# Sends signals to a daemon started as a process, and gives a fake herdr pane's shell a terminal
+# of its own.
+rustix = { version = "1", features = ["fs", "process", "pty", "termios"] }
 # Temporary directories, already used by the workspace's other tests.
 tempfile = "3"
 

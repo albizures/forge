@@ -32,6 +32,8 @@ pub enum Word {
     Uncertain,
     /// No daemon can be reached, or it closed the connection before answering.
     DaemonUnavailable,
+    /// The herdr chosen for a tab does not answer, or does not say which protocol it speaks.
+    HerdrUnavailable,
     VersionMismatch,
     StorageError,
     /// This system cannot do it.
@@ -59,6 +61,7 @@ impl Word {
             | Self::Failed => 1,
             Self::Usage => 2,
             Self::DaemonUnavailable
+            | Self::HerdrUnavailable
             | Self::VersionMismatch
             | Self::StorageError
             | Self::Unsupported => 6,
@@ -82,6 +85,7 @@ impl Word {
             Self::Failed => "failed",
             Self::Uncertain => "uncertain",
             Self::DaemonUnavailable => "daemon-unavailable",
+            Self::HerdrUnavailable => "herdr-unavailable",
             Self::VersionMismatch => "version-mismatch",
             Self::StorageError => "storage-error",
             Self::Unsupported => "unsupported",
@@ -139,7 +143,7 @@ impl std::error::Error for Failure {}
 mod tests {
     use super::Word;
 
-    const EVERY_WORD: [Word; 16] = [
+    const EVERY_WORD: [Word; 17] = [
         Word::Refused,
         Word::Usage,
         Word::OperatorOnly,
@@ -150,6 +154,7 @@ mod tests {
         Word::Failed,
         Word::Uncertain,
         Word::DaemonUnavailable,
+        Word::HerdrUnavailable,
         Word::VersionMismatch,
         Word::StorageError,
         Word::Unsupported,
