@@ -1,7 +1,7 @@
 //! The Issuers whose Identity Tokens broker accepts.
 use super::{Abort, Store};
 use crate::{failure::Failure, wire::trust::Issuer};
-use forge_identity::PublicKey;
+use forge_identity::{Principal, PublicKey};
 use rusqlite::{OptionalExtension, Row, Transaction};
 
 impl Store {
@@ -46,8 +46,8 @@ impl Store {
     }
 
     /// Stops trusting the Issuer with this key (as [`crate::issuers::stored_form`] gives it), key
-    /// id or nickname.
-    pub(crate) fn distrust(&self, named: &str) -> Result<Issuer, Failure> {
+    /// id or nickname. While the Restricted Socket is on, the last one stays.
+    pub(crate) fn distrust(&self, named: &str, restricted: bool) -> Result<Issuer, Failure> {
         self.write(|transaction| {
             let condition = "key = ?1 OR key_id = ?1 OR nickname = ?1";
             let Some(issuer) = find(transaction, condition, named)? else {
@@ -57,6 +57,16 @@ impl Store {
                 ))
                 .into());
             };
+            let trusted: i64 =
+                transaction.query_row("SELECT count(*) FROM issuers", [], |row| row.get(0))?;
+            if restricted && trusted == 1 {
+                return Err(Failure::refused(format!(
+                    "Issuer {} is the last one trusted, and the Restricted Socket is on, so no token could be accepted on it.",
+                    issuer.key_id
+                ))
+                .next("trust another Issuer first, or turn the Restricted Socket off in config.toml and restart the daemon.")
+                .into());
+            }
             transaction.execute("DELETE FROM issuers WHERE key_id = ?1", [&issuer.key_id])?;
             Ok(issuer)
         })
@@ -72,6 +82,66 @@ impl Store {
             Ok(issuers.collect::<Result<_, _>>()?)
         })
     }
+}
+
+impl Store {
+    /// The keys of the trusted Issuers, against which tokens are checked.
+    pub(crate) fn trusted_keys(&self) -> Result<Vec<PublicKey>, Failure> {
+        self.read(|transaction| {
+            let mut statement = transaction.prepare("SELECT key FROM issuers")?;
+            let keys = statement.query_map([], |row| row.get::<_, String>(0))?;
+            keys.map(|key| {
+                let key = key?;
+                key.parse().map_err(|_| {
+                    Abort::Sqlite(rusqlite::Error::FromSqlConversionFailure(
+                        0,
+                        rusqlite::types::Type::Text,
+                        "a stored Issuer's key is no k4.public".into(),
+                    ))
+                })
+            })
+            .collect()
+        })
+    }
+
+    /// Whether a token naming this Principal may be served.
+    pub(crate) fn standing(&self, principal: &Principal) -> Result<Standing, Failure> {
+        self.read(|transaction| {
+            let principal = principal.to_string();
+            let blocked: bool = transaction.query_row(
+                "SELECT EXISTS (SELECT 1 FROM blocked_principals WHERE principal = ?1)",
+                [&principal],
+                |row| row.get(0),
+            )?;
+            if blocked {
+                return Ok(Standing::Blocked);
+            }
+            let retired = transaction
+                .query_row(
+                    "SELECT name, retired_at FROM agents
+                     WHERE principal = ?1 AND retired_at IS NOT NULL",
+                    [&principal],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            Ok(match retired {
+                Some((name, at)) => Standing::Retired { name, at },
+                None => Standing::Usable,
+            })
+        })
+    }
+}
+
+/// What may become of a token naming a Principal, whatever else it asks.
+pub(crate) enum Standing {
+    /// Neither Blocked nor bound to a Retired Agent.
+    Usable,
+    Blocked,
+    /// Bound to this Agent, Retired at this time.
+    Retired {
+        name: String,
+        at: i64,
+    },
 }
 
 fn find(

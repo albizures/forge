@@ -3,6 +3,7 @@ use crate::{
     failure::{Failure, Word},
     paths::Env,
 };
+use forge_identity::Principal;
 use serde::{Deserialize, Serialize};
 use std::{ffi::OsStr, fmt, path::Path};
 
@@ -50,6 +51,51 @@ impl Vendor {
     }
 }
 
+impl From<Vendor> for SessionKind {
+    fn from(vendor: Vendor) -> Self {
+        match vendor {
+            Vendor::Claude => Self::Claude,
+            Vendor::Pi => Self::Pi,
+        }
+    }
+}
+
+/// Whose a Session is: a vendor's, or that of an Identity Token's holder, whose one Session has
+/// its Principal for an ID.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum SessionKind {
+    Claude,
+    Pi,
+    Token,
+}
+
+impl SessionKind {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Pi => "pi",
+            Self::Token => "token",
+        }
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        [Self::Claude, Self::Pi, Self::Token]
+            .into_iter()
+            .find(|kind| kind.as_str() == text)
+    }
+
+    /// What a Name made up for it starts with.
+    pub(crate) fn name_prefix(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Pi => "pi",
+            // A token holder may be of either vendor, or neither.
+            Self::Token => "agent",
+        }
+    }
+}
+
 /// A vendor's own identifier of one of its sessions.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(try_from = "String")]
@@ -80,10 +126,13 @@ impl fmt::Display for SessionId {
     }
 }
 
-/// The Session a caller says it is. The daemon accepts it without proof.
+/// The Session a caller says it is, which the daemon accepts without proof; or the one Session of
+/// a token holder, which only the daemon makes, from a token it accepted.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(crate) struct Session {
-    pub(crate) vendor: Vendor,
+    /// A request names a vendor's Session only: a token holder's is never taken from a body.
+    #[serde(deserialize_with = "vendor_only")]
+    pub(crate) vendor: SessionKind,
     pub(crate) id: SessionId,
     /// The socket of the herdr it runs in, as its environment says. The pane that says is never
     /// used, since an agent that another started inherits it.
@@ -142,8 +191,34 @@ impl Session {
             .and_then(|socket| socket.to_str())
             .filter(|socket| Path::new(socket).is_absolute())
             .map(str::to_owned);
-        Ok(Self { vendor, id, herdr })
+        Ok(Self {
+            vendor: vendor.into(),
+            id,
+            herdr,
+        })
     }
+
+    /// The one Session of the holder of a token naming this Principal.
+    pub(crate) fn of_token(principal: &Principal) -> Self {
+        Self {
+            vendor: SessionKind::Token,
+            // A Principal is a UUID, which is a session ID.
+            id: SessionId(principal.to_string()),
+            herdr: None,
+        }
+    }
+}
+
+fn vendor_only<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<SessionKind, D::Error> {
+    Vendor::deserialize(deserializer).map(SessionKind::from)
+}
+
+/// The Identity Token a caller holds, from `FORGE_IDENTITY` unless it is empty. The broker sends
+/// it as it is; only the daemon reads it.
+pub(crate) fn token(env: &Env) -> Option<String> {
+    env.get(OsStr::new("FORGE_IDENTITY"))
+        .filter(|token| !token.is_empty())
+        .map(|token| token.to_string_lossy().into_owned())
 }
 
 /// Whether an agent's shell runs this, of whatever vendor. Such a caller is never the Operator.

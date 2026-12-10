@@ -2,7 +2,7 @@ use super::{Caller, Stopped};
 use crate::{
     clock,
     failure::Failure,
-    identity::Session,
+    identity::{self, Session},
     ids,
     wire::register::{Change, Previous, Register, Running, Wanted},
 };
@@ -25,7 +25,11 @@ pub(super) struct Args {
 }
 
 pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
-    let session = Session::from_env(caller.env)?;
+    // A token holder is who its token says, whatever Session it runs in.
+    let session = match identity::token(caller.env) {
+        Some(_) => None,
+        None => Some(Session::from_env(caller.env)?),
+    };
     let directory = caller
         .directory
         .as_ref()

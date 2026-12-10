@@ -76,7 +76,7 @@ impl Store {
     pub(crate) fn begin_spawn(&self, request: &Spawn) -> Result<Begun, Failure> {
         let wanted = request.name.as_deref().map(Name::parse).transpose()?;
         let ids = NewIds::make(request)?;
-        let made_up = registration::make_up(request.vendor)?;
+        let made_up = registration::make_up(request.vendor.into())?;
         let now = clock::now()?;
         let begun = self.parents_command(request, now, |transaction, parent| {
             if stored(transaction, request, parent.as_ref(), &ids.asked)? {
@@ -407,7 +407,7 @@ fn insert(
     };
     registration::create(transaction, &ids.child, name, claim)?;
     let session = Session {
-        vendor: request.vendor,
+        vendor: request.vendor.into(),
         id: SessionId::try_from(ids.session.clone()).map_err(Failure::refused)?,
         herdr: Some(request.herdr.clone()),
     };

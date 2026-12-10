@@ -1,5 +1,5 @@
 //! The short labels Agents go by.
-use crate::{failure::Failure, identity::Vendor};
+use crate::{failure::Failure, identity::SessionKind};
 use std::fmt;
 
 /// A Name an Agent may have.
@@ -27,7 +27,7 @@ impl Name {
     }
 
     /// Makes up a Name such as `claude-k4f2`, with no letters or digits that look alike.
-    pub(crate) fn generate(vendor: Vendor) -> Result<Self, getrandom::Error> {
+    pub(crate) fn generate(kind: SessionKind) -> Result<Self, getrandom::Error> {
         const ALPHABET: &[u8; 27] = b"bcdfghjkmnpqrstvwxz23456789";
         let mut bytes = [0_u8; 4];
         getrandom::fill(&mut bytes)?;
@@ -35,7 +35,7 @@ impl Name {
             .iter()
             .map(|byte| char::from(ALPHABET[usize::from(*byte) % ALPHABET.len()]))
             .collect();
-        Ok(Self(format!("{}-{suffix}", vendor.as_str())))
+        Ok(Self(format!("{}-{suffix}", kind.name_prefix())))
     }
 
     pub(crate) fn as_str(&self) -> &str {

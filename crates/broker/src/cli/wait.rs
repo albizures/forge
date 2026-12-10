@@ -2,7 +2,7 @@ use super::{Caller, ROWS, Stopped};
 use crate::{
     call::Kind,
     clock,
-    identity::{Session, Vendor},
+    identity::{Session, SessionKind},
     reference::Reference,
     wire::{
         sighting::{Sighting, State},
@@ -58,12 +58,14 @@ impl Timeout {
 }
 
 /// How an agent of this vendor runs a long wait. Claude Code is resumed when a command in the
-/// background ends; Pi has no such thing, and no limit on one in the foreground.
-pub(super) fn long(vendor: Vendor, targets: &str) -> String {
+/// background ends; Pi has no such thing, and no limit on one in the foreground. A token holder
+/// may be either.
+pub(super) fn long(vendor: SessionKind, targets: &str) -> String {
     let space = if targets.is_empty() { "" } else { " " };
     let how = match vendor {
-        Vendor::Claude => "run in the background",
-        Vendor::Pi => "in the foreground",
+        SessionKind::Claude => "run in the background",
+        SessionKind::Pi => "in the foreground",
+        SessionKind::Token => "in the background if you can",
     };
     format!("forge-broker wait{space}{targets} --timeout 12h ({how})")
 }

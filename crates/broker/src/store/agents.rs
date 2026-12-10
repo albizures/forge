@@ -7,7 +7,7 @@ use super::{
 use crate::{
     clock,
     failure::{Failure, Word},
-    identity::{Session, Vendor},
+    identity::{Session, SessionKind},
     ids::is_uuid,
     waits::Waits,
     wire::{
@@ -308,7 +308,7 @@ fn agent_row(row: &Row<'_>, since: i64) -> rusqlite::Result<(String, AgentRow)> 
     };
     let agent = AgentRow {
         name: row.get(1)?,
-        vendor: parsed(row, 2, Vendor::parse)?,
+        vendor: parsed(row, 2, SessionKind::parse)?,
         directory: row.get(3)?,
         last_seen: row.get(4)?,
         retired: row.get(5)?,
@@ -339,7 +339,7 @@ fn history(transaction: &Transaction<'_>, agent: &str) -> rusqlite::Result<Vec<S
             let closed: Option<i64> = row.get(6)?;
             Ok(SessionRow {
                 session: row.get(0)?,
-                vendor: parsed(row, 1, Vendor::parse)?,
+                vendor: parsed(row, 1, SessionKind::parse)?,
                 directory: row.get(2)?,
                 last_seen: row.get(3)?,
                 began: (row.get(4)?, parsed(row, 5, HowBegan::parse)?),

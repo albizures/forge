@@ -19,6 +19,7 @@ mod spawning;
 mod spawns;
 mod waiting;
 
+pub(crate) use issuers::Standing;
 pub(crate) use open::SCHEMA;
 pub(crate) use registration::Accepted;
 pub(crate) use restore::{Restored, restore};

@@ -1,5 +1,9 @@
 //! From requests to the store and back.
-use super::{Shared, UNFINISHED, spawning, waiting::Waiting};
+use super::{
+    Shared, UNFINISHED, spawning,
+    tokens::{self, Bearer},
+    waiting::Waiting,
+};
 use crate::{
     build::Build,
     clock,
@@ -17,7 +21,7 @@ use crate::{
     },
 };
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::{Request, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode},
     middleware::{self, Next},
@@ -30,28 +34,32 @@ use tokio::task::JoinError;
 
 pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
     let routes = Router::new();
-    let routes = add(routes, |shared, request: &wire::register::Register| {
-        let Accepted {
-            mut registered,
-            past,
-        } = shared.store.register(request)?;
-        let looks = shared.check(&Whom::Acting(&request.session, past));
-        let look = looks.iter().find(|look| Some(look.sought.row) == past);
-        if let Some(previous) = registered.change.previous_mut()
-            && let Some(look) = look
-        {
-            let running = match look.found {
-                Found::Present(_) => Running::Shown,
-                Found::Absent if look.sought.sighted => Running::NotFound,
-                Found::Absent => Running::Unknown,
-            };
-            // Told only if a second attempt is told it too. What goes wrong is logged.
-            if shared.store.appears(&request.id, running).is_ok() {
-                previous.running = running;
+    let routes = add_as(
+        routes,
+        |shared, request: &wire::register::Register, bearer| {
+            let session = tokens::session(bearer, request.session.as_ref())?;
+            let Accepted {
+                mut registered,
+                past,
+            } = shared.store.register(request, &session)?;
+            let looks = shared.check(&Whom::Acting(&session, past));
+            let look = looks.iter().find(|look| Some(look.sought.row) == past);
+            if let Some(previous) = registered.change.previous_mut()
+                && let Some(look) = look
+            {
+                let running = match look.found {
+                    Found::Present(_) => Running::Shown,
+                    Found::Absent if look.sought.sighted => Running::NotFound,
+                    Found::Absent => Running::Unknown,
+                };
+                // Told only if a second attempt is told it too. What goes wrong is logged.
+                if shared.store.appears(&request.id, running).is_ok() {
+                    previous.running = running;
+                }
             }
-        }
-        Ok(registered)
-    });
+            Ok(registered)
+        },
+    );
     let routes = add(routes, |shared, request: &wire::agents::Agents| {
         let (name, since) = (request.name.as_deref(), clock::now()?);
         shared.check(&Whom::Listed(name));
@@ -100,7 +108,7 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
         Wait::PATH,
         post(move |Json(request): Json<Wait>| async move { waiting.answer(request) }),
     );
-    let build = status.build.clone();
+    let build = &status.build;
     let contract = forge_tool_contract::Status {
         identity: build.identity(),
         // The clock gave a time since the epoch, which is never negative.
@@ -112,13 +120,13 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
         Status::PATH,
         post(move |Json(Status {}): Json<Status>| async move { Json(status) }),
     );
-    routes
-        .with_state(shared)
-        // Outside everything, including unknown paths and bodies that cannot be read.
-        .layer(middleware::from_fn_with_state(
-            Arc::new(build),
-            check_protocol,
-        ))
+    routes.with_state(shared)
+}
+
+/// Refuses a client of another protocol, outside everything else, including unknown paths, bodies
+/// that cannot be read and the token layer.
+pub(super) fn checked(routes: Router, build: Arc<Build>) -> Router {
+    routes.layer(middleware::from_fn_with_state(build, check_protocol))
 }
 
 /// The Operator's commands on the Issuers broker trusts.
@@ -135,7 +143,7 @@ fn trust(routes: Router<Arc<Shared>>) -> Router<Arc<Shared>> {
     let routes = add(routes, |shared, request: &TrustRemove| {
         let removed = shared
             .store
-            .distrust(&issuers::stored_form(&request.issuer))?;
+            .distrust(&issuers::stored_form(&request.issuer), shared.restricted)?;
         tracing::info!(kid = removed.key_id, "no longer trusts an Issuer");
         Ok(removed)
     });
@@ -148,6 +156,33 @@ fn trust(routes: Router<Arc<Shared>>) -> Router<Arc<Shared>> {
 fn known(shared: &Shared, message: &str) -> Sighting {
     let known = shared.store.recipient_sighting(message);
     known.unwrap_or(Sighting::Unknown)
+}
+
+/// What serves an operation for a caller who may have given a token.
+type ServeAs<O> = fn(&Shared, &O, Option<&Bearer>) -> Result<<O as Operation>::Answer, Failure>;
+
+/// Serves an operation that a token holder may ask for, with the Principal of its token if it
+/// gave one.
+fn add_as<O>(routes: Router<Arc<Shared>>, serve: ServeAs<O>) -> Router<Arc<Shared>>
+where
+    O: Operation + Send + 'static,
+    O::Answer: Send + 'static,
+{
+    routes.route(
+        O::PATH,
+        post(
+            move |State(shared): State<Arc<Shared>>,
+                  bearer: Option<Extension<Bearer>>,
+                  Json(request): Json<O>| async move {
+                let check = request.check_if_lost();
+                let bearer = bearer.map(|Extension(bearer)| bearer);
+                let served =
+                    tokio::task::spawn_blocking(move || serve(&shared, &request, bearer.as_ref()))
+                        .await;
+                answer::<O>(served, check)
+            },
+        ),
+    )
 }
 
 /// Serves an operation with a function that may block on the store.
@@ -197,7 +232,7 @@ fn unfinished(check: Option<String>) -> Failure {
 }
 
 /// A failure, as an answer.
-struct Refusal(Failure);
+pub(super) struct Refusal(pub(super) Failure);
 
 impl IntoResponse for Refusal {
     fn into_response(self) -> Response {
