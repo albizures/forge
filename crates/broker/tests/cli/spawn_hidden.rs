@@ -60,6 +60,8 @@ fn it_is_not_listed_and_takes_no_mail() {
             refused
         );
     }
+    let retire = ["retire", "fixer", "--operator"];
+    assert_eq!(world.person().run(&retire).failed(1), refused);
     let inbox = planner.run(&["inbox"]).ok();
     assert!(!inbox.contains("fixer"), "{inbox}");
     // Nor can its Conversation be used by its number.

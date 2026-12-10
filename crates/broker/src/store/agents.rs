@@ -160,7 +160,7 @@ pub(super) fn still_acting(
     Err(match (retired, moved_to) {
         (Some(retired), _) => Failure::new(
             Word::AgentRetired,
-            format!("{name} was replaced at {}.", clock::local(retired)),
+            format!("{name} was Retired at {}.", clock::local(retired)),
         )
         .next(STOP),
         (None, None) => taken_over(&name, acts),
@@ -209,7 +209,7 @@ pub(super) fn recipient(transaction: &Transaction<'_>, agent: String) -> Result<
     match retired {
         Some(retired) => Err(Failure::new(
             Word::RecipientRetired,
-            format!("{name} was replaced at {}.", clock::local(retired)),
+            format!("{name} was Retired at {}.", clock::local(retired)),
         )
         .into()),
         None => Ok(Recipient {

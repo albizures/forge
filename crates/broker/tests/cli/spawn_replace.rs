@@ -169,6 +169,8 @@ fn until_the_child_shows_the_agent_stays() {
     assert_eq!(again, refused);
     let take = ["register", "--replace", "fixer"];
     assert_eq!(other.run(&take).failed(1), refused);
+    let retire = ["retire", "fixer", "--operator"];
+    assert_eq!(taken.world.person().run(&retire).failed(1), refused);
     taken.shell.show_prompt();
     spawning.end().ok();
     taken.assert_replaced();

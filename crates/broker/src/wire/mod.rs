@@ -5,6 +5,7 @@ pub(crate) mod inbox;
 pub(crate) mod read;
 pub(crate) mod register;
 pub(crate) mod reply;
+pub(crate) mod retire;
 pub(crate) mod send;
 pub(crate) mod sighting;
 pub(crate) mod spawn;

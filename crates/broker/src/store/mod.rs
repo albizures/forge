@@ -13,6 +13,7 @@ mod registration;
 mod registrations;
 mod replying;
 mod restore;
+mod retiring;
 mod sending;
 mod sightings;
 mod spawning;

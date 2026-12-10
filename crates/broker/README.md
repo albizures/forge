@@ -114,6 +114,21 @@ forge-broker trust remove crew --operator
 - `list` shows each Issuer's key id (`k4.pid`), nickname and when it was added. `remove` takes the
   key, the key id or the nickname.
 
+## Retire an Agent
+
+To free a Name for a fresh Agent, Retire the Agent that holds it:
+
+```sh
+forge-broker retire reviewer --operator
+```
+
+- It Retires the Agent as `register --replace` does, but leaves the Name free. Calls still awaiting
+  a Reply from it go as after a replace: their senders are told it was Retired.
+- An Agent bound to an Identity Token is Retired for good: its Principal's tokens are refused on
+  every command from then on.
+- It refuses a Name that nobody holds, including one whose Agent is already Retired, and a Name
+  that a Child being spawned holds or is about to take.
+
 ## Upgrade
 
 In a clean checkout of `main`:

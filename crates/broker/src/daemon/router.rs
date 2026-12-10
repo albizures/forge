@@ -9,10 +9,12 @@ use crate::{
     clock,
     failure::{Failure, Word},
     issuers,
+    name::Name,
     store::{Accepted, Found, Whom},
     wire::{
         self, COMMIT_HEADER, Operation, PROTOCOL_HEADER,
         register::Running,
+        retire::Retire,
         sighting::Sighting,
         spawn::Spawn,
         status::{DaemonStatus, Status},
@@ -92,6 +94,12 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
         shared.store.instructions(request)
     });
     let routes = trust(routes);
+    let routes = add(routes, |shared, request: &Retire| {
+        let name = Name::parse(&request.name)?;
+        let retired = shared.store.retire(&name, clock::now()?)?;
+        tracing::info!(name = retired.name, "Retired an Agent");
+        Ok(retired)
+    });
     let routes = routes.route(
         Spawn::PATH,
         post(

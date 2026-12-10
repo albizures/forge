@@ -26,10 +26,10 @@ fn problem(ran: &Ran) -> String {
 }
 
 fn untimed(text: &str) -> String {
-    match text.split_once("replaced at ") {
+    match text.split_once("Retired at ") {
         Some((before, after)) => {
             format!(
-                "{before}replaced at TIME{}",
+                "{before}Retired at TIME{}",
                 &after[after.find(". ").unwrap()..]
             )
         }
@@ -37,7 +37,7 @@ fn untimed(text: &str) -> String {
     }
 }
 
-const RETIRED: &str = "recipient retired: reviewer was replaced at TIME. c1.1 has no Reply.\n\
+const RETIRED: &str = "recipient retired: reviewer was Retired at TIME. c1.1 has no Reply.\n\
      next: tell your user. Waiting on c1.1 again returns at once; leave it out.\n";
 const MOVED: &str = "recipient has no session: reviewer's Session now acts as fixer. c1.1 has no Reply.\n\
      next: tell your user. Waiting on c1.1 again returns at once; leave it out.\n";
@@ -122,8 +122,8 @@ fn problems_are_reported_for_request_targets_only() {
     assert_eq!(
         &lines[1..3],
         [
-            "recipient retired: reviewer was replaced at TIME. c1.1 has no Reply.",
-            "recipient retired: writer was replaced at TIME. c2.1 has no Reply."
+            "recipient retired: reviewer was Retired at TIME. c1.1 has no Reply.",
+            "recipient retired: writer was Retired at TIME. c2.1 has no Reply."
         ]
     );
     // One among several targets is enough, and they come in the order given.
@@ -133,8 +133,8 @@ fn problems_are_reported_for_request_targets_only() {
     assert_eq!(
         lines,
         [
-            "recipient retired: writer was replaced at TIME. c2.1 has no Reply.",
-            "recipient retired: reviewer was replaced at TIME. c1.1 has no Reply.",
+            "recipient retired: writer was Retired at TIME. c2.1 has no Reply.",
+            "recipient retired: reviewer was Retired at TIME. c1.1 has no Reply.",
             "next: tell your user. Waiting on c2.1 or c1.1 again returns at once; leave them out.",
         ]
     );

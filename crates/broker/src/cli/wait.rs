@@ -209,7 +209,7 @@ fn print_problem(problem: &Problem, out: &mut dyn Write) -> io::Result<()> {
     match what {
         WhatProblem::Retired { at } => write!(
             out,
-            "recipient retired: {recipient} was replaced at {}.",
+            "recipient retired: {recipient} was Retired at {}.",
             clock::local(*at)
         )?,
         WhatProblem::NoSession {
