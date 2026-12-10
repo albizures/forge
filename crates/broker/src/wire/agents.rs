@@ -3,7 +3,10 @@ use super::{
     sighting::{Route, Sighting},
     spawn::{Place, SpawnResult},
 };
-use crate::{identity::Vendor, reference::MessageRef};
+use crate::{
+    identity::{SessionKind, Vendor},
+    reference::MessageRef,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -16,7 +19,7 @@ pub(crate) struct Agents {
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct AgentRow {
     pub(crate) name: String,
-    pub(crate) vendor: Vendor,
+    pub(crate) vendor: SessionKind,
     pub(crate) directory: String,
     pub(crate) last_seen: i64,
     pub(crate) retired: Option<i64>,
@@ -67,7 +70,7 @@ pub(crate) struct ParentRow {
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct SessionRow {
     pub(crate) session: String,
-    pub(crate) vendor: Vendor,
+    pub(crate) vendor: SessionKind,
     pub(crate) directory: String,
     pub(crate) last_seen: i64,
     pub(crate) began: (i64, HowBegan),

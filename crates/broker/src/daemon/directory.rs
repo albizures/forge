@@ -48,60 +48,80 @@ impl Drop for Lock {
     }
 }
 
-/// A directory whose lock this process holds. Only such a holder touches the socket.
+/// A directory whose lock this process holds. Only such a holder touches its sockets.
 pub(super) struct LockedDirectory {
-    socket: PathBuf,
-    // Dropped after the socket is removed.
+    directory: PathBuf,
+    /// The sockets it made, which it removes when it is dropped.
+    bound: Vec<PathBuf>,
+    // Dropped after the sockets are removed.
     _lock: Lock,
 }
 
 impl LockedDirectory {
     pub(super) fn lock(directory: &Path) -> Result<Self, Failure> {
-        let socket = directory.join(SOCKET);
-        fits(&socket)?;
+        fits(&directory.join(SOCKET))?;
         prepare(directory)?;
         Ok(Self {
-            socket,
+            directory: directory.to_owned(),
+            bound: Vec::new(),
             _lock: Lock::take(directory)?,
         })
     }
 
-    /// Makes the socket, in place of one a dead daemon left.
-    pub(super) fn bind(&self) -> Result<UnixListener, Failure> {
-        match fs::symlink_metadata(&self.socket) {
-            Ok(found) if found.file_type().is_socket() => {
-                fs::remove_file(&self.socket)
-                    .map_err(|error| cannot("remove a stale socket", &error))?;
-            }
-            Ok(_) => {
-                return Err(Failure::refused(format!(
-                    "{SOCKET} in this directory is not a socket."
-                )));
-            }
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => return Err(cannot("look at its socket", &error)),
-        }
+    pub(super) fn path(&self) -> &Path {
+        &self.directory
+    }
+
+    /// Refuses a socket of this name whose path is too long to bind, before anything is bound.
+    pub(super) fn fits(&self, name: &str) -> Result<(), Failure> {
+        fits(&self.directory.join(name))
+    }
+
+    /// Makes the socket of this name, in place of one a dead daemon left.
+    pub(super) fn bind(&mut self, name: &str) -> Result<UnixListener, Failure> {
+        let socket = self.directory.join(name);
+        self.clear(name)?;
         // Between the two steps the directory's mode keeps others out.
         let bind = || {
-            let listener = UnixListener::bind(&self.socket)?;
-            fs::set_permissions(&self.socket, Permissions::from_mode(0o600))?;
+            let listener = UnixListener::bind(&socket)?;
+            fs::set_permissions(&socket, Permissions::from_mode(0o600))?;
             listener.set_nonblocking(true)?;
             io::Result::Ok(listener)
         };
-        bind().map_err(|error| cannot("make its socket", &error))
+        let listener = bind().map_err(|error| cannot("make its socket", &error))?;
+        self.bound.push(socket);
+        Ok(listener)
+    }
+
+    /// Removes a socket of this name that a dead daemon left. Anything else of that name is
+    /// refused, not removed.
+    pub(super) fn clear(&self, name: &str) -> Result<(), Failure> {
+        let socket = self.directory.join(name);
+        match fs::symlink_metadata(&socket) {
+            Ok(found) if found.file_type().is_socket() => {
+                fs::remove_file(&socket).map_err(|error| cannot("remove a stale socket", &error))
+            }
+            Ok(_) => Err(Failure::refused(format!(
+                "{name} in this directory is not a socket."
+            ))),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(cannot("look at its socket", &error)),
+        }
     }
 }
 
 impl Drop for LockedDirectory {
     fn drop(&mut self) {
         // One that stays is stale, and the next holder of the lock removes it.
-        match fs::symlink_metadata(&self.socket) {
-            Ok(found) if found.file_type().is_socket() => {
-                if let Err(error) = fs::remove_file(&self.socket) {
-                    tracing::warn!(%error, "the socket could not be removed");
+        for socket in &self.bound {
+            match fs::symlink_metadata(socket) {
+                Ok(found) if found.file_type().is_socket() => {
+                    if let Err(error) = fs::remove_file(socket) {
+                        tracing::warn!(%error, "a socket could not be removed");
+                    }
                 }
+                _ => {}
             }
-            _ => {}
         }
     }
 }

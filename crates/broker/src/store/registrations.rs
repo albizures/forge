@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     failure::Failure,
+    identity::Session,
     wire::register::{Change, Previous, Register, Registered, Running, Wanted},
 };
 use rusqlite::{OptionalExtension, Row, Transaction};
@@ -14,6 +15,7 @@ use rusqlite::{OptionalExtension, Row, Transaction};
 pub(super) fn find(
     transaction: &Transaction<'_>,
     request: &Register,
+    session: &Session,
 ) -> Result<Option<Registered>, Abort> {
     let (wanted, name) = wanted(&request.wanted);
     let found = transaction
@@ -25,8 +27,8 @@ pub(super) fn find(
              WHERE registrations.id = ?1",
             (
                 &request.id,
-                request.session.vendor.as_str(),
-                request.session.id.as_str(),
+                session.vendor.as_str(),
+                session.id.as_str(),
                 &request.directory,
                 wanted,
                 name,
@@ -73,6 +75,7 @@ fn registered(row: &Row<'_>) -> rusqlite::Result<Registered> {
 pub(super) fn insert(
     transaction: &Transaction<'_>,
     request: &Register,
+    session: &Session,
     accepted: &Accepted,
 ) -> rusqlite::Result<()> {
     let Accepted { registered, past } = accepted;
@@ -93,8 +96,8 @@ pub(super) fn insert(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         (
             &request.id,
-            request.session.vendor.as_str(),
-            request.session.id.as_str(),
+            session.vendor.as_str(),
+            session.id.as_str(),
             &request.directory,
             wanted,
             wanted_name,

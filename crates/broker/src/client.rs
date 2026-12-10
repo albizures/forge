@@ -4,6 +4,7 @@ mod waiting;
 use crate::{
     build::{self, Build},
     failure::{Failure, Word},
+    identity,
     limits::Limits,
     paths::{self, Env},
     wire::{COMMIT_HEADER, Operation, PROTOCOL_HEADER},
@@ -13,7 +14,7 @@ use hyper::{
     Request, Response,
     body::{Bytes, Incoming},
     client::conn::http1::SendRequest,
-    header::HeaderMap,
+    header::{AUTHORIZATION, HeaderMap},
 };
 use hyper_util::rt::TokioIo;
 use std::{io::ErrorKind, path::PathBuf, time::Duration};
@@ -24,6 +25,8 @@ const RETRY: Duration = Duration::from_millis(50);
 
 pub(crate) struct Client {
     socket: PathBuf,
+    /// The Identity Token sent with every request, from `FORGE_IDENTITY`.
+    token: Option<String>,
     shown_socket: String,
     limits: Limits,
     build: Build,
@@ -68,6 +71,7 @@ impl Client {
         Ok(Self {
             shown_socket: paths::shown(&socket, env),
             socket,
+            token: identity::token(env),
             limits,
             build: build.clone(),
         })
@@ -176,7 +180,11 @@ impl Client {
             .await
             .map_err(|error| Attempt::NotSent(Some(error.to_string())))?;
         let task = tokio::spawn(connection);
-        let request = Request::post(path)
+        let mut request = Request::post(path);
+        if let Some(token) = &self.token {
+            request = request.header(AUTHORIZATION, format!("Bearer {token}"));
+        }
+        let request = request
             .header("host", "broker")
             .header("content-type", "application/json")
             .header(PROTOCOL_HEADER, self.build.protocol)
