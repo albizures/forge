@@ -4,9 +4,11 @@ use super::{Caller, Stopped};
 use crate::{
     failure::{Failure, Word},
     headless::{self, HostGroup},
+    herdr::Herdr,
     kind::Terminal,
     wire::starts::{self, Shown, Start, State, StopHandle},
 };
+use std::{path::Path, time::Instant};
 
 #[derive(clap::Args)]
 pub(super) struct Args {
@@ -54,6 +56,19 @@ fn end(start: &Start, caller: &Caller<'_>) -> Result<(), Failure> {
             };
             headless::end(&HostGroup(group), caller.limits.grace, caller.limits.killed)
                 .map_err(|why| not_ended(&why))
+        }
+        // Closing the tab ends everything that runs in it.
+        (Terminal::Herdr, None) => {
+            let (Some(socket), Some(tab)) = (&start.place.herdr_socket, &start.place.herdr_tab)
+            else {
+                return Err(not_ended("crew does not know its herdr tab"));
+            };
+            let herdr = Herdr {
+                socket: Path::new(socket),
+            };
+            herdr
+                .close_tab(tab, Instant::now() + caller.limits.lookup)
+                .map_err(|error| not_ended(&format!("herdr did not close its tab: {error}")))
         }
         _ => Err(Failure::new(
             Word::Unsupported,

@@ -120,9 +120,19 @@ impl FakeHerdr {
     }
 
     /// Shows no agent from now on, as when the Agent in a pane has ended.
-    #[expect(dead_code, reason = "for observing herdr Starts, which comes next")]
     pub fn drop_agents(&self) {
         lock(&self.state).agents.clear();
+    }
+
+    /// Shows an agent of this Kind in its pane from now on.
+    pub fn show_agent(&self, kind: &str) {
+        lock(&self.state).agents.push(agent(kind, PANE, "working"));
+    }
+
+    /// Answers this method with this line from now on.
+    pub fn answer_with(&self, asked: &'static str, line: &str) {
+        let line = line.to_owned();
+        self.answer_if(move |request| (method(request) == asked).then(|| Some(line.clone())));
     }
 
     /// Refuses this method with this code from now on.
@@ -170,11 +180,7 @@ impl Drop for FakeHerdr {
         self.stop.store(true, Ordering::SeqCst);
         let worked = self.worker.take().unwrap().join();
         for child in &mut lock(&self.state).ran {
-            if let Some(group) = rustix::process::Pid::from_raw(child.id().cast_signed()) {
-                // It may have ended since.
-                let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
-            }
-            let _ = child.wait();
+            end(child);
         }
         if !thread::panicking() {
             worked.unwrap();
@@ -251,6 +257,23 @@ fn run_in_pane(state: &mut State, params: &Value) {
     state.agents.push(agent(kind, PANE, "working"));
 }
 
+/// Ends what runs in the tab, as herdr does when it closes it.
+fn close_tab(state: &mut State) {
+    for child in &mut state.ran {
+        end(child);
+    }
+    state.agents.clear();
+}
+
+/// Ends a command it ran, with its process group.
+fn end(child: &mut Child) {
+    if let Some(group) = rustix::process::Pid::from_raw(child.id().cast_signed()) {
+        // It may have ended since.
+        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+    }
+    let _ = child.wait();
+}
+
 fn by_itself(state: &mut State, request: &Value) -> String {
     let protocol = state.protocol;
     let result = match method(request).as_str() {
@@ -285,7 +308,10 @@ fn by_itself(state: &mut State, request: &Value) -> String {
             "tab_id": request["params"]["tab_id"], "workspace_id": "w1", "number": 7,
             "label": "fixer", "focused": false, "pane_count": 1, "agent_status": "unknown"
         }}),
-        "tab.close" => json!({"type": "ok"}),
+        "tab.close" => {
+            close_tab(state);
+            json!({"type": "ok"})
+        }
         method => panic!("unexpected request {method}"),
     };
     json!({"id": request["id"], "result": result}).to_string()

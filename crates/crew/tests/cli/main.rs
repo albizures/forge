@@ -6,6 +6,7 @@ mod contract;
 mod daemon_status;
 mod identity;
 mod observe_stop;
+mod observe_stop_herdr;
 mod running_daemon;
 mod start_headless;
 mod start_herdr;
