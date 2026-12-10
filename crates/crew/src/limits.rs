@@ -24,6 +24,11 @@ pub struct Limits {
     pub lookup: Duration,
     /// How often the CLI asks herdr again while it waits for a shell's prompt or for an Agent.
     pub poll: Duration,
+    /// How long `stop` gives a headless Agent's process group to end after SIGTERM, before it
+    /// sends SIGKILL.
+    pub grace: Duration,
+    /// How long `stop` waits for the group to end after SIGKILL before it says it could not.
+    pub killed: Duration,
 }
 
 impl Default for Limits {
@@ -37,6 +42,8 @@ impl Default for Limits {
             launch: Duration::from_secs(30),
             lookup: Duration::from_secs(2),
             poll: Duration::from_millis(50),
+            grace: Duration::from_secs(10),
+            killed: Duration::from_secs(5),
         }
     }
 }

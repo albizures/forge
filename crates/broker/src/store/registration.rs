@@ -152,6 +152,9 @@ fn accept(
         }
         Target::Continue(name) => {
             let agent = takeable(transaction, &name, free)?;
+            if is_bound(transaction, &agent)? {
+                return Err(bound(&name).into());
+            }
             move_away(transaction, session, now)?;
             let lost = close_current(transaction, &agent, HowClosed::Displaced, now)?;
             begin(&agent, HowBegan::Continue)?;
@@ -390,6 +393,22 @@ pub(super) fn replaceable(
         return Err(agents::being_spawned(name.as_str()).into());
     }
     Ok(agent)
+}
+
+/// Whether an Agent is bound to an Identity Token's Principal, which no host Session may act as.
+fn is_bound(transaction: &Transaction<'_>, agent: &str) -> rusqlite::Result<bool> {
+    transaction.query_row(
+        "SELECT principal IS NOT NULL FROM agents WHERE id = ?1",
+        [agent],
+        |row| row.get(0),
+    )
+}
+
+fn bound(name: &Name) -> Failure {
+    Failure::refused(format!(
+        "{name} is bound to an Identity Token, and only a process holding it acts as {name}. \
+         To take the Name from it: forge-broker register --replace {name}"
+    ))
 }
 
 fn taken(name: &Name, holder: &Holder) -> Failure {

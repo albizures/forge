@@ -1,5 +1,8 @@
 //! Reserving Starts, recording their launch, and reading them back.
-use super::Shared;
+use super::{
+    Shared,
+    observe::{observe, observe_all},
+};
 use crate::{
     clock,
     failure::{Failure, Word},
@@ -9,6 +12,7 @@ use crate::{
     store::Selector,
     wire::starts::{
         List, Listed, LogPiece, Logs, ReportPlace, Reserve, Reserved, Settle, Show, Shown, Start,
+        State, StopHandle, Stopped,
     },
 };
 use std::{
@@ -45,13 +49,37 @@ pub(super) fn settle(shared: &Shared, request: &Settle) -> Result<Start, Failure
 
 pub(super) fn show(shared: &Shared, request: &Show) -> Result<Shown, Failure> {
     let start = shared.store.find(&Selector::parse(&request.selector))?;
+    let start = observe(shared, start)?;
     Ok(Shown { start })
 }
 
 pub(super) fn list(shared: &Shared, request: &List) -> Result<Listed, Failure> {
-    Ok(Listed {
-        agents: shared.store.list(request.all)?,
-    })
+    let mut agents = observe_all(shared, shared.store.list(request.all)?)?;
+    if !request.all {
+        agents.retain(|start| start.state.is_running());
+    }
+    Ok(Listed { agents })
+}
+
+/// The Start to stop, once observed: Running, or Ended. Any other is refused.
+pub(super) fn stop_handle(shared: &Shared, request: &StopHandle) -> Result<Shown, Failure> {
+    let start = shared.store.find(&Selector::running(&request.selector))?;
+    let start = observe(shared, start)?;
+    if start.state.is_running() || start.state == State::Ended {
+        return Ok(Shown { start });
+    }
+    Err(Failure::refused(format!(
+        "{} is not Running: it is {}.",
+        start.id,
+        start.state.name()
+    ))
+    .hint(format!("forge-crew show {}", start.id)))
+}
+
+pub(super) fn stopped(shared: &Shared, request: &Stopped) -> Result<Start, Failure> {
+    shared
+        .store
+        .stopped(start_id(&request.start)?, clock::now()?)
 }
 
 /// A piece of a headless Start's log. A log not yet written is empty.
@@ -102,7 +130,7 @@ fn unreadable(start: &Start, error: &std::io::Error) -> Failure {
     )
 }
 
-fn start_id(text: &str) -> Result<StartId, Failure> {
+pub(super) fn start_id(text: &str) -> Result<StartId, Failure> {
     text.parse()
         .map_err(|()| Failure::new(Word::UnknownStart, format!("{text} is no Start id.")))
 }

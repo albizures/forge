@@ -114,6 +114,22 @@ forge-broker trust remove crew --operator
 - `list` shows each Issuer's key id (`k4.pid`), nickname and when it was added. `remove` takes the
   key, the key id or the nickname.
 
+## Blocked Principals
+
+To stop a misbehaving token holder without Retiring its Agent, block its Principal. From the next
+request on, every token naming it is refused, whichever Issuer signed it, and its Agent's history
+stays readable:
+
+```sh
+forge-broker block add 2f1c6e0a-8d4b-4c1e-9a7f-3b5d2e8c1a90 --operator
+forge-broker block list --operator
+forge-broker block remove 2f1c6e0a-8d4b-4c1e-9a7f-3b5d2e8c1a90 --operator
+```
+
+- `forge-broker agents child` shows the Principal of `child`, if a token holder registered it.
+- `add` refuses what is not a lowercase UUIDv4, but takes a Principal broker has not seen yet.
+- Every `block` command is served on `broker.sock` only, and never to a token holder.
+
 ## Upgrade
 
 In a clean checkout of `main`:

@@ -198,6 +198,20 @@ impl Session {
         })
     }
 
+    /// The Session a command names, unless its caller holds an Identity Token, which says who it
+    /// is instead, whatever Session it runs in.
+    pub(crate) fn unless_token(env: &Env) -> Result<Option<Self>, Failure> {
+        match token(env) {
+            Some(_) => Ok(None),
+            None => Self::from_env(env).map(Some),
+        }
+    }
+
+    /// Of what kind a caller's Session is, if it names none because it holds a token.
+    pub(crate) fn kind(session: Option<&Self>) -> SessionKind {
+        session.map_or(SessionKind::Token, |session| session.vendor)
+    }
+
     /// The one Session of the holder of a token naming this Principal.
     pub(crate) fn of_token(principal: &Principal) -> Self {
         Self {

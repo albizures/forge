@@ -1,10 +1,12 @@
 //! Terminal headless on the host: the CLI runs the launcher detached, with no input and its output
-//! appended to the Start's log, and tells from what happens at once whether it started.
+//! appended to the Start's log, and tells from what happens at once whether it started. `stop`
+//! ends its process group.
 use crate::{
     failure::{Failure, Word},
     paths, process,
     wire::starts::{Place, Settled},
 };
+use rustix::process::Signal;
 use std::{
     ffi::OsString,
     fs::{DirBuilder, File, OpenOptions},
@@ -168,5 +170,132 @@ fn open_log(directory: &Path, start: &str) -> std::io::Result<File> {
             .create(true)
             .mode(0o600)
             .open(logs.join(log_name(start))),
+    }
+}
+
+/// A headless Agent's process group, as `stop` ends it.
+pub(crate) trait Group {
+    fn signal(&self, signal: Signal) -> std::io::Result<()>;
+    /// Whether any of its processes still runs.
+    fn runs(&self) -> std::io::Result<bool>;
+}
+
+/// A process group on this host.
+pub(crate) struct HostGroup(pub(crate) i32);
+
+impl Group for HostGroup {
+    fn signal(&self, signal: Signal) -> std::io::Result<()> {
+        process::signal_group(self.0, signal)
+    }
+
+    fn runs(&self) -> std::io::Result<bool> {
+        process::group_runs(self.0)
+    }
+}
+
+/// Ends a process group: SIGTERM, then SIGKILL once `grace` has passed with it still running.
+/// Fails, saying why, if it could not be signalled or still runs `killed` after SIGKILL.
+pub(crate) fn end(group: &impl Group, grace: Duration, killed: Duration) -> Result<(), String> {
+    for (signal, name, wait) in [
+        (Signal::TERM, "SIGTERM", grace),
+        (Signal::KILL, "SIGKILL", killed),
+    ] {
+        group
+            .signal(signal)
+            .map_err(|error| format!("{name} could not be sent ({error})"))?;
+        if ended_within(group, wait)? {
+            return Ok(());
+        }
+    }
+    Err(format!(
+        "it still runs {} after SIGKILL",
+        shown_duration(killed)
+    ))
+}
+
+fn ended_within(group: &impl Group, wait: Duration) -> Result<bool, String> {
+    let deadline = Instant::now() + wait;
+    loop {
+        let runs = group
+            .runs()
+            .map_err(|error| format!("whether it still runs could not be read ({error})"))?;
+        if !runs {
+            return Ok(true);
+        }
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        std::thread::sleep(LOOK);
+    }
+}
+
+fn shown_duration(duration: Duration) -> String {
+    format!("{} ms", duration.as_millis())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Group, end};
+    use rustix::process::Signal;
+    use std::{cell::RefCell, io, time::Duration};
+
+    /// A group that refuses signals it is told to, or survives them, recording what it got.
+    struct Stand {
+        refuses: Option<Signal>,
+        survives: bool,
+        got: RefCell<Vec<Signal>>,
+    }
+
+    impl Group for Stand {
+        fn signal(&self, signal: Signal) -> io::Result<()> {
+            if self.refuses == Some(signal) {
+                return Err(io::Error::from_raw_os_error(1));
+            }
+            self.got.borrow_mut().push(signal);
+            Ok(())
+        }
+
+        fn runs(&self) -> io::Result<bool> {
+            Ok(self.survives || self.got.borrow().is_empty())
+        }
+    }
+
+    const SHORT: Duration = Duration::from_millis(30);
+
+    #[test]
+    fn a_group_that_survives_sigkill_is_not_ended() {
+        let group = Stand {
+            refuses: None,
+            survives: true,
+            got: RefCell::default(),
+        };
+        assert_eq!(
+            end(&group, SHORT, SHORT),
+            Err("it still runs 30 ms after SIGKILL".to_owned())
+        );
+        assert_eq!(*group.got.borrow(), [Signal::TERM, Signal::KILL]);
+    }
+
+    #[test]
+    fn a_group_that_cannot_be_signalled_is_not_ended() {
+        let group = Stand {
+            refuses: Some(Signal::TERM),
+            survives: false,
+            got: RefCell::default(),
+        };
+        let why = end(&group, SHORT, SHORT).unwrap_err();
+        assert!(why.starts_with("SIGTERM could not be sent ("), "{why}");
+        assert!(group.got.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_group_that_ends_on_sigterm_gets_no_sigkill() {
+        let group = Stand {
+            refuses: None,
+            survives: false,
+            got: RefCell::default(),
+        };
+        assert_eq!(end(&group, SHORT, SHORT), Ok(()));
+        assert_eq!(*group.got.borrow(), [Signal::TERM]);
     }
 }

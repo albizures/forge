@@ -4,6 +4,7 @@
 #![cfg(unix)]
 
 mod account;
+mod blocks;
 mod body;
 mod build;
 mod call;
