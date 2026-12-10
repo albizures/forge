@@ -138,6 +138,53 @@ forge-crew logs lint [--follow]
 
 `show` and `logs` take a Start id or a Label, which means that Label's latest Start.
 
+## Rosters
+
+A Roster is a TOML file that writes a team down once, with one `[[agent]]` per Agent. crew never
+stores it.
+
+```toml
+[[agent]]
+label = "lint"             # required, and unique in the file
+kind = "claude"            # required
+terminal = "headless"      # default herdr
+isolation = "none"         # or "workshop:<name>"; default none
+folder = "app"             # default the Roster's own folder
+flags = ["--model", "sonnet"]
+account = "../accounts/claude"
+prompt_file = "lint.md"    # or prompt = "…", not both
+```
+
+`folder`, `account` and `prompt_file` are relative to the Roster file. An entry with
+`isolation = "workshop:<name>"` is started in that workshop as `start --isolation` would, after the
+same checks. Then:
+
+```sh
+forge-crew up team.toml [--only lint]… [--fresh] [--herdr-socket <path>] [--workspace <id>] [--skip-trust-check]
+```
+
+`up` checks the whole Roster first: a duplicate Label, an unknown key, both `prompt` and
+`prompt_file`, or an entry `start` would refuse for its Label or flags refuses it all
+(`roster-invalid`), and nothing starts. Then, for each entry in order (only those `--only` names, if
+given), it skips one whose Label is Running, and starts the others as `start` would, with the herdr
+choice and `--skip-trust-check` from its own flags and environment. A restarted entry acts as the
+Principal of its Label's latest Start, so that it comes back as the same identity, with its Name in
+other Tools; `--fresh` gives each a new Principal. Running `up` again starts nothing that runs.
+
+It prints one line per entry: the Label, the Start id or why it was skipped, and the State, with
+the reason for one that failed or may not run:
+
+```text
+lint  s4  started
+docs  skipped: s2 is Running  started
+test  not started  failed: folder-missing: the working folder ~/team/tests cannot be found (…).
+```
+
+`up` carries on past an entry that fails, and then fails itself: `failed` (exit 1) if any entry
+failed, else `uncertain` (exit 7) if any may not run. With `--json` it prints
+`{"entries":[…]}`, one object per entry with `label`, `start`, `state`, `skipped` and `reason`, and
+on failure the error object on the next line.
+
 ## Running, Ended and stopping
 
 crew never watches its Agents on a timer. `agents`, `show`, `stop` and `start`'s Label and `--as`
@@ -242,11 +289,14 @@ also `{"error":{"word":"…","message":"…"}}` on standard output.
 | `label-invalid` | 1 | `start`: the Label is not 1 to 32 lowercase letters, digits and dashes, or reads as a Start id |
 | `label-taken` | 1 | `start`: a reserved or Running Start holds the Label |
 | `principal-refused` | 1 | `start --as`: crew never issued the Principal, or a reserved or Running Start acts as it |
-| `failed` | 1 | `start`: the Start failed, and nothing of it runs |
+| `roster-invalid` | 1 | `up`: the Roster cannot be read, or has a duplicate Label, an unknown key, both `prompt` and `prompt_file`, or an entry `start` would refuse; nothing was started |
+| `failed` | 1 | `start`: the Start failed, and nothing of it runs; `up`: an entry failed |
 | `uncertain` | 7 | `start`: the Agent may be running, but crew cannot tell |
 | `stop-failed` | 1 | `stop`: the Agent's process or tab could not be ended; its State is unchanged |
 | `daemon-unavailable` | 6 | no daemon could be reached, or it closed the connection before answering |
 | `herdr-unavailable` | 6 | `start`: the herdr chosen for a tab does not answer, or does not say which protocol it speaks |
+| `workshop-refused` | 1 | `start`: a check before a Workshop Start failed; the message says what to fix |
+| `workshop-unavailable` | 6 | `start`: the `workshop` program is not on `PATH`, or did not answer |
 | `version-mismatch` | 6 | the CLI and the daemon speak different protocols |
 | `storage-error` | 6 | the daemon could not use its database or keep its key, such as on a full disk |
 | `unsupported` | 6 | not on this platform |

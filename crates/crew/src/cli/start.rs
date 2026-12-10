@@ -1,5 +1,7 @@
 //! `forge-crew start`: the CLI checks, the daemon reserves the Start and signs its token, the CLI
 //! launches the Agent in the Caller's own environment and settles the Start (ADR-0002).
+pub(super) mod up;
+
 use super::{Caller, Stopped, show};
 use crate::{
     account::Account,
@@ -87,6 +89,13 @@ pub(super) struct Args {
 }
 
 pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    let start = begin(args, caller)?;
+    report(&start, caller)
+}
+
+/// Checks, reserves, launches and settles one Start, and returns it as stored. A failure means
+/// either that no Start exists, or that its Agent may run where crew could not record.
+fn begin(args: &Args, caller: &Caller<'_>) -> Result<Start, Failure> {
     // The checks, before any Start exists.
     label::check(&args.label)?;
     let flags = native::check(args.kind, &args.native_flags)?;
@@ -94,7 +103,7 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     let path = caller.env.get(OsStr::new("PATH")).map(OsString::as_os_str);
     // In a workshop, the Kind must be on PATH inside instead.
     if args.isolation == Isolation::None && args.kind.find(path).is_none() {
-        return Err(launcher::kind_missing(args.kind).into());
+        return Err(launcher::kind_missing(args.kind));
     }
     if let (Isolation::Workshop(_), Terminal::Herdr) = (&args.isolation, args.terminal) {
         return Err(Failure::new(
@@ -102,8 +111,7 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
             "this forge-crew cannot start an Agent in a herdr tab in a workshop yet; start it \
              headless.",
         )
-        .hint("forge-crew start --terminal headless")
-        .into());
+        .hint("forge-crew start --terminal headless"));
     }
     let here = caller.absolute(Path::new("."))?;
     let herdr = match args.terminal {
@@ -169,7 +177,7 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     let start = reserved.start;
     // Found again after a lost answer, it may have been launched already: never launch it twice.
     if start.state != starts::State::Reserved || start.place != Place::default() {
-        return report(&start, caller);
+        return Ok(start);
     }
 
     let became = match launch(
@@ -198,16 +206,14 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
                     start.id, failure.message
                 ),
             )
-            .hint(format!("forge-crew show {}", start.id))
-            .into());
+            .hint(format!("forge-crew show {}", start.id)));
         }
     };
-    let settled = client.call(&Settle {
+    client.call(&Settle {
         start: start.id.clone(),
         state: became.state,
         reason: became.reason,
-    })?;
-    report(&settled, caller)
+    })
 }
 
 /// Why a launch went no further.
