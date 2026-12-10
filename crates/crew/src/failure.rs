@@ -1,0 +1,155 @@
+//! How a command fails: a stable failure word, its exit code, why, and what to run next.
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the contract's exit code is 8"
+)]
+const NEEDS_OPERATOR: u8 = forge_tool_contract::NEEDS_OPERATOR_EXIT_CODE as u8;
+
+/// The stable failure word a failure is known by, on standard error and in `--json`.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Word {
+    /// A rule other than the named ones below refused it, such as a held lock.
+    Refused,
+    /// The arguments are not a command.
+    Usage,
+    /// Only the Operator may do it, and the caller did not say it is the Operator, or is an agent.
+    OperatorOnly,
+    /// The signing key in the daemon's directory cannot be read, or is no PASERK `k4.secret`.
+    KeyUnusable,
+    /// No daemon can be reached, or it closed the connection before answering.
+    DaemonUnavailable,
+    VersionMismatch,
+    StorageError,
+    /// This system cannot do it.
+    Unsupported,
+    /// Something went wrong that is none of the above.
+    Unknown,
+    /// The daemon's database could not be moved to its schema. Only starting a daemon ends so.
+    MigrationFailed,
+    /// The daemon's database is not one it may use, and was left untouched. Only starting a
+    /// daemon ends so.
+    StoreRefused,
+}
+
+impl Word {
+    /// The exit code that goes with the word.
+    #[must_use]
+    pub const fn exit_code(self) -> u8 {
+        match self {
+            Self::Refused | Self::OperatorOnly | Self::KeyUnusable => 1,
+            Self::Usage => 2,
+            Self::DaemonUnavailable
+            | Self::VersionMismatch
+            | Self::StorageError
+            | Self::Unsupported => 6,
+            Self::Unknown => 7,
+            // The contract's own code, so that a supervisor can tell them from what a restart may
+            // cure.
+            Self::MigrationFailed | Self::StoreRefused => NEEDS_OPERATOR,
+        }
+    }
+
+    /// The word as it is printed.
+    pub(crate) fn text(self) -> &'static str {
+        match self {
+            Self::Refused => "refused",
+            Self::Usage => "usage",
+            Self::OperatorOnly => "operator-only",
+            Self::KeyUnusable => "key-unusable",
+            Self::DaemonUnavailable => "daemon-unavailable",
+            Self::VersionMismatch => "version-mismatch",
+            Self::StorageError => "storage-error",
+            Self::Unsupported => "unsupported",
+            Self::Unknown => "unknown",
+            Self::MigrationFailed => "migration-failed",
+            Self::StoreRefused => "store-refused",
+        }
+    }
+}
+
+/// A command that did not do what was asked.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Failure {
+    /// What kind of failure it is.
+    pub word: Word,
+    /// Why, in words for the caller.
+    pub message: String,
+    /// What the caller could run next, if anything. Human output only.
+    pub hint: Option<String>,
+}
+
+impl Failure {
+    pub(crate) fn new(word: Word, message: impl Into<String>) -> Self {
+        Self {
+            word,
+            message: message.into(),
+            hint: None,
+        }
+    }
+
+    pub(crate) fn refused(message: impl Into<String>) -> Self {
+        Self::new(Word::Refused, message)
+    }
+
+    pub(crate) fn hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+}
+
+/// Without the program's name, which the CLI puts before it.
+impl fmt::Display for Failure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}: {}", self.word.text(), self.message)?;
+        if let Some(hint) = &self.hint {
+            write!(formatter, "\nhint: {hint}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for Failure {}
+
+#[cfg(test)]
+mod tests {
+    use super::Word;
+
+    const EVERY_WORD: [Word; 11] = [
+        Word::Refused,
+        Word::Usage,
+        Word::OperatorOnly,
+        Word::KeyUnusable,
+        Word::DaemonUnavailable,
+        Word::VersionMismatch,
+        Word::StorageError,
+        Word::Unsupported,
+        Word::Unknown,
+        Word::MigrationFailed,
+        Word::StoreRefused,
+    ];
+
+    /// The printed word and the JSON word are one word.
+    #[test]
+    fn every_word_is_printed_as_it_is_serialised() {
+        for word in EVERY_WORD {
+            assert_eq!(
+                serde_json::to_value(word).unwrap(),
+                serde_json::Value::from(word.text())
+            );
+        }
+    }
+
+    /// Skills test for the words, so the user guide lists every one with its exit code.
+    #[test]
+    fn the_readme_lists_every_word_with_its_exit_code() {
+        let readme = include_str!("../README.md");
+        for word in EVERY_WORD {
+            let row = format!("| `{}` | {} |", word.text(), word.exit_code());
+            assert!(readme.contains(&row), "{row}");
+        }
+    }
+}

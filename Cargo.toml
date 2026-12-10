@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "crates/broker",
+    "crates/crew",
     "crates/forgeup",
     "crates/identity",
     "crates/records/app",

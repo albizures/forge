@@ -1,0 +1,11 @@
+//! The real `forge-crew` CLI against a real daemon: what an agent, the Operator or a supervisor can
+//! observe.
+#![cfg(unix)]
+
+mod contract;
+mod daemon_status;
+mod identity;
+mod running_daemon;
+mod support;
+mod unavailable;
+mod versions;
