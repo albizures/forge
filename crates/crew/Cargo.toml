@@ -35,6 +35,9 @@ rusqlite = { workspace = true, features = ["backup"] }
 # terminal mode of a herdr pane's shell, to tell when it is at its prompt; std does not expose
 # them and the workspace forbids unsafe code.
 rustix = { version = "1", features = ["fs", "process", "termios"] }
+# Reads a Roster, refusing any key it does not know; std has no TOML parser. The parser broker
+# and records already use, so the lockfile gains nothing new.
+toml_edit = { version = "0.25.17", default-features = false, features = ["parse"] }
 # The JSON bodies of requests and answers, and the CLI's `--json` output.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.145"

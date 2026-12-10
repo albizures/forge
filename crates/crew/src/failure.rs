@@ -37,6 +37,8 @@ pub enum Word {
     LabelTaken,
     /// `--as` names a Principal crew never issued, or one a Running Start acts as.
     PrincipalRefused,
+    /// The Roster cannot be read, or says something `up` does not take; nothing was started.
+    RosterInvalid,
     /// The Start failed: nothing of it runs.
     Failed,
     /// The Start's Agent may be running, but crew cannot tell.
@@ -76,6 +78,7 @@ impl Word {
             | Self::LabelInvalid
             | Self::LabelTaken
             | Self::PrincipalRefused
+            | Self::RosterInvalid
             | Self::Failed
             | Self::StopFailed => 1,
             Self::Usage => 2,
@@ -106,6 +109,7 @@ impl Word {
             Self::LabelInvalid => "label-invalid",
             Self::LabelTaken => "label-taken",
             Self::PrincipalRefused => "principal-refused",
+            Self::RosterInvalid => "roster-invalid",
             Self::Failed => "failed",
             Self::Uncertain => "uncertain",
             Self::StopFailed => "stop-failed",
@@ -168,7 +172,7 @@ impl std::error::Error for Failure {}
 mod tests {
     use super::Word;
 
-    const EVERY_WORD: [Word; 23] = [
+    const EVERY_WORD: [Word; 24] = [
         Word::Refused,
         Word::Usage,
         Word::OperatorOnly,
@@ -181,6 +185,7 @@ mod tests {
         Word::LabelInvalid,
         Word::LabelTaken,
         Word::PrincipalRefused,
+        Word::RosterInvalid,
         Word::Failed,
         Word::Uncertain,
         Word::StopFailed,
