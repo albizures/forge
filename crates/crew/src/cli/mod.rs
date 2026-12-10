@@ -7,11 +7,15 @@
 mod contract;
 mod daemon;
 mod identity;
+mod logs;
+mod show;
+mod start;
 
 use crate::{
     build::Build,
     client::Client,
     failure::{Failure, Word},
+    launcher,
     limits::Limits,
     paths::Env,
 };
@@ -58,6 +62,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Start one Agent in a Place. It can widen permissions and multiply Agents: keep it off
+    /// permission allowlists
+    Start(start::Args),
+    /// Show one Start: its Principal, Caller, Place, State and reason
+    Show(show::ShowArgs),
+    /// List the Running Agents crew started
+    Agents(show::AgentsArgs),
+    /// Print a headless Start's output
+    Logs(logs::Args),
     /// Show crew's public key, or replace its signing key
     Identity(identity::Args),
     /// Run the daemon, or show which one runs
@@ -135,6 +148,14 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
         limits,
         build,
     } = invocation;
+    // Run through a link named after a Kind, this is crew's launcher, which only returns when it
+    // could not run the Kind.
+    if let Some(kind) = args.first().and_then(|program| launcher::kind_of(program)) {
+        let failure = launcher::run(kind, &args[1..], &env);
+        // Its standard error is the Start's log.
+        let _ = writeln!(stderr, "{PROGRAM}: {failure}");
+        return failure.word.exit_code();
+    }
     let json = asks_for_json(&args);
     let stopped = match parse(args, &build) {
         Ok(cli) => {
@@ -147,6 +168,10 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
                 stdout: &mut *stdout,
             };
             let done = match cli.command {
+                Command::Start(args) => start::run(&args, &mut caller),
+                Command::Show(args) => show::run_show(args, &mut caller),
+                Command::Agents(args) => show::run_agents(&args, &mut caller),
+                Command::Logs(args) => logs::run(args, &mut caller),
                 Command::Identity(args) => identity::run(args, &mut caller),
                 Command::Daemon(args) => daemon::run(args, &mut caller),
                 Command::Contract(args) => contract::run(args, &mut caller),

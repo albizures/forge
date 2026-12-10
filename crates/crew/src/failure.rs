@@ -20,6 +20,16 @@ pub enum Word {
     OperatorOnly,
     /// The signing key in the daemon's directory cannot be read, or is no PASERK `k4.secret`.
     KeyUnusable,
+    /// No Start has the id, or the Label, that was given.
+    UnknownStart,
+    /// The Agent Kind's program is not on the Caller's `PATH`.
+    KindMissing,
+    /// The working folder does not exist, or is no folder.
+    FolderMissing,
+    /// The Start failed: nothing of it runs.
+    Failed,
+    /// The Start's Agent may be running, but crew cannot tell.
+    Uncertain,
     /// No daemon can be reached, or it closed the connection before answering.
     DaemonUnavailable,
     VersionMismatch,
@@ -40,13 +50,19 @@ impl Word {
     #[must_use]
     pub const fn exit_code(self) -> u8 {
         match self {
-            Self::Refused | Self::OperatorOnly | Self::KeyUnusable => 1,
+            Self::Refused
+            | Self::OperatorOnly
+            | Self::KeyUnusable
+            | Self::UnknownStart
+            | Self::KindMissing
+            | Self::FolderMissing
+            | Self::Failed => 1,
             Self::Usage => 2,
             Self::DaemonUnavailable
             | Self::VersionMismatch
             | Self::StorageError
             | Self::Unsupported => 6,
-            Self::Unknown => 7,
+            Self::Unknown | Self::Uncertain => 7,
             // The contract's own code, so that a supervisor can tell them from what a restart may
             // cure.
             Self::MigrationFailed | Self::StoreRefused => NEEDS_OPERATOR,
@@ -60,6 +76,11 @@ impl Word {
             Self::Usage => "usage",
             Self::OperatorOnly => "operator-only",
             Self::KeyUnusable => "key-unusable",
+            Self::UnknownStart => "unknown-start",
+            Self::KindMissing => "kind-missing",
+            Self::FolderMissing => "folder-missing",
+            Self::Failed => "failed",
+            Self::Uncertain => "uncertain",
             Self::DaemonUnavailable => "daemon-unavailable",
             Self::VersionMismatch => "version-mismatch",
             Self::StorageError => "storage-error",
@@ -118,11 +139,16 @@ impl std::error::Error for Failure {}
 mod tests {
     use super::Word;
 
-    const EVERY_WORD: [Word; 11] = [
+    const EVERY_WORD: [Word; 16] = [
         Word::Refused,
         Word::Usage,
         Word::OperatorOnly,
         Word::KeyUnusable,
+        Word::UnknownStart,
+        Word::KindMissing,
+        Word::FolderMissing,
+        Word::Failed,
+        Word::Uncertain,
         Word::DaemonUnavailable,
         Word::VersionMismatch,
         Word::StorageError,

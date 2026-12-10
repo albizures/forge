@@ -18,6 +18,9 @@ forge-tool-contract = { path = "../tool-contract" }
 forge-identity = { path = "../identity" }
 # Serves the socket's HTTP requests; std has no HTTP server.
 axum = { version = "0.8.8", default-features = false, features = ["http1", "json", "tokio"] }
+# Random bytes for the UUIDv4 Principals and request keys crew makes; std has no randomness. The
+# version broker already uses, so the lockfile gains nothing new.
+getrandom = "0.3.4"
 # Parses the commands and flags and prints their help; `string` for a version made at run time.
 clap = { version = "4.5.53", features = ["derive", "string"] }
 # Collects a response body on the client side; hyper itself only streams frames.

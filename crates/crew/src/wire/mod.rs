@@ -2,6 +2,7 @@
 //! path. The CLI is the only supported client, so this is no public contract; an incompatible
 //! change raises the protocol number.
 pub(crate) mod identity;
+pub(crate) mod starts;
 pub(crate) mod status;
 
 use serde::{Serialize, de::DeserializeOwned};
