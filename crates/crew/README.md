@@ -42,6 +42,54 @@ toolchains and account folder; the daemon never runs one. The Agent's environmen
 passed to the Kind as its own flags; they are stored, shown, and stay in your shell history.
 `--prompt <text>` or `--prompt-file <path|->` give the first prompt, passed unchanged.
 
+### What every Start is checked for
+
+Before any Start exists, `start` refuses, saying what to do instead:
+
+- native flags that clash with what crew does (`flag-refused`): an argument that is no flag, which
+  the Kind would read as a prompt; a print or other non-interactive flag (such as `-p`, `--print`,
+  `--output-format`), since `--terminal` chooses; and a flag that carries a key (Pi's `--api-key`),
+  since flags are stored and shown. Flags that choose a session are yours to give. crew knows which
+  of the Kind's flags take a value; write the value of any other flag in the same argument, as
+  `--flag=value` (a known limit);
+- a Label that is not 1 to 32 lowercase letters, digits and dashes starting with a letter, or that
+  reads as a Start id such as `s12` (`label-invalid`), and a Label that a reserved or Running Start
+  holds (`label-taken`). The Starts holding it are looked at first, so an Agent that has gone holds
+  no Label;
+- a working folder the account has not trusted (`folder-untrusted`), since the Agent would stop at
+  a trust prompt nobody sees: Claude's project-trust record for the folder or one above it, or
+  Pi's trust record unless the native flags decide trust themselves (`--approve`,
+  `--no-approve`). Your user trusts a folder by starting the Kind there once; `--skip-trust-check`
+  starts it anyway;
+- `--prompt` together with `--prompt-file` (`usage`); neither means an empty prompt.
+
+The account folder is `--account <folder>`, else the Kind's variable in your environment
+(`CLAUDE_CONFIG_DIR` for Claude, `PI_CODING_AGENT_DIR` for Pi), else the Kind's own default, which
+`show` gives as `default`. The Agent gets the folder in that variable. A Claude Start asked for by
+a Pi agent without `CLAUDE_CONFIG_DIR` runs in Claude's default account (a known limit).
+
+`--as <principal>` gives the new Agent a fresh token for a Principal crew issued before, so that an
+Agent that crashed or was stopped comes back as the same identity, with its Name and history in
+other Tools. It is refused (`principal-refused`) for a Principal crew never issued, and for one a
+reserved or Running Start acts as. It works after `identity rotate`: crew's store remembers the
+Principals, not the keys.
+
+Every Start records its Caller, which grants nothing:
+
+- an Agent crew started, when `FORGE_IDENTITY` holds a token crew's current key signed. That Agent,
+  its Principal and its own Start, is the Parent;
+- otherwise, with `AI_AGENT` set, a host agent crew did not start, with its vendor Session id
+  (`CLAUDE_CODE_SESSION_ID` or `PI_SESSION_ID`) when its environment gives one. A token crew could
+  not check, such as one signed before a rotation, is noted, also without `AI_AGENT`;
+- otherwise the Operator, and the Start has no Parent.
+
+The CLI makes a request key for each `start` and sends it again with the same request when the
+daemon's answer is lost, so a retry finds the same Start and State, and never starts it twice. A
+Start the CLI reserved but never settled, as when it died midway, reads as `uncertain` once 30 s
+have passed since it was reserved, with the reason "the CLI never said what became of it".
+
+### The launcher
+
 Every Start runs crew's own launcher, a link in `launchers/` named after the Kind. The CLI writes the
 Kind, Terminal, working folder, flags and prompt to an owner-only file in `launches/`; the launcher
 deletes it before it runs anything and then runs the Kind. The token is never in a file or a
@@ -65,7 +113,7 @@ works. The CLI then:
 
 1. opens an unfocused tab in the working folder, labelled with the Label. Its environment holds the
    Agent's three variables, your other `FORGE_*` variables and the Kind's account variable
-   (`CLAUDE_CONFIG_DIR` or `PI_CODING_AGENT_DIR`) if you have it set;
+   (`CLAUDE_CONFIG_DIR` or `PI_CODING_AGENT_DIR`) if `--account` gave it or you have it set;
 2. waits until the pane's shell is at its prompt: its terminal is in line-editing mode and it runs
    nothing, seen twice in a row;
 3. has herdr type the launcher's absolute path and the launch file's into the pane;
@@ -92,10 +140,11 @@ forge-crew logs lint [--follow]
 
 ## Running, Ended and stopping
 
-crew never watches its Agents on a timer. `agents`, `show` and `stop` look at each Start they read
-that is started or uncertain: a headless Agent whose process group's leader has gone, or is a later
-process with its number, is recorded `ended`, with the time it was seen so. Until someone asks, the
-Start stays as it was. A Start whose Place crew cannot observe stays Running until it is stopped.
+crew never watches its Agents on a timer. `agents`, `show`, `stop` and `start`'s Label and `--as`
+checks look at each Start they read that is started, uncertain, or reserved past the launch
+deadline (then recorded `uncertain`): a headless Agent whose process group's leader has gone, or
+is a later process with its number, is recorded `ended`, with the time it was seen so, and an
+`uncertain` one seen running is recorded `started`. Until someone asks, the Start stays as it was. A Start whose Place crew cannot observe stays Running until it is stopped.
 `agents` lists the Running Agents; `agents --all` lists every Start, including failed, stopped and
 ended ones.
 
@@ -180,6 +229,11 @@ also `{"error":{"word":"…","message":"…"}}` on standard output.
 | `unknown-start` | 1 | no Start has the id or the Label given |
 | `kind-missing` | 1 | `start`: the Kind's program is not on `PATH` |
 | `folder-missing` | 1 | `start`: the working folder does not exist or is no folder |
+| `flag-refused` | 1 | `start`: a native flag would be read as a prompt, chooses a non-interactive mode, or carries a key |
+| `folder-untrusted` | 1 | `start`: the account has not trusted the working folder; `--skip-trust-check` starts anyway |
+| `label-invalid` | 1 | `start`: the Label is not 1 to 32 lowercase letters, digits and dashes, or reads as a Start id |
+| `label-taken` | 1 | `start`: a reserved or Running Start holds the Label |
+| `principal-refused` | 1 | `start --as`: crew never issued the Principal, or a reserved or Running Start acts as it |
 | `failed` | 1 | `start`: the Start failed, and nothing of it runs |
 | `uncertain` | 7 | `start`: the Agent may be running, but crew cannot tell |
 | `stop-failed` | 1 | `stop`: the Agent's process could not be ended; its State is unchanged |

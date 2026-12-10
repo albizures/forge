@@ -26,6 +26,17 @@ pub enum Word {
     KindMissing,
     /// The working folder does not exist, or is no folder.
     FolderMissing,
+    /// A native flag clashes with what crew does: a prompt, a print or non-interactive flag, or a
+    /// key.
+    FlagRefused,
+    /// The account has not trusted the working folder, so the Agent would stop at a trust prompt.
+    FolderUntrusted,
+    /// The Label is not of a Label's form.
+    LabelInvalid,
+    /// Another Start that is reserved or Running has the Label.
+    LabelTaken,
+    /// `--as` names a Principal crew never issued, or one a Running Start acts as.
+    PrincipalRefused,
     /// The Start failed: nothing of it runs.
     Failed,
     /// The Start's Agent may be running, but crew cannot tell.
@@ -60,6 +71,11 @@ impl Word {
             | Self::UnknownStart
             | Self::KindMissing
             | Self::FolderMissing
+            | Self::FlagRefused
+            | Self::FolderUntrusted
+            | Self::LabelInvalid
+            | Self::LabelTaken
+            | Self::PrincipalRefused
             | Self::Failed
             | Self::StopFailed => 1,
             Self::Usage => 2,
@@ -85,6 +101,11 @@ impl Word {
             Self::UnknownStart => "unknown-start",
             Self::KindMissing => "kind-missing",
             Self::FolderMissing => "folder-missing",
+            Self::FlagRefused => "flag-refused",
+            Self::FolderUntrusted => "folder-untrusted",
+            Self::LabelInvalid => "label-invalid",
+            Self::LabelTaken => "label-taken",
+            Self::PrincipalRefused => "principal-refused",
             Self::Failed => "failed",
             Self::Uncertain => "uncertain",
             Self::StopFailed => "stop-failed",
@@ -147,7 +168,7 @@ impl std::error::Error for Failure {}
 mod tests {
     use super::Word;
 
-    const EVERY_WORD: [Word; 18] = [
+    const EVERY_WORD: [Word; 23] = [
         Word::Refused,
         Word::Usage,
         Word::OperatorOnly,
@@ -155,6 +176,11 @@ mod tests {
         Word::UnknownStart,
         Word::KindMissing,
         Word::FolderMissing,
+        Word::FlagRefused,
+        Word::FolderUntrusted,
+        Word::LabelInvalid,
+        Word::LabelTaken,
+        Word::PrincipalRefused,
         Word::Failed,
         Word::Uncertain,
         Word::StopFailed,

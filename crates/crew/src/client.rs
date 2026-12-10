@@ -81,7 +81,8 @@ impl Client {
 
     /// Sends a request, retrying for a bounded time while no daemon can be reached. Once a daemon
     /// has the request, its answer is waited for however long the operation takes, such as a
-    /// one queued behind others, and the request is never sent again.
+    /// one queued behind others. A request whose answer was lost is sent again only if it is
+    /// [`Operation::REPEATABLE`].
     pub(crate) fn call<O: Operation>(&self, operation: &O) -> Result<O::Answer, Failure> {
         runtime()?.block_on(self.call_until_answered(operation))
     }
@@ -92,6 +93,8 @@ impl Client {
             .map_err(|error| Failure::new(Word::Unknown, error.to_string()))?;
         let waited = self.limits.unavailable;
         let deadline = Instant::now() + waited;
+        // Whether a daemon may have had the request already.
+        let mut lost = false;
         loop {
             let reason = match self.attempt::<O>(body.clone()).await {
                 Ok(result) => return result,
@@ -106,11 +109,23 @@ impl Client {
                     ));
                 }
                 Err(Attempt::NotSent(reason)) => reason,
+                // Sent again: the same request does nothing more.
+                Err(Attempt::Lost) if O::REPEATABLE => {
+                    if Instant::now() >= deadline {
+                        return Err(self.lost());
+                    }
+                    lost = true;
+                    None
+                }
                 Err(Attempt::Lost) => return Err(self.lost()),
             };
             let now = Instant::now();
             if now >= deadline {
-                return Err(self.unreachable(waited, reason));
+                return Err(if lost {
+                    self.lost()
+                } else {
+                    self.unreachable(waited, reason)
+                });
             }
             tokio::time::sleep(RETRY.min(deadline - now)).await;
         }

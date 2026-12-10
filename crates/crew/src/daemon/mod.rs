@@ -59,6 +59,8 @@ struct Shared {
     signing: Signing,
     /// The daemon's directory, which holds the per-Start logs.
     directory: PathBuf,
+    /// How long after it was reserved a Start the CLI never settled reads as uncertain.
+    launch: std::time::Duration,
 }
 
 impl Daemon {
@@ -111,6 +113,7 @@ impl Daemon {
             store,
             signing,
             directory,
+            launch: limits.launch,
         };
         let (stop, stopped) = oneshot::channel();
         let server = runtime.spawn(

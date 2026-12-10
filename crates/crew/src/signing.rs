@@ -64,6 +64,12 @@ impl Signing {
             .map_err(|error| Failure::new(Word::Unknown, format!("no token was signed ({error}).")))
     }
 
+    /// What a token says, if the key that signs now signed it.
+    pub(crate) fn check(&self, token: &str) -> Option<forge_identity::Checked> {
+        let trusted = [self.key().public_key()];
+        forge_identity::check(token, &trusted, SystemTime::now()).ok()
+    }
+
     /// Replaces the key with a new one, at once, and returns the old and the new public keys. If
     /// the new key cannot be kept, the old one stays in use.
     pub(crate) fn rotate(&self) -> Result<(PublicKey, PublicKey), Failure> {

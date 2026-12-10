@@ -8,11 +8,11 @@ use crate::{
     failure::{Failure, Word},
     ids::{self, StartId},
     kind::Terminal,
-    paths,
+    label, paths,
     store::Selector,
     wire::starts::{
-        List, Listed, LogPiece, Logs, ReportPlace, Reserve, Reserved, Settle, Show, Shown, Start,
-        State, StopHandle, Stopped,
+        Asking, Caller, List, Listed, LogPiece, Logs, ReportPlace, Reserve, Reserved, Settle, Show,
+        Shown, Start, State, StopHandle, Stopped,
     },
 };
 use std::{
@@ -23,13 +23,48 @@ use std::{
 /// The most of a log one answer carries.
 const LOG_PIECE: u64 = 64 * 1024;
 
+/// Reserves a Start. The Starts that hold its Label or its `--as` Principal are observed first,
+/// so that one whose Agent has gone holds neither.
 pub(super) fn reserve(shared: &Shared, request: &Reserve) -> Result<Reserved, Failure> {
+    label::check(&request.label)?;
+    let caller = caller(shared, &request.caller);
+    let holding = shared
+        .store
+        .holding(&request.label, request.principal.as_deref())?;
+    observe_all(shared, holding)?;
     let start = shared
         .store
-        .reserve(request, &ids::uuid()?, clock::now()?)?;
+        .reserve(request, &caller, &ids::uuid()?, clock::now()?)?;
     // Signed afresh for every answer, and never kept.
     let token = shared.signing.sign(&start.principal, &start.id)?;
     Ok(Reserved { start, token })
+}
+
+/// Who asks: the Agent a token crew's key signed names, else a host agent (noting a token crew
+/// could not check), else the Operator.
+fn caller(shared: &Shared, asking: &Asking) -> Caller {
+    if let Some(token) = &asking.token {
+        if let Some(checked) = shared.signing.check(token)
+            && let Some(parent_start) = checked.start
+        {
+            return Caller::Agent {
+                parent_principal: checked.principal.to_string(),
+                parent_start,
+            };
+        }
+        return Caller::HostAgent {
+            session: asking.session.clone(),
+            unchecked_token: true,
+        };
+    }
+    if asking.agent {
+        Caller::HostAgent {
+            session: asking.session.clone(),
+            unchecked_token: false,
+        }
+    } else {
+        Caller::Operator
+    }
 }
 
 pub(super) fn report_place(shared: &Shared, request: &ReportPlace) -> Result<Start, Failure> {

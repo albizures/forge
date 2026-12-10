@@ -4,6 +4,7 @@ use crate::{
     failure::{Failure, Word},
     ids::StartId,
     kind::{Kind, Terminal},
+    paths::printable,
     wire::starts::{Caller, Place, Reserve, Settled, Start, State},
 };
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
@@ -38,11 +39,14 @@ impl<'a> Selector<'a> {
 }
 
 impl Store {
-    /// Reserves a Start as a new Principal, or finds the one reserved for this request key before.
+    /// Reserves a Start, or finds the one reserved for this request key before. It acts as the
+    /// Principal the request names, which must be one crew issued and no reserved or Running Start
+    /// acts as, else as `new_principal`. Its Label must be held by no reserved or Running Start.
     pub(crate) fn reserve(
         &self,
         request: &Reserve,
-        principal: &str,
+        caller: &Caller,
+        new_principal: &str,
         now: i64,
     ) -> Result<Start, Failure> {
         let mut connection = self.connection();
@@ -57,9 +61,44 @@ impl Store {
             .map_err(storage)?;
         let number = match found {
             Some(number) => number,
-            None => insert(&transaction, request, principal, now).map_err(storage)?,
+            None => reserve_new(&transaction, request, caller, new_principal, now)?,
         };
         let start = by_number(&transaction, number)?;
+        transaction.commit().map_err(storage)?;
+        Ok(start)
+    }
+
+    /// The reserved and Running Starts that hold a Label, or act as a Principal.
+    pub(crate) fn holding(
+        &self,
+        label: &str,
+        principal: Option<&str>,
+    ) -> Result<Vec<Start>, Failure> {
+        let connection = self.connection();
+        let sql = format!(
+            "SELECT {COLUMNS} FROM starts WHERE state IN ('reserved', 'started', 'uncertain') \
+             AND (label = ?1 OR principal = ?2) ORDER BY number"
+        );
+        let mut statement = connection.prepare(&sql).map_err(storage)?;
+        let rows = statement
+            .query_map(params![label, principal], read)
+            .map_err(storage)?;
+        rows.collect::<Result<_, _>>().map_err(storage)
+    }
+
+    /// Records that a reserved Start was never settled within the launch deadline: it is
+    /// uncertain. Any other Start is left as it is.
+    pub(crate) fn lapse(&self, id: StartId, now: i64) -> Result<Start, Failure> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction().map_err(storage)?;
+        transaction
+            .execute(
+                "UPDATE starts SET state = 'uncertain', reason = ?2, settled_at = ?3
+                 WHERE number = ?1 AND state = 'reserved'",
+                params![id.0, NEVER_SETTLED, now],
+            )
+            .map_err(storage)?;
+        let start = by_number(&transaction, id.0)?;
         transaction.commit().map_err(storage)?;
         Ok(start)
     }
@@ -214,11 +253,12 @@ impl Store {
         }
     }
 
-    /// The Running Starts, or every Start, oldest first.
+    /// The reserved and Running Starts, or every Start, oldest first.
     pub(crate) fn list(&self, all: bool) -> Result<Vec<Start>, Failure> {
         let connection = self.connection();
         let sql = format!(
-            "SELECT {COLUMNS} FROM starts WHERE ?1 OR state IN ('started', 'uncertain') ORDER BY number"
+            "SELECT {COLUMNS} FROM starts WHERE ?1 OR state IN ('reserved', 'started', 'uncertain') \
+             ORDER BY number"
         );
         let mut statement = connection.prepare(&sql).map_err(storage)?;
         let rows = statement.query_map([all], read).map_err(storage)?;
@@ -233,23 +273,147 @@ impl Store {
     }
 }
 
-/// Adds the Principal and the Start, and returns the Start's number.
+/// Why a Start reserved and never settled reads as uncertain.
+const NEVER_SETTLED: &str = "the CLI never said what became of it";
+
+/// Adds a Start for a request not seen before, once its Label and any `--as` Principal are free.
+fn reserve_new(
+    transaction: &Transaction<'_>,
+    request: &Reserve,
+    caller: &Caller,
+    new_principal: &str,
+    now: i64,
+) -> Result<i64, Failure> {
+    if let Some(holder) = holder(transaction, "label", &request.label)? {
+        return Err(Failure::new(
+            Word::LabelTaken,
+            format!(
+                "the Label {} names {}, which is {}. Choose another Label, or stop {} first.",
+                printable(&request.label),
+                holder.id,
+                holder.state.name(),
+                holder.id
+            ),
+        )
+        .hint(format!("forge-crew show {}", holder.id)));
+    }
+    let principal = match &request.principal {
+        Some(principal) => {
+            reissued(transaction, principal)?;
+            Principal::Issued(principal)
+        }
+        None => Principal::New(new_principal),
+    };
+    let caller = parent_known(transaction, caller)?;
+    insert(transaction, request, &caller, principal, now).map_err(storage)
+}
+
+/// The reserved or Running Start whose column holds this value, if any.
+fn holder(
+    transaction: &Transaction<'_>,
+    column: &str,
+    value: &str,
+) -> Result<Option<Start>, Failure> {
+    let sql = format!(
+        "SELECT {COLUMNS} FROM starts WHERE {column} = ?1 \
+         AND state IN ('reserved', 'started', 'uncertain') ORDER BY number LIMIT 1"
+    );
+    transaction
+        .query_row(&sql, [value], read)
+        .optional()
+        .map_err(storage)
+}
+
+/// Refuses a Principal for `--as` that crew never issued, or that a reserved or Running Start
+/// acts as.
+fn reissued(transaction: &Transaction<'_>, principal: &str) -> Result<(), Failure> {
+    let issued: bool = transaction
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM principals WHERE principal = ?1)",
+            [principal],
+            |row| row.get(0),
+        )
+        .map_err(storage)?;
+    if !issued {
+        return Err(Failure::new(
+            Word::PrincipalRefused,
+            format!(
+                "crew never issued the Principal {}, so it cannot start an Agent as it.",
+                printable(principal)
+            ),
+        )
+        .hint("forge-crew agents --all"));
+    }
+    if let Some(holder) = holder(transaction, "principal", principal)? {
+        return Err(Failure::new(
+            Word::PrincipalRefused,
+            format!(
+                "the Principal {principal} acts in {}, which is {}: two Agents never act as one \
+                 Principal.",
+                holder.id,
+                holder.state.name()
+            ),
+        )
+        .hint(format!("forge-crew show {}", holder.id)));
+    }
+    Ok(())
+}
+
+/// The Caller, unless it names a Parent Start this store does not hold, as after a restore: then
+/// a host agent with a token crew could not place.
+fn parent_known(transaction: &Transaction<'_>, caller: &Caller) -> Result<Caller, Failure> {
+    if let Caller::Agent { parent_start, .. } = caller {
+        let number = parent_start.parse::<StartId>().ok().map(|id| id.0);
+        let known: bool = transaction
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM starts WHERE number = ?1)",
+                [number],
+                |row| row.get(0),
+            )
+            .map_err(storage)?;
+        if !known {
+            return Ok(Caller::HostAgent {
+                session: None,
+                unchecked_token: true,
+            });
+        }
+    }
+    Ok(caller.clone())
+}
+
+/// The Principal a new Start acts as.
+#[derive(Clone, Copy)]
+enum Principal<'a> {
+    /// Made for it.
+    New(&'a str),
+    /// Issued before, for `--as`.
+    Issued(&'a str),
+}
+
+/// Adds the Start, and its Principal when it is a new one, and returns the Start's number.
 fn insert(
     transaction: &Transaction<'_>,
     request: &Reserve,
-    principal: &str,
+    caller: &Caller,
+    principal: Principal<'_>,
     now: i64,
 ) -> rusqlite::Result<i64> {
-    transaction.execute(
-        "INSERT INTO principals (principal, issued) VALUES (?1, ?2)",
-        params![principal, now],
-    )?;
+    let principal = match principal {
+        Principal::New(principal) => {
+            transaction.execute(
+                "INSERT INTO principals (principal, issued) VALUES (?1, ?2)",
+                params![principal, now],
+            )?;
+            principal
+        }
+        Principal::Issued(principal) => principal,
+    };
     let number: i64 = transaction.query_row(
         "SELECT COALESCE(MAX(number), 0) + 1 FROM starts",
         [],
         |row| row.get(0),
     )?;
-    let (caller, session, unchecked, parent_principal, parent_start) = match &request.caller {
+    let (caller, session, unchecked, parent_principal, parent_start) = match caller {
         Caller::Operator => ("operator", None, false, None, None),
         Caller::HostAgent {
             session,

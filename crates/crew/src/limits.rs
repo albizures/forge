@@ -17,7 +17,8 @@ pub struct Limits {
     /// How often `logs --follow` looks for more.
     pub follow: Duration,
     /// How long a launch in a herdr tab may take, from opening the tab until herdr shows the
-    /// Agent.
+    /// Agent; a reserved Start the CLI never settled reads as uncertain this long after it was
+    /// reserved.
     pub launch: Duration,
     /// How long the CLI waits for herdr to answer a question it asks again and again, such as
     /// which protocol it speaks or what runs in a pane.

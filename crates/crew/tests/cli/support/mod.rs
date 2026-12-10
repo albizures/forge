@@ -4,11 +4,13 @@
 mod herdr;
 mod kinds;
 mod process;
+mod proxy;
 mod shell;
 
 pub use herdr::{FakeHerdr, PANE, TAB};
 pub use kinds::Record;
 pub use process::DaemonProcess;
+pub use proxy::{Loses, Proxy};
 pub use shell::Shell;
 
 use forge_crew::{Build, Daemon, DaemonConfig, Invocation, Limits};
@@ -41,7 +43,33 @@ impl World {
             std::fs::create_dir(root.path().join(directory)).unwrap();
         }
         kinds::install(&root.path().join("bin"));
-        Self { daemon: None, root }
+        let world = Self { daemon: None, root };
+        // Both Kinds' default accounts trust the Callers' working directory, as after their user
+        // started each there once.
+        Self::trust(&world.root().join(".claude.json"), "claude", &world.work());
+        std::fs::create_dir_all(world.root().join(".pi/agent")).unwrap();
+        Self::trust(
+            &world.root().join(".pi/agent/trust.json"),
+            "pi",
+            &world.work(),
+        );
+        world
+    }
+
+    /// The temporary directory everything is in, which is also the Callers' home.
+    pub fn root(&self) -> PathBuf {
+        self.root.path().canonicalize().unwrap()
+    }
+
+    /// Writes a Kind's trust file saying that its user trusts this folder.
+    pub fn trust(file: &Path, kind: &str, folder: &Path) {
+        let folder = folder.canonicalize().unwrap();
+        let folder = folder.to_str().unwrap();
+        let text = match kind {
+            "claude" => serde_json::json!({"projects": {folder: {"hasTrustDialogAccepted": true}}}),
+            _ => serde_json::json!({folder: true}),
+        };
+        std::fs::write(file, text.to_string()).unwrap();
     }
 
     /// Starts the daemon in this process, where its time limits can be shortened.

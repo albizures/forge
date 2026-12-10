@@ -2,12 +2,15 @@
 //! launches the Agent in the Caller's own environment and settles the Start (ADR-0002).
 use super::{Caller, Stopped, show};
 use crate::{
+    account::Account,
     failure::{Failure, Word},
     headless::{self, Became},
     herdr::tab::{self, Choice},
     ids,
     kind::{Kind, Terminal},
+    label,
     launcher::{self, LaunchFile},
+    native,
     paths::{self, Env},
     wire::starts::{self, Place, ReportPlace, Reserve, Settle, Settled, Start},
 };
@@ -50,21 +53,38 @@ pub(super) struct Args {
     /// Read the first prompt from a file, or from standard input with -
     #[arg(long, value_name = "PATH|-")]
     prompt_file: Option<PathBuf>,
-    /// The Kind's own flags, after --. They are stored and shown, and stay in shell history
+    /// Act as this Principal, which crew issued before and no Running Agent acts as
+    #[arg(long = "as", value_name = "PRINCIPAL")]
+    principal: Option<String>,
+    #[arg(
+        long,
+        value_name = "FOLDER",
+        help = "The Kind's account folder [default: CLAUDE_CONFIG_DIR or PI_CODING_AGENT_DIR, else the Kind's own]"
+    )]
+    account: Option<PathBuf>,
+    /// Start even if the account has not trusted the working folder; the Agent may then stop at
+    /// a trust prompt nobody sees
+    #[arg(long)]
+    skip_trust_check: bool,
+    /// The Kind's own flags, after --. They are stored and shown, and stay in shell history. A
+    /// prompt, a print or non-interactive flag, or a key is refused; write the value of a flag
+    /// crew does not know as --flag=value
     #[arg(last = true, value_name = "NATIVE FLAGS")]
     native_flags: Vec<String>,
 }
 
 pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     // The checks, before any Start exists.
+    label::check(&args.label)?;
+    let flags = native::check(args.kind, &args.native_flags)?;
     let working_folder = working_folder(args, caller)?;
     let path = caller.env.get(OsStr::new("PATH")).map(OsString::as_os_str);
     if args.kind.find(path).is_none() {
         return Err(launcher::kind_missing(args.kind).into());
     }
+    let here = caller.absolute(Path::new("."))?;
     let herdr = match args.terminal {
         Terminal::Herdr => {
-            let here = caller.absolute(Path::new("."))?;
             let choice = Choice::of(
                 args.herdr_socket.as_deref(),
                 args.workspace.as_deref(),
@@ -76,6 +96,22 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         }
         Terminal::Headless => None,
     };
+    let account = Account::find(args.kind, args.account.as_deref(), &here, caller.env);
+    if !args.skip_trust_check && !flags.decide_trust {
+        account.check_trust(args.kind, &working_folder, caller.env)?;
+    }
+    let account_folder = account
+        .chosen
+        .as_deref()
+        .map(|folder| {
+            folder.to_str().map(str::to_owned).ok_or_else(|| {
+                Failure::refused(format!(
+                    "the account folder {} cannot be carried as text.",
+                    paths::printable(&folder.to_string_lossy())
+                ))
+            })
+        })
+        .transpose()?;
     let prompt = prompt(args, caller)?;
     let directory = paths::directory(caller.env)
         .ok_or_else(|| Failure::refused(paths::NO_DIRECTORY))
@@ -90,10 +126,15 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         workshop: None,
         working_folder: text(&working_folder)?,
         native_flags: args.native_flags.clone(),
-        account_folder: None,
-        caller: who(caller),
+        account_folder: account_folder.clone(),
+        principal: args.principal.clone(),
+        caller: asking(caller),
     })?;
     let start = reserved.start;
+    // Found again after a lost answer, it may have been launched already: never launch it twice.
+    if start.state != starts::State::Reserved || start.place != Place::default() {
+        return report(&start, caller);
+    }
 
     let became = match launch(
         args,
@@ -104,6 +145,7 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         &prompt,
         &start,
         &reserved.token,
+        account_folder.as_deref(),
     ) {
         Ok(became) => became,
         // Nothing ran: the Start fails with the reason.
@@ -152,6 +194,7 @@ fn launch(
     prompt: &str,
     start: &Start,
     token: &str,
+    account_folder: Option<&str>,
 ) -> Result<Became, Launched> {
     let launcher = launcher::link(directory, args.kind).map_err(Launched::Not)?;
     let launch_file = LaunchFile {
@@ -163,11 +206,15 @@ fn launch(
     }
     .write(directory, &start.id)
     .map_err(Launched::Not)?;
-    let agent = [
+    let mut agent = vec![
         ("FORGE_IDENTITY", token),
         ("FORGE_CREW_LABEL", start.label.as_str()),
         ("FORGE_CREW_START", start.id.as_str()),
     ];
+    // The account chosen, over the Caller's own.
+    if let Some(folder) = account_folder {
+        agent.push((args.kind.account_variable(), folder));
+    }
     let client = caller.client().map_err(Launched::Unrecorded)?;
     let report = |place: Place| {
         client
@@ -218,8 +265,8 @@ fn launch(
     .map_err(Launched::Unrecorded)
 }
 
-/// What a tab's environment gets: the Agent's variables, the Caller's other `FORGE_*` variables
-/// and the Kind's account variable, as the Caller has them. herdr takes text, so a value that is
+/// What a tab's environment gets: the Agent's variables (with any account folder chosen), the
+/// Caller's other `FORGE_*` variables and the Kind's account variable, as the Caller has them. herdr takes text, so a value that is
 /// not UTF-8 is left out.
 fn tab_env(agent: &[(&str, &str)], kind: Kind, env: &Env) -> Map<String, Value> {
     let mut tab = Map::new();
@@ -316,15 +363,39 @@ fn prompt(args: &Args, caller: &Caller<'_>) -> Result<String, Failure> {
     }
 }
 
-/// Who asks: a host agent when `AI_AGENT` is set, else the Operator.
-fn who(caller: &Caller<'_>) -> starts::Caller {
-    if caller.env.contains_key(OsStr::new("AI_AGENT")) {
-        starts::Caller::HostAgent {
-            session: None,
-            unchecked_token: false,
-        }
-    } else {
-        starts::Caller::Operator
+/// Who asks, as the environment says: its token, and whether it is an agent with which vendor
+/// Session. The daemon decides what Caller that is.
+fn asking(caller: &Caller<'_>) -> starts::Asking {
+    let var = |name: &str| {
+        caller
+            .env
+            .get(OsStr::new(name))
+            .and_then(|value| value.to_str())
+    };
+    let agent = var("AI_AGENT");
+    let session = agent
+        .and_then(|agent| {
+            if agent == "pi" {
+                var("PI_SESSION_ID")
+            } else if agent.starts_with("claude-code_") {
+                var("CLAUDE_CODE_SESSION_ID")
+            } else {
+                None
+            }
+        })
+        .filter(|session| {
+            (1..=128).contains(&session.len())
+                && session
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+        })
+        .map(str::to_owned);
+    starts::Asking {
+        token: var("FORGE_IDENTITY")
+            .filter(|token| !token.is_empty())
+            .map(str::to_owned),
+        agent: caller.env.contains_key(OsStr::new("AI_AGENT")),
+        session,
     }
 }
 

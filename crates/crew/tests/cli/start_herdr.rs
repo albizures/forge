@@ -21,7 +21,16 @@ fn a_herdr_start_runs_the_kind_in_an_unfocused_tab_holding_its_identity() {
         .in_herdr()
         .env("FORGE_PROFILE", "work")
         .env("CLAUDE_CONFIG_DIR", "/accounts/claude")
-        .run(&["start", "claude", "--label", "fixer", "--prompt", "Fix it."])
+        // An account that does not exist has trusted nothing.
+        .run(&[
+            "start",
+            "claude",
+            "--label",
+            "fixer",
+            "--prompt",
+            "Fix it.",
+            "--skip-trust-check",
+        ])
         .ok();
     assert_eq!(shown, format!("s1 started in a herdr tab, pane {PANE}\n"));
 
