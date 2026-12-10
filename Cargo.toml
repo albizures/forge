@@ -2,6 +2,7 @@
 members = [
     "crates/broker",
     "crates/forgeup",
+    "crates/identity",
     "crates/records/app",
     "crates/records/cli",
     "crates/records/forge-records",
