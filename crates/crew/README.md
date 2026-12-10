@@ -13,8 +13,8 @@ Token, and records every Start. It is a Tool of the Forge family, named `crew`, 
 ([ADR-0006](../../docs/adr/0006-one-identity-token-for-every-tool.md)). It never names or calls
 another Tool.
 
-This release starts Agents on the host, in a herdr tab or headless, and observes and stops headless
-ones. Starting in a Workshop, and observing and stopping herdr tabs, come next.
+This release starts, observes and stops Agents on the host, in a herdr tab or headless. Starting in
+a Workshop comes next.
 
 The daemon is `forge-crew daemon run`, kept running by forgeup or by a supervisor of your own. No
 other command starts it. It alone opens the database and holds the signing key; the CLI is its
@@ -142,9 +142,16 @@ forge-crew logs lint [--follow]
 
 crew never watches its Agents on a timer. `agents`, `show`, `stop` and `start`'s Label and `--as`
 checks look at each Start they read that is started, uncertain, or reserved past the launch
-deadline (then recorded `uncertain`): a headless Agent whose process group's leader has gone, or
-is a later process with its number, is recorded `ended`, with the time it was seen so, and an
-`uncertain` one seen running is recorded `started`. Until someone asks, the Start stays as it was. A Start whose Place crew cannot observe stays Running until it is stopped.
+deadline (then recorded `uncertain`):
+
+- a headless Agent whose process group's leader has gone, or is a later process with its number, is
+  recorded `ended`, with the time it was seen so;
+- an Agent in a herdr tab is asked of the herdr recorded for it: when its pane or tab is gone, or the
+  pane holds no agent of its Kind, it is recorded `ended`. A herdr that does not answer leaves the
+  State as it was.
+
+An `uncertain` Start whose Agent is seen running is recorded `started`. Until someone asks, the
+Start stays as it was. A Start whose Place crew cannot observe stays Running until it is stopped.
 `agents` lists the Running Agents; `agents --all` lists every Start, including failed, stopped and
 ended ones.
 
@@ -153,9 +160,10 @@ forge-crew stop lint      # or a Start id, such as s1
 ```
 
 `stop` takes a Start id, or a Label for its Running Agent. For a headless Agent it sends SIGTERM to
-the process group, then SIGKILL if the group still runs 10 s later, and records the Start
-`stopped`. A Start that has ended already is reported `ended`, and nothing is sent. A Start that is
-not Running is refused. When the group cannot be ended, `stop` fails with `stop-failed` and leaves
+the process group, then SIGKILL if the group still runs 10 s later; for an Agent in a herdr tab it
+has the recorded herdr close the tab. Then it records the Start `stopped`. A Start that has ended
+already is reported `ended`, and nothing is sent. A Start that is not Running is refused. When the
+group cannot be ended, or herdr does not close the tab, `stop` fails with `stop-failed` and leaves
 the State as it was. Stopping ends the Agent's process, never its Principal.
 
 ## The signing key
@@ -236,7 +244,7 @@ also `{"error":{"word":"…","message":"…"}}` on standard output.
 | `principal-refused` | 1 | `start --as`: crew never issued the Principal, or a reserved or Running Start acts as it |
 | `failed` | 1 | `start`: the Start failed, and nothing of it runs |
 | `uncertain` | 7 | `start`: the Agent may be running, but crew cannot tell |
-| `stop-failed` | 1 | `stop`: the Agent's process could not be ended; its State is unchanged |
+| `stop-failed` | 1 | `stop`: the Agent's process or tab could not be ended; its State is unchanged |
 | `daemon-unavailable` | 6 | no daemon could be reached, or it closed the connection before answering |
 | `herdr-unavailable` | 6 | `start`: the herdr chosen for a tab does not answer, or does not say which protocol it speaks |
 | `version-mismatch` | 6 | the CLI and the daemon speak different protocols |

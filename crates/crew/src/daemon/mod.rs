@@ -20,7 +20,7 @@ use crate::{
 };
 pub(crate) use directory::Lock;
 use directory::LockedDirectory;
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 use tokio::{
     net::UnixListener,
     runtime::Runtime,
@@ -60,7 +60,9 @@ struct Shared {
     /// The daemon's directory, which holds the per-Start logs.
     directory: PathBuf,
     /// How long after it was reserved a Start the CLI never settled reads as uncertain.
-    launch: std::time::Duration,
+    launch: Duration,
+    /// How long it waits for herdr to answer when it observes a Start.
+    lookup: Duration,
 }
 
 impl Daemon {
@@ -114,6 +116,7 @@ impl Daemon {
             signing,
             directory,
             launch: limits.launch,
+            lookup: limits.lookup,
         };
         let (stop, stopped) = oneshot::channel();
         let server = runtime.spawn(

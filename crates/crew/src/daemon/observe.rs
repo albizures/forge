@@ -4,10 +4,12 @@ use super::{Shared, starts::start_id};
 use crate::{
     clock,
     failure::Failure,
+    herdr::Herdr,
     kind::Terminal,
     process,
     wire::starts::{Settled, Start, State},
 };
+use std::{path::Path, time::Instant};
 
 /// The Start as it stands once observed. A reserved one the CLI never settled within the launch
 /// deadline is uncertain. A Running one whose Agent has gone is Ended, and an uncertain one seen
@@ -23,7 +25,7 @@ pub(super) fn observe(shared: &Shared, start: Start) -> Result<Start, Failure> {
     if !start.state.is_running() {
         return Ok(start);
     }
-    match runs(&start) {
+    match runs(shared, &start) {
         Some(false) => shared.store.ended(start_id(&start.id)?, now),
         Some(true) if start.state == State::Uncertain => {
             shared
@@ -44,7 +46,7 @@ pub(super) fn observe_all(shared: &Shared, starts: Vec<Start>) -> Result<Vec<Sta
 
 /// Whether the Start's Agent was seen running, or seen gone; none for a Place crew cannot
 /// observe.
-fn runs(start: &Start) -> Option<bool> {
+fn runs(shared: &Shared, start: &Start) -> Option<bool> {
     match (start.terminal, &start.workshop) {
         // Headless on the host: the recorded group's leader, told from a later process with its
         // number by its start time.
@@ -53,6 +55,21 @@ fn runs(start: &Start) -> Option<bool> {
                 (Some(group), Some(started)) => Some(process::runs(group, started)),
                 _ => None,
             }
+        }
+        // A herdr tab: whether the recorded herdr shows an agent of the Kind in the recorded
+        // pane. A pane or tab that is gone shows none; a herdr that does not say tells nothing.
+        (Terminal::Herdr, None) => {
+            let (Some(socket), Some(pane)) = (&start.place.herdr_socket, &start.place.herdr_pane)
+            else {
+                return None;
+            };
+            let herdr = Herdr {
+                socket: Path::new(socket),
+            };
+            herdr
+                .shows(start.kind.name(), pane, Instant::now() + shared.lookup)
+                .inspect_err(|error| tracing::info!(start = start.id, %error, "herdr did not say"))
+                .ok()
         }
         _ => None,
     }
