@@ -306,7 +306,8 @@ fn launch(
             .map(drop)
     };
     if let Some(choice) = herdr {
-        let env = tab_env(&agent, args.kind, caller.env);
+        let host = workshop.is_none().then_some(directory);
+        let env = tab_env(&agent, args.kind, caller.env, host);
         return tab::launch(
             &tab::Launch {
                 choice,
@@ -340,15 +341,13 @@ fn launch(
             file: &launch_file,
             env,
             at_once: caller.limits.at_once,
-            workshop: workshop.map(|(workshop, _)| {
-                (
-                    Place {
-                        workshop_program: Some(workshop.program.to_string_lossy().into_owned()),
-                        project_folder: Some(workshop.project.to_string_lossy().into_owned()),
-                        ..Place::default()
-                    },
-                    caller.limits.launch,
-                )
+            workshop: workshop.map(|(workshop, _)| headless::WorkshopLaunch {
+                place: Place {
+                    workshop_program: Some(workshop.program.to_string_lossy().into_owned()),
+                    project_folder: Some(workshop.project.to_string_lossy().into_owned()),
+                    ..Place::default()
+                },
+                wait: caller.limits.launch,
             }),
         },
         report,
@@ -357,9 +356,10 @@ fn launch(
 }
 
 /// The names of the variables a workshop Agent gets, whose values are in the launcher's
-/// environment: the Agent's own, the account variable chosen and the config's, `FORGE_PROFILE`
-/// when the Caller has it, and in a herdr tab those herdr gives its pane, so that herdr knows the
-/// Agent inside.
+/// environment: the Agent's own, the account variable chosen and the config's, headless
+/// `FORGE_PROFILE` when the Caller has it, and in a herdr tab those herdr gives its pane, so that
+/// herdr knows the Agent inside. A workshop's herdr tab holds none of the Caller's Forge
+/// variables, so there is no `FORGE_PROFILE` to forward.
 fn forwarded(
     agent: &[(&str, &str)],
     terminal: Terminal,
@@ -367,11 +367,12 @@ fn forwarded(
     env: &Env,
 ) -> Vec<String> {
     let mut names: Vec<String> = agent.iter().map(|(name, _)| (*name).to_owned()).collect();
-    if env.contains_key(OsStr::new("FORGE_PROFILE")) {
-        names.push("FORGE_PROFILE".to_owned());
-    }
-    if terminal == Terminal::Herdr {
-        names.extend(HERDR_VARIABLES.map(str::to_owned));
+    match terminal {
+        Terminal::Headless if env.contains_key(OsStr::new("FORGE_PROFILE")) => {
+            names.push("FORGE_PROFILE".to_owned());
+        }
+        Terminal::Headless => {}
+        Terminal::Herdr => names.extend(HERDR_VARIABLES.map(str::to_owned)),
     }
     for (name, _) in &config.workshop_env {
         if !names.contains(name) {
@@ -385,18 +386,34 @@ fn forwarded(
 /// What herdr gives the pane it runs the launcher in.
 const HERDR_VARIABLES: [&str; 3] = ["HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_PANE_ID"];
 
-/// What a tab's environment gets: the Agent's variables (with any account folder chosen), the
-/// Caller's other `FORGE_*` variables and the Kind's account variable, as the Caller has them. herdr takes text, so a value that is
-/// not UTF-8 is left out.
-fn tab_env(agent: &[(&str, &str)], kind: Kind, env: &Env) -> Map<String, Value> {
+/// The Forge variables a host Agent gets from its Caller, as the Tool Contract allows.
+const FORGE_FORWARDED: [&str; 2] = ["FORGE_HOME", "FORGE_PROFILE"];
+
+/// What a tab's environment gets: the Agent's variables (with any account folder chosen) and the
+/// Kind's account variable as the Caller has it. A host tab, given crew's directory, also gets
+/// `FORGE_HOME` and `FORGE_PROFILE` as the Caller has them, and `FORGE_CREW_DIR` made absolute if
+/// the Caller set it; no other Tool's variable. herdr takes text, so a value that is not UTF-8 is
+/// left out.
+fn tab_env(
+    agent: &[(&str, &str)],
+    kind: Kind,
+    env: &Env,
+    host: Option<&Path>,
+) -> Map<String, Value> {
     let mut tab = Map::new();
     for (name, value) in env {
         let (Some(name), Some(value)) = (name.to_str(), value.to_str()) else {
             continue;
         };
-        if name.starts_with("FORGE_") || name == kind.account_variable() {
+        if name == kind.account_variable() || (host.is_some() && FORGE_FORWARDED.contains(&name)) {
             tab.insert(name.to_owned(), value.into());
         }
+    }
+    if let Some(directory) = host
+        && env.contains_key(OsStr::new("FORGE_CREW_DIR"))
+        && let Some(directory) = directory.to_str()
+    {
+        tab.insert("FORGE_CREW_DIR".to_owned(), directory.into());
     }
     for (name, value) in agent {
         tab.insert((*name).to_owned(), (*value).into());

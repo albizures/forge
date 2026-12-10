@@ -143,6 +143,30 @@ fn the_kind_runs_inside_under_a_launcher_named_after_it_with_herdrs_variables_by
     assert_eq!(start["place"]["herdr_pane"], PANE);
 }
 
+#[test]
+fn a_workshop_tab_gets_none_of_the_callers_forge_variables() {
+    let (world, _workshop, herdr, _shell) = world();
+    world
+        .in_herdr()
+        .env("FORGE_HOME", "/forge")
+        .env("FORGE_PROFILE", "work")
+        .env("FORGE_RECORDS_DIR", "/records")
+        .run(&start("fixer", &["--prompt", "Fix it."]))
+        .ok();
+    let env = &herdr.params("tab.create")[0]["env"];
+    let forge: Vec<&str> = env
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .filter(|name| name.starts_with("FORGE_"))
+        .collect();
+    assert_eq!(
+        forge,
+        ["FORGE_CREW_LABEL", "FORGE_CREW_START", "FORGE_IDENTITY"]
+    );
+}
+
 /// Refused before any Start exists: nothing is reserved, no tab opened, and the workshop is only
 /// looked at.
 #[track_caller]

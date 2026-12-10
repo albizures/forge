@@ -144,8 +144,9 @@ impl Store {
         Ok(start)
     }
 
-    /// Records what became of a launch, unless it is settled already; an uncertain Start reported
-    /// started becomes started.
+    /// Records what became of a launch, unless it is settled already. An uncertain Start, as one
+    /// the CLI took too long to settle reads, becomes what the CLI reports: started, or failed
+    /// with its reason.
     pub(crate) fn settle(
         &self,
         id: StartId,
@@ -158,7 +159,7 @@ impl Store {
         let start = by_number(&transaction, id.0)?;
         let state = match (start.state, settled) {
             (State::Reserved | State::Uncertain, Settled::Started) => Some(State::Started),
-            (State::Reserved, Settled::Failed) => Some(State::Failed),
+            (State::Reserved | State::Uncertain, Settled::Failed) => Some(State::Failed),
             (State::Reserved, Settled::Uncertain) => Some(State::Uncertain),
             _ => None,
         };

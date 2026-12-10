@@ -39,9 +39,16 @@ pub(crate) struct Launch<'a> {
     pub(crate) env: Vec<(OsString, OsString)>,
     /// How long after the launch an Agent that ends counts as never started.
     pub(crate) at_once: Duration,
-    /// For a Workshop, how the daemon reaches it later, and how long the launch may take until
-    /// the Agent's process group inside is named.
-    pub(crate) workshop: Option<(Place, Duration)>,
+    /// For a Workshop: how the daemon reaches it, and how long it may take.
+    pub(crate) workshop: Option<WorkshopLaunch>,
+}
+
+/// A headless launch in a Workshop.
+pub(crate) struct WorkshopLaunch {
+    /// How the daemon reaches the workshop later.
+    pub(crate) place: Place,
+    /// How long the launch may take until the Agent's process group inside is named.
+    pub(crate) wait: Duration,
 }
 
 /// Launches, reporting the Place handle as soon as it is known, and says what became of it. A
@@ -61,7 +68,11 @@ pub(crate) fn launch(
             });
         }
     };
-    let logged = log.metadata().map(|metadata| metadata.len()).ok();
+    // Its length before the launch; an error is kept for the reason of what cannot be told.
+    let logged = log
+        .metadata()
+        .map(|metadata| metadata.len())
+        .map_err(|error| error.to_string());
     let spawned = log.try_clone().and_then(|output| {
         Command::new(launch.launcher)
             .arg(launch.file)
@@ -89,30 +100,32 @@ pub(crate) fn launch(
             "the launcher has no process id Linux could give.",
         )
     })?;
-    let started = process::start_time(group).ok();
+    let started = process::start_time(group);
     let mut report = report;
     report(Place {
         process_group: Some(group),
-        process_started: started.clone(),
+        process_started: started.as_ref().ok().cloned(),
         ..launch
             .workshop
-            .clone()
-            .map(|(place, _)| place)
+            .as_ref()
+            .map(|workshop| workshop.place.clone())
             .unwrap_or_default()
     })?;
-    if started.is_none() {
-        return Ok(uncertain("its start time could not be read".to_owned()));
+    if let Err(error) = started {
+        return Ok(uncertain(format!(
+            "its start time could not be read ({error})"
+        )));
     }
     let mut logged = logged;
-    if let Some((_, wait)) = &launch.workshop {
-        match inside(launch, &mut child, logged, *wait) {
+    if let Some(workshop) = &launch.workshop {
+        match inside(launch, &mut child, logged.clone(), workshop.wait) {
             Inside::Leads(group, started, after) => {
                 report(Place {
                     workshop_group: Some(group),
                     workshop_started: Some(started),
                     ..Place::default()
                 })?;
-                logged = Some(after);
+                logged = Ok(after);
             }
             Inside::Ended(status) => {
                 return Ok(Became {
@@ -156,11 +169,12 @@ enum Inside {
 fn inside(
     launch: &Launch<'_>,
     child: &mut std::process::Child,
-    logged: Option<u64>,
+    logged: Result<u64, String>,
     wait: Duration,
 ) -> Inside {
-    let Some(from) = logged else {
-        return Inside::Unknown("its log could not be read".to_owned());
+    let from = match logged {
+        Ok(from) => from,
+        Err(error) => return Inside::Unknown(format!("its log could not be read ({error})")),
     };
     let path = launch
         .directory
@@ -211,7 +225,7 @@ fn named(path: &Path, from: u64) -> Option<(i32, String, u64)> {
 
 /// An Agent that ended at once failed to start if it left nothing in its log; otherwise it ran,
 /// and its log says what it did.
-fn ended_at_once(launch: &Launch<'_>, logged: Option<u64>, status: ExitStatus) -> Became {
+fn ended_at_once(launch: &Launch<'_>, logged: Result<u64, String>, status: ExitStatus) -> Became {
     let now = std::fs::metadata(
         launch
             .directory
@@ -219,21 +233,21 @@ fn ended_at_once(launch: &Launch<'_>, logged: Option<u64>, status: ExitStatus) -
             .join(log_name(launch.start)),
     )
     .map(|metadata| metadata.len())
-    .ok();
+    .map_err(|error| error.to_string());
     match (logged, now) {
-        (Some(before), Some(after)) if after == before => Became {
+        (Ok(before), Ok(after)) if after == before => Became {
             state: Settled::Failed,
             reason: Some(format!(
                 "it ended at once {}, and wrote nothing to its log",
                 exit(status)
             )),
         },
-        (Some(_), Some(_)) => Became {
+        (Ok(_), Ok(_)) => Became {
             state: Settled::Started,
             reason: None,
         },
-        _ => uncertain(format!(
-            "it ended at once {}, and its log could not be read",
+        (Err(error), _) | (_, Err(error)) => uncertain(format!(
+            "it ended at once {}, and its log could not be read ({error})",
             exit(status)
         )),
     }

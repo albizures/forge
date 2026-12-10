@@ -4,7 +4,10 @@
 use crate::support::{PANE, Shell, TAB, World, arg};
 use forge_identity::{PublicKey, check};
 use serde_json::{Value, json};
-use std::time::SystemTime;
+use std::{
+    thread,
+    time::{Duration, Instant, SystemTime},
+};
 
 /// crew's public key, as `identity key` shows it.
 fn public_key(world: &World) -> PublicKey {
@@ -68,6 +71,42 @@ fn a_herdr_start_runs_the_kind_in_an_unfocused_tab_holding_its_identity() {
     assert_eq!(place["herdr_tab"], TAB);
     assert_eq!(place["herdr_pane"], PANE);
     assert_eq!(shown["start"]["principal"], checked.principal.to_string());
+}
+
+#[test]
+fn a_host_tab_gets_the_profiles_variables_but_no_other_tools() {
+    let world = World::new();
+    let shell = Shell::at_prompt();
+    let herdr = world.herdr(&shell);
+    world
+        .in_herdr()
+        .env("FORGE_HOME", "/forge")
+        .env("FORGE_PROFILE", "work")
+        .env("FORGE_RECORDS_DIR", "/records")
+        .env("FORGE_BROKER_LOG", "debug")
+        .run(&["start", "claude", "--label", "fixer", "--prompt", "Fix it."])
+        .ok();
+    let env = &herdr.params("tab.create")[0]["env"];
+    let forge: Vec<&str> = env
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .filter(|name| name.starts_with("FORGE_"))
+        .collect();
+    assert_eq!(
+        forge,
+        [
+            "FORGE_CREW_DIR",
+            "FORGE_CREW_LABEL",
+            "FORGE_CREW_START",
+            "FORGE_HOME",
+            "FORGE_IDENTITY",
+            "FORGE_PROFILE"
+        ]
+    );
+    assert_eq!(env["FORGE_HOME"], "/forge");
+    assert_eq!(env["FORGE_CREW_DIR"], arg(&world.daemon_directory()));
 }
 
 #[test]
@@ -331,4 +370,45 @@ fn quick() -> forge_crew::Limits {
         poll: std::time::Duration::from_millis(20),
         ..forge_crew::Limits::default()
     }
+}
+
+#[test]
+fn a_failure_the_cli_reports_after_the_launch_deadline_is_kept_with_its_reason() {
+    let mut world = World::without_daemon();
+    world.start(forge_crew::Limits {
+        launch: Duration::from_millis(300),
+        ..forge_crew::Limits::default()
+    });
+    let shell = Shell::at_prompt();
+    let herdr = world.herdr(&shell);
+    let release = herdr.refuse_when_released("tab.create", "workspace_not_found");
+    let caller = world.in_herdr();
+    let starting = thread::spawn(move || {
+        caller.run(&["start", "claude", "--label", "fixer", "--prompt", "Fix it."])
+    });
+    // Looked at past the deadline while herdr is still opening the tab, it reads uncertain.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while herdr.params("tab.create").is_empty() {
+        assert!(Instant::now() < deadline, "no tab.create");
+        thread::sleep(Duration::from_millis(5));
+    }
+    loop {
+        let shown: Value = world.person().json(&["show", "fixer"]);
+        if shown["start"]["state"] == "uncertain" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{shown}");
+        thread::sleep(Duration::from_millis(50));
+    }
+    drop(release);
+    let message = starting.join().unwrap().refused(1, "failed");
+    assert!(message.starts_with("s1 failed"), "{message}");
+
+    let shown: Value = world.person().json(&["show", "s1"]);
+    assert_eq!(shown["start"]["state"], "failed");
+    let reason = shown["start"]["reason"].as_str().unwrap();
+    assert!(
+        reason.starts_with("herdr refused to open a tab"),
+        "{reason}"
+    );
 }

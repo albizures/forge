@@ -168,7 +168,8 @@ Every Start records its Caller, which grants nothing:
 The CLI makes a request key for each `start` and sends it again with the same request when the
 daemon's answer is lost, so a retry finds the same Start and State, and never starts it twice. A
 Start the CLI reserved but never settled, as when it died midway, reads as `uncertain` once 30 s
-have passed since it was reserved, with the reason "the CLI never said what became of it".
+have passed since it was reserved, with the reason "the CLI never said what became of it". If the
+CLI reports later after all, its `started` or `failed` (with the reason) replaces that.
 
 ### The launcher
 
@@ -194,8 +195,10 @@ its first message. The tab opens in your own herdr and workspace (`HERDR_SOCKET_
 works. The CLI then:
 
 1. opens an unfocused tab in the working folder, labelled with the Label. Its environment holds the
-   Agent's three variables, your other `FORGE_*` variables and the Kind's account variable
-   (`CLAUDE_CONFIG_DIR` or `PI_CODING_AGENT_DIR`) if `--account` gave it or you have it set;
+   Agent's three variables and the Kind's account variable (`CLAUDE_CONFIG_DIR` or
+   `PI_CODING_AGENT_DIR`) if `--account` gave it or you have it set. On the host it also holds
+   your `FORGE_HOME` and `FORGE_PROFILE`, and `FORGE_CREW_DIR` made absolute if you set it; no
+   other Tool's variable, and none of yours in a workshop;
 2. waits until the pane's shell is at its prompt: its terminal is in line-editing mode and it runs
    nothing, seen twice in a row;
 3. has herdr type the launcher's absolute path and the launch file's into the pane;
@@ -250,9 +253,9 @@ Before a Workshop Start exists, the CLI checks, and refuses with the fix (`works
 
 No `workshop` on `PATH`, or one that does not answer, is `workshop-unavailable` (exit 6). The
 launcher then runs `workshop exec -p <project> -w <working folder> <name> -- …` as its child,
-passing the Agent's variables, `FORGE_PROFILE`, the account variable and the config's variables
-with `--env NAME` only, never `NAME=value`: the token is in no command line. Nothing else of your
-environment goes in. Headless, the Kind leads its own process group inside, which the first line
+passing the Agent's variables, `FORGE_PROFILE` (headless only), the account variable and the
+config's variables with `--env NAME` only, never `NAME=value`: the token is in no command line.
+Nothing else of your environment goes in. Headless, the Kind leads its own process group inside, which the first line
 of the Start's log names; `show` gives it as `process group <n> inside`. In a herdr tab, the
 launcher also passes `HERDR_ENV`, `HERDR_SOCKET_PATH` and `HERDR_PANE_ID`, and stays the pane's
 foreground process, named after the Kind, so herdr shows the Agent as its Kind and the Agent
@@ -554,6 +557,42 @@ The herdr tunnel needs no entry: crew checks it for every Start in a herdr tab.
 - A Workshop Agent's token sits in the workshop's LXD database while the Agent runs.
 - Logs in `logs/` are never pruned.
 - Linux only.
+
+## Standalone
+
+Build crew from a clean checkout of the Forge repository, with the Rust version in
+`rust-toolchain.toml`. Under forgeup, install and pin the build `install` prints, then start it:
+
+```sh
+cargo build --release --locked -p forge-crew
+forgeup install target/release/forge-crew
+forgeup pin crew 0.1.0+2222222
+forgeup start crew
+forge-crew daemon status
+```
+
+crew needs no forgeup. Run the daemon in the foreground under a supervisor of your own, such as a
+systemd user service you write:
+
+```sh
+cargo install --locked --path crates/crew --root ~/.local
+forge-crew daemon run --dir ~/.local/share/forge-crew
+```
+
+- `daemon run` needs no environment. Without `--dir`, it uses `FORGE_CREW_DIR` if that is set and
+  not empty, else `~/.local/share/forge-crew`. `XDG_DATA_HOME` is ignored. It makes the directory,
+  at mode 0700, if it is missing.
+- Every other command finds the daemon's socket in that same directory, so set `FORGE_CREW_DIR`
+  for them when the daemon has another `--dir`.
+- `FORGE_CREW_LOG` sets the log level, as above. The log goes to standard error.
+- SIGTERM or SIGINT stops it, with exit 0. Agents it started go on running.
+- Exit 8 means another start cannot help: a migration failed (`migration-failed`), or the database
+  was refused (`store-refused`), as in [Restore a backup](#restore-a-backup). Do not restart it
+  then. Any other failure, such as a second daemon on the same directory, may pass.
+
+Upgrades and rollbacks are then yours: stop the daemon, put the other binary in place, run
+`forge-crew contract restore --dir ~/.local/share/forge-crew` with it when going back, and start it
+again.
 
 ## Restore a backup
 

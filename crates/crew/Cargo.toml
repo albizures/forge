@@ -19,7 +19,7 @@ forge-identity = { path = "../identity" }
 # Serves the socket's HTTP requests; std has no HTTP server.
 axum = { version = "0.8.8", default-features = false, features = ["http1", "json", "tokio"] }
 # Random bytes for the UUIDv4 Principals and request keys crew makes; std has no randomness. The
-# version broker already uses, so the lockfile gains nothing new.
+# version already in the lockfile, so it gains nothing new.
 getrandom = "0.3.4"
 # Parses the commands and flags and prints their help; `string` for a version made at run time.
 clap = { version = "4.5.53", features = ["derive", "string"] }
@@ -36,13 +36,13 @@ rusqlite = { workspace = true, features = ["backup"] }
 # them and the workspace forbids unsafe code.
 rustix = { version = "1", features = ["fs", "process", "termios"] }
 # Reads a Roster and crew's optional config.toml, refusing any key it does not know; std has no
-# TOML parser. The parser broker and records already use, so the lockfile gains nothing new.
+# TOML parser. The parser already in the lockfile, so it gains nothing new.
 toml_edit = { version = "0.25.17", default-features = false, features = ["parse"] }
 # The JSON bodies of requests and answers, and the CLI's `--json` output.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.145"
 # Reads what Workshop gives as YAML: `workshop info` and a workshop's definition. The YAML parser
-# the records Tool already uses, so the lockfile gains nothing new.
+# already in the lockfile, so it gains nothing new.
 serde_yaml = "0.9"
 # Unix socket with peer credentials, timers and stop signals, which axum and hyper run on.
 tokio = { version = "1.48.0", features = ["io-util", "net", "rt-multi-thread", "signal", "sync", "time"] }

@@ -20,6 +20,7 @@ use std::{
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
     thread,
     time::Duration,
@@ -142,6 +143,22 @@ impl FakeHerdr {
     pub fn refuse(&self, asked: &'static str, code: &str) {
         let refusal = json!({"id": "crew", "error": {"code": code, "message": "no"}}).to_string();
         self.answer_if(move |request| (method(request) == asked).then(|| Some(refusal.clone())));
+    }
+
+    /// Refuses this method with this code from now on, each time only once what this returns is
+    /// dropped.
+    pub fn refuse_when_released(&self, asked: &'static str, code: &str) -> mpsc::Sender<()> {
+        let (release, until) = mpsc::channel::<()>();
+        let until = Mutex::new(until);
+        let refusal = json!({"id": "crew", "error": {"code": code, "message": "no"}}).to_string();
+        self.answer_if(move |request| {
+            (method(request) == asked).then(|| {
+                // Fails once nothing holds it.
+                let _ = until.lock().unwrap().recv();
+                Some(refusal.clone())
+            })
+        });
+        release
     }
 
     /// Ends the connection instead of answering this method, having done nothing.

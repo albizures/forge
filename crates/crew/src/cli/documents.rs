@@ -327,11 +327,51 @@ fn the_skill_keeps_its_commands_and_warnings() {
     ] {
         assert!(skill.contains(kept), "the skill lost: {kept}");
     }
-    assert!(
-        !skill.to_lowercase().contains("outcome"),
-        "a Start has a State"
-    );
+    assert_eq!(state_wording(&skill), Ok(()));
     assert!(!skill.contains("[?]"));
+}
+
+/// Refuses a document that calls a Start's State its outcome, or its status in prose. Code may
+/// say status, as `daemon status` and `--json` keys do.
+fn state_wording(document: &str) -> Result<(), String> {
+    if document.to_lowercase().contains("outcome") {
+        return Err("a Start has a State, not an outcome".to_owned());
+    }
+    if prose(document).to_lowercase().contains("status") {
+        return Err("a Start has a State, not a status".to_owned());
+    }
+    Ok(())
+}
+
+/// A Markdown document without its fenced blocks and inline code.
+fn prose(document: &str) -> String {
+    let mut prose = String::new();
+    let mut fenced = false;
+    for line in document.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        // Between backticks is code: every other piece.
+        for (index, piece) in line.split('`').enumerate() {
+            if index % 2 == 0 {
+                prose.push_str(piece);
+            }
+        }
+        prose.push('\n');
+    }
+    prose
+}
+
+#[test]
+fn a_start_has_a_state_not_an_outcome_or_a_status() {
+    assert!(state_wording("Look at its outcome.").is_err());
+    assert!(state_wording("Look at the Start's status before stopping it.").is_err());
+    assert!(state_wording("Look at its State: `forge-crew daemon status`.").is_ok());
+    assert!(state_wording("```sh\nforge-crew daemon status\n```\nIts State.").is_ok());
 }
 
 /// The README's Workshop template keeps a Workshop Agent away from what it must not reach.

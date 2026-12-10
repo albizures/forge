@@ -256,11 +256,7 @@ impl Workshop {
     }
 
     /// Which of these folders are missing inside, and where the Kind is on `PATH` there.
-    pub(crate) fn look_inside(
-        &self,
-        kind: Kind,
-        folders: &[&Path],
-    ) -> Result<(Vec<PathBuf>, Option<String>), String> {
+    pub(crate) fn look_inside(&self, kind: Kind, folders: &[&Path]) -> Result<Inside, String> {
         let args: Vec<&OsStr> = std::iter::once(OsStr::new(kind.name()))
             .chain(folders.iter().map(|folder| folder.as_os_str()))
             .collect();
@@ -282,7 +278,10 @@ impl Workshop {
                 found = Some(path.to_owned());
             }
         }
-        Ok((missing, found))
+        Ok(Inside {
+            missing,
+            kind: found,
+        })
     }
 
     /// The command that runs the Kind inside, leading its own process group, which the first
@@ -382,6 +381,14 @@ fn exit(status: ExitStatus) -> String {
         (None, Some(signal)) => format!("signal {signal}"),
         (None, None) => status.to_string(),
     }
+}
+
+/// What [`Workshop::look_inside`] found.
+pub(crate) struct Inside {
+    /// The folders asked about that are missing inside, in the order asked.
+    pub(crate) missing: Vec<PathBuf>,
+    /// Where the Kind is on `PATH` inside, if it is.
+    pub(crate) kind: Option<String>,
 }
 
 #[cfg(test)]

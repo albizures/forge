@@ -309,7 +309,7 @@ fn inside(workshop: &Workshop, asked: &Asked<'_>) -> Result<(), Failure> {
     let name = &workshop.name;
     let mut folders = vec![asked.working_folder];
     folders.extend(asked.account_folder);
-    let (missing, kind) = workshop
+    let super::Inside { missing, kind } = workshop
         .look_inside(asked.kind, &folders)
         .map_err(|why| unavailable(workshop, &why))?;
     if let Some(folder) = missing.first() {
