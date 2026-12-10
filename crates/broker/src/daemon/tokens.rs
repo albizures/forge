@@ -7,17 +7,6 @@ use crate::{
     failure::{Failure, Word},
     identity::{Reader, Session},
     store::Standing,
-    wire::{
-        Operation,
-        agents::Agents,
-        inbox::Inbox,
-        read::{MarkRead, Read},
-        register::Register,
-        reply::Reply,
-        send::Send,
-        status::Status,
-        wait::Wait,
-    },
 };
 use axum::{
     Router,
@@ -42,19 +31,6 @@ pub(super) enum Rule {
 /// The Principal of a token that was accepted, for the handlers.
 #[derive(Clone, Debug)]
 pub(crate) struct Bearer(pub(crate) Principal);
-
-/// What a token holder may ask for. Everything else is refused to it, on either socket.
-const TOKEN_HOLDERS_MAY: &[&str] = &[
-    Register::PATH,
-    Status::PATH,
-    Send::PATH,
-    Inbox::PATH,
-    Read::PATH,
-    MarkRead::PATH,
-    Reply::PATH,
-    Wait::PATH,
-    Agents::PATH,
-];
 
 #[derive(Clone)]
 struct Gate {
@@ -99,13 +75,19 @@ async fn check(State(gate): State<Gate>, mut request: Request, next: Next) -> Re
         Ok(principal) => principal,
         Err(failure) => return refuse(failure),
     };
-    if !TOKEN_HOLDERS_MAY.contains(&request.uri().path()) {
+    request.extensions_mut().insert(Bearer(principal));
+    next.run(request).await
+}
+
+/// Refuses a token holder. The router puts this on every route it does not serve for token
+/// holders, so that which routes they may use is decided in one place: how each is added.
+pub(super) async fn not_for_token_holders(request: Request, next: Next) -> Response {
+    if let Some(Bearer(principal)) = request.extensions().get::<Bearer>() {
         tracing::info!(principal = %principal, path = request.uri().path(), "refused a token holder");
         return refuse(Failure::refused(
             "this is not for a token holder, who may register, send, read, reply, wait and list Agents only.",
         ));
     }
-    request.extensions_mut().insert(Bearer(principal));
     next.run(request).await
 }
 

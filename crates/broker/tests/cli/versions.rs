@@ -73,6 +73,6 @@ fn the_protocol_is_checked_before_the_path_and_the_body() {
             "{head}host: broker\r\nconnection: close\r\ncontent-length: 8\r\n\r\nnot json"
         ));
         assert!(answer.starts_with("HTTP/1.1 426 "), "{head}: {answer}");
-        assert!(answer.contains("x-broker-protocol: 2\r\n"), "{answer}");
+        assert!(answer.contains("x-broker-protocol: 3\r\n"), "{answer}");
     }
 }

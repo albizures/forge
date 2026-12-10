@@ -7,7 +7,7 @@ use std::fmt;
 const NAME: &str = "broker";
 
 /// Raised on every incompatible change to what the CLI and the daemon say to each other.
-const PROTOCOL: u32 = 2;
+const PROTOCOL: u32 = 3;
 
 /// Facts that tell one broker build from another.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

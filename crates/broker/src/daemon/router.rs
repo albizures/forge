@@ -112,7 +112,8 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
                 let spawning = tokio::spawn(spawning::spawn(shared, Arc::new(request)));
                 answer::<Spawn>(spawning.await, check)
             },
-        ),
+        )
+        .route_layer(middleware::from_fn(tokens::not_for_token_holders)),
     );
     let shared = Arc::clone(&waiting.shared);
     let routes = routes.route(
@@ -233,7 +234,7 @@ where
     )
 }
 
-/// Serves an operation with a function that may block on the store.
+/// Serves an operation with a function that may block on the store, to anyone but a token holder.
 fn add<O>(
     routes: Router<Arc<Shared>>,
     serve: fn(&Shared, &O) -> Result<O::Answer, Failure>,
@@ -250,7 +251,8 @@ where
                 let served = tokio::task::spawn_blocking(move || serve(&shared, &request)).await;
                 answer::<O>(served, check)
             },
-        ),
+        )
+        .route_layer(middleware::from_fn(tokens::not_for_token_holders)),
     )
 }
 

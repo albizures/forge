@@ -227,8 +227,12 @@ impl Daemon {
         let drained = runtime.block_on(async {
             let all = async {
                 for server in servers {
-                    // One that failed has ended too.
-                    let _ = server.await;
+                    // One that failed has ended too, so stopping goes on; what failed is logged.
+                    match server.await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) => tracing::error!(%error, "a socket stopped serving"),
+                        Err(error) => tracing::error!(%error, "a socket's server did not finish"),
+                    }
                 }
             };
             tokio::time::timeout(drain, all).await.is_ok()

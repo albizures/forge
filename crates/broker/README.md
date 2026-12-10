@@ -119,7 +119,9 @@ enabled = true
 - A caller sends its token from `FORGE_IDENTITY`, on either socket. The token alone says who it
   is: a Session named in the request is refused, and so is `--operator`.
 - A token is refused if it is not a PASETO `v4.public` token signed by a trusted Issuer, if it has
-  expired, or if its Principal is Blocked or its Agent Retired.
+  expired, or if its Principal is Blocked or its Agent Retired. Both identity failures exit 5: a
+  missing token on `restricted.sock` is `no identity`, and a token that is refused is
+  `token refused` (`agent retired` if its Agent was Retired).
 - A token holder registers once, with a Name of its choice or one given to it, and its Agent is
   bound to its Principal for good. Registering again with a token for that Principal, as after a
   restart, takes the same Agent back. It may then send, read, reply, wait and list Agents, and
