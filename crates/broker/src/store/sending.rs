@@ -8,6 +8,7 @@ use super::{
 use crate::{
     clock,
     failure::Failure,
+    identity::Session,
     reference::{ConversationRef, MessageRef},
     waits::Waits,
     wire::{
@@ -18,10 +19,15 @@ use crate::{
 use rusqlite::Transaction;
 
 impl Store {
-    pub(crate) fn send(&self, request: &Send, waits: &Waits) -> Result<Sent, Failure> {
+    pub(crate) fn send(
+        &self,
+        request: &Send,
+        session: &Session,
+        waits: &Waits,
+    ) -> Result<Sent, Failure> {
         let now = clock::now()?;
-        let sent = self.command(&request.session, now, |transaction| {
-            let sender = agents::registered(transaction, &request.session, now)?;
+        let sent = self.command(session, now, |transaction| {
+            let sender = agents::registered(transaction, session, now)?;
             if let Some(stored) = messages::stored(transaction, &request.id)? {
                 return result_of(stored, request, &sender, transaction);
             }

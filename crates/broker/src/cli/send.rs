@@ -26,8 +26,8 @@ pub(super) struct Args {
 }
 
 pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
-    let session = Session::from_env(caller.env)?;
-    let vendor = session.vendor;
+    let session = Session::unless_token(caller.env)?;
+    let vendor = Session::kind(session.as_ref());
     let target = match Reference::find(&args.to) {
         Some(Reference::Conversation(conversation)) => Target::Conversation(conversation),
         Some(Reference::Message(message)) => {

@@ -38,6 +38,9 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     print_agents(&rows, limit, retired, out)?;
     if name.is_some() {
         for row in &rows {
+            if let Some(principal) = &row.principal {
+                writeln!(out, "\nbound to Principal {principal}")?;
+            }
             print_route(row, out)?;
             if let Some(spawn) = &row.spawn {
                 print_spawn(spawn, caller.env, out)?;

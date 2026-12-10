@@ -62,13 +62,13 @@ impl Client {
             .ok_or(Attempt::Lost)?;
         self.check_protocol(response.headers())?;
         if !response.status().is_success() {
-            // Refused before the wait began, as the token layer refuses: one Failure, whole.
+            // Refused before the wait began, as the token layer refuses: a failure, not events.
             let body = timeout_at(*heard + silence, response.into_body().collect())
                 .await
-                .map_err(|_| Attempt::Lost)?
-                .map_err(|_| Attempt::Lost)?
-                .to_bytes();
-            return serde_json::from_slice(&body)
+                .ok()
+                .and_then(Result::ok)
+                .ok_or(Attempt::Lost)?;
+            return serde_json::from_slice(&body.to_bytes())
                 .map(Err)
                 .map_err(|_| Attempt::Foreign);
         }

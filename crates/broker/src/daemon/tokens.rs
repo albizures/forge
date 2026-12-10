@@ -5,9 +5,19 @@ use super::{Shared, router::Refusal};
 use crate::{
     clock,
     failure::{Failure, Word},
-    identity::Session,
+    identity::{Reader, Session},
     store::Standing,
-    wire::{Operation, register::Register, status::Status},
+    wire::{
+        Operation,
+        agents::Agents,
+        inbox::Inbox,
+        read::{MarkRead, Read},
+        register::Register,
+        reply::Reply,
+        send::Send,
+        status::Status,
+        wait::Wait,
+    },
 };
 use axum::{
     Router,
@@ -34,7 +44,17 @@ pub(super) enum Rule {
 pub(crate) struct Bearer(pub(crate) Principal);
 
 /// What a token holder may ask for. Everything else is refused to it, on either socket.
-const TOKEN_HOLDERS_MAY: &[&str] = &[Register::PATH, Status::PATH];
+const TOKEN_HOLDERS_MAY: &[&str] = &[
+    Register::PATH,
+    Status::PATH,
+    Send::PATH,
+    Inbox::PATH,
+    Read::PATH,
+    MarkRead::PATH,
+    Reply::PATH,
+    Wait::PATH,
+    Agents::PATH,
+];
 
 #[derive(Clone)]
 struct Gate {
@@ -116,7 +136,10 @@ async fn accept(shared: &Arc<Shared>, token: String) -> Result<Principal, Failur
                     )
                     .next("stop using the broker and tell your user."))
                 }
-                Standing::Usable => Ok(principal),
+                Standing::Usable => {
+                    store.token_seen(&principal, clock::now()?)?;
+                    Ok(principal)
+                }
             }
         })
         .await
@@ -138,6 +161,18 @@ pub(super) fn session(
             Word::NoIdentity,
             "this request names no Session and carries no Identity Token.",
         )),
+    }
+}
+
+/// Who reads: the token's holder, or whom the body names. A token holder is never the Operator.
+pub(super) fn reader(bearer: Option<&Bearer>, named: Option<&Reader>) -> Result<Reader, Failure> {
+    match (bearer, named) {
+        (Some(_), Some(Reader::Operator)) => Err(Failure::refused(
+            "--operator is not for a token holder, who reads only as its own Agent.",
+        )),
+        (_, Some(Reader::Session(named))) => session(bearer, Some(named)).map(Reader::Session),
+        (_, Some(Reader::Operator)) => Ok(Reader::Operator),
+        (_, None) => session(bearer, None).map(Reader::Session),
     }
 }
 

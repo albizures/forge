@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Inbox {
-    pub(crate) session: Session,
+    /// The caller's Session, unless it holds an Identity Token, which says who it is instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) session: Option<Session>,
 }
 
 #[derive(Deserialize, Serialize)]

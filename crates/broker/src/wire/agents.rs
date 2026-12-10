@@ -33,6 +33,9 @@ pub(crate) struct AgentRow {
     pub(crate) waiting: bool,
     /// Who spawned it, if it was.
     pub(crate) parent: Option<String>,
+    /// The Principal it is bound to, if a token holder registered it.
+    #[serde(default)]
+    pub(crate) principal: Option<String>,
     /// Its Session history, the latest first, if one Name was asked for.
     pub(crate) sessions: Vec<SessionRow>,
     /// How it was spawned, if it was and one Name was asked for.
