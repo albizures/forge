@@ -58,8 +58,8 @@ fn end(start: &Start, caller: &Caller<'_>) -> Result<(), Failure> {
             headless::end(&HostGroup(group), caller.limits.grace, caller.limits.killed)
                 .map_err(|why| not_ended(&why))
         }
-        // Closing the tab ends everything that runs in it.
-        (Terminal::Herdr, None) => {
+        // Closing the tab ends everything that runs in it, in a workshop too.
+        (Terminal::Herdr, _) => {
             let (Some(socket), Some(tab)) = (&start.place.herdr_socket, &start.place.herdr_tab)
             else {
                 return Err(not_ended("crew does not know its herdr tab"));
@@ -100,13 +100,5 @@ fn end(start: &Start, caller: &Caller<'_>) -> Result<(), Failure> {
             )
             .map_err(|why| not_ended(&why))
         }
-        _ => Err(Failure::new(
-            Word::Unsupported,
-            format!(
-                "this forge-crew cannot stop {}, which runs in {}, yet.",
-                start.id,
-                super::show::place(start)
-            ),
-        )),
     }
 }

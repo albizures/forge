@@ -163,7 +163,14 @@ pub(crate) fn run(kind: Kind, args: &[OsString], env: &Env) -> Result<u8, Failur
     }
     let arguments = kind.arguments(launch.terminal, &launch.native_flags, &launch.prompt);
     if let Some(workshop) = &launch.workshop {
-        return in_workshop(kind, workshop, &launch.working_folder, &arguments, env);
+        return in_workshop(
+            kind,
+            launch.terminal,
+            workshop,
+            &launch.working_folder,
+            &arguments,
+            env,
+        );
     }
     let Some(program) = kind.find(env.get(OsStr::new("PATH")).map(OsString::as_os_str)) else {
         return Err(kind_missing(kind));
@@ -181,11 +188,14 @@ pub(crate) fn run(kind: Kind, args: &[OsString], env: &Env) -> Result<u8, Failur
     )))
 }
 
-/// Runs `workshop exec` as the launcher's child, not `exec`ed, and gives its exit code. Inside,
-/// the Kind leads its own process group, which the first line it writes names. Variables go in
-/// by name only, so that no value, the token least of all, is in any command line.
+/// Runs `workshop exec` as the launcher's child, not `exec`ed, and gives its exit code: in a
+/// herdr tab the launcher, named after the Kind, stays the pane's foreground process, so that
+/// herdr knows the Agent. Headless, the Kind leads its own process group inside, which the first
+/// line it writes names; in a tab it runs as itself, on the pane's terminal. Variables go in by
+/// name only, so that no value, the token least of all, is in any command line.
 fn in_workshop(
     kind: Kind,
+    terminal: Terminal,
     workshop: &InWorkshop,
     working_folder: &Path,
     arguments: &[String],
@@ -198,7 +208,13 @@ fn in_workshop(
         env: Some(env.clone()),
         wait: std::time::Duration::ZERO,
     };
-    let command = Workshop::launch_command(kind, arguments);
+    let command = match terminal {
+        Terminal::Headless => Workshop::launch_command(kind, arguments),
+        Terminal::Herdr => std::iter::once(kind.name())
+            .chain(arguments.iter().map(String::as_str))
+            .map(OsString::from)
+            .collect(),
+    };
     let command: Vec<&OsStr> = command.iter().map(OsString::as_os_str).collect();
     let status = Command::new(&workshop.program)
         .args(reach.exec_args(Some(working_folder), &workshop.forward, &command))

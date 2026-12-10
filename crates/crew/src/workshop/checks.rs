@@ -21,6 +21,8 @@ pub(crate) struct Asked<'a> {
     /// The account folder chosen, or none for the Kind's own default inside.
     pub(crate) account_folder: Option<&'a Path>,
     pub(crate) config: &'a Config,
+    /// The socket of the herdr the Agent is shown in, or none for a headless one.
+    pub(crate) herdr_socket: Option<&'a Path>,
     pub(crate) env: &'a Env,
     pub(crate) wait: Duration,
 }
@@ -29,8 +31,9 @@ pub(crate) struct Asked<'a> {
 /// 1. it exists and is Ready;
 /// 2. each tunnel the config requires: its host endpoint exists, the workshop's definition gives
 ///    that `system` slot that endpoint, and `workshop connections` shows it connected;
-/// 3. the working folder and the account folder exist inside;
-/// 4. the Kind is on `PATH` inside.
+/// 3. for a herdr tab, a tunnel whose host endpoint is the herdr's socket is connected;
+/// 4. the working folder and the account folder exist inside;
+/// 5. the Kind is on `PATH` inside.
 pub(crate) fn check(asked: &Asked<'_>) -> Result<Workshop, Failure> {
     let name = asked.name;
     let program = find(
@@ -65,6 +68,7 @@ pub(crate) fn check(asked: &Asked<'_>) -> Result<Workshop, Failure> {
     };
     ready(&workshop)?;
     tunnels(&workshop, asked)?;
+    herdr(&workshop, asked)?;
     inside(&workshop, asked)?;
     Ok(workshop)
 }
@@ -138,16 +142,7 @@ fn tunnels(workshop: &Workshop, asked: &Asked<'_>) -> Result<(), Failure> {
     }
     let name = &workshop.name;
     let definition_path = definition(&workshop.project, name);
-    let slots = std::fs::read_to_string(&definition_path)
-        .map_err(|error| error.to_string())
-        .and_then(|text| system_slots(&text))
-        .map_err(|why| {
-            refused(format!(
-                "workshop {name}'s definition {} cannot be read ({}).",
-                printable(&definition_path.to_string_lossy()),
-                printable(&why)
-            ))
-        })?;
+    let slots = defined(workshop)?;
     let mut connections = None;
     for tunnel in &asked.config.tunnels {
         let slot = &tunnel.slot;
@@ -190,6 +185,66 @@ fn tunnels(workshop: &Workshop, asked: &Asked<'_>) -> Result<(), Failure> {
         }
     }
     Ok(())
+}
+
+/// The `system` SDK's tunnel slots the workshop's definition gives, with their endpoints as
+/// written.
+fn defined(workshop: &Workshop) -> Result<Vec<(String, String)>, Failure> {
+    let path = definition(&workshop.project, &workshop.name);
+    std::fs::read_to_string(&path)
+        .map_err(|error| error.to_string())
+        .and_then(|text| system_slots(&text))
+        .map_err(|why| {
+            refused(format!(
+                "workshop {}'s definition {} cannot be read ({}).",
+                workshop.name,
+                printable(&path.to_string_lossy()),
+                printable(&why)
+            ))
+        })
+}
+
+/// For a herdr tab (check 3), a connected tunnel whose host endpoint is the herdr's socket, so
+/// that the Agent inside reaches the herdr that shows it.
+fn herdr(workshop: &Workshop, asked: &Asked<'_>) -> Result<(), Failure> {
+    let Some(socket) = asked.herdr_socket else {
+        return Ok(());
+    };
+    let name = &workshop.name;
+    let shown = printable(&socket.to_string_lossy());
+    let same = |endpoint: &Path| {
+        endpoint == socket
+            || matches!(
+                (endpoint.canonicalize(), socket.canonicalize()),
+                (Ok(endpoint), Ok(socket)) if endpoint == socket
+            )
+    };
+    let slots: Vec<String> = defined(workshop)?
+        .into_iter()
+        .filter(|(_, endpoint)| same(&expand(endpoint, asked.env)))
+        .map(|(slot, _)| slot)
+        .collect();
+    let Some(first) = slots.first() else {
+        return Err(refused(format!(
+            "workshop {name}'s definition {} gives no system tunnel slot the herdr socket {shown} \
+             as its endpoint, so the Agent could not reach herdr. Add such a slot to the \
+             definition and connect it, or start the Agent headless.",
+            printable(&definition(&workshop.project, name).to_string_lossy())
+        ))
+        .hint("forge-crew start --terminal headless"));
+    };
+    let listed = answered(workshop, workshop.connections())?;
+    if slots.iter().any(|slot| connected(&listed, name, slot)) {
+        return Ok(());
+    }
+    Err(refused(format!(
+        "the tunnel from the herdr socket {shown} to workshop {name}'s system slot {first} is \
+         not connected. Connect its plug to the slot once; the connection survives stopping the \
+         workshop."
+    ))
+    .hint(format!(
+        "workshop connect {name}/<sdk>:<plug> {name}/system:{first}"
+    )))
 }
 
 /// The `system` SDK's tunnel slots in a workshop definition, with their endpoints as written.
@@ -249,7 +304,7 @@ fn connected(listed: &str, name: &str, slot: &str) -> bool {
     })
 }
 
-/// 3 and 4. The folders and the Kind inside.
+/// 4 and 5. The folders and the Kind inside.
 fn inside(workshop: &Workshop, asked: &Asked<'_>) -> Result<(), Failure> {
     let name = &workshop.name;
     let mut folders = vec![asked.working_folder];

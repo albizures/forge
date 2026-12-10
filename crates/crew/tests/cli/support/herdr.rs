@@ -1,7 +1,7 @@
 //! A fake herdr on a socket of its own. What it answers has the form herdr 0.9.5 (protocol 22)
 //! gives. It opens one tab, `w1:t7` with pane `w1:p7`, and when asked to run a command in that
-//! pane it runs it with `sh -c` in the tab's folder and environment, and then lists an agent of
-//! the program's Kind in the pane. On cue it can refuse, lose answers, speak another protocol,
+//! pane it runs it with `sh -c` in the tab's folder and environment, with the variables herdr
+//! gives every pane, and then lists an agent of the program's Kind in the pane. On cue it can refuse, lose answers, speak another protocol,
 //! keep the pane's shell from its prompt (by the [`Shell`] it is given), run nothing, or drop the
 //! agent it shows.
 
@@ -45,6 +45,8 @@ struct State {
     running: bool,
     /// The environment a pane's shell has before the tab's own is added.
     base: BTreeMap<OsString, OsString>,
+    /// The socket it listens on, which its panes are told.
+    socket: OsString,
     /// What it ran, each leading its own process group.
     ran: Vec<Child>,
     /// Connections left open without an answer.
@@ -71,6 +73,7 @@ impl FakeHerdr {
             shell: None,
             running: true,
             base,
+            socket: socket.as_os_str().to_owned(),
             ran: Vec::new(),
             unanswered: Vec::new(),
         }));
@@ -242,6 +245,10 @@ fn run_in_pane(state: &mut State, params: &Value) {
         .args(["-c", text])
         .env_clear()
         .envs(&state.base)
+        // What herdr gives every pane.
+        .env("HERDR_ENV", "1")
+        .env("HERDR_SOCKET_PATH", &state.socket)
+        .env("HERDR_PANE_ID", PANE)
         .envs(env.map(|(name, value)| (name, value.as_str().unwrap())))
         .current_dir(tab["cwd"].as_str().unwrap())
         .process_group(0)

@@ -57,9 +57,10 @@ fn runs(shared: &Shared, start: &Start) -> Option<bool> {
                 _ => None,
             }
         }
-        // A herdr tab: whether the recorded herdr shows an agent of the Kind in the recorded
-        // pane. A pane or tab that is gone shows none; a herdr that does not say tells nothing.
-        (Terminal::Herdr, None) => {
+        // A herdr tab, on the host or in a workshop: whether the recorded herdr shows an agent of
+        // the Kind in the recorded pane. A pane or tab that is gone shows none; a herdr that does
+        // not say tells nothing.
+        (Terminal::Herdr, _) => {
             let (Some(socket), Some(pane)) = (&start.place.herdr_socket, &start.place.herdr_pane)
             else {
                 return None;
@@ -88,7 +89,6 @@ fn runs(shared: &Shared, start: &Start) -> Option<bool> {
                 )
                 .ok()
         }
-        (Terminal::Herdr, Some(_)) => None,
     }
 }
 

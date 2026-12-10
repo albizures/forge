@@ -136,7 +136,14 @@ fn begin(args: &Args, caller: &Caller<'_>) -> Result<Start, Failure> {
         .ok_or_else(|| Failure::refused(paths::NO_DIRECTORY))
         .and_then(|directory| caller.absolute(&directory))?;
     let config = Config::read(&directory)?;
-    let workshop = workshop(args, caller, &working_folder, &account, &config)?;
+    let workshop = workshop(
+        args,
+        caller,
+        &working_folder,
+        &account,
+        &config,
+        herdr.as_ref(),
+    )?;
     let client = caller.client()?;
 
     let reserved = client.call(&Reserve {
@@ -194,7 +201,7 @@ fn begin(args: &Args, caller: &Caller<'_>) -> Result<Start, Failure> {
 }
 
 /// What the Isolation asks of the Caller's side: on the host, the Kind on `PATH` (in a workshop,
-/// it must be on `PATH` inside instead); in a workshop, a headless Terminal for now.
+/// it must be on `PATH` inside instead).
 fn isolation(args: &Args, caller: &Caller<'_>) -> Result<(), Failure> {
     match args.isolation {
         Isolation::None => {
@@ -203,26 +210,19 @@ fn isolation(args: &Args, caller: &Caller<'_>) -> Result<(), Failure> {
                 return Err(launcher::kind_missing(args.kind));
             }
         }
-        Isolation::Workshop(_) if args.terminal == Terminal::Herdr => {
-            return Err(Failure::new(
-                Word::Unsupported,
-                "this forge-crew cannot start an Agent in a herdr tab in a workshop yet; start \
-                 it headless.",
-            )
-            .hint("forge-crew start --terminal headless"));
-        }
         Isolation::Workshop(_) => {}
     }
     Ok(())
 }
 
-/// For a workshop, its checks, and the workshop ready to start an Agent in.
+/// For a workshop, its checks (with a tunnel to the herdr for a tab), and the workshop ready to start an Agent in.
 fn workshop(
     args: &Args,
     caller: &Caller<'_>,
     working_folder: &Path,
     account: &Account,
     config: &Config,
+    herdr: Option<&Choice>,
 ) -> Result<Option<Workshop>, Failure> {
     let Isolation::Workshop(name) = &args.isolation else {
         return Ok(None);
@@ -233,6 +233,7 @@ fn workshop(
         working_folder,
         account_folder: account.chosen.as_deref(),
         config,
+        herdr_socket: herdr.map(|choice| Path::new(&choice.socket)),
         env: caller.env,
         wait: caller.limits.workshop,
     })
@@ -283,7 +284,7 @@ fn launch(
         name: workshop.name.clone(),
         project: workshop.project.clone(),
         program: workshop.program.clone(),
-        forward: forwarded(&agent, config, caller.env),
+        forward: forwarded(&agent, args.terminal, config, caller.env),
     });
     let launch_file = LaunchFile {
         kind: args.kind,
@@ -356,12 +357,21 @@ fn launch(
 }
 
 /// The names of the variables a workshop Agent gets, whose values are in the launcher's
-/// environment: the Agent's own, the account variable chosen and the config's, and
-/// `FORGE_PROFILE` when the Caller has it.
-fn forwarded(agent: &[(&str, &str)], config: &Config, env: &Env) -> Vec<String> {
+/// environment: the Agent's own, the account variable chosen and the config's, `FORGE_PROFILE`
+/// when the Caller has it, and in a herdr tab those herdr gives its pane, so that herdr knows the
+/// Agent inside.
+fn forwarded(
+    agent: &[(&str, &str)],
+    terminal: Terminal,
+    config: &Config,
+    env: &Env,
+) -> Vec<String> {
     let mut names: Vec<String> = agent.iter().map(|(name, _)| (*name).to_owned()).collect();
     if env.contains_key(OsStr::new("FORGE_PROFILE")) {
         names.push("FORGE_PROFILE".to_owned());
+    }
+    if terminal == Terminal::Herdr {
+        names.extend(HERDR_VARIABLES.map(str::to_owned));
     }
     for (name, _) in &config.workshop_env {
         if !names.contains(name) {
@@ -371,6 +381,9 @@ fn forwarded(agent: &[(&str, &str)], config: &Config, env: &Env) -> Vec<String> 
     names.dedup();
     names
 }
+
+/// What herdr gives the pane it runs the launcher in.
+const HERDR_VARIABLES: [&str; 3] = ["HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_PANE_ID"];
 
 /// What a tab's environment gets: the Agent's variables (with any account folder chosen), the
 /// Caller's other `FORGE_*` variables and the Kind's account variable, as the Caller has them. herdr takes text, so a value that is

@@ -335,27 +335,6 @@ fn without_the_workshop_program_nothing_starts_in_a_workshop() {
 }
 
 #[test]
-fn a_herdr_tab_in_a_workshop_is_not_supported_yet() {
-    let (world, workshop) = world();
-    let message = world
-        .person()
-        .run(&[
-            "start",
-            "claude",
-            "--label",
-            "tab",
-            "--isolation",
-            "workshop:dev",
-        ])
-        .refused(6, "unsupported");
-    assert!(
-        message.ends_with("hint: forge-crew start --terminal headless\n"),
-        "{message}"
-    );
-    assert!(workshop.calls().is_empty());
-}
-
-#[test]
 fn an_isolation_that_is_none_of_these_is_a_usage_error() {
     let world = World::new();
     let message = world

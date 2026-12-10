@@ -13,6 +13,7 @@ mod start_herdr;
 mod start_rules;
 mod start_states;
 mod start_workshop;
+mod start_workshop_herdr;
 mod support;
 mod unavailable;
 mod up;
