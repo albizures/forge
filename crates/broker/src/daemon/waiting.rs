@@ -2,6 +2,7 @@
 use super::Shared;
 use crate::{
     failure::Failure,
+    identity::Session,
     reference::{MessageRef, Reference},
     store::Whom,
     wire::wait::{Event, Wait, Waited},
@@ -36,12 +37,13 @@ pub(super) struct Waiting {
 
 impl Waiting {
     /// Answers with events until the wait ends, its caller goes or the daemon stops.
-    pub(super) fn answer(self, request: Wait) -> Response {
+    /// The wait acts through this Session, whichever source it came from.
+    pub(super) fn answer(self, request: Wait, session: Session) -> Response {
         let (events, body) = mpsc::channel(1);
         let mut stopping = self.stopping.clone();
         tokio::spawn(async move {
             let returned = tokio::select! {
-                returned = self.pending(&request, &events) => returned,
+                returned = self.pending(&request, &session, &events) => returned,
                 () = events.closed() => return,
                 // The answer breaks off, and the caller asks the next daemon.
                 _ = stopping.changed() => return,
@@ -63,12 +65,11 @@ impl Waiting {
     async fn pending(
         &self,
         request: &Wait,
+        session: &Session,
         events: &mpsc::Sender<Bytes>,
     ) -> Result<Waited, Failure> {
         let deadline = Instant::now() + Duration::from_millis(request.milliseconds);
-        let Wait {
-            session, targets, ..
-        } = request;
+        let Wait { targets, .. } = request;
         let agent = if let Some(agent) = &request.agent {
             agent.clone()
         } else {

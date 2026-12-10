@@ -3,8 +3,9 @@ use super::{Store, agents, calls, conversations::UNREAD};
 use crate::{
     clock,
     failure::Failure,
+    identity::Session,
     reference::ConversationRef,
-    wire::inbox::{Inbox, Listed, UnreadConversation},
+    wire::inbox::{Listed, UnreadConversation},
 };
 use rusqlite::Transaction;
 
@@ -12,10 +13,10 @@ use rusqlite::Transaction;
 const PREVIEW: usize = 60;
 
 impl Store {
-    pub(crate) fn inbox(&self, request: &Inbox) -> Result<Listed, Failure> {
+    pub(crate) fn inbox(&self, session: &Session) -> Result<Listed, Failure> {
         let now = clock::now()?;
-        self.command(&request.session, now, |transaction| {
-            let acting = agents::registered(transaction, &request.session, now)?;
+        self.command(session, now, |transaction| {
+            let acting = agents::registered(transaction, session, now)?;
             Ok(Listed {
                 unread: unread(transaction, &acting.agent)?,
                 owed: calls::owed(transaction, &acting.agent, None)?,
