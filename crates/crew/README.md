@@ -13,17 +13,58 @@ Token, and records every Start. It is a Tool of the Forge family, named `crew`, 
 ([ADR-0006](../../docs/adr/0006-one-identity-token-for-every-tool.md)). It never names or calls
 another Tool.
 
-This release holds the daemon, its store and its signing key. Starting Agents comes next.
+This release starts Agents headless on the host. Starting in a herdr tab and in a Workshop come
+next.
 
 The daemon is `forge-crew daemon run`, kept running by forgeup or by a supervisor of your own. No
 other command starts it. It alone opens the database and holds the signing key; the CLI is its
 client.
 
 Everything is kept in one directory: the socket `crew.sock`, the lock `crew.lock`, the database
-`crew.sqlite3`, `backups/`, `set-aside/` and the signing key `identity.key`. Under forgeup it is
+`crew.sqlite3`, `backups/`, `set-aside/`, the signing key `identity.key`, each headless Start's log
+in `logs/`, the transient launch files in `launches/` and the Kind launchers in `launchers/`. Under forgeup it is
 the Profile's, by default `~/.local/share/forge/profiles/default/crew/`. Run by hand, it is
 `FORGE_CREW_DIR`, else `~/.local/share/forge-crew`. `FORGE_CREW_LOG` sets how much the daemon logs:
 `off`, `error`, `warn`, `info` (the default), `debug` or `trace`.
+
+## Starting an Agent
+
+```sh
+forge-crew start claude --label lint --terminal headless --cwd ~/work/app --prompt-file - -- --model sonnet <<'EOF'
+Lint the app and report what you found.
+EOF
+```
+
+The daemon reserves the Start (`s1`, `s2`, …), makes a new Principal for it and signs its Identity
+Token. The CLI then launches the Agent itself, in your own environment, so that it has your
+toolchains and account folder; the daemon never runs one. The Agent's environment also holds
+`FORGE_IDENTITY` (its token), `FORGE_CREW_LABEL` and `FORGE_CREW_START`. Everything after `--` is
+passed to the Kind as its own flags; they are stored, shown, and stay in your shell history.
+`--prompt <text>` or `--prompt-file <path|->` give the first prompt, passed unchanged.
+
+Every Start runs crew's own launcher, a link in `launchers/` named after the Kind. The CLI writes the
+Kind, Terminal, working folder, flags and prompt to an owner-only file in `launches/`; the launcher
+deletes it before it runs anything and then runs the Kind. The token is never in a file or a
+command line, and crew stores no token, prompt or key in its database.
+
+Headless, the Agent runs the Kind's one-shot mode (`-p <prompt>`) in a session and process group of
+its own, with no input and its output appended to `logs/s<n>.log`, so that it outlives your shell,
+the CLI and the daemon. `start` prints the Start id and its State:
+
+- `started`: the process is alive just after launch, or it wrote to its log and ended at once;
+- `failed` (exit 1): it ended at once with nothing logged, with its exit status, and nothing runs;
+- `uncertain` (exit 7): it may be running, but crew cannot tell. Look with `show` before starting it
+  again.
+
+`start` can widen permissions and multiply Agents, so keep it off permission allowlists.
+
+```sh
+forge-crew show s1        # one Start: Principal, Caller, Place, folder, flags, times, State
+forge-crew agents [--all] # the Running Agents, or every Start
+forge-crew logs lint [--follow]
+```
+
+`show` and `logs` take a Start id or a Label, which means that Label's latest Start.
 
 ## The signing key
 
@@ -93,6 +134,11 @@ also `{"error":{"word":"…","message":"…"}}` on standard output.
 | `usage` | 2 | the arguments are not a command, or `FORGE_CREW_LOG` is no level |
 | `operator-only` | 1 | `identity rotate` without `--operator`, or with `AI_AGENT` set |
 | `key-unusable` | 1 | `daemon run`: `identity.key` can't be read or holds no `k4.secret` |
+| `unknown-start` | 1 | no Start has the id or the Label given |
+| `kind-missing` | 1 | `start`: the Kind's program is not on `PATH` |
+| `folder-missing` | 1 | `start`: the working folder does not exist or is no folder |
+| `failed` | 1 | `start`: the Start failed, and nothing of it runs |
+| `uncertain` | 7 | `start`: the Agent may be running, but crew cannot tell |
 | `daemon-unavailable` | 6 | no daemon could be reached, or it closed the connection before answering |
 | `version-mismatch` | 6 | the CLI and the daemon speak different protocols |
 | `storage-error` | 6 | the daemon could not use its database or keep its key, such as on a full disk |

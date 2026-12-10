@@ -6,6 +6,8 @@ mod contract;
 mod daemon_status;
 mod identity;
 mod running_daemon;
+mod start_headless;
+mod start_states;
 mod support;
 mod unavailable;
 mod versions;

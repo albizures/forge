@@ -1,0 +1,273 @@
+//! `forge-crew start`: the CLI checks, the daemon reserves the Start and signs its token, the CLI
+//! launches the Agent in the Caller's own environment and settles the Start (ADR-0002).
+use super::{Caller, Stopped, show};
+use crate::{
+    failure::{Failure, Word},
+    headless::{self, Became},
+    ids,
+    kind::{Kind, Terminal},
+    launcher::{self, LaunchFile},
+    paths,
+    wire::starts::{self, Place, ReportPlace, Reserve, Settle, Settled, Start},
+};
+use std::{
+    ffi::{OsStr, OsString},
+    io::Read,
+    path::{Path, PathBuf},
+};
+
+#[derive(clap::Args)]
+pub(super) struct Args {
+    /// The Agent Kind to start
+    #[arg(value_enum)]
+    kind: Kind,
+    /// The Agent's Label: short, lowercase letters, digits and dashes
+    #[arg(long)]
+    label: String,
+    /// The Agent's working folder [default: the current folder]
+    #[arg(long, value_name = "FOLDER")]
+    cwd: Option<PathBuf>,
+    /// How the Agent is shown
+    #[arg(long, value_enum, default_value = "herdr")]
+    terminal: Terminal,
+    /// The Agent's first prompt [default: none]
+    #[arg(long, value_name = "TEXT", conflicts_with = "prompt_file")]
+    prompt: Option<String>,
+    /// Read the first prompt from a file, or from standard input with -
+    #[arg(long, value_name = "PATH|-")]
+    prompt_file: Option<PathBuf>,
+    /// The Kind's own flags, after --. They are stored and shown, and stay in shell history
+    #[arg(last = true, value_name = "NATIVE FLAGS")]
+    native_flags: Vec<String>,
+}
+
+pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    // The checks, before any Start exists.
+    let working_folder = working_folder(args, caller)?;
+    let path = caller.env.get(OsStr::new("PATH")).map(OsString::as_os_str);
+    if args.kind.find(path).is_none() {
+        return Err(launcher::kind_missing(args.kind).into());
+    }
+    if args.terminal == Terminal::Herdr {
+        return Err(Failure::new(
+            Word::Unsupported,
+            "this forge-crew cannot start an Agent in a herdr tab yet.",
+        )
+        .hint("forge-crew start --terminal headless")
+        .into());
+    }
+    let prompt = prompt(args, caller)?;
+    let directory = paths::directory(caller.env)
+        .ok_or_else(|| Failure::refused(paths::NO_DIRECTORY))
+        .and_then(|directory| caller.absolute(&directory))?;
+    let client = caller.client()?;
+
+    let reserved = client.call(&Reserve {
+        request_key: ids::uuid()?,
+        kind: args.kind,
+        label: args.label.clone(),
+        terminal: args.terminal,
+        workshop: None,
+        working_folder: text(&working_folder)?,
+        native_flags: args.native_flags.clone(),
+        account_folder: None,
+        caller: who(caller),
+    })?;
+    let start = reserved.start;
+
+    let became = match launch(
+        args,
+        caller,
+        &directory,
+        &working_folder,
+        &prompt,
+        &start,
+        &reserved.token,
+    ) {
+        Ok(became) => became,
+        // Nothing ran: the Start fails with the reason.
+        Err(Launched::Not(failure)) => Became {
+            state: Settled::Failed,
+            reason: Some(failure.message),
+        },
+        Err(Launched::Unrecorded(failure)) => {
+            return Err(Failure::new(
+                Word::Uncertain,
+                format!(
+                    "{} may be running, but crew could not record where: {}",
+                    start.id, failure.message
+                ),
+            )
+            .hint(format!("forge-crew show {}", start.id))
+            .into());
+        }
+    };
+    let settled = client.call(&Settle {
+        start: start.id.clone(),
+        state: became.state,
+        reason: became.reason,
+    })?;
+    report(&settled, caller)
+}
+
+/// Why a launch went no further.
+enum Launched {
+    /// Before anything ran.
+    Not(Failure),
+    /// After the Agent may have started, with its Place handle unrecorded.
+    Unrecorded(Failure),
+}
+
+fn launch(
+    args: &Args,
+    caller: &Caller<'_>,
+    directory: &Path,
+    working_folder: &Path,
+    prompt: &str,
+    start: &Start,
+    token: &str,
+) -> Result<Became, Launched> {
+    let launcher = launcher::link(directory, args.kind).map_err(Launched::Not)?;
+    let launch_file = LaunchFile {
+        kind: args.kind,
+        terminal: args.terminal,
+        working_folder: working_folder.to_owned(),
+        native_flags: args.native_flags.clone(),
+        prompt: prompt.to_owned(),
+    }
+    .write(directory, &start.id)
+    .map_err(Launched::Not)?;
+    let mut env: Vec<(OsString, OsString)> = caller
+        .env
+        .iter()
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect();
+    env.extend([
+        ("FORGE_IDENTITY".into(), token.into()),
+        ("FORGE_CREW_LABEL".into(), start.label.clone().into()),
+        ("FORGE_CREW_START".into(), start.id.clone().into()),
+    ]);
+    let client = caller.client().map_err(Launched::Unrecorded)?;
+    headless::launch(
+        &headless::Launch {
+            directory,
+            start: &start.id,
+            launcher: &launcher,
+            file: &launch_file,
+            env,
+            at_once: caller.limits.at_once,
+        },
+        |place: Place| {
+            client
+                .call(&ReportPlace {
+                    start: start.id.clone(),
+                    place,
+                })
+                .map(drop)
+        },
+    )
+    .map_err(Launched::Unrecorded)
+}
+
+/// Prints the Start and its State. A Start that failed, or may not run, is a failure.
+fn report(start: &Start, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    let reason = start.reason.as_deref().unwrap_or("crew was not told why");
+    match start.state {
+        starts::State::Failed => Err(Failure::new(
+            Word::Failed,
+            format!("{} failed, and nothing of it runs: {reason}.", start.id),
+        )
+        .hint(format!("forge-crew show {}", start.id))
+        .into()),
+        starts::State::Uncertain | starts::State::Reserved => Err(Failure::new(
+            Word::Uncertain,
+            format!(
+                "{} may be running, but crew cannot tell: {reason}.",
+                start.id
+            ),
+        )
+        .hint(format!("forge-crew show {}", start.id))
+        .into()),
+        _ => caller.show(
+            &starts::Shown {
+                start: start.clone(),
+            },
+            || {
+                format!(
+                    "{} {} in {}\n",
+                    start.id,
+                    start.state.name(),
+                    show::place(start)
+                )
+            },
+        ),
+    }
+}
+
+/// The working folder: `--cwd`, else the current folder. It must be a folder that exists.
+fn working_folder(args: &Args, caller: &Caller<'_>) -> Result<PathBuf, Failure> {
+    let given = caller.absolute(args.cwd.as_deref().unwrap_or(Path::new(".")))?;
+    let missing = |why: String| {
+        Failure::new(
+            Word::FolderMissing,
+            format!(
+                "the working folder {} {why}.",
+                paths::shown(&given, caller.env)
+            ),
+        )
+    };
+    let folder = given
+        .canonicalize()
+        .map_err(|error| missing(format!("cannot be found ({error})")))?;
+    if !folder.is_dir() {
+        return Err(missing("is no folder".to_owned()));
+    }
+    Ok(folder)
+}
+
+/// The first prompt, exactly as given: `--prompt`, a file or standard input, else none.
+fn prompt(args: &Args, caller: &Caller<'_>) -> Result<String, Failure> {
+    let unreadable = |error: &dyn std::fmt::Display| {
+        Failure::refused(format!("the prompt cannot be read ({error})."))
+    };
+    if let Some(prompt) = &args.prompt {
+        return Ok(prompt.clone());
+    }
+    match args.prompt_file.as_deref() {
+        None => Ok(String::new()),
+        Some(path) if path == Path::new("-") => {
+            let mut prompt = String::new();
+            std::io::stdin()
+                .read_to_string(&mut prompt)
+                .map_err(|error| unreadable(&error))?;
+            Ok(prompt)
+        }
+        Some(path) => {
+            std::fs::read_to_string(caller.absolute(path)?).map_err(|error| unreadable(&error))
+        }
+    }
+}
+
+/// Who asks: a host agent when `AI_AGENT` is set, else the Operator.
+fn who(caller: &Caller<'_>) -> starts::Caller {
+    if caller.env.contains_key(OsStr::new("AI_AGENT")) {
+        starts::Caller::HostAgent {
+            session: None,
+            unchecked_token: false,
+        }
+    } else {
+        starts::Caller::Operator
+    }
+}
+
+fn text(path: &Path) -> Result<String, Failure> {
+    path.to_str().map(str::to_owned).ok_or_else(|| {
+        Failure::new(
+            Word::FolderMissing,
+            format!(
+                "the working folder {} cannot be carried as text.",
+                paths::printable(&path.to_string_lossy())
+            ),
+        )
+    })
+}

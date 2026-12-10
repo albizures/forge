@@ -11,6 +11,11 @@ pub struct Limits {
     pub database: Duration,
     /// How long a stopping daemon lets commands it has received finish.
     pub drain: Duration,
+    /// How long after a headless launch an Agent that ends with nothing logged counts as never
+    /// started: `start` waits this long before it says started.
+    pub at_once: Duration,
+    /// How often `logs --follow` looks for more.
+    pub follow: Duration,
 }
 
 impl Default for Limits {
@@ -19,6 +24,8 @@ impl Default for Limits {
             unavailable: Duration::from_secs(5),
             database: Duration::from_secs(5),
             drain: Duration::from_secs(1),
+            at_once: Duration::from_millis(500),
+            follow: Duration::from_millis(200),
         }
     }
 }

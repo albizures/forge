@@ -6,6 +6,7 @@ mod listener;
 pub(crate) mod log;
 mod peer;
 mod router;
+mod starts;
 
 use crate::{
     build::Build,
@@ -53,12 +54,10 @@ struct Running {
 
 /// What operations act on.
 struct Shared {
-    #[expect(
-        dead_code,
-        reason = "held for the daemon's run; the Start operations use it"
-    )]
     store: Store,
     signing: Signing,
+    /// The daemon's directory, which holds the per-Start logs.
+    directory: PathBuf,
 }
 
 impl Daemon {
@@ -107,11 +106,16 @@ impl Daemon {
             started: clock::now()?,
             directory: directory.to_string_lossy().into_owned(),
         };
+        let shared = Shared {
+            store,
+            signing,
+            directory,
+        };
         let (stop, stopped) = oneshot::channel();
         let server = runtime.spawn(
             axum::serve(
                 listener::OwnerOnly::new(listener),
-                router::router(status, Shared { store, signing }),
+                router::router(status, shared),
             )
             .with_graceful_shutdown(async {
                 // A dropped sender also means stop.

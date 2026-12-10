@@ -5,13 +5,14 @@ use crate::{
     paths::KEY,
     wire::identity::PublicKey,
 };
-use forge_identity::SecretKey;
+use forge_identity::{Claims, SecretKey};
 use std::{
     fs::{self, File, OpenOptions},
     io::{ErrorKind, Write},
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
+    time::SystemTime,
 };
 
 pub(crate) struct Signing {
@@ -47,6 +48,20 @@ impl Signing {
     /// The public half of the key that signs now.
     pub(crate) fn public_key(&self) -> PublicKey {
         shown(&self.key())
+    }
+
+    /// Signs an Identity Token naming the Principal and the Start it was made for, with no expiry.
+    pub(crate) fn sign(&self, principal: &str, start: &str) -> Result<String, Failure> {
+        let principal = principal.parse().map_err(|error| {
+            Failure::new(Word::Unknown, format!("no token was signed ({error})."))
+        })?;
+        let claims = Claims {
+            principal,
+            start: Some(start.to_owned()),
+            expires: None,
+        };
+        forge_identity::sign(&self.key(), &claims, SystemTime::now())
+            .map_err(|error| Failure::new(Word::Unknown, format!("no token was signed ({error}).")))
     }
 
     /// Replaces the key with a new one, at once, and returns the old and the new public keys. If
