@@ -12,7 +12,9 @@ pub(crate) const PAGE: usize = 24 * 1024;
 /// Asks for Messages. Moves nothing.
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Read {
-    pub(crate) reader: Reader,
+    /// Who reads, unless the caller holds an Identity Token, which says who it is instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reader: Option<Reader>,
     pub(crate) what: What,
 }
 
@@ -57,7 +59,9 @@ impl Operation for Read {
 /// Moves the reader's Read Position forward to a Message it has printed.
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct MarkRead {
-    pub(crate) session: Session,
+    /// The caller's Session, unless it holds an Identity Token, which says who it is instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) session: Option<Session>,
     pub(crate) through: MessageRef,
 }
 

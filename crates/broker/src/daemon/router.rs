@@ -60,33 +60,38 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
             Ok(registered)
         },
     );
-    let routes = add(routes, |shared, request: &wire::agents::Agents| {
+    let routes = add_as(routes, |shared, request: &wire::agents::Agents, _| {
         let (name, since) = (request.name.as_deref(), clock::now()?);
         shared.check(&Whom::Listed(name));
         shared
             .store
             .agents(name, request.retired, since, &shared.waits)
     });
-    let routes = add(routes, |shared, request: &wire::send::Send| {
-        let mut sent = shared.store.send(request, &shared.waits)?;
+    let routes = add_as(routes, |shared, request: &wire::send::Send, bearer| {
+        let session = tokens::session(bearer, request.session.as_ref())?;
+        let mut sent = shared.store.send(request, &session, &shared.waits)?;
         shared.check(&Whom::SentTo(&request.id));
         sent.sighting = known(shared, &request.id);
         Ok(sent)
     });
-    let routes = add(routes, |shared, request: &wire::reply::Reply| {
-        let mut replied = shared.store.reply(request, &shared.waits)?;
+    let routes = add_as(routes, |shared, request: &wire::reply::Reply, bearer| {
+        let session = tokens::session(bearer, request.session.as_ref())?;
+        let mut replied = shared.store.reply(request, &session, &shared.waits)?;
         replied.sighting = known(shared, &request.id);
         Ok(replied)
     });
-    let routes = add(routes, |shared, request: &wire::read::Read| {
-        shared.store.messages(request)
+    let routes = add_as(routes, |shared, request: &wire::read::Read, bearer| {
+        let reader = tokens::reader(bearer, request.reader.as_ref())?;
+        shared.store.messages(&request.what, &reader)
     });
-    let routes = add(routes, |shared, request: &wire::read::MarkRead| {
-        shared.store.mark_read(request)
+    let routes = add_as(routes, |shared, request: &wire::read::MarkRead, bearer| {
+        let session = tokens::session(bearer, request.session.as_ref())?;
+        shared.store.mark_read(request, &session)
     });
-    let routes = add(routes, |shared, request: &wire::inbox::Inbox| {
-        shared.check(&Whom::AwaitedBy(&request.session));
-        shared.store.inbox(request)
+    let routes = add_as(routes, |shared, request: &wire::inbox::Inbox, bearer| {
+        let session = tokens::session(bearer, request.session.as_ref())?;
+        shared.check(&Whom::AwaitedBy(&session));
+        shared.store.inbox(&session)
     });
     let routes = add(routes, |shared, request: &wire::spawn::Instructions| {
         shared.store.instructions(request)
@@ -106,7 +111,15 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
     let shared = Arc::clone(&waiting.shared);
     let routes = routes.route(
         Wait::PATH,
-        post(move |Json(request): Json<Wait>| async move { waiting.answer(request) }),
+        post(
+            move |bearer: Option<Extension<Bearer>>, Json(request): Json<Wait>| async move {
+                let bearer = bearer.map(|Extension(bearer)| bearer);
+                match tokens::session(bearer.as_ref(), request.session.as_ref()) {
+                    Ok(session) => waiting.answer(request, session),
+                    Err(failure) => Refusal(failure).into_response(),
+                }
+            },
+        ),
     );
     let build = &status.build;
     let contract = forge_tool_contract::Status {
