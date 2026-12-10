@@ -10,6 +10,14 @@ use std::{
     path::Path,
 };
 
+/// Schema 1, as the broker's first release made it.
+const SCHEMA_1: [&str; 4] = [
+    include_str!("../src/store/migration/schema-1/agents.sql"),
+    include_str!("../src/store/migration/schema-1/registrations.sql"),
+    include_str!("../src/store/migration/schema-1/messages.sql"),
+    include_str!("../src/store/migration/schema-1/spawns.sql"),
+];
+
 /// The broker's store states, made from a database a daemon of this build created.
 struct BrokerStore;
 
@@ -59,9 +67,22 @@ impl Scenarios for BrokerStore {
         .unwrap();
     }
 
-    // `failing_migration` keeps the default, which skips its check: schema 1 is the only schema
-    // and has no migration steps, so no store's migration can fail yet. The first migration step
-    // adds this scenario; until then the store's own migration tests cover exit 8.
+    /// A database of schema 1 that already has a table the step to schema 2 makes.
+    fn failing_migration(&self, dir: &Path) -> bool {
+        let connection = Connection::open(dir.join("broker.sqlite3")).unwrap();
+        for tables in SCHEMA_1 {
+            connection.execute_batch(tables).unwrap();
+        }
+        connection
+            .execute_batch("CREATE TABLE issuers (key TEXT) STRICT")
+            .unwrap();
+        connection
+            .pragma_update(None, "application_id", 0x4252_4b52)
+            .unwrap();
+        connection.pragma_update(None, "user_version", 1).unwrap();
+        connection.close().unwrap();
+        true
+    }
 }
 
 #[test]

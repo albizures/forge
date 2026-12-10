@@ -24,11 +24,12 @@ const TABLES: &[&str] = &[
     include_str!("schema/registrations.sql"),
     include_str!("schema/messages.sql"),
     include_str!("schema/spawns.sql"),
+    include_str!("schema/trust.sql"),
 ];
 
 const CURRENT: Schema = Schema {
     tables: TABLES,
-    migrations: &[],
+    migrations: &[include_str!("migration/to-schema-2.sql")],
 };
 
 /// A schema and the way to it.
