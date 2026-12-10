@@ -147,7 +147,7 @@ impl std::error::Error for Failure {}
 mod tests {
     use super::Word;
 
-    const EVERY_WORD: [Word; 17] = [
+    const EVERY_WORD: [Word; 18] = [
         Word::Refused,
         Word::Usage,
         Word::OperatorOnly,
