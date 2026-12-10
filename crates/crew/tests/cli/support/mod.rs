@@ -1,8 +1,10 @@
 //! A daemon in a temporary directory, and callers who run the real CLI against it with a chosen
 //! working directory and environment.
 
+mod kinds;
 mod process;
 
+pub use kinds::Record;
 pub use process::DaemonProcess;
 
 use forge_crew::{Build, Daemon, DaemonConfig, Invocation, Limits};
@@ -10,6 +12,7 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     ffi::OsString,
+    io::Write,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     time::Duration,
@@ -30,9 +33,10 @@ impl World {
 
     pub fn without_daemon() -> Self {
         let root = tempfile::tempdir().unwrap();
-        for directory in ["work", "bin"] {
+        for directory in ["work", "bin", "records"] {
             std::fs::create_dir(root.path().join(directory)).unwrap();
         }
+        kinds::install(&root.path().join("bin"));
         Self { daemon: None, root }
     }
 
@@ -65,6 +69,21 @@ impl World {
         self.daemon_directory().join("crew.sock")
     }
 
+    /// The Callers' working directory.
+    pub fn work(&self) -> PathBuf {
+        self.root.path().join("work")
+    }
+
+    /// What the fake Kind started for this Start recorded, once it has.
+    #[track_caller]
+    pub fn record(&self, start: &str) -> Record {
+        Record::wait(&self.records(), start)
+    }
+
+    fn records(&self) -> PathBuf {
+        self.root.path().join("records")
+    }
+
     /// The Operator or an agent in an ordinary shell, in a directory of its own.
     pub fn person(&self) -> Caller {
         Caller {
@@ -74,9 +93,16 @@ impl World {
                 ("PATH".into(), self.root.path().join("bin").into()),
                 ("FORGE_CREW_DIR".into(), self.daemon_directory().into()),
                 ("TZ".into(), "UTC".into()),
+                ("FAKE_KIND_RECORDS".into(), self.records().into()),
             ]),
             directory: self.root.path().join("work"),
         }
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        kinds::end_all(&self.records());
     }
 }
 
@@ -108,6 +134,21 @@ impl Caller {
     /// Runs the real binary.
     pub fn run(&self, args: &[&str]) -> Ran {
         Ran::from(self.command(args).output().unwrap())
+    }
+
+    /// Runs the real binary with this on its standard input.
+    pub fn run_input(&self, args: &[&str], input: &str) -> Ran {
+        let mut child = self
+            .command(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(input.as_bytes()).unwrap();
+        drop(stdin);
+        Ran::from(child.wait_with_output().unwrap())
     }
 
     /// Runs the real binary with `--json` and returns what it printed on success.

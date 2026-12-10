@@ -5,20 +5,15 @@ mod checks;
 mod migration;
 mod open;
 mod restore;
+mod starts;
 
 pub(crate) use open::SCHEMA;
 pub(crate) use restore::{Restored, restore};
+pub(crate) use starts::Selector;
 
 use rusqlite::Connection;
 use std::sync::Mutex;
 
 pub(crate) struct Store {
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "held for the daemon's run; the Start commands use it"
-        )
-    )]
     connection: Mutex<Connection>,
 }
