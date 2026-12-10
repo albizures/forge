@@ -50,6 +50,7 @@ mod storage;
 mod support;
 mod takeover;
 mod transport;
+mod trust;
 mod versions;
 mod wait_ended;
 mod wait_hints;

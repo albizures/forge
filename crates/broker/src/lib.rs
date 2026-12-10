@@ -15,6 +15,7 @@ mod failure;
 mod herdr;
 mod identity;
 mod ids;
+mod issuers;
 mod limits;
 mod name;
 mod native;

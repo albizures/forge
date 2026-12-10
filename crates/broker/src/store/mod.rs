@@ -4,6 +4,7 @@ mod calls;
 mod checks;
 mod conversations;
 mod inbox;
+mod issuers;
 mod messages;
 mod migration;
 mod open;

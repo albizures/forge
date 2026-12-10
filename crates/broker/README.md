@@ -98,6 +98,22 @@ EOF
   `spawn` runs, so its `forge-broker` reaches the same broker. A relative `FORGE_BROKER_DIR` is made
   absolute first.
 
+## Trusted Issuers
+
+The broker keeps, in its database, the Issuers whose Identity Tokens it accepts. Only you manage
+them, and each change counts from the next request on, with no restart:
+
+```sh
+forge-broker trust add k4.public.AAAA --nickname crew --operator
+forge-broker trust list --operator
+forge-broker trust remove crew --operator
+```
+
+- `add` takes the Issuer's public key, PASERK `k4.public`, and refuses one already trusted or a
+  nickname already taken.
+- `list` shows each Issuer's key id (`k4.pid`), nickname and when it was added. `remove` takes the
+  key, the key id or the nickname.
+
 ## Upgrade
 
 In a clean checkout of `main`:
