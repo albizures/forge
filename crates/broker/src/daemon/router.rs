@@ -5,6 +5,7 @@ use super::{
     waiting::Waiting,
 };
 use crate::{
+    blocks,
     build::Build,
     clock,
     failure::{Failure, Word},
@@ -12,6 +13,7 @@ use crate::{
     store::{Accepted, Found, Whom},
     wire::{
         self, COMMIT_HEADER, Operation, PROTOCOL_HEADER,
+        block::{BlockAdd, BlockList, BlockRemove},
         register::Running,
         sighting::Sighting,
         spawn::Spawn,
@@ -92,6 +94,7 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
         shared.store.instructions(request)
     });
     let routes = trust(routes);
+    let routes = block(routes);
     let routes = routes.route(
         Spawn::PATH,
         post(
@@ -149,6 +152,25 @@ fn trust(routes: Router<Arc<Shared>>) -> Router<Arc<Shared>> {
     });
     add(routes, |shared, TrustList {}: &TrustList| {
         shared.store.issuers()
+    })
+}
+
+/// The Operator's commands on the Principals whose tokens broker refuses.
+fn block(routes: Router<Arc<Shared>>) -> Router<Arc<Shared>> {
+    let routes = add(routes, |shared, request: &BlockAdd| {
+        let principal = blocks::principal(&request.principal)?;
+        let added = shared.store.block(&principal, clock::now()?)?;
+        tracing::info!(principal = %principal, "blocked a Principal");
+        Ok(added)
+    });
+    let routes = add(routes, |shared, request: &BlockRemove| {
+        let principal = blocks::principal(&request.principal)?;
+        let removed = shared.store.unblock(&principal)?;
+        tracing::info!(principal = %principal, "no longer blocks a Principal");
+        Ok(removed)
+    });
+    add(routes, |shared, BlockList {}: &BlockList| {
+        shared.store.blocked()
     })
 }
 

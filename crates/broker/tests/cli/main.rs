@@ -2,6 +2,7 @@
 #![cfg(unix)]
 
 mod agents;
+mod block;
 mod calls;
 mod contract;
 mod conversations;

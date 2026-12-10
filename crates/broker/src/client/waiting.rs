@@ -62,7 +62,15 @@ impl Client {
             .ok_or(Attempt::Lost)?;
         self.check_protocol(response.headers())?;
         if !response.status().is_success() {
-            return Err(Attempt::Foreign);
+            // Refused before the wait began, as the token layer refuses: one Failure, whole.
+            let body = timeout_at(*heard + silence, response.into_body().collect())
+                .await
+                .map_err(|_| Attempt::Lost)?
+                .map_err(|_| Attempt::Lost)?
+                .to_bytes();
+            return serde_json::from_slice(&body)
+                .map(Err)
+                .map_err(|_| Attempt::Foreign);
         }
         let mut events = response.into_body();
         let mut unfinished = Vec::new();
