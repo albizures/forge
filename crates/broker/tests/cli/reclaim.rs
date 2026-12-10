@@ -97,6 +97,24 @@ fn a_host_session_cannot_continue_a_bound_agent() {
 }
 
 #[test]
+fn a_host_session_taking_a_bound_agents_name_is_not_told_to_continue_it() {
+    let (world, _issuer, _someone, _planner) = bound();
+    let refused = world
+        .claude("s9")
+        .run(&["register", "--name", "child"])
+        .failed(1);
+    assert!(
+        refused.starts_with("refused: child is taken, last seen "),
+        "{refused}"
+    );
+    assert!(
+        refused.ends_with(", and bound to an Identity Token. Choose another Name.\n"),
+        "{refused}"
+    );
+    assert!(!refused.contains("--continue"), "{refused}");
+}
+
+#[test]
 fn a_host_session_replacing_a_bound_agent_retires_it_and_its_principal() {
     let (world, issuer, someone, _planner) = bound();
     let host = world.claude("s9");
