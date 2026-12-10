@@ -339,6 +339,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-crew"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "clap",
+ "forge-identity",
+ "forge-tool-contract",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rusqlite",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "forge-identity"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,102 @@
+# forge-crew
+
+For the Operator: the person who runs forge-crew on a machine. Terms are in its
+[glossary](CONTEXT.md); why it acts only when asked, why the Caller starts Agents and why it knows
+nothing of other Tools are in [ADR-0001](docs/adr/0001-every-start-and-stop-is-asked-for-by-a-caller.md),
+[ADR-0002](docs/adr/0002-agents-are-started-by-the-caller-not-the-daemon.md) and
+[ADR-0003](docs/adr/0003-crew-knows-nothing-of-broker.md).
+
+forge-crew starts and stops coding agents in a Place when a Caller asks, gives each one an Identity
+Token, and records every Start. It is a Tool of the Forge family, named `crew`, and its program is
+`forge-crew`. It depends on no other Tool, and on no part of Forge but the
+[Tool Contract](../../docs/tool-contract.md) and the identity crate
+([ADR-0006](../../docs/adr/0006-one-identity-token-for-every-tool.md)). It never names or calls
+another Tool.
+
+This release holds the daemon, its store and its signing key. Starting Agents comes next.
+
+The daemon is `forge-crew daemon run`, kept running by forgeup or by a supervisor of your own. No
+other command starts it. It alone opens the database and holds the signing key; the CLI is its
+client.
+
+Everything is kept in one directory: the socket `crew.sock`, the lock `crew.lock`, the database
+`crew.sqlite3`, `backups/`, `set-aside/` and the signing key `identity.key`. Under forgeup it is
+the Profile's, by default `~/.local/share/forge/profiles/default/crew/`. Run by hand, it is
+`FORGE_CREW_DIR`, else `~/.local/share/forge-crew`. `FORGE_CREW_LOG` sets how much the daemon logs:
+`off`, `error`, `warn`, `info` (the default), `debug` or `trace`.
+
+## The signing key
+
+On its first start the daemon makes its signing key, PASERK `k4.secret`, in `identity.key`, readable
+only by you. Every later start reads it. A key file that can't be read, or holds no `k4.secret`,
+stops the daemon at start with `key-unusable`, and is left as it is: put the key back, or move the
+file aside so that a new key is made, and then have every Tool that trusted the old key trust the
+new one.
+
+```sh
+forge-crew identity key
+```
+
+prints crew's public key (`k4.public.…`) on its first line and its key id (`k4.pid.…`) on its
+second. Give the public key to each Tool that should accept the tokens crew issues.
+
+```sh
+forge-crew identity rotate --operator
+```
+
+replaces the key at once, with no grace period, and prints the old and the new key, with the steps:
+for every Tool that trusts this Issuer, trust the new key, then stop trusting the old one. Tokens the
+old key signed pass wherever it is still trusted. It is refused without `--operator`, and whenever
+`AI_AGENT` is set, so that no agent can cut every Agent off. The store records nothing about keys.
+
+## Restore a backup
+
+The daemon refuses to start, and leaves everything untouched, when `crew.sqlite3` is damaged, not a
+crew database, has a write-ahead log, is of an unknown or newer schema, or is missing while backups
+or a journal of it exist. It then exits with code 8, as after a failed migration, and forgeup does
+not start it again. Find out which it was:
+
+```sh
+forgeup logs crew --lines 20
+```
+
+A database of a newer schema needs the newer binary, or a rollback: `forgeup rollback crew` has the
+previous build run `contract restore`, which sets the newer database aside in `set-aside/` and
+copies the newest backup it can open into its place. A failed migration left the database
+unchanged, so roll back without restoring.
+
+To restore by hand, losing every Start recorded since the backup:
+
+```sh
+forgeup stop crew
+cd ~/.local/share/forge/profiles/default/crew
+mkdir -p -m 700 set-aside
+mv crew.sqlite3 set-aside/by-hand-2026-12-01.sqlite3
+mv crew.sqlite3-journal set-aside/by-hand-2026-12-01.sqlite3-journal
+cp backups/by-hand-2026-12-01.sqlite3 crew.sqlite3
+forgeup start crew
+forge-crew daemon status
+```
+
+Try both `mv` commands: a journal that stayed could be applied to the restored database. The daemon
+never reads `set-aside/`. The signing key is not in the database and stays as it is.
+
+## Output and failures
+
+With `--json`, a command prints one JSON object on standard output. A failure prints
+`forge-crew: <word>: <message>` on standard error, sometimes with a `hint:` line, and with `--json`
+also `{"error":{"word":"…","message":"…"}}` on standard output.
+
+| Word | Exit | When |
+| --- | --- | --- |
+| `refused` | 1 | another rule refused it, such as a daemon running during `contract restore` |
+| `usage` | 2 | the arguments are not a command, or `FORGE_CREW_LOG` is no level |
+| `operator-only` | 1 | `identity rotate` without `--operator`, or with `AI_AGENT` set |
+| `key-unusable` | 1 | `daemon run`: `identity.key` can't be read or holds no `k4.secret` |
+| `daemon-unavailable` | 6 | no daemon could be reached, or it closed the connection before answering |
+| `version-mismatch` | 6 | the CLI and the daemon speak different protocols |
+| `storage-error` | 6 | the daemon could not use its database or keep its key, such as on a full disk |
+| `unsupported` | 6 | not on this platform |
+| `unknown` | 7 | anything else |
+| `migration-failed` | 8 | `daemon run`: the database could not be moved to its schema |
+| `store-refused` | 8 | `daemon run`: the database is not one it may use; see [Restore a backup](#restore-a-backup) |
