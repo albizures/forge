@@ -354,8 +354,10 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "serde_yaml",
  "tempfile",
  "tokio",
+ "toml_edit",
  "tracing",
  "tracing-subscriber",
 ]

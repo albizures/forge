@@ -8,6 +8,7 @@ use crate::{
     kind::Terminal,
     process,
     wire::starts::{Settled, Start, State},
+    workshop::Workshop,
 };
 use std::{path::Path, time::Instant};
 
@@ -71,6 +72,35 @@ fn runs(shared: &Shared, start: &Start) -> Option<bool> {
                 .inspect_err(|error| tracing::info!(start = start.id, %error, "herdr did not say"))
                 .ok()
         }
-        _ => None,
+        // Headless in a workshop: the same check inside, through `workshop exec`, with the
+        // `workshop` program the CLI found. A workshop that does not say tells nothing.
+        (Terminal::Headless, Some(name)) => {
+            let workshop = in_workshop(start, name, shared.workshop)?;
+            let (Some(group), Some(started)) =
+                (start.place.workshop_group, &start.place.workshop_started)
+            else {
+                return None;
+            };
+            workshop
+                .runs(group, started)
+                .inspect_err(|error| tracing::info!(start = start.id, %error, "the workshop did not say"))
+                .ok()
+        }
+        (Terminal::Herdr, Some(_)) => None,
     }
+}
+
+/// The recorded workshop of a Start, as the daemon reaches it.
+fn in_workshop(start: &Start, name: &str, wait: std::time::Duration) -> Option<Workshop> {
+    let (Some(program), Some(project)) = (&start.place.workshop_program, &start.place.project_folder)
+    else {
+        return None;
+    };
+    Some(Workshop {
+        program: program.into(),
+        name: name.to_owned(),
+        project: project.into(),
+        env: None,
+        wait,
+    })
 }

@@ -154,10 +154,14 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
     // Run through a link named after a Kind, this is crew's launcher, which only returns when it
     // could not run the Kind.
     if let Some(kind) = args.first().and_then(|program| launcher::kind_of(program)) {
-        let failure = launcher::run(kind, &args[1..], &env);
-        // Its standard error is the Start's log.
-        let _ = writeln!(stderr, "{PROGRAM}: {failure}");
-        return failure.word.exit_code();
+        return match launcher::run(kind, &args[1..], &env) {
+            Ok(code) => code,
+            Err(failure) => {
+                // Its standard error is the Start's log.
+                let _ = writeln!(stderr, "{PROGRAM}: {failure}");
+                failure.word.exit_code()
+            }
+        };
     }
     let json = asks_for_json(&args);
     let stopped = match parse(args, &build) {

@@ -9,10 +9,15 @@ use crate::{
     ids,
     kind::{Kind, Terminal},
     label,
-    launcher::{self, LaunchFile},
+    config::Config,
+    launcher::{self, InWorkshop, LaunchFile},
     native,
     paths::{self, Env},
     wire::starts::{self, Place, ReportPlace, Reserve, Settle, Settled, Start},
+    workshop::{
+        Isolation, Workshop,
+        checks::{self, Asked},
+    },
 };
 use serde_json::{Map, Value};
 use std::{
@@ -35,6 +40,14 @@ pub(super) struct Args {
     /// How the Agent is shown
     #[arg(long, value_enum, default_value = "herdr")]
     terminal: Terminal,
+    /// Where the Agent runs: on the host, or in a workshop the Operator made
+    #[arg(
+        long,
+        value_name = "none|workshop:<name>",
+        default_value = "none",
+        value_parser = clap::builder::ValueParser::new(str::parse::<Isolation>)
+    )]
+    isolation: Isolation,
     #[arg(
         long,
         value_name = "PATH",
@@ -79,8 +92,18 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     let flags = native::check(args.kind, &args.native_flags)?;
     let working_folder = working_folder(args, caller)?;
     let path = caller.env.get(OsStr::new("PATH")).map(OsString::as_os_str);
-    if args.kind.find(path).is_none() {
+    // In a workshop, the Kind must be on PATH inside instead.
+    if args.isolation == Isolation::None && args.kind.find(path).is_none() {
         return Err(launcher::kind_missing(args.kind).into());
+    }
+    if let (Isolation::Workshop(_), Terminal::Herdr) = (&args.isolation, args.terminal) {
+        return Err(Failure::new(
+            Word::Unsupported,
+            "this forge-crew cannot start an Agent in a herdr tab in a workshop yet; start it \
+             headless.",
+        )
+        .hint("forge-crew start --terminal headless")
+        .into());
     }
     let here = caller.absolute(Path::new("."))?;
     let herdr = match args.terminal {
@@ -116,6 +139,19 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     let directory = paths::directory(caller.env)
         .ok_or_else(|| Failure::refused(paths::NO_DIRECTORY))
         .and_then(|directory| caller.absolute(&directory))?;
+    let config = Config::read(&directory)?;
+    let workshop = match &args.isolation {
+        Isolation::None => None,
+        Isolation::Workshop(name) => Some(checks::check(&Asked {
+            name,
+            kind: args.kind,
+            working_folder: &working_folder,
+            account_folder: account.chosen.as_deref(),
+            config: &config,
+            env: caller.env,
+            wait: caller.limits.workshop,
+        })?),
+    };
     let client = caller.client()?;
 
     let reserved = client.call(&Reserve {
@@ -123,7 +159,7 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         kind: args.kind,
         label: args.label.clone(),
         terminal: args.terminal,
-        workshop: None,
+        workshop: workshop.as_ref().map(|workshop| workshop.name.clone()),
         working_folder: text(&working_folder)?,
         native_flags: args.native_flags.clone(),
         account_folder: account_folder.clone(),
@@ -140,6 +176,7 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         args,
         caller,
         herdr.as_ref(),
+        workshop.as_ref().map(|workshop| (workshop, &config)),
         &directory,
         &working_folder,
         &prompt,
@@ -189,6 +226,7 @@ fn launch(
     args: &Args,
     caller: &Caller<'_>,
     herdr: Option<&Choice>,
+    workshop: Option<(&Workshop, &Config)>,
     directory: &Path,
     working_folder: &Path,
     prompt: &str,
@@ -197,15 +235,6 @@ fn launch(
     account_folder: Option<&str>,
 ) -> Result<Became, Launched> {
     let launcher = launcher::link(directory, args.kind).map_err(Launched::Not)?;
-    let launch_file = LaunchFile {
-        kind: args.kind,
-        terminal: args.terminal,
-        working_folder: working_folder.to_owned(),
-        native_flags: args.native_flags.clone(),
-        prompt: prompt.to_owned(),
-    }
-    .write(directory, &start.id)
-    .map_err(Launched::Not)?;
     let mut agent = vec![
         ("FORGE_IDENTITY", token),
         ("FORGE_CREW_LABEL", start.label.as_str()),
@@ -215,6 +244,28 @@ fn launch(
     if let Some(folder) = account_folder {
         agent.push((args.kind.account_variable(), folder));
     }
+    // A workshop gets, by name, the Agent's variables, the Profile and the config's own.
+    if let Some((_, config)) = workshop {
+        for (name, value) in &config.workshop_env {
+            agent.push((name.as_str(), value.as_str()));
+        }
+    }
+    let in_workshop = workshop.map(|(workshop, config)| InWorkshop {
+        name: workshop.name.clone(),
+        project: workshop.project.clone(),
+        program: workshop.program.clone(),
+        forward: forwarded(&agent, config, caller.env),
+    });
+    let launch_file = LaunchFile {
+        kind: args.kind,
+        terminal: args.terminal,
+        working_folder: working_folder.to_owned(),
+        native_flags: args.native_flags.clone(),
+        prompt: prompt.to_owned(),
+        workshop: in_workshop,
+    }
+    .write(directory, &start.id)
+    .map_err(Launched::Not)?;
     let client = caller.client().map_err(Launched::Unrecorded)?;
     let report = |place: Place| {
         client
@@ -259,10 +310,37 @@ fn launch(
             file: &launch_file,
             env,
             at_once: caller.limits.at_once,
+            workshop: workshop.map(|(workshop, _)| {
+                (
+                    Place {
+                        workshop_program: Some(workshop.program.to_string_lossy().into_owned()),
+                        project_folder: Some(workshop.project.to_string_lossy().into_owned()),
+                        ..Place::default()
+                    },
+                    caller.limits.launch,
+                )
+            }),
         },
         report,
     )
     .map_err(Launched::Unrecorded)
+}
+
+/// The names of the variables a workshop Agent gets, whose values are in the launcher's
+/// environment: the Agent's own, the account variable chosen and the config's, and
+/// `FORGE_PROFILE` when the Caller has it.
+fn forwarded(agent: &[(&str, &str)], config: &Config, env: &Env) -> Vec<String> {
+    let mut names: Vec<String> = agent.iter().map(|(name, _)| (*name).to_owned()).collect();
+    if env.contains_key(OsStr::new("FORGE_PROFILE")) {
+        names.push("FORGE_PROFILE".to_owned());
+    }
+    for (name, _) in &config.workshop_env {
+        if !names.contains(name) {
+            names.push(name.clone());
+        }
+    }
+    names.dedup();
+    names
 }
 
 /// What a tab's environment gets: the Agent's variables (with any account folder chosen), the

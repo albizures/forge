@@ -38,6 +38,12 @@ rustix = { version = "1", features = ["fs", "process", "termios"] }
 # The JSON bodies of requests and answers, and the CLI's `--json` output.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.145"
+# Reads crew's optional config.toml, refusing keys it does not know; the TOML parser broker
+# already uses, so the lockfile gains nothing new.
+toml_edit = { version = "0.25.17", default-features = false, features = ["parse"] }
+# Reads what Workshop gives as YAML: `workshop info` and a workshop's definition. The YAML parser
+# the records Tool already uses, so the lockfile gains nothing new.
+serde_yaml = "0.9"
 # Unix socket with peer credentials, timers and stop signals, which axum and hyper run on.
 tokio = { version = "1.48.0", features = ["io-util", "net", "rt-multi-thread", "signal", "sync", "time"] }
 # The daemon's log, and its writer with a level.

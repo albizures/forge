@@ -45,6 +45,11 @@ pub enum Word {
     StopFailed,
     /// No daemon can be reached, or it closed the connection before answering.
     DaemonUnavailable,
+    /// A check before a Workshop Start failed: the workshop, a tunnel it requires, a folder or the
+    /// Kind inside is not as a Start needs. The message says what to fix.
+    WorkshopRefused,
+    /// The `workshop` program is not on `PATH`, or did not answer.
+    WorkshopUnavailable,
     /// The herdr chosen for a tab does not answer, or does not say which protocol it speaks.
     HerdrUnavailable,
     VersionMismatch,
@@ -77,10 +82,12 @@ impl Word {
             | Self::LabelTaken
             | Self::PrincipalRefused
             | Self::Failed
-            | Self::StopFailed => 1,
+            | Self::StopFailed
+            | Self::WorkshopRefused => 1,
             Self::Usage => 2,
             Self::DaemonUnavailable
             | Self::HerdrUnavailable
+            | Self::WorkshopUnavailable
             | Self::VersionMismatch
             | Self::StorageError
             | Self::Unsupported => 6,
@@ -111,6 +118,8 @@ impl Word {
             Self::StopFailed => "stop-failed",
             Self::DaemonUnavailable => "daemon-unavailable",
             Self::HerdrUnavailable => "herdr-unavailable",
+            Self::WorkshopRefused => "workshop-refused",
+            Self::WorkshopUnavailable => "workshop-unavailable",
             Self::VersionMismatch => "version-mismatch",
             Self::StorageError => "storage-error",
             Self::Unsupported => "unsupported",
@@ -168,7 +177,7 @@ impl std::error::Error for Failure {}
 mod tests {
     use super::Word;
 
-    const EVERY_WORD: [Word; 23] = [
+    const EVERY_WORD: [Word; 25] = [
         Word::Refused,
         Word::Usage,
         Word::OperatorOnly,
@@ -186,6 +195,8 @@ mod tests {
         Word::StopFailed,
         Word::DaemonUnavailable,
         Word::HerdrUnavailable,
+        Word::WorkshopRefused,
+        Word::WorkshopUnavailable,
         Word::VersionMismatch,
         Word::StorageError,
         Word::Unsupported,

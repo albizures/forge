@@ -63,6 +63,8 @@ struct Shared {
     launch: Duration,
     /// How long it waits for herdr to answer when it observes a Start.
     lookup: Duration,
+    /// How long it waits for one `workshop` command when it observes a Start.
+    workshop: Duration,
 }
 
 impl Daemon {
@@ -88,6 +90,8 @@ impl Daemon {
             build,
         } = config;
         let locked = LockedDirectory::lock(&directory)?;
+        // Read only to refuse one this crew cannot follow: the CLI reads it again for each Start.
+        crate::config::Config::read(&directory)?;
         let store = Store::open(&directory, limits.database)?;
         let signing = Signing::open(&directory)?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -117,6 +121,7 @@ impl Daemon {
             directory,
             launch: limits.launch,
             lookup: limits.lookup,
+            workshop: limits.workshop,
         };
         let (stop, stopped) = oneshot::channel();
         let server = runtime.spawn(

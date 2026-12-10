@@ -6,6 +6,7 @@ use crate::{
     headless::{self, HostGroup},
     herdr::Herdr,
     kind::Terminal,
+    workshop::{Workshop, WorkshopGroup},
     wire::starts::{self, Shown, Start, State, StopHandle},
 };
 use std::{path::Path, time::Instant};
@@ -69,6 +70,35 @@ fn end(start: &Start, caller: &Caller<'_>) -> Result<(), Failure> {
             herdr
                 .close_tab(tab, Instant::now() + caller.limits.lookup)
                 .map_err(|error| not_ended(&format!("herdr did not close its tab: {error}")))
+        }
+        // Headless in a workshop: the same signals inside, through `workshop exec`, with the
+        // `workshop` program the CLI found at Start.
+        (Terminal::Headless, Some(name)) => {
+            let (Some(program), Some(project), Some(group)) = (
+                &start.place.workshop_program,
+                &start.place.project_folder,
+                start.place.workshop_group,
+            ) else {
+                return Err(not_ended(
+                    "crew does not know its process group in the workshop",
+                ));
+            };
+            let workshop = Workshop {
+                program: program.into(),
+                name: name.clone(),
+                project: project.into(),
+                env: Some(caller.env.clone()),
+                wait: caller.limits.workshop,
+            };
+            headless::end(
+                &WorkshopGroup {
+                    workshop: &workshop,
+                    group,
+                },
+                caller.limits.grace,
+                caller.limits.killed,
+            )
+            .map_err(|why| not_ended(&why))
         }
         _ => Err(Failure::new(
             Word::Unsupported,

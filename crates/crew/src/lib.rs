@@ -9,6 +9,7 @@ mod build;
 mod cli;
 mod client;
 mod clock;
+mod config;
 mod daemon;
 mod failure;
 mod headless;
@@ -23,6 +24,7 @@ mod paths;
 mod process;
 mod signing;
 mod store;
+mod workshop;
 mod wire;
 
 pub use build::Build;

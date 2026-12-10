@@ -30,6 +30,8 @@ pub struct Limits {
     pub grace: Duration,
     /// How long `stop` waits for the group to end after SIGKILL before it says it could not.
     pub killed: Duration,
+    /// How long one `workshop` command may take before crew gives up on it.
+    pub workshop: Duration,
 }
 
 impl Default for Limits {
@@ -45,6 +47,7 @@ impl Default for Limits {
             poll: Duration::from_millis(50),
             grace: Duration::from_secs(10),
             killed: Duration::from_secs(5),
+            workshop: Duration::from_secs(10),
         }
     }
 }

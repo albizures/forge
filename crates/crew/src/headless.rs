@@ -39,6 +39,9 @@ pub(crate) struct Launch<'a> {
     pub(crate) env: Vec<(OsString, OsString)>,
     /// How long after the launch an Agent that ends counts as never started.
     pub(crate) at_once: Duration,
+    /// For a Workshop, how the daemon reaches it later, and how long the launch may take until
+    /// the Agent's process group inside is named.
+    pub(crate) workshop: Option<(Place, Duration)>,
 }
 
 /// Launches, reporting the Place handle as soon as it is known, and says what became of it. A
@@ -46,7 +49,7 @@ pub(crate) struct Launch<'a> {
 /// handle could not be reported, with the Agent running.
 pub(crate) fn launch(
     launch: &Launch<'_>,
-    report: impl FnOnce(Place) -> Result<(), Failure>,
+    report: impl FnMut(Place) -> Result<(), Failure>,
 ) -> Result<Became, Failure> {
     let log = match open_log(launch.directory, launch.start) {
         Ok(log) => log,
@@ -87,13 +90,37 @@ pub(crate) fn launch(
         )
     })?;
     let started = process::start_time(group).ok();
+    let mut report = report;
     report(Place {
         process_group: Some(group),
         process_started: started.clone(),
-        ..Place::default()
+        ..launch.workshop.clone().map(|(place, _)| place).unwrap_or_default()
     })?;
     if started.is_none() {
         return Ok(uncertain("its start time could not be read".to_owned()));
+    }
+    let mut logged = logged;
+    if let Some((_, wait)) = &launch.workshop {
+        match inside(launch, &mut child, logged, *wait) {
+            Inside::Leads(group, started, after) => {
+                report(Place {
+                    workshop_group: Some(group),
+                    workshop_started: Some(started),
+                    ..Place::default()
+                })?;
+                logged = Some(after);
+            }
+            Inside::Ended(status) => {
+                return Ok(Became {
+                    state: Settled::Failed,
+                    reason: Some(format!(
+                        "workshop exec ended {} before the Agent ran in the workshop; its log says why",
+                        exit(status)
+                    )),
+                });
+            }
+            Inside::Unknown(why) => return Ok(uncertain(why)),
+        }
     }
     let deadline = Instant::now() + launch.at_once;
     loop {
@@ -109,6 +136,73 @@ pub(crate) fn launch(
             Err(error) => return Ok(uncertain(format!("it could not be watched ({error})"))),
         }
     }
+}
+
+/// What a launch in a workshop learnt of the Agent's process group inside.
+enum Inside {
+    /// The group, its start time, and how long the log was after the line naming them.
+    Leads(i32, String, u64),
+    /// `workshop exec` ended before naming it.
+    Ended(ExitStatus),
+    Unknown(String),
+}
+
+/// Waits for the line naming the Agent's process group inside the workshop, which comes before
+/// anything the Agent writes.
+fn inside(
+    launch: &Launch<'_>,
+    child: &mut std::process::Child,
+    logged: Option<u64>,
+    wait: Duration,
+) -> Inside {
+    let Some(from) = logged else {
+        return Inside::Unknown("its log could not be read".to_owned());
+    };
+    let path = launch
+        .directory
+        .join(paths::LOGS)
+        .join(log_name(launch.start));
+    let deadline = Instant::now() + wait;
+    loop {
+        // Read before looking whether it ended, so that a line written just before is seen.
+        let line = named(&path, from);
+        if let Some((group, started, after)) = line {
+            return Inside::Leads(group, started, after);
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => return Inside::Ended(status),
+            Ok(None) if Instant::now() >= deadline => {
+                return Inside::Unknown(format!(
+                    "the workshop did not name the Agent's process group within {}",
+                    shown_duration(wait)
+                ));
+            }
+            Ok(None) => std::thread::sleep(LOOK),
+            Err(error) => {
+                return Inside::Unknown(format!("it could not be watched ({error})"));
+            }
+        }
+    }
+}
+
+/// The group a log names in a whole line from `from` on, and where that line ends.
+fn named(path: &Path, from: u64) -> Option<(i32, String, u64)> {
+    let text = std::fs::read(path).ok()?;
+    let start = usize::try_from(from).ok()?;
+    let mut offset = start;
+    for line in text.get(start..)?.split_inclusive(|byte| *byte == b'\n') {
+        offset += line.len();
+        if !line.ends_with(b"\n") {
+            return None;
+        }
+        if let Some((group, started)) = std::str::from_utf8(line)
+            .ok()
+            .and_then(crate::workshop::group_line)
+        {
+            return Some((group, started, u64::try_from(offset).ok()?));
+        }
+    }
+    None
 }
 
 /// An Agent that ended at once failed to start if it left nothing in its log; otherwise it ran,

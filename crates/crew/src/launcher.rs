@@ -1,12 +1,13 @@
 //! Crew's launcher: crew's own binary, run through a link named after the Kind (ADR-0002). Every
 //! Start goes through it, so that a Place runs one known program, with no prompt or flag in its
 //! command line. It reads the launch file the CLI wrote, deletes it before running anything, and
-//! `exec`s the real Kind.
+//! `exec`s the real Kind, or for a Workshop runs `workshop exec` as its child.
 use crate::{
     failure::{Failure, Word},
     ids,
     kind::{Kind, Terminal},
     paths::{self, Env},
+    workshop::Workshop,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -15,7 +16,7 @@ use std::{
     io::{ErrorKind, Write},
     os::unix::{
         fs::{DirBuilderExt, OpenOptionsExt},
-        process::CommandExt,
+        process::{CommandExt, ExitStatusExt},
     },
     path::{Path, PathBuf},
     process::Command,
@@ -30,6 +31,22 @@ pub(crate) struct LaunchFile {
     pub(crate) working_folder: PathBuf,
     pub(crate) native_flags: Vec<String>,
     pub(crate) prompt: String,
+    /// The workshop to run the Kind in, or none for the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) workshop: Option<InWorkshop>,
+}
+
+/// How the launcher reaches a workshop.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct InWorkshop {
+    pub(crate) name: String,
+    /// The folder holding the workshop's definition.
+    pub(crate) project: PathBuf,
+    /// The `workshop` program the CLI found.
+    pub(crate) program: PathBuf,
+    /// The variables to pass in, by name: their values are in the launcher's environment.
+    pub(crate) forward: Vec<String>,
 }
 
 impl LaunchFile {
@@ -116,47 +133,91 @@ pub(crate) fn kind_of(program: &OsStr) -> Option<Kind> {
         .and_then(Kind::named)
 }
 
-/// Runs as the launcher of a Kind: returns only if the Kind could not be run.
-pub(crate) fn run(kind: Kind, args: &[OsString], env: &Env) -> Failure {
+/// Runs as the launcher of a Kind. On the host it returns only if the Kind could not be run; in a
+/// workshop it gives the exit code of `workshop exec`.
+pub(crate) fn run(kind: Kind, args: &[OsString], env: &Env) -> Result<u8, Failure> {
     let [launch_file] = args else {
-        return Failure::new(
+        return Err(Failure::new(
             Word::Usage,
             format!(
                 "this is crew's launcher for {}, which takes a launch file and nothing else.",
                 kind.name()
             ),
-        );
+        ));
     };
-    let launch = match LaunchFile::take(Path::new(launch_file)) {
-        Ok(launch) => launch,
-        Err(failure) => return failure,
-    };
+    let launch = LaunchFile::take(Path::new(launch_file))?;
     if launch.kind != kind {
-        return Failure::refused(format!(
+        return Err(Failure::refused(format!(
             "the launch file is for {}, not {}.",
             launch.kind.name(),
             kind.name()
-        ));
+        )));
     }
     // A headless Agent leads its own session and process group, away from the Caller's terminal.
     if launch.terminal == Terminal::Headless
         && let Err(error) = rustix::process::setsid()
     {
-        return Failure::refused(format!(
+        return Err(Failure::refused(format!(
             "the launcher could not leave the Caller's session ({error})."
-        ));
+        )));
+    }
+    let arguments = kind.arguments(launch.terminal, &launch.native_flags, &launch.prompt);
+    if let Some(workshop) = &launch.workshop {
+        return in_workshop(kind, workshop, &launch.working_folder, &arguments, env);
     }
     let Some(program) = kind.find(env.get(OsStr::new("PATH")).map(OsString::as_os_str)) else {
-        return kind_missing(kind);
+        return Err(kind_missing(kind));
     };
     let error = Command::new(program)
-        .args(kind.arguments(launch.terminal, &launch.native_flags, &launch.prompt))
+        .args(arguments)
         .current_dir(&launch.working_folder)
         .env_clear()
         .envs(env)
         .env("PWD", &launch.working_folder)
         .exec();
-    Failure::refused(format!("{} could not be run ({error}).", kind.name()))
+    Err(Failure::refused(format!(
+        "{} could not be run ({error}).",
+        kind.name()
+    )))
+}
+
+/// Runs `workshop exec` as the launcher's child, not `exec`ed, and gives its exit code. Inside,
+/// the Kind leads its own process group, which the first line it writes names. Variables go in
+/// by name only, so that no value, the token least of all, is in any command line.
+fn in_workshop(
+    kind: Kind,
+    workshop: &InWorkshop,
+    working_folder: &Path,
+    arguments: &[String],
+    env: &Env,
+) -> Result<u8, Failure> {
+    let reach = Workshop {
+        program: workshop.program.clone(),
+        name: workshop.name.clone(),
+        project: workshop.project.clone(),
+        env: Some(env.clone()),
+        wait: std::time::Duration::ZERO,
+    };
+    let command = Workshop::launch_command(kind, arguments);
+    let command: Vec<&OsStr> = command.iter().map(OsString::as_os_str).collect();
+    let status = Command::new(&workshop.program)
+        .args(reach.exec_args(Some(working_folder), &workshop.forward, &command))
+        .current_dir(&workshop.project)
+        .env_clear()
+        .envs(env)
+        .status()
+        .map_err(|error| {
+            Failure::refused(format!(
+                "{} could not be run ({error}).",
+                paths::printable(&workshop.program.to_string_lossy())
+            ))
+        })?;
+    // A child ended by a signal exits as a shell says it: 128 and the signal.
+    let code = status
+        .code()
+        .or_else(|| status.signal().map(|signal| 128 + signal))
+        .unwrap_or(1);
+    Ok(u8::try_from(code).unwrap_or(1))
 }
 
 /// The Kind's program is not on `PATH`.
@@ -185,6 +246,7 @@ mod tests {
             working_folder: "/work".into(),
             native_flags: vec!["--model".into(), "sonnet".into()],
             prompt: "line\\nline".into(),
+            workshop: None,
         };
         let json = serde_json::to_value(&launch).unwrap();
         let mut keys: Vec<&str> = json
