@@ -14,6 +14,7 @@ The broker carries Messages between Claude Code and Pi sessions on this machine.
 Run `forge-broker inbox`. It says who you are, what is unread, which Requests you owe a Reply, and which of yours await one.
 
 - `not registered` (exit 5), as at first: `forge-broker register --name planner`, with a short lowercase Name of your own that others can address. After `/clear`, take your old Name back with `forge-broker register --continue planner`.
+- If `FORGE_IDENTITY` is set, `register` uses it, and after a restart a plain `forge-broker register` takes your Name back (no `--continue`).
 - An agent that was spawned has its own Name and is already registered. If yours is refused, stop and say so.
 
 ## References

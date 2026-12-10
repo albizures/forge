@@ -10,7 +10,7 @@
 
 ## Relationships
 
-- **Forgeup and every Tool context**: Forgeup owns the family-wide terms (Tool, Tool Manager, Profile, Tool Contract, Operator); Tool contexts use them and never depend on one another.
+- **Forgeup and every Tool context**: Forgeup owns the family-wide terms (Tool, Tool Manager, Profile, Tool Contract, Operator, Principal, Identity Token, Issuer); Tool contexts use them and never depend on one another.
 - **Records and Forgeup**: Records has no terms of its own for installing or running it. Forgeup's terms cover both.
 - **Records and Broker** are independent: neither depends on the other or shares its data. Parent and Child have separate meanings in each context; the Broker's glossary governs `crates/broker/`.
 - **Records and Workspaces** share Workspace Id and Project Reference by convention only: neither validates, looks up or copies the other's registry ([ADR-0005](./docs/adr/0005-workspace-ids-and-project-references-match-by-convention.md)). Each glossary defines Workspace, Workspace Id, Project Reference, Project and Slug for its own Tool: the Records glossary governs `crates/records/` and the Workspaces glossary governs `crates/workspaces/`.

@@ -12,7 +12,8 @@ by forgeup or by a supervisor of your own. No other command starts it, and it st
 prompts nobody and runs no loop of its own.
 
 Everything is kept in one directory: the socket `broker.sock`, a lock, the database
-`broker.sqlite3`, `backups/` and `set-aside/`. Under forgeup it is the Profile's, by default
+`broker.sqlite3`, `backups/` and `set-aside/`, and, if you add them, `config.toml` and the
+[Restricted Socket](#restricted-socket) `restricted.sock`. Under forgeup it is the Profile's, by default
 `~/.local/share/forge/profiles/default/broker/`. The examples below use that one; for another
 Profile or Forge Home, use its `profiles/<profile>/broker/`.
 
@@ -98,7 +99,43 @@ EOF
   `spawn` runs, so its `forge-broker` reaches the same broker. A relative `FORGE_BROKER_DIR` is made
   absolute first.
 
-## Trusted Issuers
+## Restricted Socket
+
+On `broker.sock`, the broker believes the Session that a caller of this user names. Agents that
+reach it through a tunnel, as in a Workshop, all arrive as this user, so that check cannot tell
+them apart. For them the broker can open a second owner-only socket, `restricted.sock`, in the same
+directory, where every request must carry an Identity Token. It is off unless the directory's
+`config.toml` turns it on:
+
+```toml
+[restricted]
+enabled = true
+```
+
+- The daemon reads `config.toml` only at start, so restart it after a change. A missing file means
+  it is off. A file that is not TOML, or that has any other key, stops the daemon from starting.
+- With it on and no Issuer trusted, the daemon refuses to start, since no token could be accepted.
+  Trust an Issuer first, as below, then turn it on and restart.
+- A caller sends its token from `FORGE_IDENTITY`, on either socket. The token alone says who it
+  is: a Session named in the request is refused, and so is `--operator`.
+- A token is refused if it is not a PASETO `v4.public` token signed by a trusted Issuer, if it has
+  expired, or if its Principal is Blocked or its Agent Retired.
+- A token holder registers once, with a Name of its choice or one given to it, and its Agent is
+  bound to its Principal for good. Registering again with a token for that Principal, as after a
+  restart, takes the same Agent back. It may then send, read, reply, wait and list Agents, and
+  nothing else: it never acts as the Operator, continues or replaces another Agent, or trusts or
+  blocks anyone.
+- On `broker.sock` a token is optional, and a host Session without one is trusted as before. It
+  cannot `register --continue` an Agent bound to a token, but `register --replace` still Retires
+  that Agent and takes its Name.
+- The broker cannot tell that `broker.sock` itself was tunnelled. Keep it out of whatever runs the
+  agents, and give them only `restricted.sock`.
+
+The Issuers and Blocked Principals are kept in the database, so a Profile cloned from this one
+trusts and blocks the same, and has the same `config.toml`. A restored backup or a rollback brings
+back the lists it had.
+
+### Trusted Issuers
 
 The broker keeps, in its database, the Issuers whose Identity Tokens it accepts. Only you manage
 them, and each change counts from the next request on, with no restart:
@@ -112,9 +149,10 @@ forge-broker trust remove crew --operator
 - `add` takes the Issuer's public key, PASERK `k4.public`, and refuses one already trusted or a
   nickname already taken.
 - `list` shows each Issuer's key id (`k4.pid`), nickname and when it was added. `remove` takes the
-  key, the key id or the nickname.
+  key, the key id or the nickname. While the Restricted Socket is on, it refuses to remove the last
+  one.
 
-## Blocked Principals
+### Blocked Principals
 
 To stop a misbehaving token holder without Retiring its Agent, block its Principal. From the next
 request on, every token naming it is refused, whichever Issuer signed it, and its Agent's history
@@ -128,9 +166,9 @@ forge-broker block remove 2f1c6e0a-8d4b-4c1e-9a7f-3b5d2e8c1a90 --operator
 
 - `forge-broker agents child` shows the Principal of `child`, if a token holder registered it.
 - `add` refuses what is not a lowercase UUIDv4, but takes a Principal broker has not seen yet.
-- Every `block` command is served on `broker.sock` only, and never to a token holder.
+- Every `trust` and `block` command is served on `broker.sock` only, and never to a token holder.
 
-## Retire an Agent
+### Retire an Agent
 
 To free a Name for a fresh Agent, Retire the Agent that holds it:
 
@@ -211,9 +249,9 @@ forge-broker daemon run --dir ~/.local/share/forge-broker
 - Exit 8 means another start cannot help: a migration failed, or the database was refused, as in
   [Restore a backup](#restore-a-backup). Do not restart it then. Any other failure, such as a
   second daemon on the same directory, may pass.
-- `FORGE_BROKER_DIR` and `FORGE_BROKER_LOG` are the only Forge variables the broker reads. On Spawn
-  it also copies `FORGE_HOME` and `FORGE_PROFILE` into the Child's environment without interpreting
-  them.
+- `FORGE_BROKER_DIR` and `FORGE_BROKER_LOG` are the only Forge variables the daemon reads. Other
+  commands also send `FORGE_IDENTITY`. On Spawn the broker also copies `FORGE_HOME` and
+  `FORGE_PROFILE` into the Child's environment without interpreting them.
 
 Upgrades and rollbacks are then yours: stop the daemon, put the other binary in place, run
 `forge-broker contract restore --dir ~/.local/share/forge-broker` with it when going back, and
@@ -321,9 +359,9 @@ the build can open, to `broker.sqlite3`, or move the set-aside database back.
 
 ## Accepted limits
 
-- **No proof of identity.** Any process of this user can read an Agent's mail, advance its Read
-  Position or reply in its name. Unsetting `AI_AGENT` gets around the refusals meant for agents.
-  Keep secrets out of Messages.
+- **No proof of identity for host Sessions.** On `broker.sock`, any process of this user can read
+  the mail of an Agent not bound to a token, advance its Read Position or reply in its name.
+  Unsetting `AI_AGENT` gets around the refusals meant for agents. Keep secrets out of Messages.
 - **Spawn can widen permissions and multiply.** If agents may run `forge-broker` without asking, a
   restricted one can start an unrestricted one, and Children can spend tokens until you notice. Keep
   `spawn` off permission allowlists.
