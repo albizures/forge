@@ -1,6 +1,7 @@
 //! The crate's public interface: what an Issuer signs and what a Tool gets back when it checks.
 use forge_identity::{
     Claims, KeyError, KeyId, Principal, PublicKey, Refusal, SecretKey, SignError, check, sign,
+    untrusted_key_id,
 };
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -30,7 +31,7 @@ fn a_signed_token_checks_against_its_issuers_public_key() {
     assert_eq!(checked.start.as_deref(), Some("s12"));
     assert_eq!(checked.issued_at, Some(at(1_800_000_000)));
     assert_eq!(checked.expires, None);
-    assert_eq!(checked.issuer, issuer.public_key().key_id());
+    assert_eq!(checked.key_id, issuer.public_key().key_id());
     assert!(token.starts_with("v4.public."));
 }
 
@@ -46,6 +47,12 @@ fn raw(issuer: &SecretKey, payload: &str, footer: Option<&str>, assertion: &[u8]
         Some(assertion),
     )
     .expect("a token")
+}
+
+/// Signs any payload as an Identity Token would be: the Issuer's key id in the footer, and the
+/// purpose written out here rather than taken from the crate.
+fn signed_as_identity(issuer: &SecretKey, payload: &str) -> String {
+    raw(issuer, payload, Some(&footer(issuer)), b"forge-identity-v1")
 }
 
 fn footer(issuer: &SecretKey) -> String {
@@ -147,12 +154,7 @@ fn a_token_without_a_well_formed_principal_is_refused() {
         format!(r#"["{PRINCIPAL}"]"#),
         "not json".to_owned(),
     ] {
-        let token = raw(
-            &issuer,
-            &payload,
-            Some(&footer(&issuer)),
-            b"forge-identity-v1",
-        );
+        let token = signed_as_identity(&issuer, &payload);
         assert_eq!(
             refusal(&token, &issuer),
             Refusal::PrincipalMalformed,
@@ -195,12 +197,7 @@ fn a_token_whose_known_claims_cannot_be_read_is_refused() {
         r#""start":12"#,
     ] {
         let payload = format!(r#"{{"sub":"{PRINCIPAL}",{times}}}"#);
-        let token = raw(
-            &issuer,
-            &payload,
-            Some(&footer(&issuer)),
-            b"forge-identity-v1",
-        );
+        let token = signed_as_identity(&issuer, &payload);
         assert_eq!(refusal(&token, &issuer), Refusal::ClaimMalformed, "{times}");
     }
 }
@@ -211,12 +208,7 @@ fn claims_a_tool_does_not_know_are_ignored() {
     let payload = format!(
         r#"{{"sub":"{PRINCIPAL}","start":"s3","aud":"broker","place":{{"tab":"t1"}},"nbf":"later"}}"#
     );
-    let token = raw(
-        &issuer,
-        &payload,
-        Some(&footer(&issuer)),
-        b"forge-identity-v1",
-    );
+    let token = signed_as_identity(&issuer, &payload);
 
     let checked = check(&token, &[issuer.public_key()], at(1_800_000_000)).expect("accepted");
     assert_eq!(checked.principal, principal());
@@ -235,12 +227,7 @@ fn times_are_read_as_rfc_3339_in_utc() {
         ("2100-03-01T00:00:00Z", 4_107_542_400),
     ] {
         let payload = format!(r#"{{"sub":"{PRINCIPAL}","iat":"{written}"}}"#);
-        let token = raw(
-            &issuer,
-            &payload,
-            Some(&footer(&issuer)),
-            b"forge-identity-v1",
-        );
+        let token = signed_as_identity(&issuer, &payload);
         let checked = check(&token, &[issuer.public_key()], at(1)).expect("accepted");
         assert_eq!(checked.issued_at, Some(at(seconds)), "{written}");
     }
@@ -319,4 +306,18 @@ fn a_time_that_cannot_be_written_is_not_signed() {
         sign(&issuer, &claims, at(1)),
         Err(SignError::TimeOutOfRange)
     );
+}
+
+#[test]
+fn a_refused_tokens_key_id_can_be_read_for_the_log_without_trusting_it() {
+    let issuer = SecretKey::generate().expect("a key");
+    let stranger = SecretKey::generate().expect("a key");
+    let token = sign(&stranger, &claims(), at(1_800_000_000)).expect("a token");
+    assert_eq!(refusal(&token, &issuer), Refusal::KeyIdUnknown);
+
+    let expected = stranger.public_key().key_id().to_string();
+    assert_eq!(untrusted_key_id(&token).as_deref(), Some(expected.as_str()));
+    assert_eq!(untrusted_key_id("not a token"), None);
+    let without = raw(&issuer, &payload(), None, b"forge-identity-v1");
+    assert_eq!(untrusted_key_id(&without), None);
 }

@@ -1,4 +1,8 @@
 //! PASETO's times: RFC 3339 in UTC, as `2027-01-15T08:00:00Z`, to the second.
+//!
+//! Written here rather than taken from a time crate: only this one form is needed, and pasetors'
+//! own claim helpers (with their `std` feature) would also bring a default expiry and a regex
+//! dependency.
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Writes a time, dropping any fraction of a second. `None` before 1970 or after 9999.

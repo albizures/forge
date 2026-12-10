@@ -11,4 +11,4 @@ mod token;
 
 pub use keys::{KeyError, KeyId, PublicKey, SecretKey};
 pub use principal::{Principal, PrincipalError};
-pub use token::{Checked, Claims, Refusal, SignError, check, sign};
+pub use token::{Checked, Claims, Refusal, SignError, check, sign, untrusted_key_id};

@@ -30,8 +30,8 @@ pub struct Checked {
     /// When it was signed, to the second; informational.
     pub issued_at: Option<SystemTime>,
     pub expires: Option<SystemTime>,
-    /// The Issuer whose key signed it.
-    pub issuer: KeyId,
+    /// The key id of the Issuer whose key signed it.
+    pub key_id: KeyId,
 }
 
 /// Why a token could not be signed.
@@ -130,15 +130,10 @@ pub fn sign(key: &SecretKey, claims: &Claims, issued_at: SystemTime) -> Result<S
 pub fn check(token: &str, trusted: &[PublicKey], now: SystemTime) -> Result<Checked, Refusal> {
     let untrusted =
         UntrustedToken::<Public, V4>::try_from(token).map_err(|_| Refusal::NotV4Public)?;
-    let footer: Map<String, Value> =
-        serde_json::from_slice(untrusted.untrusted_footer()).map_err(|_| Refusal::KeyIdMissing)?;
-    let kid = footer
-        .get("kid")
-        .and_then(Value::as_str)
-        .ok_or(Refusal::KeyIdMissing)?;
+    let kid = footer_key_id(&untrusted).ok_or(Refusal::KeyIdMissing)?;
     let issuer = trusted
         .iter()
-        .find(|key| key.key_id().to_string() == kid)
+        .find(|key| key.key_id().to_string() == *kid)
         .ok_or(Refusal::KeyIdUnknown)?;
     let verified = PublicToken::verify(&issuer.0, &untrusted, None, Some(IMPLICIT_ASSERTION))
         .map_err(|_| Refusal::SignatureFails)?;
@@ -161,8 +156,21 @@ pub fn check(token: &str, trusted: &[PublicKey], now: SystemTime) -> Result<Chec
         start,
         issued_at,
         expires,
-        issuer: issuer.key_id(),
+        key_id: issuer.key_id(),
     })
+}
+
+/// The key id a token's footer names, read without checking anything, for a Tool to log beside a
+/// [`Refusal`]. Never trust it: anyone can write any footer.
+#[must_use]
+pub fn untrusted_key_id(token: &str) -> Option<String> {
+    let untrusted = UntrustedToken::<Public, V4>::try_from(token).ok()?;
+    footer_key_id(&untrusted)
+}
+
+fn footer_key_id(token: &UntrustedToken<Public, V4>) -> Option<String> {
+    let footer: Map<String, Value> = serde_json::from_slice(token.untrusted_footer()).ok()?;
+    footer.get("kid").and_then(Value::as_str).map(str::to_owned)
 }
 
 /// A claim that may be absent, but is refused when present in another form.
