@@ -30,8 +30,12 @@ pub enum Word {
     Failed,
     /// The Start's Agent may be running, but crew cannot tell.
     Uncertain,
+    /// `stop` could not end the Agent's process; the Start's State is unchanged.
+    StopFailed,
     /// No daemon can be reached, or it closed the connection before answering.
     DaemonUnavailable,
+    /// The herdr chosen for a tab does not answer, or does not say which protocol it speaks.
+    HerdrUnavailable,
     VersionMismatch,
     StorageError,
     /// This system cannot do it.
@@ -56,9 +60,11 @@ impl Word {
             | Self::UnknownStart
             | Self::KindMissing
             | Self::FolderMissing
-            | Self::Failed => 1,
+            | Self::Failed
+            | Self::StopFailed => 1,
             Self::Usage => 2,
             Self::DaemonUnavailable
+            | Self::HerdrUnavailable
             | Self::VersionMismatch
             | Self::StorageError
             | Self::Unsupported => 6,
@@ -81,7 +87,9 @@ impl Word {
             Self::FolderMissing => "folder-missing",
             Self::Failed => "failed",
             Self::Uncertain => "uncertain",
+            Self::StopFailed => "stop-failed",
             Self::DaemonUnavailable => "daemon-unavailable",
+            Self::HerdrUnavailable => "herdr-unavailable",
             Self::VersionMismatch => "version-mismatch",
             Self::StorageError => "storage-error",
             Self::Unsupported => "unsupported",
@@ -139,7 +147,7 @@ impl std::error::Error for Failure {}
 mod tests {
     use super::Word;
 
-    const EVERY_WORD: [Word; 16] = [
+    const EVERY_WORD: [Word; 18] = [
         Word::Refused,
         Word::Usage,
         Word::OperatorOnly,
@@ -149,7 +157,9 @@ mod tests {
         Word::FolderMissing,
         Word::Failed,
         Word::Uncertain,
+        Word::StopFailed,
         Word::DaemonUnavailable,
+        Word::HerdrUnavailable,
         Word::VersionMismatch,
         Word::StorageError,
         Word::Unsupported,

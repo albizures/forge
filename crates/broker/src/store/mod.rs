@@ -1,5 +1,6 @@
 //! The database. Only the holder of the daemon's lock opens it, on one connection.
 mod agents;
+mod blocks;
 mod calls;
 mod checks;
 mod conversations;

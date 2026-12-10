@@ -1,5 +1,6 @@
 //! The commands, as agents and the Operator run them.
 mod agents;
+mod block;
 mod contract;
 mod daemon;
 #[cfg(test)]
@@ -83,6 +84,8 @@ enum Command {
     Instructions(instructions::Args),
     /// Manage the Issuers whose Identity Tokens broker accepts (Operator only)
     Trust(trust::Args),
+    /// Refuse a Principal's Identity Tokens without Retiring its Agent (Operator only)
+    Block(block::Args),
     /// Retire the Agent that holds a Name, which frees it (Operator only)
     Retire(retire::Args),
     /// Run the daemon
@@ -176,6 +179,7 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
                 Command::Spawn(args) => spawn::run(args, &mut caller),
                 Command::Instructions(args) => instructions::run(&args, &mut caller),
                 Command::Trust(args) => trust::run(args, &mut caller),
+                Command::Block(args) => block::run(args, &mut caller),
                 Command::Retire(args) => retire::run(args, &mut caller),
                 Command::Daemon(args) => daemon::run(args, &mut caller),
                 Command::Contract(args) => contract::run(args, &mut caller),

@@ -25,11 +25,12 @@ pub(super) struct Args {
 }
 
 pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    // None for a token holder, who is who its token says.
     let reader = if args.operator {
         check_operator(caller.env)?;
-        Reader::Operator
+        Some(Reader::Operator)
     } else {
-        Reader::Session(Session::from_env(caller.env)?)
+        Session::unless_token(caller.env)?.map(Reader::Session)
     };
     let what = what(args)?;
     let client = caller.client()?;
@@ -44,7 +45,7 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
                 "nothing unread in {conversation} (forge-broker read {conversation} --from 1 reprints all)"
             )?;
         }
-        print_owed(&found.owed, &reader, caller.stdout)?;
+        print_owed(&found.owed, reader.as_ref(), caller.stdout)?;
         return Ok(());
     };
     let MessageRef {
@@ -62,16 +63,21 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
                 "next: {rest} more, forge-broker read {conversation} --from {}{}",
                 number + 1,
                 match reader {
-                    Reader::Session(_) => "",
-                    Reader::Operator => " --operator",
+                    Some(Reader::Operator) => " --operator",
+                    Some(Reader::Session(_)) | None => "",
                 }
             )?,
         }
     }
     if rest == 0 {
-        print_owed(&found.owed, &reader, caller.stdout)?;
+        print_owed(&found.owed, reader.as_ref(), caller.stdout)?;
     }
-    if let (What::Unread(_), Reader::Session(session)) = (what, reader) {
+    let session = match reader {
+        Some(Reader::Operator) => return Ok(()),
+        Some(Reader::Session(session)) => Some(session),
+        None => None,
+    };
+    if let What::Unread(_) = what {
         // Printed first, so that a failure prints these again rather than losing them.
         caller.stdout.flush()?;
         client.call(&MarkRead {
@@ -125,11 +131,17 @@ fn print_page(found: &Page, out: &mut dyn Write) -> io::Result<Option<(MessageRe
     Ok(last)
 }
 
-fn print_owed(owed: &[MessageRef], reader: &Reader, out: &mut dyn Write) -> io::Result<()> {
-    // The Operator owes none.
-    let (Some(first), Reader::Session(session)) = (owed.first(), reader) else {
+fn print_owed(owed: &[MessageRef], reader: Option<&Reader>, out: &mut dyn Write) -> io::Result<()> {
+    let vendor = match reader {
+        // The Operator owes none.
+        Some(Reader::Operator) => return Ok(()),
+        Some(Reader::Session(session)) => Some(session),
+        None => None,
+    };
+    let Some(first) = owed.first() else {
         return Ok(());
     };
+    let vendor = Session::kind(vendor);
     let shown: Vec<String> = owed.iter().take(ROWS).map(ToString::to_string).collect();
     write!(out, "you owe a Reply to {}", shown.join(", "))?;
     if shown.len() < owed.len() {
@@ -139,7 +151,7 @@ fn print_owed(owed: &[MessageRef], reader: &Reader, out: &mut dyn Write) -> io::
         out,
         "\nnext: do it, then forge-broker reply {first}; to ask first, forge-broker send {}, then {}",
         first.conversation,
-        wait::long(session.vendor, &first.conversation.to_string())
+        wait::long(vendor, &first.conversation.to_string())
     )
 }
 

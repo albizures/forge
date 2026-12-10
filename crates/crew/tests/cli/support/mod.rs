@@ -1,11 +1,15 @@
 //! A daemon in a temporary directory, and callers who run the real CLI against it with a chosen
 //! working directory and environment.
 
+mod herdr;
 mod kinds;
 mod process;
+mod shell;
 
+pub use herdr::{FakeHerdr, PANE, TAB};
 pub use kinds::Record;
 pub use process::DaemonProcess;
+pub use shell::Shell;
 
 use forge_crew::{Build, Daemon, DaemonConfig, Invocation, Limits};
 use serde_json::Value;
@@ -82,6 +86,27 @@ impl World {
 
     fn records(&self) -> PathBuf {
         self.root.path().join("records")
+    }
+
+    /// The socket of the World's herdr.
+    pub fn herdr_socket(&self) -> PathBuf {
+        self.root.path().join("herdr.sock")
+    }
+
+    /// A fake herdr on the World's socket whose panes have this shell. What it runs has the
+    /// environment of [`World::person`] and the tab's own.
+    pub fn herdr(&self, shell: &Shell) -> FakeHerdr {
+        let herdr = FakeHerdr::new(&self.herdr_socket(), self.person().env);
+        herdr.shell(shell);
+        herdr
+    }
+
+    /// The Operator or an agent in a pane of the World's herdr, in workspace `w1`.
+    pub fn in_herdr(&self) -> Caller {
+        self.person()
+            .env("HERDR_SOCKET_PATH", self.herdr_socket())
+            .env("HERDR_WORKSPACE_ID", "w1")
+            .env("HERDR_PANE_ID", "w1:p1")
     }
 
     /// The Operator or an agent in an ordinary shell, in a directory of its own.

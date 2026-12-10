@@ -107,10 +107,15 @@ fn a_host_session_replacing_a_bound_agent_retires_it_and_its_principal() {
     );
     let token = issuer.token(&someone);
     let holder = world.token_holder(&token);
+    std::fs::write(world.root().join("work/note.md"), "Still here.\n").unwrap();
     for args in [
         &["register"][..],
         &["register", "--name", "child"],
         &["agents"],
+        &["inbox"],
+        &["read", "c1"],
+        &["wait", "--timeout", "1s"],
+        &["send", "planner", "--file", "note.md"],
     ] {
         let refused = holder.run(args).failed(5);
         assert!(

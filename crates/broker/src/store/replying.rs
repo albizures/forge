@@ -8,6 +8,7 @@ use crate::{
     call::{Kind, Outcome},
     clock,
     failure::Failure,
+    identity::Session,
     paths::printable,
     reference::MessageRef,
     waits::Waits,
@@ -19,14 +20,19 @@ use crate::{
 use rusqlite::{OptionalExtension, Transaction};
 
 impl Store {
-    pub(crate) fn reply(&self, request: &Reply, waits: &Waits) -> Result<Replied, Failure> {
+    pub(crate) fn reply(
+        &self,
+        request: &Reply,
+        session: &Session,
+        waits: &Waits,
+    ) -> Result<Replied, Failure> {
         let now = clock::now()?;
         let kind = Kind::Reply {
             to: request.request,
             outcome: request.outcome,
         };
-        let replied = self.command(&request.session, now, |transaction| {
-            let replier = agents::registered(transaction, &request.session, now)?;
+        let replied = self.command(session, now, |transaction| {
+            let replier = agents::registered(transaction, session, now)?;
             if let Some(stored) = messages::stored(transaction, &request.id)? {
                 stored.check(&replier, kind, &request.body, true)?;
                 return Ok(Replied {

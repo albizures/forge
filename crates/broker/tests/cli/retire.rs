@@ -1,5 +1,5 @@
 //! The Operator Retiring the Agent that holds a Name, which frees it.
-use crate::support::{Caller, TestIssuer, World, principal};
+use crate::support::{TestIssuer, World, principal};
 
 #[test]
 fn the_operator_retires_the_holder_and_the_name_is_free() {
@@ -93,9 +93,8 @@ fn retire_is_the_operators_and_refused_to_agents_and_token_holders() {
     assert!(listed.contains("reviewer"), "{listed}");
 }
 
-/// Every command a token holder might run, each with a vendor Session too, so that nothing stops
-/// it before the daemon reads its token.
-const COMMANDS: [&[&str]; 7] = [
+/// Every command a token holder might run.
+const COMMANDS: [&[&str]; 8] = [
     &["register"],
     &["register", "--name", "child"],
     &["agents"],
@@ -103,6 +102,7 @@ const COMMANDS: [&[&str]; 7] = [
     &["inbox"],
     &["read", "c1"],
     &["reply", "c1.1"],
+    &["wait", "--timeout", "1s"],
 ];
 
 #[test]
@@ -117,14 +117,9 @@ fn a_retired_principal_is_refused_on_every_command_on_both_sockets() {
         .ok();
     world.agent("planner").request("child", "Review it.");
     world.person().run(&["retire", "child", "--operator"]).ok();
-    let with_session = |caller: Caller| {
-        caller
-            .env("AI_AGENT", "claude-code_2-1-333_agent")
-            .env("CLAUDE_CODE_SESSION_ID", "s-child")
-    };
     for holder in [
-        with_session(world.token_holder(&token)),
-        with_session(world.person().env("FORGE_IDENTITY", token.as_str())),
+        world.token_holder(&token),
+        world.person().env("FORGE_IDENTITY", token.as_str()),
     ] {
         for command in COMMANDS {
             let refused = holder.run_input(command, "Hello.").failed(5);

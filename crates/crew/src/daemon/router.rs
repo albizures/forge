@@ -29,6 +29,8 @@ pub(super) fn router(status: DaemonStatus, shared: Shared) -> Router {
     let routes = add(routes, starts::show);
     let routes = add(routes, starts::list);
     let routes = add(routes, starts::logs);
+    let routes = add(routes, starts::stop_handle);
+    let routes = add(routes, starts::stopped);
     let build = status.build.clone();
     let contract = forge_tool_contract::Status {
         identity: build.identity(),

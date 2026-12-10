@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 /// Changes nothing, so it can be sent again whenever its answer breaks off.
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Wait {
-    pub(crate) session: Session,
+    /// The caller's Session, unless it holds an Identity Token, which says who it is instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) session: Option<Session>,
     /// Requests it sent and Conversations it takes part in, or nothing for any unread Message.
     pub(crate) targets: Vec<Reference>,
     /// How much of the caller's time is left.

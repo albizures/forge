@@ -2,6 +2,7 @@
 #![cfg(unix)]
 
 mod agents;
+mod block;
 mod calls;
 mod contract;
 mod conversations;
@@ -52,6 +53,7 @@ mod spawn_uncertain;
 mod storage;
 mod support;
 mod takeover;
+mod token_messaging;
 mod token_register;
 mod transport;
 mod trust;

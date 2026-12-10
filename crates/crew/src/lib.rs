@@ -11,6 +11,7 @@ mod clock;
 mod daemon;
 mod failure;
 mod headless;
+mod herdr;
 mod ids;
 mod kind;
 mod launcher;

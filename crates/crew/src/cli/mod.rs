@@ -10,6 +10,7 @@ mod identity;
 mod logs;
 mod show;
 mod start;
+mod stop;
 
 use crate::{
     build::Build,
@@ -65,6 +66,8 @@ enum Command {
     /// Start one Agent in a Place. It can widen permissions and multiply Agents: keep it off
     /// permission allowlists
     Start(start::Args),
+    /// Stop a Running Agent: end its process. Its Principal stays
+    Stop(stop::Args),
     /// Show one Start: its Principal, Caller, Place, State and reason
     Show(show::ShowArgs),
     /// List the Running Agents crew started
@@ -169,6 +172,7 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
             };
             let done = match cli.command {
                 Command::Start(args) => start::run(&args, &mut caller),
+                Command::Stop(args) => stop::run(args, &mut caller),
                 Command::Show(args) => show::run_show(args, &mut caller),
                 Command::Agents(args) => show::run_agents(&args, &mut caller),
                 Command::Logs(args) => logs::run(args, &mut caller),

@@ -21,6 +21,39 @@ pub(crate) fn runs(pid: i32, started: &str) -> bool {
     !zombie && self::started(&stat).as_deref() == Some(started)
 }
 
+/// Whether any process of the group still runs; zombies waiting to be reaped do not.
+pub(crate) fn group_runs(group: i32) -> io::Result<bool> {
+    for entry in fs::read_dir("/proc")? {
+        let name = entry?.file_name();
+        let Some(pid) = name.to_str().and_then(|name| name.parse::<i32>().ok()) else {
+            continue;
+        };
+        // A process that ended since the listing has no stat.
+        let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            continue;
+        };
+        if let Some((_, rest)) = stat.rsplit_once(')') {
+            let mut fields = rest.split_whitespace();
+            let state = fields.next();
+            let in_group = fields.nth(1).and_then(|field| field.parse().ok()) == Some(group);
+            if in_group && !matches!(state, Some("Z" | "X")) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Sends a signal to every process of the group. A group with no process left has had it.
+pub(crate) fn signal_group(group: i32, signal: rustix::process::Signal) -> io::Result<()> {
+    let pid = rustix::process::Pid::from_raw(group)
+        .ok_or_else(|| io::Error::other(format!("{group} is no process group")))?;
+    match rustix::process::kill_process_group(pid, signal) {
+        Err(rustix::io::Errno::SRCH) => Ok(()),
+        done => done.map_err(io::Error::from),
+    }
+}
+
 /// Field 22 of a stat line. The program's name, field 2, is in brackets and may hold anything, so
 /// the fields are counted from its closing bracket.
 fn started(stat: &str) -> Option<String> {
@@ -30,7 +63,8 @@ fn started(stat: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{runs, start_time, started};
+    use super::{group_runs, runs, signal_group, start_time, started};
+    use std::os::unix::process::CommandExt;
 
     #[test]
     fn the_start_time_is_found_whatever_the_program_is_called() {
@@ -57,5 +91,21 @@ mod tests {
         let started = start_time(pid).unwrap();
         child.wait().unwrap();
         assert!(!runs(pid, &started));
+    }
+
+    #[test]
+    fn a_group_runs_until_its_last_process_has_gone() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let group = i32::try_from(child.id()).unwrap();
+        assert!(group_runs(group).unwrap());
+        signal_group(group, rustix::process::Signal::KILL).unwrap();
+        child.wait().unwrap();
+        assert!(!group_runs(group).unwrap());
+        // A group with no process left has had every signal.
+        signal_group(group, rustix::process::Signal::TERM).unwrap();
     }
 }

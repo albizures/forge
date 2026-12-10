@@ -13,8 +13,8 @@ Token, and records every Start. It is a Tool of the Forge family, named `crew`, 
 ([ADR-0006](../../docs/adr/0006-one-identity-token-for-every-tool.md)). It never names or calls
 another Tool.
 
-This release starts Agents headless on the host. Starting in a herdr tab and in a Workshop come
-next.
+This release starts Agents on the host, in a herdr tab or headless, and observes and stops headless
+ones. Starting in a Workshop, and observing and stopping herdr tabs, come next.
 
 The daemon is `forge-crew daemon run`, kept running by forgeup or by a supervisor of your own. No
 other command starts it. It alone opens the database and holds the signing key; the CLI is its
@@ -56,6 +56,30 @@ the CLI and the daemon. `start` prints the Start id and its State:
 - `uncertain` (exit 7): it may be running, but crew cannot tell. Look with `show` before starting it
   again.
 
+In a herdr tab, the default Terminal, the Agent runs the Kind interactively, with the prompt as
+its first message. The tab opens in your own herdr and workspace (`HERDR_SOCKET_PATH`,
+`HERDR_WORKSPACE_ID`), or in the ones `--herdr-socket` and `--workspace` give; another herdr needs
+`--workspace`, since a workspace of one herdr means nothing in another. crew speaks herdr protocol
+22 only, and refuses any other herdr before a Start exists; everything but starting in herdr still
+works. The CLI then:
+
+1. opens an unfocused tab in the working folder, labelled with the Label. Its environment holds the
+   Agent's three variables, your other `FORGE_*` variables and the Kind's account variable
+   (`CLAUDE_CONFIG_DIR` or `PI_CODING_AGENT_DIR`) if you have it set;
+2. waits until the pane's shell is at its prompt: its terminal is in line-editing mode and it runs
+   nothing, seen twice in a row;
+3. has herdr type the launcher's absolute path and the launch file's into the pane;
+4. waits up to 30 s until herdr shows an agent of the Kind in that pane.
+
+`start` then says:
+
+- `started`: herdr shows the Agent in its pane;
+- `failed` (exit 1): herdr refused before anything was typed (such as a workspace it does not
+  have), or the shell was never at its prompt. A tab that holds no more than its bare shell is
+  closed;
+- `uncertain` (exit 7): herdr's answer was lost or unclear, or it ran the launcher but showed no
+  Agent in time.
+
 `start` can widen permissions and multiply Agents, so keep it off permission allowlists.
 
 ```sh
@@ -65,6 +89,25 @@ forge-crew logs lint [--follow]
 ```
 
 `show` and `logs` take a Start id or a Label, which means that Label's latest Start.
+
+## Running, Ended and stopping
+
+crew never watches its Agents on a timer. `agents`, `show` and `stop` look at each Start they read
+that is started or uncertain: a headless Agent whose process group's leader has gone, or is a later
+process with its number, is recorded `ended`, with the time it was seen so. Until someone asks, the
+Start stays as it was. A Start whose Place crew cannot observe stays Running until it is stopped.
+`agents` lists the Running Agents; `agents --all` lists every Start, including failed, stopped and
+ended ones.
+
+```sh
+forge-crew stop lint      # or a Start id, such as s1
+```
+
+`stop` takes a Start id, or a Label for its Running Agent. For a headless Agent it sends SIGTERM to
+the process group, then SIGKILL if the group still runs 10 s later, and records the Start
+`stopped`. A Start that has ended already is reported `ended`, and nothing is sent. A Start that is
+not Running is refused. When the group cannot be ended, `stop` fails with `stop-failed` and leaves
+the State as it was. Stopping ends the Agent's process, never its Principal.
 
 ## The signing key
 
@@ -139,7 +182,9 @@ also `{"error":{"word":"…","message":"…"}}` on standard output.
 | `folder-missing` | 1 | `start`: the working folder does not exist or is no folder |
 | `failed` | 1 | `start`: the Start failed, and nothing of it runs |
 | `uncertain` | 7 | `start`: the Agent may be running, but crew cannot tell |
+| `stop-failed` | 1 | `stop`: the Agent's process could not be ended; its State is unchanged |
 | `daemon-unavailable` | 6 | no daemon could be reached, or it closed the connection before answering |
+| `herdr-unavailable` | 6 | `start`: the herdr chosen for a tab does not answer, or does not say which protocol it speaks |
 | `version-mismatch` | 6 | the CLI and the daemon speak different protocols |
 | `storage-error` | 6 | the daemon could not use its database or keep its key, such as on a full disk |
 | `unsupported` | 6 | not on this platform |
