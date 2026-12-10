@@ -6,6 +6,8 @@
 //! standard output.
 mod contract;
 mod daemon;
+#[cfg(test)]
+mod documents;
 mod identity;
 mod logs;
 mod show;
@@ -61,10 +63,17 @@ struct Cli {
     command: Command,
 }
 
+/// What `start --help` warns of after its options.
+const START_WARNING: &str = "Permissions: start can widen permissions and multiply Agents, so \
+keep it off permission allowlists. Give an Agent no wider a permission mode than your own unless \
+your user said so. Native flags are stored and shown, and stay in shell history: put no secret in \
+them.";
+
 #[derive(Subcommand)]
 enum Command {
     /// Start one Agent in a Place. It can widen permissions and multiply Agents: keep it off
     /// permission allowlists
+    #[command(after_long_help = START_WARNING)]
     Start(start::Args),
     /// Bring up a Roster: start each entry whose Label is not Running
     Up(start::up::Args),

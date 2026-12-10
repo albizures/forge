@@ -499,3 +499,17 @@ fn an_unsettled_start_seen_running_after_the_deadline_is_started() {
     let shown: Value = world.person().json(&["show", "quiet"]);
     assert_eq!(shown["start"]["state"], "ended");
 }
+
+#[test]
+fn start_help_warns_that_it_can_widen_permissions() {
+    let world = World::without_daemon();
+    let help = world.person().run(&["start", "--help"]).ok();
+    for warning in [
+        "can widen permissions and multiply Agents",
+        "keep it off permission allowlists",
+        "no wider a permission mode than your own unless your user said so",
+        "stay in shell history",
+    ] {
+        assert!(help.contains(warning), "{warning}: {help}");
+    }
+}

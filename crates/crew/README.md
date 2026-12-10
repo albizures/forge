@@ -13,19 +13,101 @@ Token, and records every Start. It is a Tool of the Forge family, named `crew`, 
 ([ADR-0006](../../docs/adr/0006-one-identity-token-for-every-tool.md)). It never names or calls
 another Tool.
 
-This release starts, observes and stops Agents on the host or in a Workshop, in a herdr tab or
-headless.
+This release starts, observes and stops Claude Code and Pi Agents on the host or in a Workshop, in
+a herdr tab or headless. What crew is not:
+
+- It never starts, restarts, retries, schedules or stops anything on its own, and has no timer. It
+  looks at a Place only when a command asks, and never acts on what it sees.
+- It never registers an Agent with a messaging Tool, gives it a Name or sends it Instructions. What
+  a new Agent does first is the prompt its Caller gives, passed unchanged.
+- It never creates, changes or removes a Workshop; the Operator makes and keeps them.
+- It stores no Identity Token, prompt or key in its database. Stopping an Agent ends its process,
+  never its Principal.
+
+Agents learn crew from the [forge-crew skill](../../skills/forge-crew/SKILL.md), which also shows
+how a Child started with crew joins the broker and gets its work. The broker is named only there,
+in this README and in the Workshop template below; crew's own code and output never name it.
 
 The daemon is `forge-crew daemon run`, kept running by forgeup or by a supervisor of your own. No
 other command starts it. It alone opens the database and holds the signing key; the CLI is its
-client.
+client. `daemon status` says which daemon answers:
+
+```sh
+forge-crew daemon run
+forge-crew daemon status
+```
 
 Everything is kept in one directory: the socket `crew.sock`, the lock `crew.lock`, the database
-`crew.sqlite3`, `backups/`, `set-aside/`, the signing key `identity.key`, each headless Start's log
-in `logs/`, the transient launch files in `launches/` and the Kind launchers in `launchers/`. Under forgeup it is
+`crew.sqlite3`, `backups/`, `set-aside/`, the signing key `identity.key`, the optional
+`config.toml` (see [In a Workshop](#in-a-workshop)), each headless Start's log in `logs/`, the
+transient launch files in `launches/` and the Kind launchers in `launchers/`. Under forgeup it is
 the Profile's, by default `~/.local/share/forge/profiles/default/crew/`. Run by hand, it is
 `FORGE_CREW_DIR`, else `~/.local/share/forge-crew`. `FORGE_CREW_LOG` sets how much the daemon logs:
 `off`, `error`, `warn`, `info` (the default), `debug` or `trace`.
+
+## Commands
+
+For a command's details, add `--help` to it, as in `forge-crew start --help`. Every command takes
+`--json`.
+
+```text
+forge-crew start <kind> --label <label> [--cwd <folder>] [--terminal herdr|headless]
+                 [--isolation none|workshop:<name>] [--as <principal>]
+                 [--prompt <text> | --prompt-file <path|->] [--account <folder>]
+                 [--herdr-socket <path>] [--workspace <id>] [--skip-trust-check] [-- <native flags>]
+forge-crew up <roster> [--only <label>]... [--fresh] [--herdr-socket <path>] [--workspace <id>]
+              [--skip-trust-check]
+forge-crew stop <start|label>
+forge-crew agents [--all]
+forge-crew show <start|label>
+forge-crew logs <start|label> [--follow]
+forge-crew identity key
+forge-crew identity rotate --operator
+forge-crew daemon run | status
+forge-crew contract identity | restore
+```
+
+| Command | What it does |
+| --- | --- |
+| `start` | Starts one Agent of a Kind (`claude` or `pi`) in a Place, and prints its Start id and State |
+| `up` | Brings up a [Roster](#rosters): starts each entry whose Label is not Running |
+| `stop` | Ends a Running Agent's process and records it `stopped` |
+| `agents` | Lists the Running Agents; `--all` lists every Start |
+| `show` | Shows one Start: Principal, Caller and Parent, Kind, Place, folders, flags, times, State and reason |
+| `logs` | Prints a headless Start's output; `--follow` keeps printing while it runs |
+| `identity` | Prints crew's public key, or replaces its signing key |
+| `daemon` | Runs the daemon, or says which one runs |
+| `contract` | The [Tool Contract](../../docs/tool-contract.md)'s commands, for forgeup |
+
+`start` can widen permissions and multiply Agents: an agent allowed to run it can start another
+with a wider permission mode than its own. Keep it off permission allowlists, and give an Agent no
+wider a mode than the Caller's unless the user said so. `start --help` says the same.
+
+## Places and States
+
+A Start's Place is its Terminal and its Isolation, with what crew recorded to find the Agent again
+(the Place handle):
+
+| Terminal | Isolation | The Agent runs | Place handle |
+| --- | --- | --- | --- |
+| `herdr` (default) | `none` (default) | interactively, in a new unfocused herdr tab | herdr socket, workspace, tab, pane |
+| `herdr` | `workshop:<name>` | interactively, inside the workshop, in a herdr tab on the host | the same, and the workshop |
+| `headless` | `none` | the Kind's one-shot mode, detached, output in `logs/` | process group and its start time |
+| `headless` | `workshop:<name>` | the one-shot mode, inside the workshop | the workshop, and the process group inside |
+
+A Start's State is one of:
+
+| State | Meaning | Final |
+| --- | --- | --- |
+| `reserved` | the daemon made the Start; the CLI is launching it | no |
+| `started` | the Place reports the Agent running: herdr shows an agent of its Kind in the pane, or the process group is alive. Not that it read anything | no |
+| `uncertain` | it may be running, but crew cannot tell. Look with `show`; never start it again blind | no |
+| `failed` | nothing of it runs; the reason says why | yes |
+| `ended` | seen gone without a `stop` | yes |
+| `stopped` | ended by a `stop` | yes |
+
+A Running Agent is one whose Start is `started` or `uncertain`. A reserved or Running Start holds
+its Label.
 
 ## Starting an Agent
 
@@ -132,7 +214,8 @@ works. The CLI then:
 
 ### In a Workshop
 
-`--isolation workshop:<name>` (default `none`) starts the Agent inside a workshop you made. crew
+`--isolation workshop:<name>` (default `none`) starts the Agent inside a workshop you made, set up
+as in [Turning on Isolation](#turning-on-isolation). crew
 never creates, launches, refreshes, remounts, connects, stops or removes a workshop: it runs only
 `workshop info`, `list`, `connections` and `exec`, and reads the workshop's definition. Several
 Agents may share one workshop, and it is left alone when an Agent ends, fails or is stopped.
@@ -179,8 +262,9 @@ runs (a known limit).
 
 ```sh
 forge-crew show s1        # one Start: Principal, Caller, Place, folder, flags, times, State
-forge-crew agents [--all] # the Running Agents, or every Start
-forge-crew logs lint [--follow]
+forge-crew agents         # the Running Agents
+forge-crew agents --all   # every Start
+forge-crew logs lint --follow
 ```
 
 `show` and `logs` take a Start id or a Label, which means that Label's latest Start.
@@ -207,7 +291,8 @@ prompt_file = "lint.md"    # or prompt = "…", not both
 same checks. Then:
 
 ```sh
-forge-crew up team.toml [--only lint]… [--fresh] [--herdr-socket <path>] [--workspace <id>] [--skip-trust-check]
+forge-crew up team.toml
+forge-crew up team.toml --only lint --only docs
 ```
 
 `up` checks the whole Roster first: a duplicate Label, an unknown key, both `prompt` and
@@ -288,6 +373,188 @@ for every Tool that trusts this Issuer, trust the new key, then stop trusting th
 old key signed pass wherever it is still trusted. It is refused without `--operator`, and whenever
 `AI_AGENT` is set, so that no agent can cut every Agent off. The store records nothing about keys.
 
+### A cloned Profile
+
+A Profile cloned from this one has a copy of `identity.key`, so each accepts the other's tokens
+wherever the key is trusted. To separate them, run in the clone:
+
+```sh
+FORGE_PROFILE=scratch forge-crew identity rotate --operator
+```
+
+and then update the trust lists of the clone's other Tools as it prints: trust the clone's new key,
+stop trusting the old one.
+
+## Turning on Isolation
+
+A Workshop Agent cannot touch the host, and reaches the broker only through its Restricted Socket,
+where it is known by the Identity Token crew gave it and can never act as you or as another Agent.
+Set it up once per workshop, in this order. Each step names the Tool whose README says more.
+
+1. Turn on the Restricted Socket in broker's `config.toml` (forge-broker's README, "Restricted
+   Socket"). The broker reads it at start and refuses to start with no Issuer trusted, so restart
+   it after step 3.
+2. Print crew's public key, the first line of:
+
+   ```sh
+   forge-crew identity key
+   ```
+
+3. Trust it in broker, then restart broker so that `restricted.sock` appears:
+
+   ```sh
+   forge-broker trust add k4.public.AAAA --nickname crew --operator
+   forgeup stop broker
+   forgeup start broker
+   ```
+
+4. Make the workshop from [the template](#the-workshop-template) in your Workspace Root, then stop
+   it, mount the Workspace Root and the Workshop account folder at their host paths, and start it:
+
+   ```sh
+   workshop launch dev
+   workshop stop dev
+   workshop remount dev/project-agents:root /home/you/work
+   workshop remount dev/project-agents:accounts /home/you/.workshop-accounts
+   workshop start dev
+   ```
+
+5. Connect both tunnels. Each connection survives stopping the workshop:
+
+   ```sh
+   workshop connect dev/project-agents:broker dev/system:broker
+   workshop connect dev/project-agents:herdr dev/system:herdr
+   ```
+
+   `workshop connections dev` shows them, and the full name of each plug.
+6. Set crew's `config.toml` as [below](#crews-config-for-the-template).
+7. Try it:
+
+   ```sh
+   forge-crew start claude --label try --terminal headless --isolation workshop:dev --cwd /home/you/work/app --account /home/you/.workshop-accounts/claude --prompt 'Say hello.'
+   forge-crew logs try
+   ```
+
+   A refusal names what to fix; see [Troubleshooting](#troubleshooting).
+
+Rules that keep the workshop a boundary:
+
+- **Never tunnel `broker.sock` or crew's socket** into a workshop. The broker trusts every caller
+  of `broker.sock`, and crew's socket would let a sandboxed Agent start Agents outside the
+  sandbox. Tunnel only broker's `restricted.sock`, and herdr's socket for herdr tabs.
+- Use a separate account folder for Workshop Agents, not your host one, so that an Agent cannot
+  read your other credentials. For Claude it also holds herdr's SessionStart hook, so that herdr
+  knows the Agent's session.
+- One Profile per workshop: the broker slot names one Profile's `restricted.sock`.
+- Never refresh a workshop while Agents run in it: a refresh rebuilds it and ends them. Install
+  what Agents need from the `setup-base` hook, so that a refresh keeps it.
+
+### The Workshop template
+
+Replace `/home/you/work` with your Workspace Root, `/home/you` with your home folder, and the herdr
+socket with yours (`HERDR_SOCKET_PATH` in a herdr pane). The workshop's definition,
+`/home/you/work/.workshop/dev.yaml`, gives the `system` slots their host ends:
+
+```yaml
+name: dev
+base: ubuntu@24.04
+sdks:
+  - name: project-agents
+  - name: system
+    slots:
+      broker:
+        interface: tunnel
+        endpoint: /home/you/.local/share/forge/profiles/default/broker/restricted.sock
+      herdr:
+        interface: tunnel
+        endpoint: /home/you/.config/herdr/herdr.sock
+```
+
+Its SDK, `/home/you/work/.workshop/agents/sdk.yaml`, gives the plugs their ends inside: the broker
+plug where `FORGE_BROKER_DIR` points, and the herdr plug at the host socket's own path (Path
+Parity):
+
+```yaml
+name: agents
+plugs:
+  root:
+    interface: mount
+    workshop-target: /home/you/work
+  accounts:
+    interface: mount
+    workshop-target: /home/you/.workshop-accounts
+  broker:
+    interface: tunnel
+    endpoint: /home/workshop/.forge/broker/broker.sock
+  herdr:
+    interface: tunnel
+    endpoint: /home/you/.config/herdr/herdr.sock
+```
+
+Its `setup-base` hook, `/home/you/work/.workshop/agents/hooks/setup-base`, installs the Kinds and
+creates both plug folders, since plugs create none and a refresh starts afresh:
+
+```sh
+apt-get update -qq
+apt-get install -y -qq git nodejs npm >/dev/null
+npm install -g @anthropic-ai/claude-code @mariozechner/pi-coding-agent
+install -d -o workshop -g workshop /home/workshop/.forge/broker
+install -d -o workshop -g workshop /home/you/.config/herdr
+```
+
+An Agent that joins the broker also needs `forge-broker` on its `PATH` inside; install a build of
+it from the same hook.
+
+### Crew's config for the template
+
+crew's `config.toml`, in crew's directory, gives every Workshop Agent the broker's folder inside and
+requires the broker tunnel, so that a Workshop Start is refused while the Restricted Socket is off
+or its tunnel is not connected:
+
+```toml
+[workshop.env]
+FORGE_BROKER_DIR = "/home/workshop/.forge/broker"
+
+[[workshop.tunnel]]
+slot = "broker"
+endpoint = "/home/you/.local/share/forge/profiles/default/broker/restricted.sock"
+```
+
+The herdr tunnel needs no entry: crew checks it for every Start in a herdr tab.
+
+## Troubleshooting
+
+- **A Child never says hello.** First check that broker trusts crew's current key
+  (`forge-crew identity key` against `forge-broker trust list --operator`; after a rotation or in a
+  cloned Profile they differ) and that the Restricted Socket is on. Then read `forge-crew show <label>`
+  for the Start's State and reason, and `forge-crew logs <label>` for a headless one; look at its
+  tab for one in herdr.
+- **`workshop-refused`.** The message says what to fix, and the `hint:` line the command, such as
+  `workshop start dev` or `workshop connect dev/<sdk>:<plug> dev/system:broker`. crew never runs
+  them for you.
+- **`folder-untrusted`.** Start the Kind once in that folder with the same account folder and trust
+  it, or pass `--skip-trust-check`.
+- **`uncertain`.** crew could not tell whether the Agent runs. `forge-crew show <label>` looks again;
+  never start it a second time blind.
+- **A herdr refused for its protocol.** crew speaks herdr protocol 22 only. Start headless until crew
+  is updated; everything else still works.
+
+## Accepted limits
+
+- `start` can widen permissions and multiply Agents, so keep it off permission allowlists.
+- Native flags are stored, shown, and stay in shell history: put no secret in them.
+- herdr protocol 22 only.
+- A tab's shell counts as at its prompt when its terminal is in line-editing mode and it runs
+  nothing, so a startup file that runs a line editor of its own looks like a prompt.
+- A herdr restart resumes its agents without the arguments crew launched them with.
+- A Claude Start asked for by a Pi agent without `CLAUDE_CONFIG_DIR` runs in Claude's default
+  account.
+- A native flag crew does not know that takes a value must be written `--flag=value`.
+- An Agent whose Place crew cannot observe stays Running until it is stopped.
+- A Workshop Agent's token sits in the workshop's LXD database while the Agent runs.
+- Logs in `logs/` are never pruned.
+- Linux only.
+
 ## Restore a backup
 
 The daemon refuses to start, and leaves everything untouched, when `crew.sqlite3` is damaged, not a
@@ -300,8 +567,8 @@ forgeup logs crew --lines 20
 ```
 
 A database of a newer schema needs the newer binary, or a rollback: `forgeup rollback crew` has the
-previous build run `contract restore`, which sets the newer database aside in `set-aside/` and
-copies the newest backup it can open into its place. A failed migration left the database
+previous build run `forge-crew contract restore --dir <dir>`, which sets the newer database aside in
+`set-aside/` and copies the newest backup it can open into its place. A failed migration left the database
 unchanged, so roll back without restoring.
 
 To restore by hand, losing every Start recorded since the backup:
