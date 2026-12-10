@@ -108,10 +108,12 @@ changes to safety policy require separate, explicit approval before implementati
     fields don't.
   - The identity fields `name` and `contract` never change.
   - A Tool never depends on forgeup or another Tool.
-  - A Tool reads exactly two Forge variables: `FORGE_<NAME>_DIR`, which selects
-    its directory, and `FORGE_<NAME>_LOG`, which only sets its daemon's log level.
-    It may forward `FORGE_HOME` and `FORGE_PROFILE` unchanged to a process
-    started at its request.
+  - A Tool reads exactly two Forge variables of its own: `FORGE_<NAME>_DIR`,
+    which selects its directory, and `FORGE_<NAME>_LOG`, which only sets its
+    daemon's log level. It may also read the Identity Token in `FORGE_IDENTITY`
+    to identify its caller ([ADR-0006](docs/adr/0006-one-identity-token-for-every-tool.md)),
+    and never logs it. It may forward `FORGE_HOME` and `FORGE_PROFILE` unchanged
+    to a process started at its request.
 - **CONTRACT-4 — Tool migrations.** Every Tool's daemon migrates its own store at
   start: automatically, forward only, after a checked backup, and in one
   transaction with integrity and foreign-key checks. Add a step, which raises the
@@ -173,6 +175,7 @@ changes to safety policy require separate, explicit approval before implementati
   ```sh
   cargo test -p forge-records-cli -- documented skill
   cargo test -p forge-workspaces documents
+  cargo test -p forge-crew documents
   python3 -m unittest discover -s tests -p 'test_skill_*.py'
   ```
 
