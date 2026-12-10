@@ -53,7 +53,7 @@ fn a_retired_waiter_is_told_and_shown_no_mail() {
             .ok();
         let failed = wait.end().failed(5);
         assert!(
-            failed.starts_with("agent retired: planner was replaced at "),
+            failed.starts_with("agent retired: planner was Retired at "),
             "{failed}"
         );
         assert!(

@@ -156,12 +156,13 @@ fn a_label_names_its_running_start_for_stop_and_its_latest_for_show_and_logs() {
         .run(&headless("twice"))
         .refused(1, "failed");
 
-    // The latest Start, s2, failed; s1 is recorded Running until someone looks.
+    // The latest Start, s2, failed; s1 was seen Ended when s2 asked for its Label.
     let shown: Value = world.person().json(&["show", "twice"]);
     assert_eq!(shown["start"]["id"], "s2");
     let logs: Value = world.person().json(&["logs", "twice"]);
     assert_eq!(logs["start"], "s2");
-    assert_eq!(world.person().run(&["stop", "twice"]).ok(), "s1 ended\n");
+    let shown: Value = world.person().json(&["show", "s1"]);
+    assert_eq!(shown["start"]["state"], "ended");
     world
         .person()
         .run(&["stop", "twice"])

@@ -75,3 +75,17 @@ _Avoid_: unit file, service definition
 **Foreign**:
 Said of a file where the **Tool Manager** would put a **Tool Shim** or **Service Template** but without its ownership marker; it is never overwritten or removed, only reported.
 _Avoid_: unmanaged, third-party
+
+### Identity
+
+**Principal**:
+Whom an **Identity Token** names: an opaque id that outlasts any one process or Session.
+_Avoid_: user, account, identity
+
+**Identity Token**:
+A signed statement by an **Issuer** naming one **Principal**, valid for every **Tool**. It grants nothing by itself: each Tool decides what that Principal may do.
+_Avoid_: Agent Token, credential, API key
+
+**Issuer**:
+A signing key that a **Tool** trusts to name any **Principal**, known by its public key. Each Tool keeps its own list of Issuers.
+_Avoid_: authority, signer, CA

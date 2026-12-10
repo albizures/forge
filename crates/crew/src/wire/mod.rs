@@ -11,9 +11,11 @@ use serde::{Serialize, de::DeserializeOwned};
 pub(crate) const PROTOCOL_HEADER: &str = "x-crew-protocol";
 pub(crate) const COMMIT_HEADER: &str = "x-crew-commit";
 
-/// One kind of request and its answer. Each is safe to send again, because the CLI retries one
-/// whose answer was lost.
+/// One kind of request and its answer.
 pub(crate) trait Operation: Serialize + DeserializeOwned {
     const PATH: &'static str;
     type Answer: Serialize + DeserializeOwned;
+    /// Whether the same request, sent again, does nothing more than the first and answers alike,
+    /// so that the CLI sends it again when its answer was lost.
+    const REPEATABLE: bool = false;
 }

@@ -23,6 +23,7 @@ mod reclaim;
 mod register;
 mod restore;
 mod restricted;
+mod retire;
 mod retired;
 mod route;
 mod running_daemon;

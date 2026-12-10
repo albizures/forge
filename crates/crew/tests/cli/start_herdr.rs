@@ -21,7 +21,16 @@ fn a_herdr_start_runs_the_kind_in_an_unfocused_tab_holding_its_identity() {
         .in_herdr()
         .env("FORGE_PROFILE", "work")
         .env("CLAUDE_CONFIG_DIR", "/accounts/claude")
-        .run(&["start", "claude", "--label", "fixer", "--prompt", "Fix it."])
+        // An account that does not exist has trusted nothing.
+        .run(&[
+            "start",
+            "claude",
+            "--label",
+            "fixer",
+            "--prompt",
+            "Fix it.",
+            "--skip-trust-check",
+        ])
         .ok();
     assert_eq!(shown, format!("s1 started in a herdr tab, pane {PANE}\n"));
 
@@ -272,7 +281,9 @@ fn a_pane_herdr_has_lost_fails() {
 
 #[test]
 fn a_lost_answer_is_uncertain() {
-    for lost in ["tab.create", "pane.send_input"] {
+    // Looked at next: with no tab known, crew cannot tell; a pane that holds no agent of the
+    // Kind is Ended.
+    for (lost, next) in [("tab.create", "uncertain"), ("pane.send_input", "ended")] {
         let world = World::new();
         let shell = Shell::at_prompt();
         let herdr = world.herdr(&shell);
@@ -286,7 +297,7 @@ fn a_lost_answer_is_uncertain() {
             "{lost}: {message}"
         );
         let shown: Value = world.person().json(&["show", "s1"]);
-        assert_eq!(shown["start"]["state"], "uncertain", "{lost}");
+        assert_eq!(shown["start"]["state"], next, "{lost}");
     }
 }
 
@@ -306,8 +317,9 @@ fn a_launcher_run_with_no_agent_seen_in_time_is_uncertain() {
          agent in its pane in time."
     );
     assert!(herdr.methods().contains(&"agent.list".to_owned()));
+    // Looked at next, its pane still holds no agent of the Kind.
     let shown: Value = world.person().json(&["show", "s1"]);
-    assert_eq!(shown["start"]["state"], "uncertain");
+    assert_eq!(shown["start"]["state"], "ended");
     assert_eq!(shown["start"]["place"]["herdr_tab"], TAB);
 }
 

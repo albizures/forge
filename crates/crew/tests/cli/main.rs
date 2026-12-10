@@ -10,6 +10,7 @@ mod observe_stop_herdr;
 mod running_daemon;
 mod start_headless;
 mod start_herdr;
+mod start_rules;
 mod start_states;
 mod support;
 mod unavailable;

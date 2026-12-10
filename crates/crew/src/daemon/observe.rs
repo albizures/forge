@@ -11,21 +11,28 @@ use crate::{
 };
 use std::{path::Path, time::Instant};
 
-/// The Start as it stands once observed: a Running one whose Agent has gone is Ended, and an
-/// uncertain one whose Agent was seen running is started. One that cannot be observed is left as
-/// it is.
+/// The Start as it stands once observed. A reserved one the CLI never settled within the launch
+/// deadline is uncertain. A Running one whose Agent has gone is Ended, and an uncertain one seen
+/// running is started. One that cannot be observed is left as it is.
 pub(super) fn observe(shared: &Shared, start: Start) -> Result<Start, Failure> {
+    let now = clock::now()?;
+    let deadline = i64::try_from(shared.launch.as_millis()).unwrap_or(i64::MAX);
+    let start = if start.state == State::Reserved && now - start.reserved_at >= deadline {
+        shared.store.lapse(start_id(&start.id)?, now)?
+    } else {
+        start
+    };
     if !start.state.is_running() {
         return Ok(start);
     }
-    match seen(shared, &start) {
-        Seen::Gone => shared.store.ended(start_id(&start.id)?, clock::now()?),
-        Seen::Running if start.state == State::Uncertain => {
+    match runs(shared, &start) {
+        Some(false) => shared.store.ended(start_id(&start.id)?, now),
+        Some(true) if start.state == State::Uncertain => {
             shared
                 .store
-                .settle(start_id(&start.id)?, Settled::Started, None, clock::now()?)
+                .settle(start_id(&start.id)?, Settled::Started, None, now)
         }
-        Seen::Running | Seen::Unknown => Ok(start),
+        _ => Ok(start),
     }
 }
 
@@ -37,43 +44,33 @@ pub(super) fn observe_all(shared: &Shared, starts: Vec<Start>) -> Result<Vec<Sta
         .collect()
 }
 
-/// What was seen of a Start's Agent.
-enum Seen {
-    Running,
-    Gone,
-    /// Its Place could not be observed, or crew cannot observe it.
-    Unknown,
-}
-
-/// Looks at the Start's Place.
-fn seen(shared: &Shared, start: &Start) -> Seen {
-    let place = &start.place;
+/// Whether the Start's Agent was seen running, or seen gone; none for a Place crew cannot
+/// observe.
+fn runs(shared: &Shared, start: &Start) -> Option<bool> {
     match (start.terminal, &start.workshop) {
         // Headless on the host: the recorded group's leader, told from a later process with its
         // number by its start time.
-        (Terminal::Headless, None) => match (place.process_group, &place.process_started) {
-            (Some(group), Some(started)) if process::runs(group, started) => Seen::Running,
-            (Some(_), Some(_)) => Seen::Gone,
-            _ => Seen::Unknown,
-        },
+        (Terminal::Headless, None) => {
+            match (start.place.process_group, &start.place.process_started) {
+                (Some(group), Some(started)) => Some(process::runs(group, started)),
+                _ => None,
+            }
+        }
         // A herdr tab: whether the recorded herdr shows an agent of the Kind in the recorded
-        // pane. A pane or tab that is gone shows none.
+        // pane. A pane or tab that is gone shows none; a herdr that does not say tells nothing.
         (Terminal::Herdr, None) => {
-            let (Some(socket), Some(pane)) = (&place.herdr_socket, &place.herdr_pane) else {
-                return Seen::Unknown;
+            let (Some(socket), Some(pane)) = (&start.place.herdr_socket, &start.place.herdr_pane)
+            else {
+                return None;
             };
             let herdr = Herdr {
                 socket: Path::new(socket),
             };
-            match herdr.shows(start.kind.name(), pane, Instant::now() + shared.lookup) {
-                Ok(true) => Seen::Running,
-                Ok(false) => Seen::Gone,
-                Err(error) => {
-                    tracing::info!(start = start.id, %error, "herdr did not say");
-                    Seen::Unknown
-                }
-            }
+            herdr
+                .shows(start.kind.name(), pane, Instant::now() + shared.lookup)
+                .inspect_err(|error| tracing::info!(start = start.id, %error, "herdr did not say"))
+                .ok()
         }
-        _ => Seen::Unknown,
+        _ => None,
     }
 }

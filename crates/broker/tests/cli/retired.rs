@@ -26,7 +26,7 @@ fn replace(world: &World, name: &str) -> Caller {
 #[track_caller]
 fn assert_retired(refused: &str, name: &str) {
     let time = refused
-        .strip_prefix(&format!("recipient retired: {name} was replaced at "))
+        .strip_prefix(&format!("recipient retired: {name} was Retired at "))
         .and_then(|rest| rest.strip_suffix(".\n"))
         .expect(refused);
     assert!(time.len() >= 5 && time.contains(':'), "{refused}");

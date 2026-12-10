@@ -7,11 +7,11 @@ The Broker context covers how coding agents exchange Messages and start one anot
 ### Participants
 
 **Agent**:
-A registered participant that sends and receives **Messages** and may outlive any one of its **Sessions**. In the first release only Claude Code and Pi sessions act as Agents. A subagent is not an Agent; it acts as the Agent whose Session it shares.
+A registered participant that sends and receives **Messages** and may outlive any one of its **Sessions**. In the first release only Claude Code and Pi sessions act as Agents. A subagent is not an Agent; it acts as the Agent whose Session it shares. An Agent registered with an **Identity Token** is bound to its **Principal** for good, and registering again with a token naming that Principal reclaims it.
 _Avoid_: assignment, worker, bot
 
 **Session**:
-One Claude Code or Pi conversation through which an **Agent** acts. An Agent may have several Sessions over time, from either vendor, but at most one current Session; a Session acts as at most one Agent at a time.
+One Claude Code or Pi conversation through which an **Agent** acts. An Agent may have several Sessions over time, from either vendor, but at most one current Session; a Session acts as at most one Agent at a time. An Agent bound to a **Principal** is recognised by its **Identity Token**, whatever Session presents it.
 _Avoid_: agent, assignment session
 
 **Name**:
@@ -22,17 +22,29 @@ _Avoid_: address, session ID
 The stable reference to which **Messages** for an **Agent** are sent. It is currently written using only the Agent's **Name**, with room for a host later.
 _Avoid_: route, pane
 
+**Retire**:
+To end an **Agent** for good, by the **Operator** naming it or by a **Session** replacing it, which frees its **Name**.
+_Avoid_: delete, kill, stop
+
 **Retired**:
-The permanent condition of an **Agent** whose **Name** was given to a new Agent. A Retired Agent receives no further **Messages**, and its history remains readable.
+The permanent condition of an **Agent** that was **Retired**. It receives no further **Messages**, its history remains readable, and its **Principal's** **Identity Tokens** are refused.
 _Avoid_: ended, deleted, displaced
+
+**Blocked**:
+Said of a **Principal** whose **Identity Tokens** the broker refuses. Blocking does not **Retire** the **Agent** bound to it.
+_Avoid_: banned, revoked
 
 **Route**:
 Replaceable information about where an **Agent's** **Session** currently runs. Changing it does not change the Agent's **Address**, and an Agent may have none.
 _Avoid_: address, pane name
 
 **Operator**:
-The family's Operator ([Forgeup](../forgeup/CONTEXT.md)) as the broker sees them: an Operator may read and **Spawn** but has no **Address** in the first release. A caller is the Operator only by saying so, never by lacking an **Agent's** identity.
+The family's Operator ([Forgeup](../forgeup/CONTEXT.md)) as the broker sees them: an Operator may read, **Spawn**, **Retire**, trust **Issuers** and block **Principals**, but has no **Address** and no **Identity Token** in the first release. A caller is the Operator only by saying so, never by lacking an **Agent's** identity.
 _Avoid_: user, agent
+
+**Restricted Socket**:
+The broker socket where every request must carry an **Identity Token**, so that **Agents** whose calls the same-user check cannot tell apart are told apart by their tokens.
+_Avoid_: restricted listener, sandbox socket, token socket
 
 ### Conversations
 
@@ -107,3 +119,7 @@ _Avoid_: supervisor, owner
 **Child**:
 The **Agent** started by a **Spawn**.
 _Avoid_: subagent, worker
+
+### From other contexts
+
+**Principal**, **Identity Token** and **Issuer** are [Forgeup](../forgeup/CONTEXT.md)'s terms. The broker trusts its own list of Issuers and decides what each Principal may do.

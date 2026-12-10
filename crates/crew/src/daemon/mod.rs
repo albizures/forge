@@ -59,6 +59,8 @@ struct Shared {
     signing: Signing,
     /// The daemon's directory, which holds the per-Start logs.
     directory: PathBuf,
+    /// How long after it was reserved a Start the CLI never settled reads as uncertain.
+    launch: Duration,
     /// How long it waits for herdr to answer when it observes a Start.
     lookup: Duration,
 }
@@ -113,6 +115,7 @@ impl Daemon {
             store,
             signing,
             directory,
+            launch: limits.launch,
             lookup: limits.lookup,
         };
         let (stop, stopped) = oneshot::channel();

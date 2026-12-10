@@ -199,7 +199,10 @@ pub(super) fn unheld(
 ) -> Result<Name, Abort> {
     if let Some(name) = name {
         return match holder(transaction, &name)? {
-            Some(holder) => Err(taken(&name, &holder).into()),
+            Some(holder) => {
+                let bound = is_bound(transaction, &holder.agent)?;
+                Err(taken(&name, &holder, bound).into())
+            }
             None => Ok(name),
         };
     }
@@ -411,13 +414,21 @@ fn bound(name: &Name) -> Failure {
     ))
 }
 
-fn taken(name: &Name, holder: &Holder) -> Failure {
-    Failure::refused(format!(
-        "{name} is taken, last seen {} in {}. Choose another Name. \
-         If you were {name} before /clear: forge-broker register --continue {name}",
+/// No Session continues a bound Agent, so its holder is not told how to.
+fn taken(name: &Name, holder: &Holder, bound: bool) -> Failure {
+    let seen = format!(
+        "{name} is taken, last seen {} in {}",
         clock::local(holder.last_seen),
         printable(&holder.directory)
-    ))
+    );
+    Failure::refused(if bound {
+        format!("{seen}, and bound to an Identity Token. Choose another Name.")
+    } else {
+        format!(
+            "{seen}. Choose another Name. \
+             If you were {name} before /clear: forge-broker register --continue {name}"
+        )
+    })
 }
 
 fn free(name: &Name) -> Failure {

@@ -117,8 +117,31 @@ pub(crate) struct Start {
     pub(crate) place: Place,
 }
 
-/// Reserves a Start: makes its Principal and signs its token. The same request key returns the
-/// same Start, with a freshly signed token.
+/// Who asks, as the CLI's environment says; the daemon decides what Caller that is.
+#[derive(Deserialize, Serialize)]
+pub(crate) struct Asking {
+    /// The Caller's `FORGE_IDENTITY`, when set.
+    pub(crate) token: Option<String>,
+    /// Whether `AI_AGENT` is set.
+    pub(crate) agent: bool,
+    /// The host agent's vendor Session id, when its environment gives one.
+    pub(crate) session: Option<String>,
+}
+
+/// Never shows the token.
+impl std::fmt::Debug for Asking {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Asking")
+            .field("token", &self.token.as_ref().map(|_| "…"))
+            .field("agent", &self.agent)
+            .field("session", &self.session)
+            .finish()
+    }
+}
+
+/// Reserves a Start: makes its Principal, or takes the one given, and signs its token. The same
+/// request key returns the same Start, with a freshly signed token.
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Reserve {
     /// The CLI's UUID for this request.
@@ -130,7 +153,9 @@ pub(crate) struct Reserve {
     pub(crate) working_folder: String,
     pub(crate) native_flags: Vec<String>,
     pub(crate) account_folder: Option<String>,
-    pub(crate) caller: Caller,
+    /// A Principal crew issued before, for `--as`.
+    pub(crate) principal: Option<String>,
+    pub(crate) caller: Asking,
 }
 
 /// A reserved Start and its Agent's token, which crew never stores.
@@ -143,6 +168,7 @@ pub(crate) struct Reserved {
 impl Operation for Reserve {
     const PATH: &'static str = "/starts/reserve";
     type Answer = Reserved;
+    const REPEATABLE: bool = true;
 }
 
 /// Records what the launch has learnt of the Place handle; parts it leaves out are kept.
@@ -155,6 +181,7 @@ pub(crate) struct ReportPlace {
 impl Operation for ReportPlace {
     const PATH: &'static str = "/starts/report-place";
     type Answer = Start;
+    const REPEATABLE: bool = true;
 }
 
 /// Records what became of a launch, and answers with the State stored. A Start already settled
@@ -169,6 +196,7 @@ pub(crate) struct Settle {
 impl Operation for Settle {
     const PATH: &'static str = "/starts/settle";
     type Answer = Start;
+    const REPEATABLE: bool = true;
 }
 
 /// One Start, by its id, or by a Label for its latest Start.

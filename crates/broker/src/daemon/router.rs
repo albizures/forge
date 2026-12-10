@@ -10,11 +10,13 @@ use crate::{
     clock,
     failure::{Failure, Word},
     issuers,
+    name::Name,
     store::{Accepted, Found, Whom},
     wire::{
         self, COMMIT_HEADER, Operation, PROTOCOL_HEADER,
         block::{BlockAdd, BlockList, BlockRemove},
         register::Running,
+        retire::Retire,
         sighting::Sighting,
         spawn::Spawn,
         status::{DaemonStatus, Status},
@@ -99,6 +101,7 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
         shared.store.instructions(request)
     });
     let routes = trust(routes);
+    let routes = retire(routes);
     let routes = block(routes);
     let routes = routes.route(
         Spawn::PATH,
@@ -165,6 +168,16 @@ fn trust(routes: Router<Arc<Shared>>) -> Router<Arc<Shared>> {
     });
     add(routes, |shared, TrustList {}: &TrustList| {
         shared.store.issuers()
+    })
+}
+
+/// The Operator's command that Retires the Agent holding a Name.
+fn retire(routes: Router<Arc<Shared>>) -> Router<Arc<Shared>> {
+    add(routes, |shared, request: &Retire| {
+        let name = Name::parse(&request.name)?;
+        let retired = shared.store.retire(&name, clock::now()?)?;
+        tracing::info!(name = retired.name, "Retired an Agent");
+        Ok(retired)
     })
 }
 
