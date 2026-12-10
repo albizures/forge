@@ -64,10 +64,15 @@ pub(super) fn place(start: &Start) -> String {
         });
     match start.terminal {
         Terminal::Headless => {
-            let group = start
-                .place
-                .process_group
-                .map_or_else(String::new, |group| format!(", process group {group}"));
+            // In a workshop, the group that matters is the Agent's inside.
+            let group = match (&start.workshop, start.place.workshop_group) {
+                (Some(_), Some(group)) => format!(", process group {group} inside"),
+                (Some(_), None) => String::new(),
+                (None, _) => start
+                    .place
+                    .process_group
+                    .map_or_else(String::new, |group| format!(", process group {group}")),
+            };
             format!("headless{isolation}{group}")
         }
         Terminal::Herdr => {

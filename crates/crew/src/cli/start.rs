@@ -5,13 +5,13 @@ pub(super) mod up;
 use super::{Caller, Stopped, show};
 use crate::{
     account::Account,
+    config::Config,
     failure::{Failure, Word},
     headless::{self, Became},
     herdr::tab::{self, Choice},
     ids,
     kind::{Kind, Terminal},
     label,
-    config::Config,
     launcher::{self, InWorkshop, LaunchFile},
     native,
     paths::{self, Env},
@@ -100,19 +100,7 @@ fn begin(args: &Args, caller: &Caller<'_>) -> Result<Start, Failure> {
     label::check(&args.label)?;
     let flags = native::check(args.kind, &args.native_flags)?;
     let working_folder = working_folder(args, caller)?;
-    let path = caller.env.get(OsStr::new("PATH")).map(OsString::as_os_str);
-    // In a workshop, the Kind must be on PATH inside instead.
-    if args.isolation == Isolation::None && args.kind.find(path).is_none() {
-        return Err(launcher::kind_missing(args.kind));
-    }
-    if let (Isolation::Workshop(_), Terminal::Herdr) = (&args.isolation, args.terminal) {
-        return Err(Failure::new(
-            Word::Unsupported,
-            "this forge-crew cannot start an Agent in a herdr tab in a workshop yet; start it \
-             headless.",
-        )
-        .hint("forge-crew start --terminal headless"));
-    }
+    isolation(args, caller)?;
     let here = caller.absolute(Path::new("."))?;
     let herdr = match args.terminal {
         Terminal::Herdr => {
@@ -148,18 +136,7 @@ fn begin(args: &Args, caller: &Caller<'_>) -> Result<Start, Failure> {
         .ok_or_else(|| Failure::refused(paths::NO_DIRECTORY))
         .and_then(|directory| caller.absolute(&directory))?;
     let config = Config::read(&directory)?;
-    let workshop = match &args.isolation {
-        Isolation::None => None,
-        Isolation::Workshop(name) => Some(checks::check(&Asked {
-            name,
-            kind: args.kind,
-            working_folder: &working_folder,
-            account_folder: account.chosen.as_deref(),
-            config: &config,
-            env: caller.env,
-            wait: caller.limits.workshop,
-        })?),
-    };
+    let workshop = workshop(args, caller, &working_folder, &account, &config)?;
     let client = caller.client()?;
 
     let reserved = client.call(&Reserve {
@@ -214,6 +191,52 @@ fn begin(args: &Args, caller: &Caller<'_>) -> Result<Start, Failure> {
         state: became.state,
         reason: became.reason,
     })
+}
+
+/// What the Isolation asks of the Caller's side: on the host, the Kind on `PATH` (in a workshop,
+/// it must be on `PATH` inside instead); in a workshop, a headless Terminal for now.
+fn isolation(args: &Args, caller: &Caller<'_>) -> Result<(), Failure> {
+    match args.isolation {
+        Isolation::None => {
+            let path = caller.env.get(OsStr::new("PATH")).map(OsString::as_os_str);
+            if args.kind.find(path).is_none() {
+                return Err(launcher::kind_missing(args.kind));
+            }
+        }
+        Isolation::Workshop(_) if args.terminal == Terminal::Herdr => {
+            return Err(Failure::new(
+                Word::Unsupported,
+                "this forge-crew cannot start an Agent in a herdr tab in a workshop yet; start \
+                 it headless.",
+            )
+            .hint("forge-crew start --terminal headless"));
+        }
+        Isolation::Workshop(_) => {}
+    }
+    Ok(())
+}
+
+/// For a workshop, its checks, and the workshop ready to start an Agent in.
+fn workshop(
+    args: &Args,
+    caller: &Caller<'_>,
+    working_folder: &Path,
+    account: &Account,
+    config: &Config,
+) -> Result<Option<Workshop>, Failure> {
+    let Isolation::Workshop(name) = &args.isolation else {
+        return Ok(None);
+    };
+    checks::check(&Asked {
+        name,
+        kind: args.kind,
+        working_folder,
+        account_folder: account.chosen.as_deref(),
+        config,
+        env: caller.env,
+        wait: caller.limits.workshop,
+    })
+    .map(Some)
 }
 
 /// Why a launch went no further.

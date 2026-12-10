@@ -94,7 +94,11 @@ pub(crate) fn launch(
     report(Place {
         process_group: Some(group),
         process_started: started.clone(),
-        ..launch.workshop.clone().map(|(place, _)| place).unwrap_or_default()
+        ..launch
+            .workshop
+            .clone()
+            .map(|(place, _)| place)
+            .unwrap_or_default()
     })?;
     if started.is_none() {
         return Ok(uncertain("its start time could not be read".to_owned()));

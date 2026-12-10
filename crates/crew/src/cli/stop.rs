@@ -6,8 +6,8 @@ use crate::{
     headless::{self, HostGroup},
     herdr::Herdr,
     kind::Terminal,
-    workshop::{Workshop, WorkshopGroup},
     wire::starts::{self, Shown, Start, State, StopHandle},
+    workshop::{Workshop, WorkshopGroup},
 };
 use std::{path::Path, time::Instant};
 

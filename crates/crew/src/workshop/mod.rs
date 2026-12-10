@@ -73,9 +73,11 @@ pub(crate) const GROUP_LINE: &str = "forge-crew: in the workshop, the Agent lead
 /// and its start time on the first line, then becomes the Kind with its arguments.
 const LEAD: &str = r#"printf '%s%s %s\n' "$0" "$$" "$(cut -d' ' -f22 /proc/$$/stat)"; exec "$@""#;
 
-/// Says, inside, which folders given are missing and where the Kind is on `PATH`.
+/// Says, inside, which folders given are missing, by their place among them, and where the Kind
+/// is on `PATH`.
 const LOOK_INSIDE: &str = r#"kind=$1; shift
-for folder; do [ -d "$folder" ] || printf 'missing %s\n' "$folder"; done
+place=0
+for folder; do place=$((place + 1)); [ -d "$folder" ] || echo "missing $place"; done
 found=$(command -v "$kind") && printf 'kind %s\n' "$found"
 echo checked"#;
 
@@ -182,7 +184,9 @@ impl Workshop {
                     ));
                 }
                 Ok(None) => std::thread::sleep(LOOK),
-                Err(error) => return Err(format!("workshop {shown} could not be watched ({error})")),
+                Err(error) => {
+                    return Err(format!("workshop {shown} could not be watched ({error})"));
+                }
             }
         };
         let joined = |reader: std::thread::JoinHandle<String>| reader.join().unwrap_or_default();
@@ -196,6 +200,11 @@ impl Workshop {
     /// `workshop info <name>`.
     pub(crate) fn info(&self) -> Result<Answered, String> {
         self.ask(&[OsStr::new("info"), OsStr::new(&self.name)])
+    }
+
+    /// `workshop list`, only to tell whether workshops can be listed at all.
+    pub(crate) fn list(&self) -> Result<Answered, String> {
+        self.ask(&[OsStr::new("list")])
     }
 
     /// `workshop connections <name>`.
@@ -262,8 +271,13 @@ impl Workshop {
         let mut missing = Vec::new();
         let mut found = None;
         for line in answered.stdout.lines() {
-            if let Some(folder) = line.strip_prefix("missing ") {
-                missing.push(folder.into());
+            if let Some(place) = line.strip_prefix("missing ") {
+                let folder = place
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|place| folders.get(place.checked_sub(1)?))
+                    .ok_or_else(|| format!("workshop exec said {}", printable(line)))?;
+                missing.push(folder.to_path_buf());
             } else if let Some(path) = line.strip_prefix("kind ") {
                 found = Some(path.to_owned());
             }
@@ -377,8 +391,18 @@ mod tests {
     #[test]
     fn an_isolation_is_none_or_a_named_workshop() {
         assert_eq!("none".parse(), Ok(Isolation::None));
-        assert_eq!("workshop:dev-1".parse(), Ok(Isolation::Workshop("dev-1".into())));
-        for bad in ["workshop:", "workshop:-x", "workshop:a/b", "workshop:Dev", "sbx:x", "workshop"] {
+        assert_eq!(
+            "workshop:dev-1".parse(),
+            Ok(Isolation::Workshop("dev-1".into()))
+        );
+        for bad in [
+            "workshop:",
+            "workshop:-x",
+            "workshop:a/b",
+            "workshop:Dev",
+            "sbx:x",
+            "workshop",
+        ] {
             assert!(bad.parse::<Isolation>().is_err(), "{bad}");
         }
     }

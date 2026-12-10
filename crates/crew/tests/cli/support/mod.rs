@@ -6,12 +6,14 @@ mod kinds;
 mod process;
 mod proxy;
 mod shell;
+mod workshop;
 
 pub use herdr::{FakeHerdr, PANE, TAB};
 pub use kinds::Record;
 pub use process::DaemonProcess;
 pub use proxy::{Loses, Proxy};
 pub use shell::Shell;
+pub use workshop::FakeWorkshop;
 
 use forge_crew::{Build, Daemon, DaemonConfig, Invocation, Limits};
 use serde_json::Value;
@@ -114,6 +116,21 @@ impl World {
 
     fn records(&self) -> PathBuf {
         self.root.path().join("records")
+    }
+
+    /// A fake `workshop` on the Callers' `PATH`, standing for a Ready workshop `dev` whose
+    /// project is the World's root, so that the Callers' `work` folder is in it.
+    pub fn workshop(&self) -> FakeWorkshop {
+        let state = self.root.path().join("workshop-state");
+        std::fs::create_dir(&state).unwrap();
+        let bin = self.root.path().join("bin");
+        FakeWorkshop::install(&bin, &state, &self.root(), &bin)
+    }
+
+    /// Writes crew's `config.toml`.
+    pub fn config(&self, text: &str) {
+        std::fs::create_dir_all(self.daemon_directory()).unwrap();
+        std::fs::write(self.daemon_directory().join("config.toml"), text).unwrap();
     }
 
     /// The socket of the World's herdr.

@@ -138,7 +138,8 @@ fn tunnel(table: &dyn TableLike) -> Result<Tunnel, String> {
         }
     }
     let slot = slot.ok_or("has a workshop.tunnel with no slot")?;
-    let endpoint = endpoint.ok_or_else(|| format!("has workshop.tunnel {slot} with no endpoint"))?;
+    let endpoint =
+        endpoint.ok_or_else(|| format!("has workshop.tunnel {slot} with no endpoint"))?;
     if slot.is_empty() {
         return Err("has a workshop.tunnel whose slot is empty".to_owned());
     }
@@ -210,7 +211,10 @@ endpoint = "/run/tool.sock"
                 "is not an absolute path",
             ),
             ("[[workshop.tunnel]]\nendpoint = \"/a\"", "with no slot"),
-            ("[workshop.env]\nFORGE_IDENTITY = \"x\"", "crew gives every Agent"),
+            (
+                "[workshop.env]\nFORGE_IDENTITY = \"x\"",
+                "crew gives every Agent",
+            ),
             ("[workshop.env]\n\"A B\" = \"x\"", "no variable name"),
             ("[workshop.env]\nA = 1", "not text"),
             ("[workshop", "is not TOML"),

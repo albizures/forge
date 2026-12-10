@@ -247,3 +247,52 @@ fn an_entry_without_a_terminal_opens_a_herdr_tab_and_skips_once_herdr_shows_it()
     let again = world.in_herdr().run(&["up", team]).ok();
     assert_eq!(again, "fixer  skipped: s1 is Running  started\n");
 }
+
+#[test]
+fn an_entry_in_a_workshop_is_started_there_after_the_same_checks() {
+    let world = World::new();
+    let workshop = world.workshop();
+    let team = roster(
+        &world,
+        r#"
+[[agent]]
+label = "inside"
+kind = "claude"
+terminal = "headless"
+isolation = "workshop:dev"
+prompt = "Work inside."
+
+[[agent]]
+label = "stopped"
+kind = "pi"
+terminal = "headless"
+isolation = "workshop:dev"
+"#,
+    );
+    let out = world.person().run(&["up", team, "--only", "inside"]).ok();
+    assert_eq!(out, "inside  s1  started\n");
+    let shown: Value = world.person().json(&["show", "s1"]);
+    assert_eq!(shown["start"]["workshop"], "dev");
+    assert_eq!(
+        shown["start"]["place"]["workshop_group"],
+        world.record("s1").pid
+    );
+
+    workshop.status("Stopped");
+    let ran = world.person().run(&["up", team]);
+    assert_eq!(ran.code, 1, "{ran:?}");
+    assert!(
+        ran.stdout.starts_with(
+            "inside  skipped: s1 is Running  started\nstopped  not started  failed: \
+             workshop-refused: workshop dev \
+             is Stopped, not Ready."
+        ),
+        "{ran:?}"
+    );
+    let isolation = "[[agent]]\nlabel = \"x\"\nkind = \"pi\"\nisolation = \"workshop:a/b\"\n";
+    let message = refused_before_anything_starts(&World::new(), isolation);
+    assert!(
+        message.contains("isolation is workshop:a/b; a/b is no workshop name"),
+        "{message}"
+    );
+}

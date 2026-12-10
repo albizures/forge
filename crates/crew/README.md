@@ -13,8 +13,8 @@ Token, and records every Start. It is a Tool of the Forge family, named `crew`, 
 ([ADR-0006](../../docs/adr/0006-one-identity-token-for-every-tool.md)). It never names or calls
 another Tool.
 
-This release starts, observes and stops Agents on the host, in a herdr tab or headless. Starting in
-a Workshop comes next.
+This release starts, observes and stops Agents on the host, in a herdr tab or headless, and headless
+Agents in a Workshop. A herdr tab in a Workshop comes next.
 
 The daemon is `forge-crew daemon run`, kept running by forgeup or by a supervisor of your own. No
 other command starts it. It alone opens the database and holds the signing key; the CLI is its
@@ -130,6 +130,48 @@ works. The CLI then:
 
 `start` can widen permissions and multiply Agents, so keep it off permission allowlists.
 
+### In a Workshop
+
+`--isolation workshop:<name>` (default `none`) starts the Agent inside a workshop you made. crew
+never creates, launches, refreshes, remounts, connects, stops or removes a workshop: it runs only
+`workshop info`, `list`, `connections` and `exec`, and reads the workshop's definition. Several
+Agents may share one workshop, and it is left alone when an Agent ends, fails or is stopped. Only
+headless Agents can be started in a workshop in this release.
+
+The Agent sees its working folder and account folder at their host paths (Path Parity). The
+workshop's project is the nearest folder at or above the working folder that holds its definition,
+`.workshop/<name>.yaml`; a working folder outside it is refused.
+
+What a Workshop Agent needs beyond crew's own variables comes from crew's optional `config.toml`,
+in crew's directory. crew's code names no other Tool:
+
+```toml
+[workshop.env]                  # every Workshop Agent gets these
+SOME_TOOL_DIR = "/home/workshop/.some-tool"
+
+[[workshop.tunnel]]             # every Workshop Start requires this tunnel
+slot = "some-tool"              # a system slot in the workshop's definition
+endpoint = "/home/you/.local/share/some-tool/restricted.sock"   # an absolute host path
+```
+
+A missing file means no extras. A key crew does not know refuses `start` and the daemon's start.
+Before a Workshop Start exists, the CLI checks, and refuses with the fix (`workshop-refused`):
+
+1. the workshop exists and is Ready;
+2. for each required tunnel: its host endpoint exists (so a required socket that is off refuses
+   the Start), the definition's system slot gives that endpoint (`$HOME` and `$XDG_RUNTIME_DIR`
+   expanded as Workshop does), and `workshop connections` shows it connected;
+3. the working folder and the chosen account folder exist inside;
+4. the Kind is on `PATH` inside.
+
+No `workshop` on `PATH`, or one that does not answer, is `workshop-unavailable` (exit 6). The
+launcher then runs `workshop exec -p <project> -w <working folder> <name> -- …` as its child,
+passing the Agent's variables, `FORGE_PROFILE`, the account variable and the config's variables
+with `--env NAME` only, never `NAME=value`: the token is in no command line. Nothing else of your
+environment goes in. Inside, the Kind leads its own process group, which the first line of the
+Start's log names; `show` gives it as `process group <n> inside`. The token sits in Workshop's own
+database while the Agent runs (a known limit).
+
 ```sh
 forge-crew show s1        # one Start: Principal, Caller, Place, folder, flags, times, State
 forge-crew agents [--all] # the Running Agents, or every Start
@@ -193,6 +235,9 @@ deadline (then recorded `uncertain`):
 
 - a headless Agent whose process group's leader has gone, or is a later process with its number, is
   recorded `ended`, with the time it was seen so;
+- a headless Agent in a workshop is looked for the same way inside, through `workshop exec` with
+  the `workshop` program found at Start. A workshop that is down or does not answer leaves the
+  State as it was;
 - an Agent in a herdr tab is asked of the herdr recorded for it: when its pane or tab is gone, or the
   pane holds no agent of its Kind, it is recorded `ended`. A herdr that does not answer leaves the
   State as it was.
@@ -207,7 +252,8 @@ forge-crew stop lint      # or a Start id, such as s1
 ```
 
 `stop` takes a Start id, or a Label for its Running Agent. For a headless Agent it sends SIGTERM to
-the process group, then SIGKILL if the group still runs 10 s later; for an Agent in a herdr tab it
+the process group, then SIGKILL if the group still runs 10 s later, inside the workshop through
+`workshop exec` for a Workshop Agent; for an Agent in a herdr tab it
 has the recorded herdr close the tab. Then it records the Start `stopped`. A Start that has ended
 already is reported `ended`, and nothing is sent. A Start that is not Running is refused. When the
 group cannot be ended, or herdr does not close the tab, `stop` fails with `stop-failed` and leaves

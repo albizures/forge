@@ -6,6 +6,7 @@
 //! test scripts:
 //!
 //! - `info`: the workshop's status as YAML, or a failure once the workshop is removed;
+//! - `list`: the workshop, while it exists;
 //! - `connections`: one connected tunnel per slot connected, and one plug that is not;
 //! - `exec`: runs the command on this host, in the `-w` folder, with only the variables passed by
 //!   `--env NAME` (a `--env NAME=value` is refused), the inside `PATH` and the fake Kinds' own
@@ -16,6 +17,7 @@
 //! The definition is a file the test writes, as the Operator would.
 
 use std::{
+    fmt::Write,
     fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
@@ -53,7 +55,11 @@ command=$1; shift
 case $command in
   info)
     if [ ! -e "$state/status" ]; then echo "error: workshop \"$1\" not found" >&2; exit 1; fi
-    printf 'name: %s\nbase: ubuntu@24.04\nstatus: %s\n' "$1" "$(cat "$state/status")"
+    printf 'name: %s\nbase: ubuntu@24.04\nstatus: %s\n' "$1" "$(<"$state/status")"
+    ;;
+  list)
+    echo "PROJECT  WORKSHOP  STATUS  NOTES"
+    if [ -e "$state/status" ]; then echo "project  dev  $(<"$state/status")  -"; fi
     ;;
   connections)
     echo "INTERFACE  PLUG              SLOT              NOTES"
@@ -131,14 +137,17 @@ esac
 
     /// Writes the definition, with these system tunnel slots and their endpoints.
     pub fn define(&self, slots: &[(&str, &str)]) {
-        let mut text = format!("name: {NAME}\nbase: ubuntu@24.04\nsdks:\n  - name: system\n    slots:\n");
+        let mut text =
+            format!("name: {NAME}\nbase: ubuntu@24.04\nsdks:\n  - name: system\n    slots:\n");
         if slots.is_empty() {
             text.push_str("      {}\n");
         }
         for (slot, endpoint) in slots {
-            text.push_str(&format!(
-                "      {slot}:\n        interface: tunnel\n        endpoint: {endpoint}\n"
-            ));
+            writeln!(
+                text,
+                "      {slot}:\n        interface: tunnel\n        endpoint: {endpoint}"
+            )
+            .unwrap();
         }
         let folder = self.project.join(".workshop");
         fs::create_dir_all(&folder).unwrap();
@@ -148,7 +157,7 @@ esac
     /// The workshop does not see this host path.
     pub fn hide(&self, path: &Path) {
         let mut hidden = fs::read_to_string(self.state.join("hidden")).unwrap();
-        hidden.push_str(&format!("{}\n", path.display()));
+        writeln!(hidden, "{}", path.display()).unwrap();
         fs::write(self.state.join("hidden"), hidden).unwrap();
     }
 

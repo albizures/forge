@@ -83,7 +83,9 @@ fn runs(shared: &Shared, start: &Start) -> Option<bool> {
             };
             workshop
                 .runs(group, started)
-                .inspect_err(|error| tracing::info!(start = start.id, %error, "the workshop did not say"))
+                .inspect_err(
+                    |error| tracing::info!(start = start.id, %error, "the workshop did not say"),
+                )
                 .ok()
         }
         (Terminal::Herdr, Some(_)) => None,
@@ -92,7 +94,8 @@ fn runs(shared: &Shared, start: &Start) -> Option<bool> {
 
 /// The recorded workshop of a Start, as the daemon reaches it.
 fn in_workshop(start: &Start, name: &str, wait: std::time::Duration) -> Option<Workshop> {
-    let (Some(program), Some(project)) = (&start.place.workshop_program, &start.place.project_folder)
+    let (Some(program), Some(project)) =
+        (&start.place.workshop_program, &start.place.project_folder)
     else {
         return None;
     };

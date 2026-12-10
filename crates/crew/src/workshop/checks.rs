@@ -33,16 +33,21 @@ pub(crate) struct Asked<'a> {
 /// 4. the Kind is on `PATH` inside.
 pub(crate) fn check(asked: &Asked<'_>) -> Result<Workshop, Failure> {
     let name = asked.name;
-    let program = find(asked.env.get(OsStr::new("PATH")).map(|path| path.as_os_str()))
-        .ok_or_else(|| {
-            Failure::new(
-                Word::WorkshopUnavailable,
-                format!(
-                    "workshop is not on PATH, so nothing can be started in workshop {name}. \
+    let program = find(
+        asked
+            .env
+            .get(OsStr::new("PATH"))
+            .map(std::ffi::OsString::as_os_str),
+    )
+    .ok_or_else(|| {
+        Failure::new(
+            Word::WorkshopUnavailable,
+            format!(
+                "workshop is not on PATH, so nothing can be started in workshop {name}. \
                      Install Workshop, or start the Agent on the host with --isolation none."
-                ),
-            )
-        })?;
+            ),
+        )
+    })?;
     let project = project(asked.working_folder, name).ok_or_else(|| {
         refused(format!(
             "no folder at or above the working folder {} holds .workshop/{name}.yaml, so it is \
@@ -92,10 +97,10 @@ fn answered(workshop: &Workshop, done: Result<Answered, String>) -> Result<Strin
 /// 1. The workshop exists and is Ready.
 fn ready(workshop: &Workshop) -> Result<(), Failure> {
     let name = &workshop.name;
-    let info = workshop
-        .info()
-        .map_err(|why| unavailable(workshop, &why))?;
+    let info = workshop.info().map_err(|why| unavailable(workshop, &why))?;
     if !info.status.success() {
+        // A workshop that does not exist is not listed; one that cannot be listed cannot tell.
+        answered(workshop, workshop.list())?;
         return Err(refused(format!(
             "workshop info {name} failed ({}): the workshop may never have been launched. \
              Launch it, or name a workshop that exists.",
@@ -159,13 +164,13 @@ fn tunnels(workshop: &Workshop, asked: &Asked<'_>) -> Result<(), Failure> {
             .find(|(named, _)| named == slot)
             .map(|(_, endpoint)| expand(endpoint, asked.env));
         if given.as_deref() != Some(tunnel.endpoint.as_path()) {
-            let gives = given.map_or_else(
+            let says = given.map_or_else(
                 || "has no system tunnel slot of that name".to_owned(),
                 |given| format!("gives it {}", printable(&given.to_string_lossy())),
             );
             return Err(refused(format!(
                 "crew's config requires workshop {name}'s system slot {slot} to have the host \
-                 endpoint {endpoint}, but its definition {} {gives}. Give the slot that \
+                 endpoint {endpoint}, but its definition {} {says}. Give the slot that \
                  endpoint in the definition.",
                 printable(&definition_path.to_string_lossy())
             )));
@@ -179,7 +184,9 @@ fn tunnels(workshop: &Workshop, asked: &Asked<'_>) -> Result<(), Failure> {
                 "the tunnel to workshop {name}'s system slot {slot} is not connected. Connect \
                  its plug to the slot once; the connection survives stopping the workshop."
             ))
-            .hint(format!("workshop connect {name}/<sdk>:<plug> {name}/system:{slot}")));
+            .hint(format!(
+                "workshop connect {name}/<sdk>:<plug> {name}/system:{slot}"
+            )));
         }
     }
     Ok(())
@@ -190,7 +197,9 @@ fn system_slots(text: &str) -> Result<Vec<(String, String)>, String> {
     let definition: serde_yaml::Value =
         serde_yaml::from_str(text).map_err(|error| format!("it is not YAML: {error}"))?;
     let mut slots = Vec::new();
-    let sdks = definition.get("sdks").and_then(serde_yaml::Value::as_sequence);
+    let sdks = definition
+        .get("sdks")
+        .and_then(serde_yaml::Value::as_sequence);
     for sdk in sdks.into_iter().flatten() {
         if sdk.get("name").and_then(serde_yaml::Value::as_str) != Some("system") {
             continue;
@@ -199,12 +208,16 @@ fn system_slots(text: &str) -> Result<Vec<(String, String)>, String> {
             continue;
         };
         for (slot, declaration) in declared {
-            let tunnel = declaration.get("interface").and_then(serde_yaml::Value::as_str)
+            let tunnel = declaration
+                .get("interface")
+                .and_then(serde_yaml::Value::as_str)
                 == Some("tunnel");
             if let (true, Some(slot), Some(endpoint)) = (
                 tunnel,
                 slot.as_str(),
-                declaration.get("endpoint").and_then(serde_yaml::Value::as_str),
+                declaration
+                    .get("endpoint")
+                    .and_then(serde_yaml::Value::as_str),
             ) {
                 slots.push((slot.to_owned(), endpoint.to_owned()));
             }
@@ -299,12 +312,18 @@ mod tests {
             ("XDG_RUNTIME_DIR".into(), "/run/user/1000".into()),
             ("USER".into(), "a".into()),
         ]);
-        assert_eq!(expand("$HOME/x.sock", &env), std::path::Path::new("/home/a/x.sock"));
+        assert_eq!(
+            expand("$HOME/x.sock", &env),
+            std::path::Path::new("/home/a/x.sock")
+        );
         assert_eq!(
             expand("${XDG_RUNTIME_DIR}/x.sock", &env),
             std::path::Path::new("/run/user/1000/x.sock")
         );
-        assert_eq!(expand("$USER/x.sock", &env), std::path::Path::new("$USER/x.sock"));
+        assert_eq!(
+            expand("$USER/x.sock", &env),
+            std::path::Path::new("$USER/x.sock")
+        );
     }
 
     #[test]

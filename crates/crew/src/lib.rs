@@ -24,8 +24,8 @@ mod paths;
 mod process;
 mod signing;
 mod store;
-mod workshop;
 mod wire;
+mod workshop;
 
 pub use build::Build;
 pub use cli::{Invocation, run};

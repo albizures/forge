@@ -57,7 +57,7 @@ exit 99
 }
 
 /// A program of this machine, found on the test process's own `PATH`.
-fn system_program(name: &str) -> PathBuf {
+pub fn system_program(name: &str) -> PathBuf {
     let path = std::env::var_os("PATH").expect("a PATH");
     std::env::split_paths(&path)
         .map(|directory| directory.join(name))
