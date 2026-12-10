@@ -13,6 +13,12 @@ pub(crate) const DATABASE: &str = "crew.sqlite3";
 pub(crate) const BACKUPS: &str = "backups";
 /// The signing key, PASERK `k4.secret`, owner-only.
 pub(crate) const KEY: &str = "identity.key";
+/// Each headless Start's output, `s<n>.log`, kept for good.
+pub(crate) const LOGS: &str = "logs";
+/// The transient launch files, which the launcher deletes before it runs anything.
+pub(crate) const LAUNCHES: &str = "launches";
+/// The links named after each Kind through which crew's binary runs as the launcher.
+pub(crate) const LAUNCHERS: &str = "launchers";
 
 pub(crate) type Env = BTreeMap<OsString, OsString>;
 

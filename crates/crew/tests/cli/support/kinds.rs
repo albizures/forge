@@ -1,0 +1,169 @@
+//! Fake `claude` and `pi` programs on the Caller's `PATH`. Each records its arguments, environment,
+//! working folder and process id under the Start it was given (`FORGE_CREW_START`), and then does
+//! what its cue (`FAKE_KIND_CUE`) says:
+//!
+//! - `stay` (the default): stays alive, as an Agent at work;
+//! - `exit:<n>`: exits at once with status `n`, writing nothing;
+//! - `say-exit:<n>`: writes a line to standard output, then exits with status `n`;
+//! - `say-stay`: writes a line to standard output, then stays alive.
+//!
+//! The World ends every fake that stays alive when it is dropped.
+
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fs,
+    os::unix::{ffi::OsStringExt, fs::PermissionsExt},
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+/// How long a fake that stays alive lives at most, so that nothing outlives a test run for long.
+/// Also how the World knows a process for one of its fakes.
+pub const STAY: &str = "3599";
+
+/// The Kinds crew starts.
+pub const KINDS: [&str; 2] = ["claude", "pi"];
+
+/// Writes the fake Kinds into `bin`, recording into `records`.
+pub fn install(bin: &Path) {
+    let script = format!(
+        r#"#!/bin/sh
+record="$FAKE_KIND_RECORDS/${{FORGE_CREW_START:-none}}"
+printf '%s' "${{0##*/}}" > "$record.kind"
+printf '%s\0' "$@" > "$record.args"
+{env} -0 > "$record.env"
+pwd > "$record.cwd"
+printf '%s\n' "$$" > "$record.pid"
+cue="${{FAKE_KIND_CUE:-stay}}"
+case "$cue" in
+  stay) exec {sleep} {STAY} ;;
+  say-stay) echo "the fake ${{0##*/}} is at work"; exec {sleep} {STAY} ;;
+  exit:*) exit "${{cue#exit:}}" ;;
+  say-exit:*) echo "the fake ${{0##*/}} says hello"; exit "${{cue#say-exit:}}" ;;
+esac
+exit 99
+"#,
+        env = system_program("env").display(),
+        sleep = system_program("sleep").display(),
+    );
+    for kind in KINDS {
+        let path = bin.join(kind);
+        fs::write(&path, &script).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+/// A program of this machine, found on the test process's own `PATH`.
+fn system_program(name: &str) -> PathBuf {
+    let path = std::env::var_os("PATH").expect("a PATH");
+    std::env::split_paths(&path)
+        .map(|directory| directory.join(name))
+        .find(|candidate| candidate.is_file())
+        .unwrap_or_else(|| panic!("no {name} on PATH"))
+}
+
+/// What a fake Kind recorded about itself.
+#[derive(Debug)]
+pub struct Record {
+    pub kind: String,
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    pub cwd: PathBuf,
+    pub pid: i32,
+}
+
+impl Record {
+    /// Waits until the fake started for this Start has recorded itself.
+    #[track_caller]
+    pub fn wait(records: &Path, start: &str) -> Self {
+        let base = records.join(start);
+        let file = |suffix: &str| base.with_extension(suffix);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let pid = loop {
+            if let Ok(text) = fs::read_to_string(file("pid"))
+                && let Some(pid) = text.strip_suffix('\n')
+            {
+                break pid.parse().unwrap();
+            }
+            assert!(Instant::now() < deadline, "no fake Kind ran for {start}");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let split = |bytes: Vec<u8>| -> Vec<String> {
+            let mut parts: Vec<String> = bytes
+                .split(|byte| *byte == 0)
+                .map(|part| String::from_utf8(part.to_vec()).unwrap())
+                .collect();
+            // Every part ends with a NUL, so the last split is empty.
+            assert_eq!(parts.pop().as_deref(), Some(""));
+            parts
+        };
+        let env = split(fs::read(file("env")).unwrap())
+            .into_iter()
+            .map(|pair| {
+                let (name, value) = pair.split_once('=').unwrap();
+                (name.to_owned(), value.to_owned())
+            })
+            .collect();
+        let cwd = fs::read(file("cwd")).unwrap();
+        Self {
+            kind: fs::read_to_string(file("kind")).unwrap(),
+            args: split(fs::read(file("args")).unwrap()),
+            env,
+            cwd: PathBuf::from(OsString::from_vec(
+                cwd.strip_suffix(b"\n").unwrap().to_vec(),
+            )),
+            pid,
+        }
+    }
+
+    /// Whether the fake's process still runs (a zombie does not count).
+    pub fn alive(&self) -> bool {
+        is_fake(self.pid)
+    }
+
+    /// The fake's process group and session, as Linux shows them.
+    pub fn group_and_session(&self) -> (i32, i32) {
+        let stat = fs::read_to_string(format!("/proc/{}/stat", self.pid)).unwrap();
+        let (_, rest) = stat.rsplit_once(')').unwrap();
+        let fields: Vec<&str> = rest.split_whitespace().collect();
+        (fields[2].parse().unwrap(), fields[3].parse().unwrap())
+    }
+
+    /// Ends the fake's process group, as a test's own stand-in for a Stop.
+    pub fn end(&self) {
+        let pid = rustix::process::Pid::from_raw(self.pid).unwrap();
+        rustix::process::kill_process_group(pid, rustix::process::Signal::KILL).unwrap();
+    }
+}
+
+/// Whether this process is one of the fakes that stays alive.
+pub fn is_fake(pid: i32) -> bool {
+    let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    let zombie = stat
+        .rsplit_once(')')
+        .is_some_and(|(_, rest)| rest.trim_start().starts_with('Z'));
+    let cmdline = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    !zombie && cmdline.ends_with(format!("\0{STAY}\0").as_bytes())
+}
+
+/// Ends the process group of every fake recorded here that still runs.
+pub fn end_all(records: &Path) {
+    let Ok(entries) = fs::read_dir(records) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|extension| extension == "pid")
+            && let Ok(text) = fs::read_to_string(&path)
+            && let Ok(pid) = text.trim().parse::<i32>()
+            && is_fake(pid)
+            && let Some(pid) = rustix::process::Pid::from_raw(pid)
+        {
+            // It may have ended since.
+            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        }
+    }
+}
