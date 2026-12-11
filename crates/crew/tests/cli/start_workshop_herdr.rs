@@ -144,8 +144,8 @@ fn the_kind_runs_inside_under_a_launcher_named_after_it_with_herdrs_variables_by
 }
 
 #[test]
-fn a_workshop_tab_gets_none_of_the_callers_forge_variables() {
-    let (world, _workshop, herdr, _shell) = world();
+fn a_workshop_tab_gets_the_profile_to_forward_inside_and_no_other_forge_variable() {
+    let (world, workshop, herdr, _shell) = world();
     world
         .in_herdr()
         .env("FORGE_HOME", "/forge")
@@ -153,6 +153,7 @@ fn a_workshop_tab_gets_none_of_the_callers_forge_variables() {
         .env("FORGE_RECORDS_DIR", "/records")
         .run(&start("fixer", &["--prompt", "Fix it."]))
         .ok();
+    world.record("s1");
     let env = &herdr.params("tab.create")[0]["env"];
     let forge: Vec<&str> = env
         .as_object()
@@ -163,7 +164,23 @@ fn a_workshop_tab_gets_none_of_the_callers_forge_variables() {
         .collect();
     assert_eq!(
         forge,
-        ["FORGE_CREW_LABEL", "FORGE_CREW_START", "FORGE_IDENTITY"]
+        [
+            "FORGE_CREW_LABEL",
+            "FORGE_CREW_START",
+            "FORGE_IDENTITY",
+            "FORGE_PROFILE"
+        ]
+    );
+    assert_eq!(env["FORGE_PROFILE"], "work");
+    let calls = workshop.calls();
+    let exec = calls
+        .iter()
+        .find(|call| call.contains(&"Fix it.".to_owned()))
+        .expect("the launch's workshop exec");
+    assert!(
+        exec.windows(2)
+            .any(|pair| pair == ["--env", "FORGE_PROFILE"]),
+        "{exec:?}"
     );
 }
 
@@ -240,6 +257,8 @@ fn a_headless_start_in_the_workshop_needs_no_tunnel_to_the_herdr() {
 fn an_agent_herdr_no_longer_shows_is_ended_asking_herdr_only() {
     let (world, workshop, herdr, _shell) = world();
     world.in_herdr().run(&start("fixer", &[])).ok();
+    // The launch's `workshop exec` is recorded once the Kind runs, which may be after `start`.
+    world.record("s1");
     let before = workshop.calls().len();
     let shown: Value = world.person().json(&["show", "s1"]);
     assert_eq!(shown["start"]["state"], "started");
@@ -248,7 +267,7 @@ fn an_agent_herdr_no_longer_shows_is_ended_asking_herdr_only() {
     let shown: Value = world.person().json(&["show", "fixer"]);
     assert_eq!(shown["start"]["state"], "ended");
     assert!(shown["start"]["ended_at"].is_i64());
-    assert_eq!(workshop.calls().len(), before);
+    assert_eq!(workshop.calls().len(), before, "{:?}", workshop.calls());
 }
 
 #[test]

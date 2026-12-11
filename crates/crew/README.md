@@ -196,9 +196,9 @@ works. The CLI then:
 
 1. opens an unfocused tab in the working folder, labelled with the Label. Its environment holds the
    Agent's three variables and the Kind's account variable (`CLAUDE_CONFIG_DIR` or
-   `PI_CODING_AGENT_DIR`) if `--account` gave it or you have it set. On the host it also holds
-   your `FORGE_HOME` and `FORGE_PROFILE`, and `FORGE_CREW_DIR` made absolute if you set it; no
-   other Tool's variable, and none of yours in a workshop;
+   `PI_CODING_AGENT_DIR`) if `--account` gave it or you have it set, and your `FORGE_PROFILE`. On
+   the host it also holds your `FORGE_HOME`, and `FORGE_CREW_DIR` made absolute if you set it. No
+   other Tool's variable goes in;
 2. waits until the pane's shell is at its prompt: its terminal is in line-editing mode and it runs
    nothing, seen twice in a row;
 3. has herdr type the launcher's absolute path and the launch file's into the pane;
@@ -253,15 +253,15 @@ Before a Workshop Start exists, the CLI checks, and refuses with the fix (`works
 
 No `workshop` on `PATH`, or one that does not answer, is `workshop-unavailable` (exit 6). The
 launcher then runs `workshop exec -p <project> -w <working folder> <name> -- …` as its child,
-passing the Agent's variables, `FORGE_PROFILE` (headless only), the account variable and the
-config's variables with `--env NAME` only, never `NAME=value`: the token is in no command line.
-Nothing else of your environment goes in. Headless, the Kind leads its own process group inside, which the first line
-of the Start's log names; `show` gives it as `process group <n> inside`. In a herdr tab, the
-launcher also passes `HERDR_ENV`, `HERDR_SOCKET_PATH` and `HERDR_PANE_ID`, and stays the pane's
-foreground process, named after the Kind, so herdr shows the Agent as its Kind and the Agent
-reaches herdr through the tunnel at the socket's host path. Such an Agent is observed and stopped
-through herdr, as one on the host is. The token sits in Workshop's own database while the Agent
-runs (a known limit).
+passing the Agent's variables, `FORGE_PROFILE`, the account variable and the config's variables with
+`--env NAME` only, never `NAME=value`: the token is in no command line. Nothing else of your
+environment goes in. Headless, the Kind leads its own process group inside, which the first line of
+the Start's log names; `show` gives it as `process group <n> inside`. In a herdr tab, the launcher
+also passes `HERDR_ENV`, `HERDR_SOCKET_PATH` and `HERDR_PANE_ID`, and stays the pane's foreground
+process, named after the Kind, so herdr shows the Agent as its Kind and the Agent reaches herdr
+through the tunnel at the socket's host path. Such an Agent is observed and stopped through herdr,
+as one on the host is. The token sits in Workshop's own database while the Agent runs (a known
+limit).
 
 ```sh
 forge-crew show s1        # one Start: Principal, Caller, Place, folder, flags, times, State

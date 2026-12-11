@@ -69,7 +69,7 @@ Awaiting a Reply, **wait before you go idle**: nothing wakes an idle agent. `for
 | 2 | Wrong usage | `--help` |
 | 3 | `wait` timed out; nothing is settled | Wait again, or tell your user |
 | 4 | `wait`: the Recipient has Ended, is Retired or has no Session | Tell your user; see below |
-| 5 | You have no identity, or are not registered, displaced or Retired | Register if new; otherwise stop and tell your user |
+| 5 | `no identity` or `token refused`: you have no identity, or your Identity Token was refused. Also: not registered, displaced or Retired | Register if new; otherwise stop and tell your user |
 | 6 | Broker unavailable, unsupported, wrong version or cannot store; nothing changed | Rerun if it says so; otherwise tell your user. Starting the daemon is theirs to do |
 | 7 | Unknown whether it happened | Run the check it prints before repeating anything |
 

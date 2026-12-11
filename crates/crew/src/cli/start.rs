@@ -356,10 +356,9 @@ fn launch(
 }
 
 /// The names of the variables a workshop Agent gets, whose values are in the launcher's
-/// environment: the Agent's own, the account variable chosen and the config's, headless
-/// `FORGE_PROFILE` when the Caller has it, and in a herdr tab those herdr gives its pane, so that
-/// herdr knows the Agent inside. A workshop's herdr tab holds none of the Caller's Forge
-/// variables, so there is no `FORGE_PROFILE` to forward.
+/// environment: the Agent's own, the account variable chosen and the config's, `FORGE_PROFILE`
+/// when the Caller has it, and in a herdr tab those herdr gives its pane, so that herdr knows the
+/// Agent inside.
 fn forwarded(
     agent: &[(&str, &str)],
     terminal: Terminal,
@@ -367,12 +366,11 @@ fn forwarded(
     env: &Env,
 ) -> Vec<String> {
     let mut names: Vec<String> = agent.iter().map(|(name, _)| (*name).to_owned()).collect();
-    match terminal {
-        Terminal::Headless if env.contains_key(OsStr::new("FORGE_PROFILE")) => {
-            names.push("FORGE_PROFILE".to_owned());
-        }
-        Terminal::Headless => {}
-        Terminal::Herdr => names.extend(HERDR_VARIABLES.map(str::to_owned)),
+    if env.contains_key(OsStr::new("FORGE_PROFILE")) {
+        names.push("FORGE_PROFILE".to_owned());
+    }
+    if terminal == Terminal::Herdr {
+        names.extend(HERDR_VARIABLES.map(str::to_owned));
     }
     for (name, _) in &config.workshop_env {
         if !names.contains(name) {
@@ -386,14 +384,11 @@ fn forwarded(
 /// What herdr gives the pane it runs the launcher in.
 const HERDR_VARIABLES: [&str; 3] = ["HERDR_ENV", "HERDR_SOCKET_PATH", "HERDR_PANE_ID"];
 
-/// The Forge variables a host Agent gets from its Caller, as the Tool Contract allows.
-const FORGE_FORWARDED: [&str; 2] = ["FORGE_HOME", "FORGE_PROFILE"];
-
-/// What a tab's environment gets: the Agent's variables (with any account folder chosen) and the
-/// Kind's account variable as the Caller has it. A host tab, given crew's directory, also gets
-/// `FORGE_HOME` and `FORGE_PROFILE` as the Caller has them, and `FORGE_CREW_DIR` made absolute if
-/// the Caller set it; no other Tool's variable. herdr takes text, so a value that is not UTF-8 is
-/// left out.
+/// What a tab's environment gets: the Agent's variables (with any account folder chosen), and the
+/// Kind's account variable and `FORGE_PROFILE` as the Caller has them, which a workshop's launcher
+/// forwards inside. A host tab, given crew's directory, also gets `FORGE_HOME` as the Caller has
+/// it and `FORGE_CREW_DIR` made absolute if the Caller set it. No other Tool's variable goes in.
+/// herdr takes text, so a value that is not UTF-8 is left out.
 fn tab_env(
     agent: &[(&str, &str)],
     kind: Kind,
@@ -405,7 +400,10 @@ fn tab_env(
         let (Some(name), Some(value)) = (name.to_str(), value.to_str()) else {
             continue;
         };
-        if name == kind.account_variable() || (host.is_some() && FORGE_FORWARDED.contains(&name)) {
+        if name == kind.account_variable()
+            || name == "FORGE_PROFILE"
+            || (host.is_some() && name == "FORGE_HOME")
+        {
             tab.insert(name.to_owned(), value.into());
         }
     }
