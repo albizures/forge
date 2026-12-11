@@ -118,7 +118,7 @@ impl Store {
             }
             let retired = transaction
                 .query_row(
-                    "SELECT name, retired_at FROM agents
+                    "SELECT name, retired_at FROM participants
                      WHERE principal = ?1 AND retired_at IS NOT NULL",
                     [&principal],
                     |row| Ok((row.get(0)?, row.get(1)?)),
@@ -134,10 +134,10 @@ impl Store {
 
 /// What may become of a token naming a Principal, whatever else it asks.
 pub(crate) enum Standing {
-    /// Neither Blocked nor bound to a Retired Agent.
+    /// Neither Blocked nor bound to a Retired Participant.
     Usable,
     Blocked,
-    /// Bound to this Agent, Retired at this time.
+    /// Bound to this Participant, Retired at this time.
     Retired {
         name: String,
         at: i64,

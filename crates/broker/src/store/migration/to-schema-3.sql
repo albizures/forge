@@ -77,4 +77,24 @@ INSERT INTO new_registrations (id, vendor, session_id, directory, wanted, wanted
 DROP TABLE registrations;
 ALTER TABLE new_registrations RENAME TO registrations;
 
+-- Agent is renamed Participant. The table of a Conversation's Participants gives up its name
+-- first. Renaming changes every reference to a table or column, in other tables and in triggers
+-- too; indexes keep their names, so those that name an Agent are made again.
+ALTER TABLE participants RENAME TO conversation_participants;
+ALTER TABLE conversation_participants RENAME COLUMN agent_id TO participant_id;
+ALTER TABLE recipients RENAME COLUMN agent_id TO participant_id;
+ALTER TABLE sessions RENAME COLUMN agent_id TO participant_id;
+ALTER TABLE agents RENAME TO participants;
+DROP INDEX participants_by_agent;
+CREATE INDEX conversation_participants_by_participant
+    ON conversation_participants (participant_id);
+DROP INDEX agents_hold_names;
+CREATE UNIQUE INDEX participants_hold_names ON participants (name) WHERE retired_at IS NULL;
+DROP INDEX sessions_act_as_one_agent;
+CREATE UNIQUE INDEX sessions_act_as_one_participant ON sessions (vendor, session_id)
+    WHERE closed_at IS NULL;
+DROP INDEX agents_have_one_current_session;
+CREATE UNIQUE INDEX participants_have_one_current_session ON sessions (participant_id)
+    WHERE closed_at IS NULL;
+
 DROP TABLE temp.migrated;

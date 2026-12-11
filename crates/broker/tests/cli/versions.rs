@@ -37,7 +37,7 @@ fn a_mismatch_names_both_builds_and_who_must_act() {
         for args in [
             &["register", "--name", "planner"][..],
             &["register", "--name", "c4"],
-            &["agents", "nobody"],
+            &["participants", "nobody"],
         ] {
             let ran = world
                 .claude("s1")
@@ -47,8 +47,8 @@ fn a_mismatch_names_both_builds_and_who_must_act() {
         world.stop();
         world.start(Limits::default());
         assert_eq!(
-            world.person().run(&["agents"]).ok(),
-            "no Agents are registered\n"
+            world.person().run(&["participants"]).ok(),
+            "no Participants are registered\n"
         );
     }
 }
@@ -67,7 +67,7 @@ fn the_protocol_is_checked_before_the_path_and_the_body() {
         "POST /register HTTP/1.1\r\nx-broker-protocol: 999\r\n",
         "POST /nonsense HTTP/1.1\r\nx-broker-protocol: 999\r\n",
         "POST /register HTTP/1.1\r\n",
-        "GET /agents HTTP/1.1\r\nx-broker-protocol: one\r\n",
+        "GET /participants HTTP/1.1\r\nx-broker-protocol: one\r\n",
     ] {
         let answer = answer(&format!(
             "{head}host: broker\r\nconnection: close\r\ncontent-length: 8\r\n\r\nnot json"

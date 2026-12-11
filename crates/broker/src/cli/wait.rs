@@ -80,7 +80,7 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
             session,
             targets,
             milliseconds: 0,
-            agent: None,
+            participant: None,
         },
         args.timeout.time,
     )?;

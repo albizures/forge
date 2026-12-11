@@ -1,8 +1,9 @@
 //! Settling Calls.
 use super::{
-    Abort, Store, agents, conversations,
+    Abort, Store, conversations,
     inbox::preview,
     messages::{self, New},
+    participants,
 };
 use crate::{
     call::{Kind, Outcome},
@@ -29,7 +30,7 @@ impl Store {
             outcome: request.outcome,
         };
         let replied = self.command(session, now, |transaction| {
-            let replier = agents::registered(transaction, session, now)?;
+            let replier = participants::registered(transaction, session, now)?;
             if let Some(stored) = messages::stored(transaction, &request.id)? {
                 stored.check(&replier, kind, &request.body, true)?;
                 return Ok(Replied {
@@ -40,10 +41,11 @@ impl Store {
             }
             let conversation = request.request.conversation;
             let last = conversations::last(transaction, conversation)?;
-            conversations::position(transaction, conversation, &replier.agent)?;
-            check_open(transaction, request.request, &replier.agent)?;
-            let recipient = conversations::recipient(transaction, conversation, &replier.agent)?;
-            let unread = conversations::unread(transaction, conversation, &replier.agent)?;
+            conversations::position(transaction, conversation, &replier.participant)?;
+            check_open(transaction, request.request, &replier.participant)?;
+            let recipient =
+                conversations::recipient(transaction, conversation, &replier.participant)?;
+            let unread = conversations::unread(transaction, conversation, &replier.participant)?;
             if unread > 0 {
                 return Err(Failure::refused(format!(
                     "you have {unread} unread in {conversation}, which may change your Reply."
@@ -85,7 +87,7 @@ impl Store {
     }
 }
 
-/// Refuses anything but another's Request that has no Reply from this Agent yet.
+/// Refuses anything but another's Request that has no Reply from this Participant yet.
 fn check_open(
     transaction: &Transaction<'_>,
     request: MessageRef,
@@ -108,7 +110,7 @@ fn check_open(
             |row| {
                 Ok((
                     row.get(0)?,
-                    agents::parsed(row, 1, Outcome::parse)?,
+                    participants::parsed(row, 1, Outcome::parse)?,
                     row.get(2)?,
                 ))
             },

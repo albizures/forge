@@ -1,5 +1,5 @@
 //! What became of registrations, for attempts that come again.
-use super::{Abort, agents::unknown_value, registration::Accepted};
+use super::{Abort, participants::unknown_value, registration::Accepted};
 use crate::{
     failure::Failure,
     identity::Session,

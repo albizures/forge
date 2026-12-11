@@ -67,8 +67,8 @@ impl Waiting {
     ) -> Result<Waited, Failure> {
         let deadline = Instant::now() + Duration::from_millis(request.milliseconds);
         let Wait { targets, .. } = request;
-        let agent = if let Some(agent) = &request.agent {
-            agent.clone()
+        let participant = if let Some(participant) = &request.participant {
+            participant.clone()
         } else {
             let (session, targets) = (session.clone(), targets.clone());
             self.shared
@@ -77,23 +77,24 @@ impl Waiting {
         };
         let tell = || {
             let waiting = Event::Waiting {
-                agent: agent.clone(),
+                participant: participant.clone(),
             };
             if let Ok(line) = line(&waiting) {
                 // Full only if the caller has yet to take the last one, which says the same.
                 let _ = events.try_send(line);
             }
         };
-        // Before anyone else knows, so that the caller goes on as this Agent whatever comes next.
+        // Before anyone else knows, so that the caller goes on as this Participant whatever comes next.
         tell();
-        let _pending = Arc::clone(&self.shared.waits).begin(agent.clone(), targets.clone());
+        let _pending = Arc::clone(&self.shared.waits).begin(participant.clone(), targets.clone());
         // From before the first look, so that nothing falls between looking and waiting.
         let mut changes = self.shared.store.changes();
         loop {
             changes.mark_unchanged();
             let now = Instant::now();
             let over = now >= deadline;
-            let (session, targets, waiter) = (session.clone(), targets.clone(), agent.clone());
+            let (session, targets, waiter) =
+                (session.clone(), targets.clone(), participant.clone());
             let found = self
                 .shared
                 .on_store(move |store| store.look(&session, &waiter, &targets, over))

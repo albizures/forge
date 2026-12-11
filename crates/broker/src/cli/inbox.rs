@@ -75,7 +75,7 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     Ok(())
 }
 
-/// What it is about, the other Agent, and the rest.
+/// What it is about, the other Participant, and the rest.
 type Cells = [String; 3];
 
 fn unread_row(row: &UnreadConversation) -> Cells {

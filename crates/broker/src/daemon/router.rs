@@ -42,11 +42,14 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
             Ok(accepted.registered)
         },
     );
-    let routes = add_as(routes, |shared, request: &wire::agents::Agents, _| {
-        shared
-            .store
-            .agents(request.name.as_deref(), request.retired, &shared.waits)
-    });
+    let routes = add_as(
+        routes,
+        |shared, request: &wire::participants::Participants, _| {
+            shared
+                .store
+                .participants(request.name.as_deref(), request.retired, &shared.waits)
+        },
+    );
     let routes = add_as(routes, |shared, request: &wire::send::Send, bearer| {
         let session = tokens::session(bearer, request.session.as_ref())?;
         shared.store.send(request, &session, &shared.waits)
@@ -127,12 +130,12 @@ fn trust(routes: Router<Arc<Shared>>) -> Router<Arc<Shared>> {
     })
 }
 
-/// The Operator's command that Retires the Agent holding a Name.
+/// The Operator's command that Retires the Participant holding a Name.
 fn retire(routes: Router<Arc<Shared>>) -> Router<Arc<Shared>> {
     add(routes, |shared, request: &Retire| {
         let name = Name::parse(&request.name)?;
         let retired = shared.store.retire(&name, clock::now()?)?;
-        tracing::info!(name = retired.name, "Retired an Agent");
+        tracing::info!(name = retired.name, "Retired a Participant");
         Ok(retired)
     })
 }

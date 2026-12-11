@@ -11,7 +11,7 @@ fn wrong_usage_exits_2_on_standard_error() {
         &["register", "--name"],
         &["daemon"],
         &["daemon", "run", "--socket", "x"],
-        &["agents", "one", "two"],
+        &["participants", "one", "two"],
     ] {
         let usage = world.claude("s1").run(args).failed(2);
         assert!(usage.starts_with("usage: "), "{args:?}: {usage}");

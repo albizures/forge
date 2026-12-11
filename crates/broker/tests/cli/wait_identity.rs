@@ -1,13 +1,13 @@
-//! A `wait` of an Agent that its Session no longer acts as.
+//! A `wait` of a Participant that its Session no longer acts as.
 use crate::support::{Caller, Started, World};
 
 const WAYS: [&[&str]; 3] = [&["wait"], &["wait", "c1"], &["wait", "c1.1"]];
 
-/// An Agent that waits, in one of those ways.
+/// A Participant that waits, in one of those ways.
 fn waiting(args: &[&str]) -> (World, Caller, Started) {
     let world = World::without_signs();
-    let planner = world.agent("planner");
-    world.agent("reviewer");
+    let planner = world.participant("planner");
+    world.participant("reviewer");
     planner.request("reviewer", "Review it.");
     let wait = planner.start(args);
     world.until_waiting("planner", true);
@@ -34,7 +34,7 @@ fn a_displaced_waiter_is_told_who_acts_now_and_shown_no_mail() {
 fn a_waiter_whose_session_moves_is_told_and_shown_no_mail() {
     for way in WAYS {
         let (world, planner, wait) = waiting(way);
-        world.agent("fixer");
+        world.participant("fixer");
         planner.run(&["register", "--continue", "fixer"]).ok();
         assert_eq!(
             wait.end().failed(5),
@@ -53,7 +53,7 @@ fn a_retired_waiter_is_told_and_shown_no_mail() {
             .ok();
         let failed = wait.end().failed(5);
         assert!(
-            failed.starts_with("agent retired: planner was Retired at "),
+            failed.starts_with("participant retired: planner was Retired at "),
             "{failed}"
         );
         assert!(

@@ -3,14 +3,14 @@ use crate::identity::SessionKind;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize, Serialize)]
-pub(crate) struct Agents {
+pub(crate) struct Participants {
     pub(crate) name: Option<String>,
-    /// Whether to list Retired Agents too.
+    /// Whether to list Retired Participants too.
     pub(crate) retired: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-pub(crate) struct AgentRow {
+pub(crate) struct ParticipantRow {
     pub(crate) name: String,
     pub(crate) vendor: SessionKind,
     pub(crate) directory: String,
@@ -27,7 +27,7 @@ pub(crate) struct AgentRow {
     pub(crate) sessions: Vec<SessionRow>,
 }
 
-/// A period in which a Session acted as an Agent.
+/// A period in which a Session acted as a Participant.
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct SessionRow {
     pub(crate) session: String,
@@ -38,7 +38,7 @@ pub(crate) struct SessionRow {
     pub(crate) closed: Option<(i64, HowClosed)>,
 }
 
-/// How a Session began to act as an Agent. No Session begins by Spawn any more; older ones did.
+/// How a Session began to act as a Participant. No Session begins by Spawn any more; older ones did.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum HowBegan {
@@ -65,15 +65,15 @@ impl HowBegan {
     }
 }
 
-/// How a Session stopped acting as an Agent.
+/// How a Session stopped acting as a Participant.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum HowClosed {
-    /// Another Session took the Agent over.
+    /// Another Session took the Participant over.
     Displaced,
-    /// The Session went on to act as another Agent.
+    /// The Session went on to act as another Participant.
     Moved,
-    /// The Agent was Retired.
+    /// The Participant was Retired.
     Retired,
 }
 
@@ -93,7 +93,7 @@ impl HowClosed {
     }
 }
 
-impl Operation for Agents {
-    const PATH: &'static str = "/agents";
-    type Answer = Vec<AgentRow>;
+impl Operation for Participants {
+    const PATH: &'static str = "/participants";
+    type Answer = Vec<ParticipantRow>;
 }

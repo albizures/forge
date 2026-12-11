@@ -15,11 +15,11 @@ pub(super) struct Args {
     #[arg(long)]
     name: Option<String>,
 
-    /// Become the existing Agent with this Name, as after /clear
+    /// Become the existing Participant with this Name, as after /clear
     #[arg(long = "continue", value_name = "NAME")]
     continued: Option<String>,
 
-    /// Retire the Agent with this Name and take the Name for a new one
+    /// Retire the Participant with this Name and take the Name for a new one
     #[arg(long, value_name = "NAME")]
     replace: Option<String>,
 }
@@ -55,7 +55,7 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         Change::Replaced(previous) => {
             writeln!(
                 out,
-                "registered as {name}, a new Agent; the old {name} is Retired"
+                "registered as {name}, a new Participant; the old {name} is Retired"
             )?;
             lost(out, previous, "unregistered")?;
         }

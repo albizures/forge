@@ -1,4 +1,4 @@
-//! broker knows nothing of herdr: an Agent in a herdr pane is an Agent like any other, and no
+//! broker knows nothing of herdr: a Participant in a herdr pane is a Participant like any other, and no
 //! command asks herdr anything.
 use crate::support::{Herdr, World};
 
@@ -14,8 +14,8 @@ fn timeless(output: &str) -> String {
 fn a_recipient_in_herdr_is_waited_for_until_the_timeout() {
     let world = World::new();
     let herdr = Herdr::listening(&world);
-    world.agent_in_herdr("reviewer");
-    let planner = world.agent_in_herdr("planner");
+    world.participant_in_herdr("reviewer");
+    let planner = world.participant_in_herdr("planner");
     planner.request("reviewer", "Review it.");
     let ran = planner.run(&["wait", "c1.1", "--timeout", "1s"]);
     assert_eq!((ran.code, ran.stderr.as_str()), (3, ""), "{ran:?}");
@@ -33,11 +33,11 @@ fn a_recipient_in_herdr_is_waited_for_until_the_timeout() {
 }
 
 #[test]
-fn agents_lists_an_agent_in_herdr_like_any_other() {
+fn participants_lists_a_participant_in_herdr_like_any_other() {
     let world = World::new();
     let herdr = Herdr::listening(&world);
-    world.agent_in_herdr("reviewer");
-    let listed = world.person().run(&["agents"]).ok();
+    world.participant_in_herdr("reviewer");
+    let listed = world.person().run(&["participants"]).ok();
     let rows: Vec<Vec<&str>> = listed
         .lines()
         .map(|line| line.split_whitespace().collect())
@@ -48,7 +48,7 @@ fn agents_lists_an_agent_in_herdr_like_any_other() {
     );
     assert_eq!(rows[1][..2], ["reviewer", "claude"]);
     assert_eq!(rows[1][3..5], ["yes", "no"]);
-    let one = world.person().run(&["agents", "reviewer"]).ok();
+    let one = world.person().run(&["participants", "reviewer"]).ok();
     assert!(!one.contains("herdr"), "{one}");
     herdr.assert_unasked();
 }
@@ -57,7 +57,7 @@ fn agents_lists_an_agent_in_herdr_like_any_other() {
 fn a_session_that_lost_its_name_is_told_only_when_it_was_last_seen() {
     let world = World::new();
     let herdr = Herdr::listening(&world);
-    world.agent_in_herdr("planner");
+    world.participant_in_herdr("planner");
     let continued = world
         .claude("s2")
         .in_herdr(&world.herdr_socket())

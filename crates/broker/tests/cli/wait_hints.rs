@@ -11,7 +11,7 @@ fn vendors(world: &World) -> [(Caller, &'static str); 2] {
 #[test]
 fn send_suggests_to_wait_for_the_reply() {
     let world = World::new();
-    world.agent("reviewer");
+    world.participant("reviewer");
     let reviewer = world.claude("session-of-reviewer");
     for (conversation, (caller, how)) in ["c1", "c2"].into_iter().zip(vendors(&world)) {
         caller.run(&["register"]).ok();
@@ -42,9 +42,9 @@ fn send_suggests_to_wait_for_the_reply() {
 #[test]
 fn send_suggests_no_wait_that_would_end_at_once() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
-    world.agent("fixer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
+    world.participant("fixer");
     reviewer.run(&["register", "--continue", "fixer"]).ok();
     let sent = planner
         .run_input(&["send", "reviewer", "--request"], "Review it.")
@@ -55,7 +55,7 @@ fn send_suggests_no_wait_that_would_end_at_once() {
 #[test]
 fn inbox_suggests_to_wait_for_replies() {
     let world = World::new();
-    world.agent("reviewer");
+    world.participant("reviewer");
     for (caller, how) in vendors(&world) {
         caller.run(&["register"]).ok();
         caller.request("reviewer", "Review it.");
@@ -72,7 +72,7 @@ fn inbox_suggests_to_wait_for_replies() {
 #[test]
 fn read_suggests_to_wait_for_the_answer_to_a_question() {
     let world = World::new();
-    let planner = world.agent("planner");
+    let planner = world.participant("planner");
     for (number, (caller, how)) in (1..).zip(vendors(&world)) {
         caller
             .run(&["register", "--name", &format!("r{number}")])

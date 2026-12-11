@@ -2,33 +2,33 @@ use super::{Caller, ROWS, Stopped};
 use crate::{
     clock,
     paths::printable,
-    wire::agents::{AgentRow, Agents},
+    wire::participants::{ParticipantRow, Participants},
 };
 use std::io::{self, Write};
 
 #[derive(clap::Args)]
 pub(super) struct Args {
-    /// Only the Agent with this Name
+    /// Only the Participant with this Name
     name: Option<String>,
 
-    /// List every Agent, with those that are Retired
+    /// List every Participant, with those that are Retired
     #[arg(long)]
     retired: bool,
 }
 
 pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     let Args { name, retired } = args;
-    let rows = caller.client()?.call(&Agents {
+    let rows = caller.client()?.call(&Participants {
         name: name.clone(),
         retired,
     })?;
     let out = &mut *caller.stdout;
     if rows.is_empty() {
-        writeln!(out, "no Agents are registered")?;
+        writeln!(out, "no Participants are registered")?;
         return Ok(());
     }
     let limit = if retired { usize::MAX } else { ROWS };
-    print_agents(&rows, limit, retired, out)?;
+    print_participants(&rows, limit, retired, out)?;
     if name.is_some() {
         for row in &rows {
             if let Some(principal) = &row.principal {
@@ -40,8 +40,8 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     Ok(())
 }
 
-fn print_agents(
-    rows: &[AgentRow],
+fn print_participants(
+    rows: &[ParticipantRow],
     limit: usize,
     retired: bool,
     out: &mut dyn Write,
@@ -68,7 +68,7 @@ fn print_agents(
     if !rest.is_empty() {
         writeln!(
             out,
-            "and {} more; forge-broker agents --retired lists all",
+            "and {} more; forge-broker participants --retired lists all",
             rest.len()
         )?;
     }
@@ -79,14 +79,20 @@ fn yes_or_no(yes: bool) -> String {
     if yes { "yes" } else { "no" }.to_owned()
 }
 
-fn print_history(agent: &AgentRow, limit: usize, out: &mut dyn Write) -> io::Result<()> {
-    let name = &agent.name;
-    let retired = match agent.retired {
+fn print_history(
+    participant: &ParticipantRow,
+    limit: usize,
+    out: &mut dyn Write,
+) -> io::Result<()> {
+    let name = &participant.name;
+    let retired = match participant.retired {
         Some(_) => ", which is Retired",
         None => "",
     };
     writeln!(out, "\nSessions of {name}{retired}, the latest first")?;
-    let (shown, rest) = agent.sessions.split_at(limit.min(agent.sessions.len()));
+    let (shown, rest) = participant
+        .sessions
+        .split_at(limit.min(participant.sessions.len()));
     let cells = shown.iter().map(|row| {
         let (began, how_began) = row.began;
         let cells = vec![
@@ -109,7 +115,7 @@ fn print_history(agent: &AgentRow, limit: usize, out: &mut dyn Write) -> io::Res
     if !rest.is_empty() {
         writeln!(
             out,
-            "and {} more; forge-broker agents {name} --retired lists all",
+            "and {} more; forge-broker participants {name} --retired lists all",
             rest.len()
         )?;
     }

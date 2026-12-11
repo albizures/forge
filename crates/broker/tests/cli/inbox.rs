@@ -4,9 +4,9 @@ use crate::support::World;
 #[test]
 fn it_lists_unread_conversations_and_never_advances() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
-    let fixer = world.agent("fixer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
+    let fixer = world.participant("fixer");
     assert_eq!(
         planner.run(&["inbox"]).ok(),
         "you are planner\n\nunread: none\n\nyou owe a Reply: none\n\nyou await a Reply: none\n"
@@ -39,8 +39,8 @@ fn it_lists_unread_conversations_and_never_advances() {
 #[test]
 fn it_stops_at_20_rows() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     for number in 1..=21 {
         reviewer.send("planner", &format!("Number {number}."));
     }
@@ -50,7 +50,7 @@ fn it_stops_at_20_rows() {
     let all = planner.run(&["inbox", "--all"]).ok();
     assert_eq!(all.matches(" unread  ").count(), 21, "{all}");
     assert!(!all.contains("more"), "{all}");
-    // So does the note about the Conversations two Agents share, which names the latest.
+    // So does the note about the Conversations two Participants share, which names the latest.
     let sent = reviewer.run_input(&["send", "planner"], "Hello.").ok();
     assert!(
         sent.contains("note: you also share c2, c3, ") && sent.contains(", c21 and 1 earlier with"),
@@ -61,9 +61,9 @@ fn it_stops_at_20_rows() {
 #[test]
 fn a_preview_cannot_imitate_a_row() {
     let world = World::new();
-    let planner = world.agent("planner");
+    let planner = world.participant("planner");
     world
-        .agent("reviewer")
+        .participant("reviewer")
         .send("planner", "One\r  c9  owner\u{1b}[1G\u{2028}x");
     let listed = planner.run(&["inbox"]).ok();
     assert!(
@@ -75,9 +75,9 @@ fn a_preview_cannot_imitate_a_row() {
 #[test]
 fn it_lists_requests_owed_and_awaited() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
-    let fixer = world.agent("fixer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
+    let fixer = world.participant("fixer");
     planner.request("reviewer", "\nReview it.\nAll of it.");
     reviewer.run(&["read", "c1"]).ok();
     fixer.request("reviewer", "Fix\r  c9.9  it.");
@@ -119,25 +119,25 @@ fn it_lists_requests_owed_and_awaited() {
 #[test]
 fn its_lists_of_requests_stop_at_20_rows_too() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     planner.request("reviewer", "Number 1.");
     for number in 2..=22 {
         planner.request("c1", &format!("Number {number}."));
     }
     reviewer.run(&["read", "c1"]).ok();
-    for (agent, heading) in [
+    for (participant, heading) in [
         (&reviewer, "you owe a Reply"),
         (&planner, "you await a Reply"),
     ] {
-        let listed = agent.run(&["inbox"]).ok();
+        let listed = participant.run(&["inbox"]).ok();
         let rows = listed.split(heading).nth(1).unwrap();
         assert!(rows.contains("Number 1.") && rows.contains("Number 20."));
         assert!(
             rows.contains("\"Number 20.\"\n  and 2 more; add --all\n"),
             "{rows}"
         );
-        let all = agent.run(&["inbox", "--all"]).ok();
+        let all = participant.run(&["inbox", "--all"]).ok();
         assert!(all.contains("\"Number 22.\"\n"), "{all}");
         assert!(!all.contains("more"), "{all}");
     }
@@ -159,7 +159,7 @@ fn timeless(listed: &str) -> String {
 }
 
 #[test]
-fn it_needs_an_agent() {
+fn it_needs_a_participant() {
     let world = World::new();
     assert_eq!(
         world.claude("s1").run(&["inbox"]).failed(5),

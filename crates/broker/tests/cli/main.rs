@@ -1,7 +1,6 @@
 //! The real `broker` CLI against a real daemon: what an agent or the Operator can observe.
 #![cfg(unix)]
 
-mod agents;
 mod block;
 mod calls;
 mod contract;
@@ -16,6 +15,7 @@ mod lost_answers;
 mod no_herdr;
 mod no_session;
 mod output;
+mod participants;
 mod read;
 mod reclaim;
 mod register;

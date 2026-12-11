@@ -1,5 +1,4 @@
 //! The database. Only the holder of the daemon's lock opens it, on one connection.
-mod agents;
 mod blocks;
 mod calls;
 mod checks;
@@ -9,6 +8,7 @@ mod issuers;
 mod messages;
 mod migration;
 mod open;
+mod participants;
 mod reading;
 mod registration;
 mod registrations;
@@ -83,7 +83,7 @@ impl Store {
         });
         if refused {
             // The refusal is the answer whether or not this can be stored, which is logged.
-            let _ = self.write(|transaction| Ok(agents::current(transaction, session, now)?));
+            let _ = self.write(|transaction| Ok(participants::current(transaction, session, now)?));
         }
         done
     }
@@ -162,9 +162,12 @@ mod tests {
         let store = Store::open(directory.path(), Duration::from_secs(5)).unwrap();
         let add = |id: &str, size: u32| {
             store.write(|transaction| {
-                transaction.execute("INSERT INTO agents (id, name) VALUES (?1, 'small')", [id])?;
                 transaction.execute(
-                    "INSERT INTO agents (id, name) VALUES (?1 || 'l', hex(zeroblob(?2)))",
+                    "INSERT INTO participants (id, name) VALUES (?1, 'small')",
+                    [id],
+                )?;
+                transaction.execute(
+                    "INSERT INTO participants (id, name) VALUES (?1 || 'l', hex(zeroblob(?2)))",
                     (id, size),
                 )?;
                 Ok(())

@@ -2,12 +2,12 @@
 use crate::support::{Proxy, World};
 
 #[test]
-fn agents_shows_whether_an_agent_waits() {
+fn participants_shows_whether_a_participant_waits() {
     let world = World::new();
-    let planner = world.agent("planner");
-    world.agent("reviewer");
+    let planner = world.participant("planner");
+    world.participant("reviewer");
     world.until_waiting("planner", false);
-    let head = world.person().run(&["agents"]).ok();
+    let head = world.person().run(&["participants"]).ok();
     assert!(
         head.starts_with("NAME      VENDOR  SEEN   SESSION  WAITING  DIRECTORY\n"),
         "{head}"
@@ -28,8 +28,8 @@ fn agents_shows_whether_an_agent_waits() {
 #[test]
 fn senders_are_told_whether_the_recipient_waits_for_it() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     let waiting = "reviewer is waiting for this.\n";
     let not = "reviewer is not waiting right now; it will see this when it next checks.\n";
     let send = |target: &str| {
@@ -75,8 +75,8 @@ fn senders_are_told_whether_the_recipient_waits_for_it() {
 #[test]
 fn a_repeated_send_does_not_know_whether_the_recipient_waited() {
     let world = World::new();
-    let planner = world.agent("planner");
-    world.agent("reviewer");
+    let planner = world.participant("planner");
+    world.participant("reviewer");
     let socket = world.side_socket("proxy");
     let _proxy = Proxy::start(&socket, &world.socket(), 1);
     assert_eq!(

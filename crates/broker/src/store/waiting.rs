@@ -1,8 +1,9 @@
 //! What a wait returns on. Looking moves and stores nothing.
 use super::{
-    Abort, Store, agents, calls,
+    Abort, Store, calls,
     conversations::{self, UNREAD},
     messages::{self, KIND},
+    participants,
 };
 use crate::{
     call::{Kind, Outcome},
@@ -15,7 +16,7 @@ use crate::{
 use rusqlite::{OptionalExtension, Transaction};
 
 impl Store {
-    /// Finds the Agent that begins to wait, and refuses what it cannot wait on. Only this counts
+    /// Finds the Participant that begins to wait, and refuses what it cannot wait on. Only this counts
     /// as its Session being seen.
     pub(crate) fn begin_waiting(
         &self,
@@ -24,11 +25,11 @@ impl Store {
     ) -> Result<String, Failure> {
         let now = clock::now()?;
         self.command(session, now, |transaction| {
-            let acting = agents::registered(transaction, session, now)?;
+            let acting = participants::registered(transaction, session, now)?;
             for target in targets {
-                check_target(transaction, *target, &acting.agent)?;
+                check_target(transaction, *target, &acting.participant)?;
             }
-            Ok(acting.agent)
+            Ok(acting.participant)
         })
     }
 
@@ -38,16 +39,16 @@ impl Store {
     pub(crate) fn look(
         &self,
         session: &Session,
-        agent: &str,
+        participant: &str,
         targets: &[Reference],
         over: bool,
     ) -> Result<Option<Waited>, Failure> {
         self.read(|transaction| {
-            agents::still_acting(transaction, session, agent)?;
+            participants::still_acting(transaction, session, participant)?;
             let found = if targets.is_empty() {
-                anything(transaction, agent)?
+                anything(transaction, participant)?
             } else {
-                on_targets(transaction, agent, targets)?
+                on_targets(transaction, participant, targets)?
             };
             Ok(if !found.arrivals.is_empty() {
                 Some(Waited::Arrived(found.arrivals))
@@ -91,10 +92,10 @@ impl Found {
     }
 }
 
-fn anything(transaction: &Transaction<'_>, agent: &str) -> Result<Found, Abort> {
+fn anything(transaction: &Transaction<'_>, participant: &str) -> Result<Found, Abort> {
     let mut found = Found::default();
-    found.arrive(unread(transaction, agent, None)?);
-    for call in calls::awaited(transaction, agent)? {
+    found.arrive(unread(transaction, participant, None)?);
+    for call in calls::awaited(transaction, participant)? {
         let request = messages::find(transaction, call.request)?;
         found
             .problems
@@ -105,18 +106,18 @@ fn anything(transaction: &Transaction<'_>, agent: &str) -> Result<Found, Abort> 
 
 fn on_targets(
     transaction: &Transaction<'_>,
-    agent: &str,
+    participant: &str,
     targets: &[Reference],
 ) -> Result<Found, Abort> {
     let mut found = Found::default();
     for target in targets {
-        match check_target(transaction, *target, agent)? {
+        match check_target(transaction, *target, participant)? {
             Target::Conversation(conversation) => {
-                found.arrive(unread(transaction, agent, Some(conversation))?);
+                found.arrive(unread(transaction, participant, Some(conversation))?);
             }
             Target::Request { reference, id } => {
                 let conversation = reference.conversation;
-                let position = conversations::position(transaction, conversation, agent)?;
+                let position = conversations::position(transaction, conversation, participant)?;
                 let reply = reply(transaction, reference, &id)?;
                 found.arrive(reply.filter(|reply| reply.0.number <= position).map(
                     |(reply, outcome)| Arrival::Settled {
@@ -125,7 +126,7 @@ fn on_targets(
                         outcome,
                     },
                 ));
-                found.arrive(unread(transaction, agent, Some(conversation))?);
+                found.arrive(unread(transaction, participant, Some(conversation))?);
                 if reply.is_none() {
                     found.unanswered(unanswered(transaction, reference, &id)?);
                 }
@@ -148,14 +149,14 @@ enum Target {
 fn check_target(
     transaction: &Transaction<'_>,
     target: Reference,
-    agent: &str,
+    participant: &str,
 ) -> Result<Target, Abort> {
     let conversation = match target {
         Reference::Conversation(conversation) => conversation,
         Reference::Message(message) => message.conversation,
     };
     conversations::last(transaction, conversation)?;
-    conversations::position(transaction, conversation, agent)?;
+    conversations::position(transaction, conversation, participant)?;
     let reference = match target {
         Reference::Conversation(_) => return Ok(Target::Conversation(conversation)),
         Reference::Message(message) => message,
@@ -163,7 +164,7 @@ fn check_target(
     let found = messages::find(transaction, reference)?;
     let refusal = if found.kind != Kind::Request {
         format!("{reference} is not a Request.")
-    } else if found.sender != agent {
+    } else if found.sender != participant {
         format!("{reference} is a Request you received, and only its sender waits on it.")
     } else {
         return Ok(Target::Request {
@@ -178,20 +179,20 @@ fn check_target(
         .into())
 }
 
-/// What an Agent has unread, in one Conversation or in all.
+/// What a Participant has unread, in one Conversation or in all.
 fn unread(
     transaction: &Transaction<'_>,
-    agent: &str,
+    participant: &str,
     conversation: Option<ConversationRef>,
 ) -> rusqlite::Result<Vec<Arrival>> {
     transaction
         .prepare(&format!(
             "SELECT messages.conversation, number, name, {KIND} FROM {UNREAD}
-             JOIN agents ON agents.id = sender
-             WHERE participants.agent_id = ?1 AND (?2 IS NULL OR messages.conversation = ?2)
+             JOIN participants ON participants.id = sender
+             WHERE conversation_participants.participant_id = ?1 AND (?2 IS NULL OR messages.conversation = ?2)
              ORDER BY messages.conversation, number"
         ))?
-        .query_map((agent, conversation.map(|found| found.0)), |row| {
+        .query_map((participant, conversation.map(|found| found.0)), |row| {
             let conversation = ConversationRef(row.get(0)?);
             Ok(Arrival::Unread {
                 message: MessageRef {
@@ -220,7 +221,7 @@ fn reply(
                     conversation: request.conversation,
                     number: row.get(0)?,
                 };
-                Ok((reply, agents::parsed(row, 1, Outcome::parse)?))
+                Ok((reply, participants::parsed(row, 1, Outcome::parse)?))
             },
         )
         .optional()
@@ -233,16 +234,16 @@ fn unanswered(
     id: &str,
 ) -> rusqlite::Result<Result<Awaited, Problem>> {
     transaction.query_row(
-        "SELECT agents.name, agents.retired_at, current.last_seen_at,
+        "SELECT participants.name, participants.retired_at, current.last_seen_at,
              (SELECT others.name FROM sessions AS latest
               JOIN sessions AS acting ON acting.vendor = latest.vendor
                   AND acting.session_id = latest.session_id AND acting.closed_at IS NULL
-              JOIN agents AS others ON others.id = acting.agent_id
-              WHERE latest.id = (SELECT max(id) FROM sessions WHERE agent_id = agents.id))
+              JOIN participants AS others ON others.id = acting.participant_id
+              WHERE latest.id = (SELECT max(id) FROM sessions WHERE participant_id = participants.id))
          FROM recipients
-         JOIN agents ON agents.id = recipients.agent_id
+         JOIN participants ON participants.id = recipients.participant_id
          LEFT JOIN sessions AS current
-             ON current.agent_id = agents.id AND current.closed_at IS NULL
+             ON current.participant_id = participants.id AND current.closed_at IS NULL
          WHERE recipients.message = ?1",
         [id],
         |row| {

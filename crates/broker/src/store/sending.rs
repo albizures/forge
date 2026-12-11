@@ -1,9 +1,8 @@
 //! Storing Messages.
 use super::{
-    Abort, Store,
-    agents::{self, Acting, Recipient},
-    conversations,
+    Abort, Store, conversations,
     messages::{self, New, Stored},
+    participants::{self, Acting, Recipient},
 };
 use crate::{
     clock,
@@ -24,14 +23,14 @@ impl Store {
     ) -> Result<Sent, Failure> {
         let now = clock::now()?;
         let sent = self.command(session, now, |transaction| {
-            let sender = agents::registered(transaction, session, now)?;
+            let sender = participants::registered(transaction, session, now)?;
             if let Some(stored) = messages::stored(transaction, &request.id)? {
                 return result_of(stored, request, &sender, transaction);
             }
             let to = match &request.target {
-                Target::Name(name) => opening(transaction, &sender.agent, name)?,
+                Target::Name(name) => opening(transaction, &sender.participant, name)?,
                 Target::Conversation(conversation) => {
-                    continuing(transaction, &sender.agent, *conversation)?
+                    continuing(transaction, &sender.participant, *conversation)?
                 }
             };
             let new = New {
@@ -73,7 +72,7 @@ struct Destination {
 }
 
 fn opening(transaction: &Transaction<'_>, sender: &str, name: &str) -> Result<Destination, Abort> {
-    let recipient = agents::named(transaction, name)?;
+    let recipient = participants::named(transaction, name)?;
     if recipient == sender {
         return Err(Failure::refused("you cannot send to yourself.").into());
     }
@@ -84,7 +83,7 @@ fn opening(transaction: &Transaction<'_>, sender: &str, name: &str) -> Result<De
             conversation,
             number: 1,
         },
-        recipient: agents::recipient(transaction, recipient)?,
+        recipient: participants::recipient(transaction, recipient)?,
         unread: 0,
         opened_beside: Some(others),
     })
@@ -124,7 +123,8 @@ fn result_of(
     };
     stored.check(sender, request.kind(), &request.body, same_target)?;
     let opened_beside = if opened {
-        let mut others = conversations::shared(transaction, &sender.agent, &stored.recipient)?;
+        let mut others =
+            conversations::shared(transaction, &sender.participant, &stored.recipient)?;
         others.retain(|other| other.0 < stored.message.conversation.0);
         Some(others)
     } else {

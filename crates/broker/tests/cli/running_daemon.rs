@@ -12,13 +12,13 @@ fn it_logs_names_and_results_and_no_environment_value() {
         .env("FORGE_BROKER_LOG", "trace")
         .env("SECRET", "daemon-environment-value");
     let daemon = DaemonProcess::start(&person, &args);
-    let agent = world
+    let participant = world
         .claude("session-environment-value")
         .env("SECRET", "client-environment-value")
         .env("HERDR_SOCKET_PATH", "/no/herdr-environment-value");
-    agent.run(&["register", "--name", "planner"]).ok();
-    agent.run(&["register", "--name", "other"]).failed(1);
-    agent.run(&["agents"]).ok();
+    participant.run(&["register", "--name", "planner"]).ok();
+    participant.run(&["register", "--name", "other"]).failed(1);
+    participant.run(&["participants"]).ok();
     let log = daemon.terminate().failed(0);
     for expected in [" started ", "registered", "planner", "refused", "stopped"] {
         assert!(log.contains(expected), "no {expected} in: {log}");
@@ -44,7 +44,7 @@ fn the_level_is_set_by_forge_broker_log() {
         &world.person().env("BROKER_LOG", "secret-value"),
         &args[2..],
     );
-    world.person().run(&["agents"]).ok();
+    world.person().run(&["participants"]).ok();
     ignored.terminate().failed(0);
 
     // At `error` nothing is said, so the daemon is found by a command that waits for it.
@@ -55,7 +55,7 @@ fn the_level_is_set_by_forge_broker_log() {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    let listed = world.person().run(&["agents"]);
+    let listed = world.person().run(&["participants"]);
     quiet.kill().unwrap();
     let log = quiet.wait_with_output().unwrap().stderr;
     listed.ok();
@@ -98,8 +98,8 @@ fn it_logs_references_and_sizes_and_no_body() {
     let directory = world.daemon_directory();
     let person = world.person().env("FORGE_BROKER_LOG", "trace");
     let daemon = DaemonProcess::start(&person, &["--dir", directory.to_str().unwrap()]);
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     planner.send("reviewer", "stored-body");
     planner
         .run_input(&["send", "nobody"], "refused-body")
@@ -188,7 +188,7 @@ fn what_it_creates_is_owner_only_whatever_the_umask_it_inherits() {
         .envs(plain.get_envs().filter_map(|(k, v)| v.map(|v| (k, v))))
         .current_dir(plain.get_current_dir().unwrap());
     let daemon = DaemonProcess::spawn(command);
-    world.person().run(&["agents"]).ok();
+    world.person().run(&["participants"]).ok();
     let mut found = 0;
     for entry in std::fs::read_dir(&directory).unwrap() {
         let path = entry.unwrap().path();

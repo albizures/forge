@@ -1,10 +1,10 @@
 //! What a `wait` returns on.
 use crate::support::{Caller, World};
 
-/// Registers two Agents, and has the first send the second a Request, which it reads.
+/// Registers two Participants, and has the first send the second a Request, which it reads.
 fn asked(world: &World) -> (Caller, Caller) {
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     planner.request("reviewer", "Review it.");
     reviewer.run(&["read", "c1"]).ok();
     (planner, reviewer)
@@ -86,7 +86,7 @@ fn no_target_returns_on_any_mail() {
     let (planner, reviewer) = asked(&world);
     let wait = planner.start(&["wait"]);
     world.until_waiting("planner", true);
-    world.agent("fixer").send("planner", "Hello.");
+    world.participant("fixer").send("planner", "Hello.");
     assert_eq!(
         wait.end().ok(),
         "mail: c2.1 from fixer\nnext: forge-broker read c2\n"
@@ -149,7 +149,7 @@ fn a_long_list_is_cut() {
 fn only_a_requests_sender_waits_on_it() {
     let world = World::without_signs();
     let (planner, reviewer) = asked(&world);
-    world.agent("other");
+    world.participant("other");
     planner.send("c1", "A plain Message.");
     let to_wait = "next: to wait for mail in c1, forge-broker wait c1\n";
     for (caller, target, refusal) in [
@@ -191,7 +191,7 @@ fn only_a_requests_sender_waits_on_it() {
 }
 
 #[test]
-fn only_an_agent_waits() {
+fn only_a_participant_waits() {
     let world = World::without_signs();
     asked(&world);
     for args in [&["wait"][..], &["wait", "c1"]] {

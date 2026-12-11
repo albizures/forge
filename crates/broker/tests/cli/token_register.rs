@@ -12,7 +12,7 @@ fn a_token_holder_registers_under_the_name_it_asks_for() {
         "registered as child\nnext: forge-broker inbox\n"
     );
     // Its one Session is of the vendor kind token, with its Principal for an ID.
-    let listed = world.person().run(&["agents", "child"]).ok();
+    let listed = world.person().run(&["participants", "child"]).ok();
     let session = listed.lines().last().unwrap();
     let cells: Vec<&str> = session.split_whitespace().collect();
     assert_eq!(cells[..2], [someone.as_str(), "token"], "{listed}");
@@ -27,11 +27,11 @@ fn a_token_holder_registers_under_the_name_it_asks_for() {
 fn a_name_that_is_held_is_refused_with_a_hint_to_register_without_one() {
     let issuer = TestIssuer::new();
     let world = World::restricted(&issuer);
-    world.agent("child");
+    world.participant("child");
     let holder = world.token_holder(&issuer.token(&principal()));
     assert_eq!(
         holder.run(&["register", "--name", "child"]).failed(1),
-        "refused: child is taken by another Agent. Register without --name to be given a Name.\n\
+        "refused: child is taken by another Participant. Register without --name to be given a Name.\n\
          next: forge-broker register\n"
     );
     let registered = holder.run(&["register"]).ok();
@@ -46,18 +46,18 @@ fn a_name_that_is_held_is_refused_with_a_hint_to_register_without_one() {
 fn a_token_holder_can_neither_continue_nor_replace() {
     let issuer = TestIssuer::new();
     let world = World::restricted(&issuer);
-    world.agent("host");
+    world.participant("host");
     let holder = world.token_holder(&issuer.token(&principal()));
     for flag in ["--continue", "--replace"] {
         let refused = holder.run(&["register", flag, "host"]).failed(1);
         assert_eq!(
             refused,
-            "refused: a token holder is only ever the Agent its token is bound to, so --continue and --replace are not for it.\n\
+            "refused: a token holder is only ever the Participant its token is bound to, so --continue and --replace are not for it.\n\
              next: forge-broker register\n"
         );
     }
     // host is untouched.
-    let listed = world.person().run(&["agents"]).ok();
+    let listed = world.person().run(&["participants"]).ok();
     assert!(
         listed.lines().any(|line| line.starts_with("host ")),
         "{listed}"
@@ -107,7 +107,7 @@ fn no_request_body_can_name_a_token_holders_session() {
     assert!(answer.starts_with("HTTP/1.1 422 "), "{answer}");
     assert!(answer.contains("vendor"), "{answer}");
     assert_eq!(
-        world.person().run(&["agents"]).ok(),
-        "no Agents are registered\n"
+        world.person().run(&["participants"]).ok(),
+        "no Participants are registered\n"
     );
 }

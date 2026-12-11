@@ -51,7 +51,7 @@ fn what_was_acknowledged_survives_a_kill() {
         .ok();
     daemon.kill();
     world.start(Limits::default());
-    world.person().run(&["agents", "planner"]).ok();
+    world.person().run(&["participants", "planner"]).ok();
 }
 
 #[test]
@@ -76,13 +76,13 @@ fn a_database_locked_for_too_long_is_a_storage_error() {
         "storage error: the daemon could not store this (the database is locked). Nothing was accepted.\n"
     );
     assert_eq!(
-        world.person().run(&["agents"]).failed(6),
+        world.person().run(&["participants"]).failed(6),
         "storage error: the daemon could not read its database (the database is locked).\n"
     );
     other.execute_batch("ROLLBACK").unwrap();
     assert_eq!(
-        world.person().run(&["agents"]).ok(),
-        "no Agents are registered\n"
+        world.person().run(&["participants"]).ok(),
+        "no Participants are registered\n"
     );
 }
 
@@ -136,7 +136,7 @@ fn a_write_error_fails_the_command_and_not_the_daemon() {
         "{refused}"
     );
     assert!(refused.ends_with("). Nothing was accepted.\n"), "{refused}");
-    let listed = |name: &str| world.person().run(&["agents", name]).code;
+    let listed = |name: &str| world.person().run(&["participants", name]).code;
     assert_eq!(listed(&format!("agent-{}", accepted - 1)), 0);
     assert_eq!(listed(&format!("agent-{accepted}")), 1);
 
@@ -222,7 +222,7 @@ fn an_interrupted_creation_is_done_again() {
     fs::remove_file(database(&world)).unwrap();
     fs::write(world.daemon_directory().join("broker.sqlite3.new"), "half").unwrap();
     world.start(Limits::default());
-    world.person().run(&["agents"]).ok();
+    world.person().run(&["participants"]).ok();
 }
 
 #[test]

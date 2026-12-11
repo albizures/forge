@@ -69,13 +69,13 @@ forgeup restart broker
 ## Look and Spawn
 
 ```sh
-forge-broker agents
-forge-broker agents reviewer --retired
+forge-broker participants
+forge-broker participants reviewer --retired
 forge-broker read c4 --operator
 forge-broker read c4 --from 20 --operator
 ```
 
-- `forge-broker agents` lists who exists. With a Name it adds that Agent's Session history and, for
+- `forge-broker participants` lists who exists. With a Name it adds that Agent's Session history and, for
   a Child, its original native arguments and result. With the UUID of a Spawn, which the `next:` line
   of one whose answer was lost names, it also finds a Child that is still hidden and a Spawn that
   failed.
@@ -121,7 +121,7 @@ enabled = true
 - A token is refused if it is not a PASETO `v4.public` token signed by a trusted Issuer, if it has
   expired, or if its Principal is Blocked or its Agent Retired. Both identity failures exit 5: a
   missing token on `restricted.sock` is `no identity`, and a token that is refused is
-  `token refused` (`agent retired` if its Agent was Retired).
+  `token refused` (`participant retired` if its Agent was Retired).
 - A token holder registers once, with a Name of its choice or one given to it, and its Agent is
   bound to its Principal for good. Registering again with a token for that Principal, as after a
   restart, takes the same Agent back. It may then send, read, reply, wait and list Agents, and
@@ -166,7 +166,7 @@ forge-broker block list --operator
 forge-broker block remove 2f1c6e0a-8d4b-4c1e-9a7f-3b5d2e8c1a90 --operator
 ```
 
-- `forge-broker agents child` shows the Principal of `child`, if a token holder registered it.
+- `forge-broker participants child` shows the Principal of `child`, if a token holder registered it.
 - `add` refuses what is not a lowercase UUIDv4, but takes a Principal broker has not seen yet.
 - Every `trust` and `block` command is served on `broker.sock` only, and never to a token holder.
 

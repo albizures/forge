@@ -17,9 +17,15 @@ const DOCUMENTS: [(&str, &str); 3] = [
     ("crates/broker/README.md", include_str!("../../README.md")),
 ];
 
-/// Commands that the removal release took away, which the skill and README still show until their
-/// own rewrite lands. That rewrite empties this, and then it goes.
-const REMOVED: [&[&str]; 3] = [&["spawn"], &["instructions"], &["guide", "spawn"]];
+/// Commands that the removal release took away or renamed (`agents` is `participants` now), which
+/// the skill and README still show until their own rewrite lands. That rewrite empties this, and
+/// then it goes.
+const REMOVED: [&[&str]; 4] = [
+    &["spawn"],
+    &["instructions"],
+    &["guide", "spawn"],
+    &["agents"],
+];
 
 /// Whether a documented command is one of [`REMOVED`].
 fn is_removed(words: &[String]) -> bool {

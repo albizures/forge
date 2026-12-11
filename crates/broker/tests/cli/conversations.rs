@@ -14,8 +14,8 @@ fn database(world: &World) -> Connection {
 #[test]
 fn messages_are_numbered_in_stored_order_under_concurrent_senders() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     planner.send("reviewer", "Opening.");
     let mut sent: Vec<(String, String)> = std::thread::scope(|scope| {
         let senders: Vec<_> = (0..12)
@@ -51,8 +51,8 @@ fn messages_are_numbered_in_stored_order_under_concurrent_senders() {
 #[test]
 fn racing_senders_open_different_conversations() {
     let world = World::new();
-    let planner = world.agent("planner");
-    world.agent("reviewer");
+    let planner = world.participant("planner");
+    world.participant("reviewer");
     let mut sent: Vec<String> = std::thread::scope(|scope| {
         let senders: Vec<_> = (0..8)
             .map(|_| scope.spawn(|| planner.send("reviewer", "Hello.")))
@@ -70,8 +70,8 @@ fn racing_senders_open_different_conversations() {
 #[test]
 fn conversation_numbers_are_never_reused() {
     let mut world = World::new();
-    let planner = world.agent("planner");
-    world.agent("reviewer");
+    let planner = world.participant("planner");
+    world.participant("reviewer");
     planner.send("reviewer", "One.");
     planner.send("reviewer", "Two.");
     planner.run_input(&["send", "reviewer"], "").failed(1);
@@ -80,7 +80,7 @@ fn conversation_numbers_are_never_reused() {
         .execute_batch(
             "DELETE FROM recipients WHERE conversation = 2;
              DELETE FROM messages WHERE conversation = 2;
-             DELETE FROM participants WHERE conversation = 2;
+             DELETE FROM conversation_participants WHERE conversation = 2;
              DELETE FROM conversations WHERE number = 2;",
         )
         .unwrap();
@@ -91,8 +91,8 @@ fn conversation_numbers_are_never_reused() {
 #[test]
 fn mail_survives_a_restart_with_its_read_position() {
     let mut world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     planner.send("reviewer", "One.");
     reviewer.run(&["read", "c1"]).ok();
     planner.send("c1", "Two.");
@@ -107,8 +107,8 @@ fn mail_survives_a_restart_with_its_read_position() {
 #[test]
 fn a_message_records_its_session_and_rows_hold_participants_and_recipients() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     planner.send("reviewer", "One.");
     reviewer.send("c1", "Two.");
     // No command shows these.
@@ -129,13 +129,15 @@ fn a_message_records_its_session_and_rows_hold_participants_and_recipients() {
         ["session-of-planner", "session-of-reviewer"]
     );
     assert_eq!(
-        rows("SELECT name FROM participants JOIN agents ON agents.id = agent_id ORDER BY name"),
+        rows(
+            "SELECT name FROM conversation_participants JOIN participants ON participants.id = participant_id ORDER BY name"
+        ),
         ["planner", "reviewer"]
     );
     assert_eq!(
         rows(
             "SELECT name FROM messages JOIN recipients ON message = messages.id
-             JOIN agents ON agents.id = agent_id ORDER BY number"
+             JOIN participants ON participants.id = participant_id ORDER BY number"
         ),
         ["reviewer", "planner"]
     );
@@ -144,66 +146,66 @@ fn a_message_records_its_session_and_rows_hold_participants_and_recipients() {
 #[test]
 fn anything_but_two_participants_and_one_recipient_is_refused() {
     let mut world = World::new();
-    let planner = world.agent("planner");
-    world.agent("reviewer");
-    world.agent("other");
+    let planner = world.participant("planner");
+    world.participant("reviewer");
+    world.participant("other");
     planner.send("reviewer", "One.");
     world.stop();
     // No command asks for this, so the database is what refuses it.
     let database = database(&world);
-    let agent = |name: &str| format!("(SELECT id FROM agents WHERE name = '{name}')");
+    let participant = |name: &str| format!("(SELECT id FROM participants WHERE name = '{name}')");
     let insert_message = format!(
         "INSERT INTO messages (id, conversation, number, sender, session, body, sent_at, sender_unread, kind)
          SELECT 'new', max(number), 1, {}, 1, 'Hello.', 0, 0, 'message' FROM conversations",
-        agent("planner")
+        participant("planner")
     );
     let cases = [
         (
             "a third Participant",
             format!(
-                "INSERT INTO participants (conversation, agent_id) VALUES (1, {})",
-                agent("other")
+                "INSERT INTO conversation_participants (conversation, participant_id) VALUES (1, {})",
+                participant("other")
             ),
         ),
         (
             "one Participant",
             format!(
                 "INSERT INTO conversations DEFAULT VALUES;
-                 INSERT INTO participants (conversation, agent_id)
+                 INSERT INTO conversation_participants (conversation, participant_id)
                  SELECT max(number), {} FROM conversations;
                  {insert_message}",
-                agent("planner")
+                participant("planner")
             ),
         ),
         (
             "a second Recipient",
             format!(
-                "INSERT INTO recipients (message, conversation, agent_id, had_session)
+                "INSERT INTO recipients (message, conversation, participant_id, had_session)
                  SELECT id, 1, {}, 1 FROM messages",
-                agent("planner")
+                participant("planner")
             ),
         ),
         (
             "its sender as Recipient",
             format!(
                 "DELETE FROM recipients;
-                 INSERT INTO recipients (message, conversation, agent_id, had_session)
+                 INSERT INTO recipients (message, conversation, participant_id, had_session)
                  SELECT id, 1, {}, 1 FROM messages",
-                agent("planner")
+                participant("planner")
             ),
         ),
         (
             "a Recipient who is no Participant",
             format!(
                 "DELETE FROM recipients;
-                 INSERT INTO recipients (message, conversation, agent_id, had_session)
+                 INSERT INTO recipients (message, conversation, participant_id, had_session)
                  SELECT id, 1, {}, 1 FROM messages",
-                agent("other")
+                participant("other")
             ),
         ),
         (
             "a sender who is no Participant",
-            format!("UPDATE messages SET sender = {}", agent("other")),
+            format!("UPDATE messages SET sender = {}", participant("other")),
         ),
     ];
     for (case, sql) in cases {
@@ -222,8 +224,8 @@ fn anything_but_two_participants_and_one_recipient_is_refused() {
 #[test]
 fn anything_but_one_reply_by_its_recipient_to_a_request_is_refused() {
     let mut world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     for target in ["reviewer", "c1", "reviewer"] {
         planner.request(target, "Review it.");
     }
@@ -237,8 +239,8 @@ fn anything_but_one_reply_by_its_recipient_to_a_request_is_refused() {
         format!(
             "INSERT INTO messages (id, conversation, number, sender, session, body, sent_at,
                  sender_unread, kind, answers, outcome)
-             SELECT 'new', 1, 9, agents.id, 1, 'Done.', 0, 0, 'reply', request.id, {outcome}
-             FROM agents, messages AS request
+             SELECT 'new', 1, 9, participants.id, 1, 'Done.', 0, 0, 'reply', request.id, {outcome}
+             FROM participants, messages AS request
              WHERE name = '{sender}' AND conversation = {conversation} AND number = {number}"
         )
     };
@@ -271,10 +273,10 @@ fn anything_but_one_reply_by_its_recipient_to_a_request_is_refused() {
 }
 
 #[test]
-fn mail_follows_the_agent_and_a_displaced_session_is_shown_none() {
+fn mail_follows_the_participant_and_a_displaced_session_is_shown_none() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let old = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let old = world.participant("reviewer");
     planner.send("reviewer", "One.");
     old.run(&["read", "c1"]).ok();
     planner.send("c1", "Two.");

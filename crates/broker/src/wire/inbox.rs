@@ -37,7 +37,7 @@ pub(crate) struct UnreadConversation {
 #[derive(Deserialize, Serialize)]
 pub(crate) struct OpenCall {
     pub(crate) request: MessageRef,
-    /// The Agent on the other side.
+    /// The Participant on the other side.
     pub(crate) other: String,
     pub(crate) other_retired: bool,
     pub(crate) sent_at: i64,

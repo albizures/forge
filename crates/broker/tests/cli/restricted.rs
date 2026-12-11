@@ -107,10 +107,10 @@ fn a_request_without_a_token_is_refused_on_the_restricted_socket() {
     assert_eq!(
         refused,
         "no identity: no Identity Token was sent, and the Restricted Socket serves only requests that carry one.\n\
-         next: tell your user. Agents on the Restricted Socket need FORGE_IDENTITY set.\n"
+         next: tell your user. Participants on the Restricted Socket need FORGE_IDENTITY set.\n"
     );
     // Nothing was registered.
-    assert!(!world.person().run(&["agents"]).ok().contains("host"));
+    assert!(!world.person().run(&["participants"]).ok().contains("host"));
 }
 
 #[test]

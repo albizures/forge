@@ -20,7 +20,7 @@ pub(crate) const SCHEMA: u32 = CURRENT.number();
 
 /// The whole schema, one file per capability, in dependency order.
 const TABLES: &[&str] = &[
-    include_str!("schema/agents.sql"),
+    include_str!("schema/participants.sql"),
     include_str!("schema/registrations.sql"),
     include_str!("schema/messages.sql"),
     include_str!("schema/trust.sql"),

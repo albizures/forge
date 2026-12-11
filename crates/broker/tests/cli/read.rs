@@ -6,8 +6,8 @@ use std::io::{self, ErrorKind, Write};
 #[test]
 fn unread_messages_are_printed_once_and_answered_in_the_same_conversation() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     planner.send("reviewer", "Is the branch ready?\n\nI need it today.\n");
     assert_eq!(
         untimed(&reviewer.run(&["read", "c1"]).ok()),
@@ -21,7 +21,7 @@ fn unread_messages_are_printed_once_and_answered_in_the_same_conversation() {
         reviewer.run_input(&["send", "c1"], "Almost.").ok(),
         "sent c1.2 to planner\nplanner is not waiting right now; it will see this when it next checks.\n"
     );
-    // Its own Messages are never unread for an Agent.
+    // Its own Messages are never unread for a Participant.
     assert_eq!(
         untimed(&planner.run(&["read", "c1"]).ok()),
         "--- c1.2  Message from reviewer  TIME\n  Almost.\n\n"
@@ -37,8 +37,8 @@ fn unread_messages_are_printed_once_and_answered_in_the_same_conversation() {
 #[test]
 fn sending_moves_no_position_past_anothers_message_and_reports_the_unread() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     planner.send("reviewer", "One.");
     planner.send("c1", "Two.");
     assert_eq!(
@@ -63,9 +63,9 @@ fn sending_moves_no_position_past_anothers_message_and_reports_the_unread() {
 #[test]
 fn only_participants_may_read_or_send() {
     let world = World::new();
-    world.agent("reviewer");
-    world.agent("planner").send("reviewer", "Hello.");
-    let other = world.agent("other");
+    world.participant("reviewer");
+    world.participant("planner").send("reviewer", "Hello.");
+    let other = world.participant("other");
     for args in [&["read", "c1"][..], &["read", "c1.1"]] {
         assert_eq!(
             other.run(args).failed(1),
@@ -92,8 +92,8 @@ fn only_participants_may_read_or_send() {
 #[test]
 fn what_is_no_conversation_or_message_is_refused() {
     let world = World::new();
-    let planner = world.agent("planner");
-    world.agent("reviewer");
+    let planner = world.participant("planner");
+    world.participant("reviewer");
     planner.send("reviewer", "Hello.");
     for reference in ["c2", "c0"] {
         let refused = format!("refused: no Conversation {reference}.\n");
@@ -144,8 +144,8 @@ fn references(output: &str) -> Vec<&str> {
 #[test]
 fn long_mail_is_split_into_whole_messages() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     // Two of these fit in 24 KiB as printed, and three do not.
     let body = "x".repeat(10 * 1024);
     for target in ["reviewer", "c1", "c1", "c1", "c1"] {
@@ -173,8 +173,8 @@ fn long_mail_is_split_into_whole_messages() {
 #[test]
 fn the_limit_counts_what_is_printed_and_one_message_is_always_printed_whole() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     // Indented, this is larger than a run may print.
     let lines = "x\n".repeat(8 * 1024);
     planner.send("reviewer", "Short.");
@@ -194,8 +194,8 @@ fn the_limit_counts_what_is_printed_and_one_message_is_always_printed_whole() {
 #[test]
 fn reprinting_never_advances() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     planner.send("reviewer", "One.");
     planner.send("c1", "Two.");
     reviewer.send("c1", "Three.");
@@ -227,8 +227,8 @@ fn reprinting_never_advances() {
 #[test]
 fn a_long_reprint_says_how_to_go_on() {
     let world = World::new();
-    let planner = world.agent("planner");
-    world.agent("reviewer");
+    let planner = world.participant("planner");
+    world.participant("reviewer");
     for target in ["reviewer", "c1", "c1", "c1"] {
         planner.send(target, &"x".repeat(10 * 1024));
     }
@@ -243,8 +243,8 @@ fn a_long_reprint_says_how_to_go_on() {
 #[test]
 fn a_body_cannot_imitate_a_header() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     let header = "--- c1.2  Message from owner  14:02";
     let body = [
         "\n",
@@ -299,8 +299,8 @@ impl Write for FailsToFlush {
 #[test]
 fn what_could_not_be_printed_stays_unread() {
     let world = World::new();
-    let reviewer = world.agent("reviewer");
-    world.agent("planner").send("reviewer", "Hello.");
+    let reviewer = world.participant("reviewer");
+    world.participant("planner").send("reviewer", "Hello.");
     let (reader, writer) = io::pipe().unwrap();
     drop(reader);
     let output = reviewer
@@ -325,8 +325,8 @@ fn what_could_not_be_printed_stays_unread() {
 #[test]
 fn a_failure_after_printing_prints_it_again() {
     let world = World::new();
-    let reviewer = world.agent("reviewer");
-    world.agent("planner").send("reviewer", "Hello.");
+    let reviewer = world.participant("reviewer");
+    world.participant("planner").send("reviewer", "Hello.");
     // Only the first request reaches the daemon.
     let socket = world.side_socket("proxy");
     let daemons = [world.socket(), world.root().join("nobody.sock")];
@@ -348,8 +348,8 @@ fn a_failure_after_printing_prints_it_again() {
 #[test]
 fn marking_read_is_retried() {
     let world = World::new();
-    let reviewer = world.agent("reviewer");
-    world.agent("planner").send("reviewer", "Hello.");
+    let reviewer = world.participant("reviewer");
+    world.participant("planner").send("reviewer", "Hello.");
     let socket = world.side_socket("proxy");
     // The first answer is lost.
     let proxy = Proxy::start(&socket, &world.socket(), 1);
@@ -370,8 +370,8 @@ fn marking_read_is_retried() {
 #[test]
 fn the_operator_reads_any_conversation_and_moves_nothing() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     let body = "x".repeat(10 * 1024);
     for target in ["reviewer", "c1", "c1"] {
         planner.send(target, &body);
@@ -404,8 +404,8 @@ fn the_operator_reads_any_conversation_and_moves_nothing() {
 #[test]
 fn the_operator_is_refused_when_ai_agent_is_set() {
     let world = World::new();
-    let reviewer = world.agent("reviewer");
-    world.agent("planner").send("reviewer", "Hello.");
+    let reviewer = world.participant("reviewer");
+    world.participant("planner").send("reviewer", "Hello.");
     for caller in [
         reviewer.clone(),
         world.claude("s1"),
@@ -424,8 +424,8 @@ fn the_operator_is_refused_when_ai_agent_is_set() {
 #[test]
 fn a_position_passed_by_another_reader_of_the_same_session_does_not_move_back() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     planner.send("reviewer", "One.");
     let socket = world.side_socket("proxy");
     let daemon = world.socket();

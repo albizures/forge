@@ -129,13 +129,13 @@ impl World {
         self.root.path().join("broker")
     }
 
-    /// Returns once `agents` shows whether this Agent has a pending wait as expected.
+    /// Returns once `participants` shows whether this Participant has a pending wait as expected.
     #[track_caller]
     pub fn until_waiting(&self, name: &str, expected: bool) {
         let deadline = Instant::now() + Duration::from_secs(30);
         let expected = if expected { "yes" } else { "no" };
         loop {
-            let listed = self.person().run(&["agents"]).ok();
+            let listed = self.person().run(&["participants"]).ok();
             let shown = listed.lines().find_map(|line| {
                 let mut cells = line.split_whitespace();
                 (cells.next() == Some(name)).then(|| cells.nth_back(1).unwrap())
@@ -199,20 +199,20 @@ impl World {
 
     /// The same in a pane of this World's herdr.
     #[track_caller]
-    pub fn agent_in_herdr(&self, name: &str) -> Caller {
-        let agent = self
+    pub fn participant_in_herdr(&self, name: &str) -> Caller {
+        let participant = self
             .claude(&format!("session-of-{name}"))
             .in_herdr(&self.herdr_socket());
-        agent.run(&["register", "--name", name]).ok();
-        agent
+        participant.run(&["register", "--name", name]).ok();
+        participant
     }
 
     /// A Claude Session registered under this Name.
     #[track_caller]
-    pub fn agent(&self, name: &str) -> Caller {
-        let agent = self.claude(&format!("session-of-{name}"));
-        agent.run(&["register", "--name", name]).ok();
-        agent
+    pub fn participant(&self, name: &str) -> Caller {
+        let participant = self.claude(&format!("session-of-{name}"));
+        participant.run(&["register", "--name", name]).ok();
+        participant
     }
 }
 

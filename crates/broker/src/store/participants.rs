@@ -1,25 +1,25 @@
-//! Looking Agents up.
+//! Looking Participants up.
 use super::{Abort, Store};
 use crate::{
     clock,
     failure::{Failure, Word},
     identity::{Session, SessionKind},
     waits::Waits,
-    wire::agents::{AgentRow, HowBegan, HowClosed, SessionRow},
+    wire::participants::{HowBegan, HowClosed, ParticipantRow, SessionRow},
 };
 use forge_identity::Principal;
 use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
 
-/// The Agent a caller acts as.
+/// The Participant a caller acts as.
 pub(super) struct Acting {
-    /// The Agent's UUID.
-    pub(super) agent: String,
+    /// The Participant's UUID.
+    pub(super) participant: String,
     /// The row of this period in which its Session acts as it.
     pub(super) session: i64,
     pub(super) name: String,
 }
 
-/// Finds the Agent a Session acts as, and records that it was seen. A Session that was displaced
+/// Finds the Participant a Session acts as, and records that it was seen. A Session that was displaced
 /// fails. A command that names its Session starts here.
 pub(super) fn acting(
     transaction: &Transaction<'_>,
@@ -45,11 +45,11 @@ pub(super) fn current(
         .query_row(
             "UPDATE sessions SET last_seen_at = max(last_seen_at, ?3)
              WHERE vendor = ?1 AND session_id = ?2 AND closed_at IS NULL
-             RETURNING agent_id, id, (SELECT name FROM agents WHERE agents.id = agent_id)",
+             RETURNING participant_id, id, (SELECT name FROM participants WHERE participants.id = participant_id)",
             (session.vendor.as_str(), session.id.as_str(), now),
             |row| {
                 Ok(Acting {
-                    agent: row.get(0)?,
+                    participant: row.get(0)?,
                     session: row.get(1)?,
                     name: row.get(2)?,
                 })
@@ -58,8 +58,8 @@ pub(super) fn current(
         .optional()
 }
 
-/// What to tell a Session that lost its Agent to another Session and has not acted since. Once
-/// that Agent is Retired, the Session is merely unregistered.
+/// What to tell a Session that lost its Participant to another Session and has not acted since. Once
+/// that Participant is Retired, the Session is merely unregistered.
 fn displaced(
     transaction: &Transaction<'_>,
     session: &Session,
@@ -68,8 +68,8 @@ fn displaced(
         .query_row(
             "SELECT how_closed = 'displaced' AND retired_at IS NULL, name,
                  (SELECT current.session_id FROM sessions AS current
-                  WHERE current.agent_id = agents.id AND current.closed_at IS NULL)
-             FROM sessions JOIN agents ON agents.id = agent_id
+                  WHERE current.participant_id = participants.id AND current.closed_at IS NULL)
+             FROM sessions JOIN participants ON participants.id = participant_id
              WHERE vendor = ?1 AND session_id = ?2
              ORDER BY sessions.id DESC LIMIT 1",
             (session.vendor.as_str(), session.id.as_str()),
@@ -88,7 +88,7 @@ fn displaced(
 
 impl Store {
     /// Records that the holder of a token naming this Principal was seen, whatever it asks for,
-    /// if its Principal is bound to an Agent. Its one Session is current until that is Retired.
+    /// if its Principal is bound to a Participant. Its one Session is current until that is Retired.
     pub(crate) fn token_seen(&self, principal: &Principal, now: i64) -> Result<(), Failure> {
         self.write(|transaction| {
             transaction.execute(
@@ -101,7 +101,7 @@ impl Store {
     }
 }
 
-/// What a Session is to do that lost its Agent.
+/// What a Session is to do that lost its Participant.
 const STOP: &str = "stop using the broker and tell your user.";
 
 fn taken_over(name: &str, acts: Option<String>) -> Failure {
@@ -117,32 +117,32 @@ fn not_registered() -> Failure {
         .next("forge-broker register --name <name>")
 }
 
-/// Fails unless a Session still acts as the Agent it did, and says who acts as that now. Records
+/// Fails unless a Session still acts as the Participant it did, and says who acts as that now. Records
 /// nothing.
 pub(super) fn still_acting(
     transaction: &Transaction<'_>,
     session: &Session,
-    agent: &str,
+    participant: &str,
 ) -> Result<(), Abort> {
     let acts_as: Option<(String, String)> = transaction
         .query_row(
-            "SELECT agents.id, name FROM sessions JOIN agents ON agents.id = agent_id
+            "SELECT participants.id, name FROM sessions JOIN participants ON participants.id = participant_id
              WHERE vendor = ?1 AND session_id = ?2 AND closed_at IS NULL",
             (session.vendor.as_str(), session.id.as_str()),
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?;
     let moved_to = match acts_as {
-        Some((id, _)) if id == agent => return Ok(()),
+        Some((id, _)) if id == participant => return Ok(()),
         Some((_, name)) => Some(name),
         None => None,
     };
     let left: Option<(String, Option<i64>, Option<String>)> = transaction
         .query_row(
             "SELECT name, retired_at,
-                 (SELECT session_id FROM sessions WHERE agent_id = agents.id AND closed_at IS NULL)
-             FROM agents WHERE id = ?1",
-            [agent],
+                 (SELECT session_id FROM sessions WHERE participant_id = participants.id AND closed_at IS NULL)
+             FROM participants WHERE id = ?1",
+            [participant],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .optional()?;
@@ -151,7 +151,7 @@ pub(super) fn still_acting(
     };
     Err(match (retired, moved_to) {
         (Some(retired), _) => Failure::new(
-            Word::AgentRetired,
+            Word::ParticipantRetired,
             format!("{name} was Retired at {}.", clock::local(retired)),
         )
         .next(STOP),
@@ -169,7 +169,7 @@ pub(super) fn still_acting(
     .into())
 }
 
-/// Like [`acting`], for commands that only an Agent may give.
+/// Like [`acting`], for commands that only a Participant may give.
 pub(super) fn registered(
     transaction: &Transaction<'_>,
     session: &Session,
@@ -178,21 +178,24 @@ pub(super) fn registered(
     acting(transaction, session, now)?.ok_or_else(|| not_registered().into())
 }
 
-/// An Agent that can be sent to.
+/// A Participant that can be sent to.
 pub(super) struct Recipient {
-    /// The Agent's UUID.
-    pub(super) agent: String,
+    /// The Participant's UUID.
+    pub(super) participant: String,
     pub(super) name: String,
     pub(super) has_session: bool,
 }
 
-/// Looks an Agent up in order to send to it, and refuses one that is Retired.
-pub(super) fn recipient(transaction: &Transaction<'_>, agent: String) -> Result<Recipient, Abort> {
+/// Looks a Participant up in order to send to it, and refuses one that is Retired.
+pub(super) fn recipient(
+    transaction: &Transaction<'_>,
+    participant: String,
+) -> Result<Recipient, Abort> {
     let (name, retired, has_session): (String, Option<i64>, bool) = transaction.query_row(
         "SELECT name, retired_at,
-             EXISTS (SELECT 1 FROM sessions WHERE agent_id = agents.id AND closed_at IS NULL)
-         FROM agents WHERE id = ?1",
-        [&agent],
+             EXISTS (SELECT 1 FROM sessions WHERE participant_id = participants.id AND closed_at IS NULL)
+         FROM participants WHERE id = ?1",
+        [&participant],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
     match retired {
@@ -202,18 +205,18 @@ pub(super) fn recipient(transaction: &Transaction<'_>, agent: String) -> Result<
         )
         .into()),
         None => Ok(Recipient {
-            agent,
+            participant,
             name,
             has_session,
         }),
     }
 }
 
-/// The Agent that holds a Name.
+/// The Participant that holds a Name.
 pub(super) fn named(transaction: &Transaction<'_>, name: &str) -> Result<String, Abort> {
     transaction
         .query_row(
-            "SELECT id FROM agents WHERE name = ?1 AND retired_at IS NULL",
+            "SELECT id FROM participants WHERE name = ?1 AND retired_at IS NULL",
             [name],
             |row| row.get(0),
         )
@@ -222,36 +225,36 @@ pub(super) fn named(transaction: &Transaction<'_>, name: &str) -> Result<String,
 }
 
 impl Store {
-    /// Lists Agents, those seen last first, or those with this Name and their Session history.
-    pub(crate) fn agents(
+    /// Lists Participants, those seen last first, or those with this Name and their Session history.
+    pub(crate) fn participants(
         &self,
         name: Option<&str>,
         retired: bool,
         waits: &Waits,
-    ) -> Result<Vec<AgentRow>, Failure> {
+    ) -> Result<Vec<ParticipantRow>, Failure> {
         self.read(|transaction| {
             let mut statement = transaction.prepare(
-                "SELECT agents.id, agents.name, sessions.vendor, sessions.directory, last_seen_at,
-                     agents.retired_at, closed_at IS NULL, agents.principal
-                 FROM agents
+                "SELECT participants.id, participants.name, sessions.vendor, sessions.directory, last_seen_at,
+                     participants.retired_at, closed_at IS NULL, participants.principal
+                 FROM participants
                  JOIN sessions ON sessions.id =
-                     (SELECT id FROM sessions AS latest WHERE latest.agent_id = agents.id
+                     (SELECT id FROM sessions AS latest WHERE latest.participant_id = participants.id
                       ORDER BY closed_at IS NULL DESC, id DESC LIMIT 1)
-                 WHERE (?2 OR agents.retired_at IS NULL) AND (?1 IS NULL OR agents.name = ?1)
-                 ORDER BY agents.retired_at IS NOT NULL, last_seen_at DESC, agents.name",
+                 WHERE (?2 OR participants.retired_at IS NULL) AND (?1 IS NULL OR participants.name = ?1)
+                 ORDER BY participants.retired_at IS NOT NULL, last_seen_at DESC, participants.name",
             )?;
             let mut rows = statement
-                .query_map((name, retired), agent_row)?
+                .query_map((name, retired), participant_row)?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            for (agent, row) in &mut rows {
-                row.waiting = waits.any(agent);
+            for (participant, row) in &mut rows {
+                row.waiting = waits.any(participant);
             }
             if let Some(name) = name {
                 if rows.is_empty() {
                     return Err(nobody(name).into());
                 }
-                for (agent, row) in &mut rows {
-                    row.sessions = history(transaction, agent)?;
+                for (participant, row) in &mut rows {
+                    row.sessions = history(transaction, participant)?;
                 }
             }
             Ok(rows.into_iter().map(|(_, row)| row).collect())
@@ -259,9 +262,9 @@ impl Store {
     }
 }
 
-/// Reads an Agent's ID and Name, and what is known of its current or latest Session.
-fn agent_row(row: &Row<'_>) -> rusqlite::Result<(String, AgentRow)> {
-    let agent = AgentRow {
+/// Reads a Participant's ID and Name, and what is known of its current or latest Session.
+fn participant_row(row: &Row<'_>) -> rusqlite::Result<(String, ParticipantRow)> {
+    let participant = ParticipantRow {
         name: row.get(1)?,
         vendor: parsed(row, 2, SessionKind::parse)?,
         directory: row.get(3)?,
@@ -272,17 +275,17 @@ fn agent_row(row: &Row<'_>) -> rusqlite::Result<(String, AgentRow)> {
         principal: row.get(7)?,
         sessions: Vec::new(),
     };
-    Ok((row.get(0)?, agent))
+    Ok((row.get(0)?, participant))
 }
 
-fn history(transaction: &Transaction<'_>, agent: &str) -> rusqlite::Result<Vec<SessionRow>> {
+fn history(transaction: &Transaction<'_>, participant: &str) -> rusqlite::Result<Vec<SessionRow>> {
     transaction
         .prepare(
             "SELECT session_id, vendor, directory, last_seen_at, started_at, how_began,
                  closed_at, how_closed
-             FROM sessions WHERE agent_id = ?1 ORDER BY id DESC",
+             FROM sessions WHERE participant_id = ?1 ORDER BY id DESC",
         )?
-        .query_map([agent], |row| {
+        .query_map([participant], |row| {
             let closed: Option<i64> = row.get(6)?;
             Ok(SessionRow {
                 session: row.get(0)?,
@@ -320,7 +323,7 @@ pub(super) fn unknown_value(column: usize, text: &str) -> rusqlite::Error {
 
 fn nobody(name: &str) -> Failure {
     Failure::refused(format!(
-        "nobody is called {}. forge-broker agents lists Names.",
+        "nobody is called {}. forge-broker participants lists Names.",
         crate::paths::printable(name)
     ))
 }

@@ -21,9 +21,9 @@ pub(super) struct Args {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Refuse every token naming this Principal, from the next request on; its Agent stays
+    /// Refuse every token naming this Principal, from the next request on; its Participant stays
     Add {
-        /// The Principal, as `agents <name>` shows it
+        /// The Principal, as `participants <name>` shows it
         principal: String,
     },
     /// Show each Blocked Principal and when it was Blocked

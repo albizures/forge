@@ -1,5 +1,5 @@
-//! The removal release's migration, schema 2 to 3: Spawn and herdr leave the store. Later steps of
-//! the same release add their own tests here.
+//! The removal release's migration, schema 2 to 3: Spawn and herdr leave the store, and Agents are
+//! renamed Participants.
 use super::to_schema_2::{BUSY, SCHEMA_2, rows, schema};
 use crate::{
     clock,
@@ -43,7 +43,7 @@ const MAIL: &str = "
                                workspace, failed_at, because)
         VALUES ('p4', 'digest', 'painter', 0, 'claude', '/work', '/herdr.sock', 'w1', 13, 'no');
     INSERT INTO conversations (number) VALUES (1);
-    INSERT INTO participants (conversation, agent_id) VALUES (1, 'a1'), (1, 'a2');
+    INSERT INTO participants (conversation, agent_id, read_position) VALUES (1, 'a1', 1), (1, 'a2', 0);
     INSERT INTO messages (id, conversation, number, sender, kind, session, body, sent_at,
                           sender_unread)
         VALUES ('m1', 1, 1, 'a1', 'message', 1, 'Hello.', 30, 0);
@@ -85,19 +85,23 @@ fn reserved_agents_are_retired_and_spawns_are_forgotten() {
     assert_eq!(
         rows(
             &database,
-            "SELECT format('%s %s %s', id, name, retired_at IS NOT NULL) FROM agents ORDER BY id"
+            "SELECT format('%s %s %s', id, name, retired_at IS NOT NULL) FROM participants
+             ORDER BY id"
         ),
         ["a1 planner 0", "a2 reviewer 0", "a3 planner 1"]
     );
-    let retired: i64 = rows(&database, "SELECT retired_at FROM agents WHERE id = 'a3'")[0]
-        .parse()
-        .unwrap();
+    let retired: i64 = rows(
+        &database,
+        "SELECT retired_at FROM participants WHERE id = 'a3'",
+    )[0]
+    .parse()
+    .unwrap();
     assert!((before..=after).contains(&retired), "{retired}");
     // Its Session no longer acts as it, as after any Retire; begun by Spawn stays history.
     assert_eq!(
         rows(
             &database,
-            "SELECT format('%d %s %s %s %s', id, agent_id, how_began, ifnull(closed_at, '-'),
+            "SELECT format('%d %s %s %s %s', id, participant_id, how_began, ifnull(closed_at, '-'),
                            ifnull(how_closed, '-'))
              FROM sessions ORDER BY id"
         ),
@@ -136,7 +140,10 @@ fn reserved_agents_are_retired_and_spawns_are_forgotten() {
     drop(store);
     Connection::open(&database)
         .unwrap()
-        .execute("INSERT INTO agents (id, name) VALUES ('a4', 'planner')", [])
+        .execute(
+            "INSERT INTO participants (id, name) VALUES ('a4', 'planner')",
+            [],
+        )
         .unwrap();
 }
 
@@ -156,7 +163,7 @@ fn herdr_and_what_it_showed_are_forgotten() {
         columns("sessions"),
         [
             "id",
-            "agent_id",
+            "participant_id",
             "vendor",
             "session_id",
             "directory",
@@ -176,7 +183,7 @@ fn herdr_and_what_it_showed_are_forgotten() {
     assert_eq!(
         rows(
             &database,
-            "SELECT format('%d %s %s %s %d %d', id, agent_id, vendor, session_id, started_at,
+            "SELECT format('%d %s %s %s %d %d', id, participant_id, vendor, session_id, started_at,
                            last_seen_at)
              FROM sessions ORDER BY id"
         ),
@@ -200,6 +207,63 @@ fn herdr_and_what_it_showed_are_forgotten() {
             &database,
             "SELECT name FROM sqlite_schema
              WHERE sql LIKE '%herdr%' OR sql LIKE '%sighted%' OR sql LIKE '%absent%'"
+        ),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn agents_are_renamed_participants_and_keep_every_row_and_reference() {
+    let directory = schema_2();
+    let database = directory.path().join("broker.sqlite3");
+    drop(Store::open(directory.path(), BUSY).unwrap());
+
+    assert_eq!(
+        rows(
+            &database,
+            "SELECT format('%s %s', id, name) FROM participants ORDER BY id"
+        ),
+        ["a1 planner", "a2 reviewer", "a3 planner"]
+    );
+    assert_eq!(
+        rows(
+            &database,
+            "SELECT format('%d %s', sessions.id, name)
+             FROM sessions JOIN participants ON participants.id = participant_id
+             ORDER BY sessions.id"
+        ),
+        ["1 planner", "2 reviewer", "3 planner", "4 planner"]
+    );
+    // A Conversation's Participants, its Message's sender and Recipient, and their Read Positions.
+    assert_eq!(
+        rows(
+            &database,
+            "SELECT format('%d %s %d', conversation, name, read_position)
+             FROM conversation_participants JOIN participants ON participants.id = participant_id
+             ORDER BY name"
+        ),
+        ["1 planner 1", "1 reviewer 0"]
+    );
+    assert_eq!(
+        rows(
+            &database,
+            "SELECT format('%s %s %s', messages.id, sender.name, recipient.name)
+             FROM messages
+             JOIN participants AS sender ON sender.id = messages.sender
+             JOIN recipients ON recipients.message = messages.id
+             JOIN participants AS recipient ON recipient.id = recipients.participant_id"
+        ),
+        ["m1 planner reviewer"]
+    );
+    assert_eq!(
+        rows(&database, "SELECT * FROM pragma_foreign_key_check"),
+        Vec::<String>::new()
+    );
+    // No name in the store says agent any more; comments that a rename kept may.
+    assert_eq!(
+        rows(
+            &database,
+            "SELECT name FROM sqlite_schema WHERE name GLOB '*agent*' OR sql GLOB '*agent*'"
         ),
         Vec::<String>::new()
     );

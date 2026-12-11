@@ -1,7 +1,8 @@
 //! Reading Messages.
 use super::{
-    Abort, Store, agents, calls, conversations,
+    Abort, Store, calls, conversations,
     messages::{self, KIND, no_message},
+    participants,
 };
 use crate::{
     clock,
@@ -17,8 +18,8 @@ impl Store {
         let now = clock::now()?;
         match reader {
             Reader::Session(session) => self.command(session, now, |transaction| {
-                let reader = agents::registered(transaction, session, now)?;
-                find(transaction, what, Some(&reader.agent))
+                let reader = participants::registered(transaction, session, now)?;
+                find(transaction, what, Some(&reader.participant))
             }),
             Reader::Operator => self.read(|transaction| find(transaction, what, None)),
         }
@@ -31,16 +32,16 @@ impl Store {
         } = request.through;
         let now = clock::now()?;
         self.command(session, now, |transaction| {
-            let reader = agents::registered(transaction, session, now)?;
+            let reader = participants::registered(transaction, session, now)?;
             let last = conversations::last(transaction, conversation)?;
-            conversations::position(transaction, conversation, &reader.agent)?;
+            conversations::position(transaction, conversation, &reader.participant)?;
             if number > last {
                 return Err(no_message(request.through).into());
             }
             transaction.execute(
-                "UPDATE participants SET read_position = max(read_position, ?3)
-                 WHERE conversation = ?1 AND agent_id = ?2",
-                (conversation.0, &reader.agent, number),
+                "UPDATE conversation_participants SET read_position = max(read_position, ?3)
+                 WHERE conversation = ?1 AND participant_id = ?2",
+                (conversation.0, &reader.participant, number),
             )?;
             Ok(())
         })?;
@@ -49,7 +50,7 @@ impl Store {
     }
 }
 
-/// Finds what an Agent, or else the Operator, asks for.
+/// Finds what a Participant, or else the Operator, asks for.
 fn find(transaction: &Transaction<'_>, what: &What, reader: Option<&str>) -> Result<Page, Abort> {
     let conversation = match what {
         What::Unread(conversation) => *conversation,
@@ -57,20 +58,20 @@ fn find(transaction: &Transaction<'_>, what: &What, reader: Option<&str>) -> Res
         What::Stored(id) => with_id(transaction, id)?.reference.conversation,
     };
     let last = conversations::last(transaction, conversation)?;
-    let position = if let Some(agent) = reader {
-        conversations::position(transaction, conversation, agent)?
+    let position = if let Some(participant) = reader {
+        conversations::position(transaction, conversation, participant)?
     } else {
         0
     };
     let mut found = match what {
         What::Unread(_) => {
-            let agent =
+            let participant =
                 reader.ok_or_else(|| Failure::refused("the Operator has no Read Position."))?;
             page(
                 transaction,
-                conversations::unread(transaction, conversation, agent)?,
+                conversations::unread(transaction, conversation, participant)?,
                 "WHERE conversation = ?1 AND number > ?2 AND sender <> ?3 ORDER BY number",
-                (conversation.0, position, agent),
+                (conversation.0, position, participant),
             )?
         }
         What::From(first) if first.number > last => return Err(no_message(*first).into()),
@@ -83,8 +84,8 @@ fn find(transaction: &Transaction<'_>, what: &What, reader: Option<&str>) -> Res
         What::Message(reference) => return Ok(single(one(transaction, *reference)?)),
         What::Stored(id) => return Ok(single(with_id(transaction, id)?)),
     };
-    if let Some(agent) = reader {
-        let owed = calls::owed(transaction, agent, Some(conversation))?;
+    if let Some(participant) = reader {
+        let owed = calls::owed(transaction, participant, Some(conversation))?;
         found.owed = owed.into_iter().map(|call| call.request).collect();
     }
     Ok(found)
@@ -102,7 +103,7 @@ fn single(message: Message) -> Page {
 fn select(which: &str) -> String {
     format!(
         "SELECT conversation, number, name, sent_at, body, {KIND} FROM messages
-         JOIN agents ON agents.id = sender {which}"
+         JOIN participants ON participants.id = sender {which}"
     )
 }
 

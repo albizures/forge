@@ -1,5 +1,4 @@
 //! The commands, as agents and the Operator run them.
-mod agents;
 mod block;
 mod contract;
 mod daemon;
@@ -7,6 +6,7 @@ mod daemon;
 mod documents;
 mod guide;
 mod inbox;
+mod participants;
 mod read;
 mod register;
 mod reply;
@@ -74,13 +74,13 @@ enum Command {
     Reply(reply::Args),
     /// Block until mail, a Reply or a problem; marks nothing read
     Wait(wait::Args),
-    /// List Agents
-    Agents(agents::Args),
+    /// List Participants
+    Participants(participants::Args),
     /// Manage the Issuers whose Identity Tokens broker accepts (Operator only)
     Trust(trust::Args),
-    /// Refuse a Principal's Identity Tokens without Retiring its Agent (Operator only)
+    /// Refuse a Principal's Identity Tokens without Retiring its Participant (Operator only)
     Block(block::Args),
-    /// Retire the Agent that holds a Name, which frees it (Operator only)
+    /// Retire the Participant that holds a Name, which frees it (Operator only)
     Retire(retire::Args),
     /// Run the daemon
     Daemon(daemon::Args),
@@ -169,7 +169,7 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
                 Command::Read(args) => read::run(args, &mut caller),
                 Command::Reply(args) => reply::run(&args, &mut caller),
                 Command::Wait(args) => wait::run(&args, &mut caller),
-                Command::Agents(args) => agents::run(args, &mut caller),
+                Command::Participants(args) => participants::run(args, &mut caller),
                 Command::Trust(args) => trust::run(args, &mut caller),
                 Command::Block(args) => block::run(args, &mut caller),
                 Command::Retire(args) => retire::run(args, &mut caller),

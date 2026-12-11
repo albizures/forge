@@ -5,12 +5,12 @@ use crate::support::{Caller, Proxy, World, untimed};
 /// `reviewer` is then Retired. Returns `planner` and the new `reviewer`.
 fn retired() -> (World, Caller, Caller) {
     let world = World::new();
-    let planner = world.agent("planner");
-    let old = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let old = world.participant("reviewer");
     planner.request("reviewer", "Review it.");
     old.request("c1", "Which branch?");
-    for agent in [&planner, &old] {
-        agent.run(&["read", "c1"]).ok();
+    for participant in [&planner, &old] {
+        participant.run(&["read", "c1"]).ok();
     }
     let new = replace(&world, "reviewer");
     (world, planner, new)
@@ -33,7 +33,7 @@ fn assert_retired(refused: &str, name: &str) {
 }
 
 #[test]
-fn nobody_sends_or_replies_to_a_retired_agent() {
+fn nobody_sends_or_replies_to_a_retired_participant() {
     let (_world, planner, new) = retired();
     for args in [
         &["send", "c1"][..],
@@ -63,10 +63,12 @@ fn nobody_sends_or_replies_to_a_retired_agent() {
 }
 
 #[test]
-fn what_a_retired_agent_sent_is_still_read() {
+fn what_a_retired_participant_sent_is_still_read() {
     let world = World::new();
-    let planner = world.agent("planner");
-    world.agent("reviewer").request("planner", "Which branch?");
+    let planner = world.participant("planner");
+    world
+        .participant("reviewer")
+        .request("planner", "Which branch?");
     replace(&world, "reviewer");
     // A Reply is refused for this reason, not for what is unread.
     let refused = planner.run_input(&["reply", "c1.1"], "feat/x.").failed(1);
@@ -108,7 +110,7 @@ fn the_lists_leave_out_what_cannot_be_settled_and_count_what_will_not_be() {
          will not be answered, as the Recipient is Retired; the full text: forge-broker read <request>"
     );
     assert!(row.ends_with("  \"Review it.\"\n"), "{row}");
-    // The new Agent has nothing to do with it, and the Retired one's Session is no Agent.
+    // The new Participant has nothing to do with it, and the Retired one's Session is no Participant.
     let listed = new.run(&["inbox", "--retired"]).ok();
     assert!(
         listed.ends_with("\n\nyou owe a Reply: none\n\nyou await a Reply: none\n"),
@@ -138,8 +140,8 @@ fn the_lists_leave_out_what_cannot_be_settled_and_count_what_will_not_be() {
 #[test]
 fn retired_lists_every_row() {
     let world = World::new();
-    let planner = world.agent("planner");
-    world.agent("reviewer");
+    let planner = world.participant("planner");
+    world.participant("reviewer");
     planner.request("reviewer", "Number 1.");
     for number in 2..=21 {
         planner.request("c1", &format!("Number {number}."));
@@ -171,8 +173,8 @@ fn what_was_stored_before_its_recipient_retired_is_not_refused_by_the_retry() {
         ),
     ] {
         let world = World::new();
-        let planner = world.agent("planner");
-        let reviewer = world.agent("reviewer");
+        let planner = world.participant("planner");
+        let reviewer = world.participant("reviewer");
         planner.request("reviewer", "Review it.");
         reviewer.run(&["read", "c1"]).ok();
         let socket = world.side_socket(name);
