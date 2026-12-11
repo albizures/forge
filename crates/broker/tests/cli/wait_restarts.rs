@@ -13,8 +13,8 @@ const NEVER: Duration = Duration::from_secs(600);
 
 fn world_where_planner_asked() -> (World, Caller, Caller) {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     planner.request("reviewer", "Review it.");
     reviewer.run(&["read", "c1"]).ok();
     (world, planner, reviewer)
@@ -32,8 +32,8 @@ fn a_pending_wait_does_not_delay_a_stop_and_goes_on_with_the_next_daemon() {
         drain: Duration::from_secs(120),
         ..Limits::default()
     });
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     planner.request("reviewer", "Review it.");
     reviewer.run(&["read", "c1"]).ok();
     let waits = [&["wait"][..], &["wait", "c1"], &["wait", "c1.1"]].map(|args| {
@@ -60,12 +60,12 @@ fn a_pending_wait_does_not_delay_a_stop_and_goes_on_with_the_next_daemon() {
 fn a_wait_survives_a_killed_daemon() {
     let mut world = World::without_daemon();
     let daemon = world.daemon_process();
-    let planner = world.agent("planner");
+    let planner = world.participant("planner");
     let wait = planner.start(&["wait"]);
     world.until_waiting("planner", true);
     daemon.kill();
     world.start(Limits::default());
-    world.agent("reviewer").send("planner", "Hello.");
+    world.participant("reviewer").send("planner", "Hello.");
     assert!(wait.end().ok().starts_with("mail: c1.1 "));
 }
 
@@ -118,9 +118,9 @@ fn the_deadline_stays_the_same() {
 }
 
 #[test]
-fn it_is_the_same_agent_that_goes_on_waiting() {
+fn it_is_the_same_participant_that_goes_on_waiting() {
     let (mut world, planner, _) = world_where_planner_asked();
-    world.agent("fixer");
+    world.participant("fixer");
     let wait = planner.start(&["wait"]);
     world.until_waiting("planner", true);
     world.stop();
@@ -186,7 +186,7 @@ fn the_30_seconds_begin_when_the_daemon_goes() {
         ..Limits::default()
     };
     let mut world = World::without_signs();
-    let planner = world.agent("planner");
+    let planner = world.participant("planner");
     let wait = start(&planner, limits, &["wait", "--timeout", "24h"]);
     world.until_waiting("planner", true);
     thread::sleep(Duration::from_millis(1500));
@@ -237,7 +237,7 @@ fn a_daemon_that_is_there_is_not_taken_for_silent() {
         sign: Duration::from_millis(20),
         ..Limits::default()
     });
-    let planner = world.agent("planner");
+    let planner = world.participant("planner");
     let ran = planner.run_with(limits, &["wait", "--timeout", "2s"]);
     assert_eq!(ran.code, 3, "{ran:?}");
     assert!(Limits::default().sign * 2 < Limits::default().silence);
@@ -250,7 +250,7 @@ fn a_daemon_that_falls_silent_is_unavailable() {
         ..Limits::default()
     };
     let world = World::without_signs();
-    let planner = world.agent("planner");
+    let planner = world.participant("planner");
     let failed = planner
         .run_with(limits, &["wait", "--timeout", "24h"])
         .failed(6);
@@ -276,7 +276,7 @@ fn time_that_is_over_while_no_daemon_answers_is_unavailable_and_no_timeout() {
 #[test]
 fn another_protocol_ends_it_at_once() {
     let mut world = World::new();
-    let planner = world.agent("planner");
+    let planner = world.participant("planner");
     let protocol = Build::current().protocol;
     let wait = planner.start(&["wait", "--timeout", "24h"]);
     world.until_waiting("planner", true);

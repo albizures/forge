@@ -1,7 +1,7 @@
-//! Which Sessions acted as an Agent, and which Agents are Retired.
+//! Which Sessions acted as a Participant, and which Participants are Retired.
 use crate::support::World;
 
-/// The rows of an Agent's Session history as `agents` prints it, with every time replaced.
+/// The rows of a Participant's Session history as `participants` prints it, with every time replaced.
 fn history(listed: &str, heading: &str) -> Vec<String> {
     listed
         .lines()
@@ -22,7 +22,7 @@ fn is_time(word: &str) -> bool {
     word.len() == 5 && word.as_bytes()[2] == b':'
 }
 
-/// The first column of the list of Agents.
+/// The first column of the list of Participants.
 fn names(listed: &str) -> Vec<&str> {
     listed
         .lines()
@@ -33,7 +33,7 @@ fn names(listed: &str) -> Vec<&str> {
 }
 
 #[test]
-fn an_agent_shows_each_period_of_its_sessions() {
+fn a_participant_shows_each_period_of_its_sessions() {
     let world = World::new();
     let root = world.root().display().to_string();
     world
@@ -55,7 +55,7 @@ fn an_agent_shows_each_period_of_its_sessions() {
         .claude("s1")
         .run(&["register", "--continue", "planner"])
         .ok();
-    let listed = world.person().run(&["agents", "planner"]).ok();
+    let listed = world.person().run(&["participants", "planner"]).ok();
     assert_eq!(names(&listed), ["planner"]);
     assert_eq!(
         listed
@@ -74,33 +74,36 @@ fn an_agent_shows_each_period_of_its_sessions() {
             format!("s1 claude TIME register TIME displaced TIME {root}/work"),
         ]
     );
-    // The vendor and directory of the Agent are those of its current Session.
+    // The vendor and directory of the Participant are those of its current Session.
     assert!(listed.contains("planner  claude"), "{listed}");
-    let listed = world.person().run(&["agents"]).ok();
-    assert!(!listed.contains("SESSION"), "{listed}");
+    let listed = world.person().run(&["participants"]).ok();
+    assert!(!listed.contains("Sessions of"), "{listed}");
 }
 
 #[test]
-fn retired_agents_are_shown_only_when_asked_for() {
+fn retired_participants_are_shown_only_when_asked_for() {
     let world = World::new();
     let root = world.root().display().to_string();
     let session = |session: &str, args: &[&str]| world.claude(session).run(args).ok();
     session("s1", &["register", "--name", "planner"]);
     session("s2", &["register", "--replace", "planner"]);
-    // The old Agent's Session can take only the Name's new holder over.
+    // The old Participant's Session can take only the Name's new holder over.
     session("s1", &["register", "--continue", "planner"]);
 
-    assert_eq!(names(&world.person().run(&["agents"]).ok()), ["planner"]);
+    assert_eq!(
+        names(&world.person().run(&["participants"]).ok()),
+        ["planner"]
+    );
     let current = [
         format!("s1 claude TIME continue - TIME {root}/work"),
         format!("s2 claude TIME replace TIME displaced TIME {root}/work"),
     ];
     let heading = "Sessions of planner, the latest first";
-    let listed = world.person().run(&["agents", "planner"]).ok();
+    let listed = world.person().run(&["participants", "planner"]).ok();
     assert_eq!(names(&listed), ["planner"]);
     assert_eq!(history(&listed, heading), current);
 
-    let listed = world.person().run(&["agents", "--retired"]).ok();
+    let listed = world.person().run(&["participants", "--retired"]).ok();
     assert_eq!(names(&listed), ["planner", "planner"]);
     let rows: Vec<Vec<&str>> = listed
         .lines()
@@ -112,18 +115,19 @@ fn retired_agents_are_shown_only_when_asked_for() {
             "NAME",
             "VENDOR",
             "SEEN",
-            "STATE",
-            "ROUTE",
+            "SESSION",
             "WAITING",
-            "PARENT",
             "RETIRED",
             "DIRECTORY"
         ]
     );
-    assert_eq!(rows[1][3..8], ["unknown", "-", "no", "-", "-"]);
-    assert!(is_time(rows[2][8]), "{listed}");
+    assert_eq!(rows[1][3..6], ["yes", "no", "-"]);
+    assert!(is_time(rows[2][5]), "{listed}");
 
-    let listed = world.person().run(&["agents", "planner", "--retired"]).ok();
+    let listed = world
+        .person()
+        .run(&["participants", "planner", "--retired"])
+        .ok();
     assert_eq!(history(&listed, heading), current);
     assert_eq!(
         history(
@@ -147,14 +151,17 @@ fn a_history_stops_at_20_sessions() {
             .ok();
     }
     let heading = "Sessions of one, the latest first";
-    let listed = world.person().run(&["agents", "one"]).ok();
+    let listed = world.person().run(&["participants", "one"]).ok();
     let rows = history(&listed, heading);
     assert_eq!(rows.len(), 21, "{listed}");
     assert_eq!(
         rows[20],
-        "and 1 more; forge-broker agents one --retired lists all"
+        "and 1 more; forge-broker participants one --retired lists all"
     );
-    let all = world.person().run(&["agents", "one", "--retired"]).ok();
+    let all = world
+        .person()
+        .run(&["participants", "one", "--retired"])
+        .ok();
     let rows = history(&all, heading);
     assert_eq!(rows.len(), 21, "{all}");
     assert!(rows[20].starts_with("s0 "), "{all}");

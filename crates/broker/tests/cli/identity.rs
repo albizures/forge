@@ -4,13 +4,13 @@ use crate::support::{Caller, World};
 const CLAUDE: &str = "claude-code_2-1-333_agent";
 
 fn vendor_of(world: &World, name: &str) -> String {
-    let listed = world.person().run(&["agents", name]).ok();
+    let listed = world.person().run(&["participants", name]).ok();
     let row = listed.lines().nth(1).unwrap();
     row.split_whitespace().nth(1).unwrap().to_owned()
 }
 
 #[test]
-fn a_pi_agent_with_inherited_claude_variables_is_pi() {
+fn a_pi_participant_with_inherited_claude_variables_is_pi() {
     let world = World::new();
     world
         .pi("pi-session")
@@ -27,7 +27,7 @@ fn a_pi_agent_with_inherited_claude_variables_is_pi() {
 }
 
 #[test]
-fn a_claude_agent_with_inherited_pi_variables_is_claude() {
+fn a_claude_participant_with_inherited_pi_variables_is_claude() {
     let world = World::new();
     world
         .claude("claude-session")
@@ -38,7 +38,7 @@ fn a_claude_agent_with_inherited_pi_variables_is_claude() {
 }
 
 #[test]
-fn equal_session_ids_of_two_vendors_are_two_agents() {
+fn equal_session_ids_of_two_vendors_are_two_participants() {
     let world = World::new();
     world
         .claude("same")
@@ -88,7 +88,7 @@ fn a_missing_or_unrecognized_identity_is_refused() {
         assert!(refused.starts_with("no identity: "), "{case}: {refused}");
     }
     assert_eq!(
-        world.person().run(&["agents"]).ok(),
-        "no Agents are registered\n"
+        world.person().run(&["participants"]).ok(),
+        "no Participants are registered\n"
     );
 }

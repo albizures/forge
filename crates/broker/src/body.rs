@@ -8,7 +8,6 @@ const LONGEST: usize = 16 * 1024;
 
 /// How a refusal of text begins, by what its giver calls it.
 pub(crate) const BODY: &str = "the Body is";
-pub(crate) const INSTRUCTIONS: &str = "the Instructions are";
 
 /// Text that a Message may carry, exactly as its sender gave it. Not `Debug`, so that it stays
 /// out of logs.

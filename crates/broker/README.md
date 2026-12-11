@@ -1,12 +1,12 @@
 # forge-broker
 
-For the Operator: the person who runs the broker on a machine. Agents learn it from the
-[forge-broker skill](../../skills/forge-broker/SKILL.md), which `forge-broker guide` also prints.
-Terms are in its [glossary](CONTEXT.md).
+For the Operator: the person who runs the broker on a machine. Coding agents learn it from
+the [forge-broker skill](../../skills/forge-broker/SKILL.md), which `forge-broker guide` also
+prints. Terms are in its [glossary](CONTEXT.md).
 
-The broker carries Messages between the Claude Code and Pi sessions of one user on one machine, and
-starts new ones in herdr tabs. It is a Tool of the Forge family, named `broker`, and its program is
-`forge-broker`. It depends on no other Tool and on no part of Forge but the
+The broker carries Messages between the Participants of one user on one machine: Claude Code and
+Pi sessions that registered with it. It is a Tool of the Forge family, named `broker`, and its
+program is `forge-broker`. It depends on no other Tool and on no part of Forge but the
 [Tool Contract](../../docs/tool-contract.md). The daemon is `forge-broker daemon run`, kept running
 by forgeup or by a supervisor of your own. No other command starts it, and it starts no work,
 prompts nobody and runs no loop of its own.
@@ -41,11 +41,10 @@ forge-broker daemon status
   `forge-broker daemon status` shows the build of the command and of the daemon, or why none is
   reached. `forgeup status` shows the same for every Tool.
 
-To give agents the skill, copy `skills/forge-broker` to the skill directories of their accounts. A
-spawned agent needs none, since it is told to run `forge-broker guide`.
+To give agents the skill, copy `skills/forge-broker` to the skill directories of their accounts.
 
-The log goes to the service manager, and holds IDs, Names, sizes and results, never Bodies,
-Instructions, native arguments or environment values:
+The log goes to the service manager, and holds IDs, Names, sizes and results, never Bodies or
+environment values:
 
 ```sh
 forgeup logs broker
@@ -66,38 +65,19 @@ systemctl --user daemon-reload
 forgeup restart broker
 ```
 
-## Look and Spawn
+## Look
 
 ```sh
-forge-broker agents
-forge-broker agents reviewer --retired
+forge-broker participants
+forge-broker participants reviewer --retired
 forge-broker read c4 --operator
 forge-broker read c4 --from 20 --operator
 ```
 
-- `forge-broker agents` lists who exists. With a Name it adds that Agent's Session history and, for
-  a Child, its original native arguments and result. With the UUID of a Spawn, which the `next:` line
-  of one whose answer was lost names, it also finds a Child that is still hidden and a Spawn that
-  failed.
+- `forge-broker participants` lists who exists. With a Name it adds that Participant's Session
+  history.
 - Reading as the Operator moves no Read Position. Conversations are not listed for the Operator, so
   it takes a reference such as `c4`.
-
-You may also Spawn an Agent yourself, from a shell in herdr. It prints your Instructions with
-`forge-broker instructions`, and cannot reply to you through the broker:
-
-```sh
-forge-broker spawn claude --operator --name fixer --cwd /path/to/app <<'EOF'
-Fix the failing test in crates/app. Stop when it passes.
-EOF
-```
-
-- A Spawn that `failed` may leave its tab open; its `next:` line names the pane. The broker closes a
-  tab only when it knows that it still holds a bare zsh or bash, and never one that may have run an
-  agent.
-- A Spawn that is `uncertain` may be running. With `--replace`, the old Agent is already Retired.
-- The Child gets whichever of `FORGE_HOME`, `FORGE_PROFILE` and `FORGE_BROKER_DIR` are set where
-  `spawn` runs, so its `forge-broker` reaches the same broker. A relative `FORGE_BROKER_DIR` is made
-  absolute first.
 
 ## Restricted Socket
 
@@ -119,17 +99,17 @@ enabled = true
 - A caller sends its token from `FORGE_IDENTITY`, on either socket. The token alone says who it
   is: a Session named in the request is refused, and so is `--operator`.
 - A token is refused if it is not a PASETO `v4.public` token signed by a trusted Issuer, if it has
-  expired, or if its Principal is Blocked or its Agent Retired. Both identity failures exit 5: a
-  missing token on `restricted.sock` is `no identity`, and a token that is refused is
-  `token refused` (`agent retired` if its Agent was Retired).
-- A token holder registers once, with a Name of its choice or one given to it, and its Agent is
-  bound to its Principal for good. Registering again with a token for that Principal, as after a
-  restart, takes the same Agent back. It may then send, read, reply, wait and list Agents, and
-  nothing else: it never acts as the Operator, continues or replaces another Agent, or trusts or
-  blocks anyone.
+  expired, or if its Principal is Blocked or its Participant Retired. Both identity failures exit 5:
+  a missing token on `restricted.sock` is `no identity`, and a token that is refused is
+  `token refused` (`participant retired` if its Participant was Retired).
+- A token holder registers once, with a Name of its choice or one given to it, and its Participant
+  is bound to its Principal for good. Registering again with a token for that Principal, as after a
+  restart, takes the same Participant back. It may then send, read, reply, wait and list
+  Participants, and nothing else: it never acts as the Operator, continues or replaces another
+  Participant, or trusts or blocks anyone.
 - On `broker.sock` a token is optional, and a host Session without one is trusted as before. It
-  cannot `register --continue` an Agent bound to a token, but `register --replace` still Retires
-  that Agent and takes its Name.
+  cannot `register --continue` a Participant bound to a token, but `register --replace` still
+  Retires that Participant and takes its Name.
 - The broker cannot tell that `broker.sock` itself was tunnelled. Keep it out of whatever runs the
   agents, and give them only `restricted.sock`.
 
@@ -156,9 +136,9 @@ forge-broker trust remove crew --operator
 
 ### Blocked Principals
 
-To stop a misbehaving token holder without Retiring its Agent, block its Principal. From the next
-request on, every token naming it is refused, whichever Issuer signed it, and its Agent's history
-stays readable:
+To stop a misbehaving token holder without Retiring its Participant, block its Principal. From the
+next request on, every token naming it is refused, whichever Issuer signed it, and its
+Participant's history stays readable:
 
 ```sh
 forge-broker block add 2f1c6e0a-8d4b-4c1e-9a7f-3b5d2e8c1a90 --operator
@@ -166,24 +146,23 @@ forge-broker block list --operator
 forge-broker block remove 2f1c6e0a-8d4b-4c1e-9a7f-3b5d2e8c1a90 --operator
 ```
 
-- `forge-broker agents child` shows the Principal of `child`, if a token holder registered it.
+- `forge-broker participants child` shows the Principal of `child`, if a token holder registered it.
 - `add` refuses what is not a lowercase UUIDv4, but takes a Principal broker has not seen yet.
 - Every `trust` and `block` command is served on `broker.sock` only, and never to a token holder.
 
-### Retire an Agent
+### Retire a Participant
 
-To free a Name for a fresh Agent, Retire the Agent that holds it:
+To free a Name for a fresh Participant, Retire the Participant that holds it:
 
 ```sh
 forge-broker retire reviewer --operator
 ```
 
-- It Retires the Agent as `register --replace` does, but leaves the Name free. Calls still awaiting
-  a Reply from it go as after a replace: their senders are told it was Retired.
-- An Agent bound to an Identity Token is Retired for good: its Principal's tokens are refused on
-  every command from then on.
-- It refuses a Name that nobody holds, including one whose Agent is already Retired, and a Name
-  that a Child being spawned holds or is about to take.
+- It Retires the Participant as `register --replace` does, but leaves the Name free. Calls still
+  awaiting a Reply from it go as after a replace: their senders are told it was Retired.
+- A Participant bound to an Identity Token is Retired for good: its Principal's tokens are refused
+  on every command from then on.
+- It refuses a Name that nobody holds, including one whose Participant is already Retired.
 - It is served on `broker.sock` only, and never to a token holder.
 
 ## Upgrade
@@ -252,8 +231,7 @@ forge-broker daemon run --dir ~/.local/share/forge-broker
   [Restore a backup](#restore-a-backup). Do not restart it then. Any other failure, such as a
   second daemon on the same directory, may pass.
 - `FORGE_BROKER_DIR` and `FORGE_BROKER_LOG` are the only Forge variables the daemon reads. Other
-  commands also send `FORGE_IDENTITY`. On Spawn the broker also copies `FORGE_HOME` and
-  `FORGE_PROFILE` into the Child's environment without interpreting them.
+  commands also send `FORGE_IDENTITY`.
 
 Upgrades and rollbacks are then yours: stop the daemon, put the other binary in place, run
 `forge-broker contract restore --dir ~/.local/share/forge-broker` with it when going back, and
@@ -315,7 +293,7 @@ forge-broker daemon status
   there that is not taken.
 - A backup of an older schema is migrated at start, after another backup.
 - Tell the agents that run. References given out since the backup will come to mean other
-  Conversations, and Agents registered since then no longer exist.
+  Conversations, and Participants registered since then no longer exist.
 
 To start with an empty database instead, put `broker.sqlite3` and its journal in `set-aside/`, and
 everything in `backups/` too, since no new database is made while backups exist.
@@ -362,28 +340,11 @@ the build can open, to `broker.sqlite3`, or move the set-aside database back.
 ## Accepted limits
 
 - **No proof of identity for host Sessions.** On `broker.sock`, any process of this user can read
-  the mail of an Agent not bound to a token, advance its Read Position or reply in its name.
+  the mail of a Participant not bound to a token, advance its Read Position or reply in its name.
   Unsetting `AI_AGENT` gets around the refusals meant for agents. Keep secrets out of Messages.
-- **Spawn can widen permissions and multiply.** If agents may run `forge-broker` without asking, a
-  restricted one can start an unrestricted one, and Children can spend tokens until you notice. Keep
-  `spawn` off permission allowlists.
-- **An idle Agent with no pending `wait` sees its mail only when it next checks.**
-- **Spawn needs herdr's protocol 22.** A herdr upgrade past it stops `spawn` until the broker is
-  updated. Mail keeps working.
-- **Ended can be wrong for a while.** A herdr restore that keeps a Session absent, or a resume in
-  another herdr, can make an Agent count as Ended until that Session's next command. After `/clear`
-  the old Session counts as Ended although its process lives.
+- **An idle Participant with no pending `wait` sees its mail only when it next checks.**
+- **The broker cannot tell that a Participant has stopped.** A `wait` for its Reply runs to its
+  timeout, and the waiter checks on it by other means.
 - **A rollback across a migration loses all mail since it. Losing the disk loses all mail.**
-- A herdr restart resumes agents without their launch arguments, such as a permission mode. The
-  broker neither detects nor repairs this.
-- A Pi Parent without `CLAUDE_CONFIG_DIR` spawns Claude into `~/.claude`.
-- Native arguments are stored, shown by `forge-broker agents reviewer` and typed into a shell, so
-  they land in its history.
-- A Claude flag that the broker does not know, and that takes a value, must be given as
-  `--flag=value`. A native argument with a control character, such as a line break, makes the Spawn
-  `failed`.
-- Spawn takes the state of a shell's terminal for a prompt. A startup file that runs a
-  line editor or changes the terminal looks the same; the Spawn is then probably `uncertain`. A shell
-  that never shows that state makes it `failed`.
-- Linux only. On macOS the broker should compile, but forgeup does not run there and Spawn never
-  sees a prompt. On Windows it reports `unsupported`.
+- Linux only. On macOS the broker should compile, but forgeup does not run there. On Windows it
+  reports `unsupported`.

@@ -1,7 +1,5 @@
 //! Answers that do not arrive.
-use crate::support::{
-    Proxy, Ran, World, body, herdr::claude, post, record, refused_as_other_content, short,
-};
+use crate::support::{Proxy, Ran, World, body, post, record, refused_as_other_content, short};
 use forge_broker::{Build, Limits};
 use std::{os::unix::net::UnixListener, path::Path};
 
@@ -10,8 +8,8 @@ fn a_retry_finds_what_the_first_attempt_did() {
     let world = World::new();
     let socket = world.side_socket("proxy");
     let proxy = Proxy::start(&socket, &world.socket(), 1);
-    let agent = world.claude("s1").through(&socket);
-    let output = agent.run(&["register", "--name", "planner"]).ok();
+    let participant = world.claude("s1").through(&socket);
+    let output = participant.run(&["register", "--name", "planner"]).ok();
     assert!(output.starts_with("registered as planner"), "{output}");
     assert_eq!(proxy.requests(), 2);
 }
@@ -21,15 +19,15 @@ fn a_change_whose_answer_is_lost_is_unknown_and_never_failed() {
     let world = World::new();
     let socket = world.side_socket("proxy");
     let _proxy = Proxy::start(&socket, &world.socket(), usize::MAX);
-    let agent = world.claude("s1").through(&socket);
+    let participant = world.claude("s1").through(&socket);
     assert_eq!(
-        agent
+        participant
             .run_with(short(), &["register", "--name", "planner"])
             .failed(7),
         "unknown: the answer to this register was lost; it may have been done.\n\
          next: forge-broker inbox; it says who you are now. Do this before registering again.\n"
     );
-    world.person().run(&["agents", "planner"]).ok();
+    world.person().run(&["participants", "planner"]).ok();
 }
 
 #[test]
@@ -52,7 +50,7 @@ fn a_retry_that_meets_another_protocol_leaves_the_result_unknown() {
         .run(&["register", "--name", "planner"])
         .failed(7);
     assert!(failed.starts_with("unknown: "), "{failed}");
-    world.person().run(&["agents", "planner"]).ok();
+    world.person().run(&["participants", "planner"]).ok();
 }
 
 #[test]
@@ -63,7 +61,7 @@ fn a_listing_whose_answer_is_lost_is_only_unavailable() {
     let failed = world
         .person()
         .through(&socket)
-        .run_with(short(), &["agents"])
+        .run_with(short(), &["participants"])
         .failed(6);
     assert!(failed.starts_with("broker unavailable: "), "{failed}");
 }
@@ -96,14 +94,14 @@ fn a_takeover_that_comes_again_takes_nothing_from_a_later_holder() {
         ),
         (
             "--replace",
-            "registered as reviewer, a new Agent; the old reviewer is Retired\n\
+            "registered as reviewer, a new Participant; the old reviewer is Retired\n\
              Session session-of-reviewer is unregistered (last seen ",
         ),
     ] {
         for later in ["--continue", "--replace"] {
             let world = World::new();
-            world.agent("reviewer");
-            world.agent("planner");
+            world.participant("reviewer");
+            world.participant("planner");
             let meanwhile = vec!["register", later, "reviewer"];
             let again = ["register", takeover, "reviewer"];
             // Having another Name until then, which it is also told again.
@@ -131,7 +129,7 @@ fn a_takeover_that_comes_again_takes_nothing_from_a_later_holder() {
 #[test]
 fn a_takeover_that_changed_nothing_changes_nothing_later() {
     let world = World::new();
-    world.agent("reviewer");
+    world.participant("reviewer");
     let args = ["register", "--continue", "reviewer"];
     let ran = register_twice(&world, "session-of-reviewer", &args, args.to_vec()).ok();
     assert_eq!(ran, "registered as reviewer (already)\n");
@@ -148,20 +146,18 @@ fn a_registration_that_comes_again_is_told_the_same() {
     assert_eq!(ran, "registered as fixer\nnext: forge-broker inbox\n");
     let ran = register_twice(&world, "s3", &["register"], vec![]).ok();
     assert!(ran.starts_with("registered as claude-"), "{ran}");
-    let listed = world.person().run(&["agents"]).ok();
+    let listed = world.person().run(&["participants"]).ok();
     assert_eq!(listed.matches("claude-").count(), 1, "{listed}");
 }
 
 #[test]
-fn a_registration_tells_again_what_herdr_showed() {
+fn a_registration_tells_again_which_session_lost_the_name() {
     let world = World::new();
-    let herdr = world.herdr();
-    herdr.list([claude("session-of-reviewer", "w1:p1", "idle")]);
-    world.agent_in_herdr("reviewer");
+    world.participant("reviewer");
     let args = ["register", "--continue", "reviewer"];
     let ran = register_twice(&world, "mine", &args, vec![]).ok();
     assert!(
-        ran.contains("; herdr shows it, so it may still run)"),
+        ran.contains("\nSession session-of-reviewer is displaced (last seen "),
         "{ran}"
     );
 }
@@ -170,9 +166,9 @@ fn a_registration_tells_again_what_herdr_showed() {
 fn a_stored_registration_with_other_content_is_refused() {
     for takeover in [false, true] {
         let world = World::new();
-        world.agent("another");
-        world.agent("painter1");
-        world.agent("painter2");
+        world.participant("another");
+        world.participant("painter1");
+        world.participant("painter2");
         let socket = world.side_socket("recorder");
         let listener = UnixListener::bind(&socket).unwrap();
         let caller = world.claude("session-of-nobody11").through(&socket);
@@ -235,8 +231,8 @@ fn check_of<'a>(command: &str, doing: &str, failed: &'a str) -> Vec<&'a str> {
 #[test]
 fn a_message_is_stored_once_and_its_original_result_returned() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     planner.send("reviewer", "First.");
     for (number, (target, expected)) in [
         (
@@ -266,8 +262,8 @@ fn a_message_is_stored_once_and_its_original_result_returned() {
 #[test]
 fn what_happens_after_the_first_attempt_changes_nothing_in_its_result() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     planner.send("reviewer", "First.");
     let socket = world.side_socket("proxy");
     let daemon = world.socket();
@@ -295,8 +291,8 @@ fn what_happens_after_the_first_attempt_changes_nothing_in_its_result() {
 #[test]
 fn a_send_whose_answer_is_lost_is_unknown_and_says_how_to_check() {
     let world = World::new();
-    let planner = world.agent("planner");
-    world.agent("reviewer");
+    let planner = world.participant("planner");
+    world.participant("reviewer");
     let socket = world.side_socket("proxy");
     let _proxy = Proxy::start(&socket, &world.socket(), usize::MAX);
     let through_proxy = planner.clone().through(&socket);
@@ -316,8 +312,8 @@ fn a_send_whose_answer_is_lost_is_unknown_and_says_how_to_check() {
 #[test]
 fn a_send_that_may_never_have_arrived_is_unknown_too_and_the_check_tells() {
     let world = World::new();
-    let planner = world.agent("planner");
-    world.agent("reviewer");
+    let planner = world.participant("planner");
+    world.participant("reviewer");
     let socket = world.side_socket("proxy");
     // It takes the request, and nothing is behind it.
     let _proxy = Proxy::start(&socket, &world.root().join("nobody.sock"), 0);
@@ -336,8 +332,8 @@ fn a_send_that_may_never_have_arrived_is_unknown_too_and_the_check_tells() {
 #[test]
 fn a_send_whose_retry_meets_another_protocol_is_unknown() {
     let world = World::new();
-    let planner = world.agent("planner");
-    world.agent("reviewer");
+    let planner = world.participant("planner");
+    world.participant("reviewer");
     let mut upgraded = World::without_daemon();
     upgraded.start_build(
         Limits::default(),
@@ -361,8 +357,8 @@ fn a_send_whose_retry_meets_another_protocol_is_unknown() {
 #[test]
 fn a_send_whose_retry_is_refused_as_someone_else_is_unknown() {
     let world = World::new();
-    let planner = world.agent("planner");
-    world.agent("reviewer");
+    let planner = world.participant("planner");
+    world.participant("reviewer");
     // On the retry a daemon answers that does not know this Session.
     let other = World::new();
     let socket = world.side_socket("proxy");
@@ -378,11 +374,11 @@ fn a_send_whose_retry_is_refused_as_someone_else_is_unknown() {
 #[test]
 fn a_stored_uuid_with_other_content_is_refused() {
     let world = World::new();
-    let planner = world.agent("planner");
-    world.agent("reviewer");
-    world.agent("another");
-    world.agent("painter1");
-    world.agent("painter2");
+    let planner = world.participant("planner");
+    world.participant("reviewer");
+    world.participant("another");
+    world.participant("painter1");
+    world.participant("painter2");
     let socket = world.side_socket("recorder");
     let listener = UnixListener::bind(&socket).unwrap();
     let sender = planner.clone().through(&socket);
@@ -411,8 +407,8 @@ fn a_stored_uuid_with_other_content_is_refused() {
 #[test]
 fn a_stored_reply_is_returned_again_and_refused_with_other_content() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let another = world.agent("another");
+    let planner = world.participant("planner");
+    let another = world.participant("another");
     for body in ["One.", "Two."] {
         planner.request("another", body);
     }
@@ -452,8 +448,8 @@ fn without_wait(answer: &str) -> String {
 #[test]
 fn a_reply_is_stored_once_and_its_original_result_returned() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     planner.request("reviewer", "Review it.");
     reviewer.run(&["read", "c1"]).ok();
     let socket = world.side_socket("proxy");
@@ -483,8 +479,8 @@ fn a_reply_is_stored_once_and_its_original_result_returned() {
 #[test]
 fn a_reply_whose_answer_is_lost_is_unknown_and_says_how_to_check() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     planner.request("reviewer", "Review it.");
     reviewer.run(&["read", "c1"]).ok();
     let reply = |socket: &Path| {

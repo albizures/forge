@@ -37,7 +37,7 @@ fn a_mismatch_names_both_builds_and_who_must_act() {
         for args in [
             &["register", "--name", "planner"][..],
             &["register", "--name", "c4"],
-            &["agents", "nobody"],
+            &["participants", "nobody"],
         ] {
             let ran = world
                 .claude("s1")
@@ -47,8 +47,8 @@ fn a_mismatch_names_both_builds_and_who_must_act() {
         world.stop();
         world.start(Limits::default());
         assert_eq!(
-            world.person().run(&["agents"]).ok(),
-            "no Agents are registered\n"
+            world.person().run(&["participants"]).ok(),
+            "no Participants are registered\n"
         );
     }
 }
@@ -67,12 +67,32 @@ fn the_protocol_is_checked_before_the_path_and_the_body() {
         "POST /register HTTP/1.1\r\nx-broker-protocol: 999\r\n",
         "POST /nonsense HTTP/1.1\r\nx-broker-protocol: 999\r\n",
         "POST /register HTTP/1.1\r\n",
-        "GET /agents HTTP/1.1\r\nx-broker-protocol: one\r\n",
+        "GET /participants HTTP/1.1\r\nx-broker-protocol: one\r\n",
     ] {
         let answer = answer(&format!(
             "{head}host: broker\r\nconnection: close\r\ncontent-length: 8\r\n\r\nnot json"
         ));
         assert!(answer.starts_with("HTTP/1.1 426 "), "{head}: {answer}");
-        assert!(answer.contains("x-broker-protocol: 3\r\n"), "{answer}");
+        assert!(answer.contains("x-broker-protocol: 4\r\n"), "{answer}");
     }
+}
+
+/// Release 2 took Spawn, its routes and its answers' fields away, so a CLI of release 1 must not
+/// talk to this daemon, nor the other way round.
+#[test]
+fn a_client_of_the_release_before_spawn_left_is_refused() {
+    let world = World::new();
+    let current = Build::current();
+    assert_eq!(current.protocol, 4);
+    let ran = world.claude("s1").run_build(
+        short(),
+        build("aaaaaaaaaaaa", 3),
+        &["register", "--name", "planner"],
+    );
+    let refused = ran.failed(6);
+    assert!(
+        refused.starts_with("version mismatch: this broker is aaaaaaa (protocol 3), the daemon ")
+            && refused.contains(" (protocol 4).\nnext: run the command again.\n"),
+        "{refused}"
+    );
 }

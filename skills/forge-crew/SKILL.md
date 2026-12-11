@@ -19,14 +19,15 @@ Three steps: start it with the hello prompt, wait for its hello, then send the w
 forge-crew start claude --label reviewer --cwd /path/to/app --prompt-file - -- --model sonnet <<'EOF'
 Run `forge-broker register --name reviewer`. If that Name is taken, run `forge-broker register` and use the Name it gives you.
 Then send <you> a new Message, not a Request:
-  forge-broker send <you> <<X
-  hello: label reviewer, start $FORGE_CREW_START
+  forge-broker send <you> <<'X'
+  hello: label reviewer
   X
 Then wait for your work: `forge-broker wait --timeout 30m`, read it, and do it.
 EOF
 ```
 
 - The prompt says how to join the broker; the work itself comes in step 3, so you can ask questions about it in the same Conversation.
+- Write every command you give it in full, with no `$VAR`, `$(…)` or unquoted heredoc (`<<X`): its permission check asks a person about those even when `forge-broker` is allowed, and nobody may be there to answer. Put the Label in the text yourself.
 - `start` prints the Start id (`s12`) and its State, with the Place: `s12 started in a herdr tab, pane …`. `failed` (exit 1): nothing runs; read the reason. `uncertain` (exit 7): it may run; `forge-crew show s12` before anything else, never start it again blind.
 - After `--` come the vendor's own flags (`claude --help`, `pi --help`). They are stored, shown, and land in shell history: no secrets.
 - **Permissions:** give it no wider a mode than yours unless your user said so. With no flag it uses its account's default and may stop at a prompt nobody sees. Since `start` can widen permissions, it stays off permission allowlists.
@@ -53,8 +54,8 @@ A headless agent runs one turn and ends, so it gets its work in the prompt and s
 forge-crew start claude --terminal headless --label lint --cwd /path/to/app --prompt-file - <<'EOF'
 <the work, in full>
 When done, run `forge-broker register --name lint` (or `forge-broker register` if that Name is taken) and send <you> your result as a new Message:
-  forge-broker send <you> <<X
-  result from start $FORGE_CREW_START: …
+  forge-broker send <you> <<'X'
+  result from lint: …
   X
 EOF
 ```

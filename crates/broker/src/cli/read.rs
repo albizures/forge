@@ -151,7 +151,7 @@ fn print_owed(owed: &[MessageRef], reader: Option<&Reader>, out: &mut dyn Write)
         out,
         "\nnext: do it, then forge-broker reply {first}; to ask first, forge-broker send {}, then {}",
         first.conversation,
-        wait::long(vendor, &first.conversation.to_string())
+        wait::long(vendor, &first.conversation.to_string(), wait::SUGGESTED)
     )
 }
 

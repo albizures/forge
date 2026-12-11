@@ -4,10 +4,7 @@ use crate::{
     clock,
     identity::{Session, SessionKind},
     reference::Reference,
-    wire::{
-        sighting::{Sighting, State},
-        wait::{Arrival, Problem, Wait, Waited, WhatProblem},
-    },
+    wire::wait::{Arrival, Problem, Wait, Waited, WhatProblem},
 };
 use std::{
     io::{self, Write},
@@ -57,17 +54,24 @@ impl Timeout {
     }
 }
 
+/// How long other commands suggest to wait for a Reply.
+pub(super) const SUGGESTED: &str = "30m";
+
 /// How an agent of this vendor runs a long wait. Claude Code is resumed when a command in the
 /// background ends; Pi has no such thing, and no limit on one in the foreground. A token holder
-/// may be either.
-pub(super) fn long(vendor: SessionKind, targets: &str) -> String {
-    let space = if targets.is_empty() { "" } else { " " };
+/// may be either. Other commands suggest [`SUGGESTED`]; a timed-out wait repeats its own.
+pub(super) fn long(vendor: SessionKind, targets: &str, timeout: &str) -> String {
+    let targets = if targets.is_empty() {
+        String::new()
+    } else {
+        format!(" {targets}")
+    };
     let how = match vendor {
         SessionKind::Claude => "run in the background",
         SessionKind::Pi => "in the foreground",
         SessionKind::Token => "in the background if you can",
     };
-    format!("forge-broker wait{space}{targets} --timeout 12h ({how})")
+    format!("forge-broker wait{targets} --timeout {timeout} ({how})")
 }
 
 pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
@@ -83,7 +87,7 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
             session,
             targets,
             milliseconds: 0,
-            agent: None,
+            participant: None,
         },
         args.timeout.time,
     )?;
@@ -101,29 +105,13 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
                 args.timeout.text
             )?;
             for call in &awaited {
-                write!(
+                writeln!(
                     out,
                     "{}: {} was last seen at {}.",
                     call.request,
                     call.recipient,
                     clock::local(call.last_seen)
                 )?;
-                match &call.sighting {
-                    Sighting::Seen { at, state } => {
-                        let said = match state {
-                            Some(State::Unrecognized) => {
-                                "said something that broker does not know".to_owned()
-                            }
-                            Some(state) => format!("said {}", state.as_str()),
-                            None => "showed it in several panes".to_owned(),
-                        };
-                        writeln!(out, " herdr {said} at {}.", clock::local(*at))?;
-                    }
-                    Sighting::NotFound { since } => {
-                        writeln!(out, " Not found in herdr at {}.", clock::local(*since))?;
-                    }
-                    Sighting::Unknown | Sighting::Ended { .. } => writeln!(out)?,
-                }
             }
             for problem in problems.iter().take(ROWS) {
                 print_problem(problem, out)?;
@@ -131,10 +119,11 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
             if problems.len() > ROWS {
                 writeln!(out, "and {} more", problems.len() - ROWS)?;
             }
+            // Waiting again is for as long as the caller chose before.
             writeln!(
                 out,
                 "next: tell your user, or wait again: {}",
-                long(vendor, &args.targets.join(" "))
+                long(vendor, &args.targets.join(" "), &args.timeout.text)
             )?;
             return Err(Stopped::Printed(TIMED_OUT));
         }
@@ -218,13 +207,6 @@ fn print_problem(problem: &Problem, out: &mut dyn Write) -> io::Result<()> {
             out,
             "recipient has no session: {recipient}'s Session now acts as {other}."
         )?,
-        WhatProblem::Ended { last_seen } => {
-            return writeln!(
-                out,
-                "ended-without-reply: {recipient} Ended before answering {request} (last seen {}). A late Reply is still possible.",
-                clock::local(*last_seen)
-            );
-        }
         WhatProblem::NoSession { acts_as: None } => write!(
             out,
             "recipient has no session: no Session acts as {recipient}."

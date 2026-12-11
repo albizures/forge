@@ -1,4 +1,4 @@
-//! A token holder takes full part in Conversations as its Agent, on either socket.
+//! A token holder takes full part in Conversations as its Participant, on either socket.
 use crate::support::{Caller, TestIssuer, World, principal};
 
 /// A token holder registered under this Name, on the Restricted Socket.
@@ -10,10 +10,10 @@ fn registered(world: &World, issuer: &TestIssuer, name: &str) -> Caller {
 }
 
 #[test]
-fn a_token_holder_sends_reads_replies_and_waits_as_its_agent() {
+fn a_token_holder_sends_reads_replies_and_waits_as_its_participant() {
     let issuer = TestIssuer::new();
     let world = World::restricted(&issuer);
-    let parent = world.agent("parent");
+    let parent = world.participant("parent");
     let child = registered(&world, &issuer, "child");
     parent.request("child", "Review it.");
     let inbox = child.run(&["inbox"]).ok();
@@ -43,13 +43,13 @@ fn a_token_holder_sends_reads_replies_and_waits_as_its_agent() {
         child.run_input(&["send", "c1", "--request"], "Next?").ok(),
         "sent c1.3 to parent as a Request\n\
          parent is not waiting right now; it will see this when it next checks.\n\
-         next: forge-broker wait c1.3 --timeout 12h (in the background if you can)\n"
+         next: forge-broker wait c1.3 --timeout 30m (in the background if you can)\n"
     );
     parent.run(&["read", "c1"]).ok();
     parent.run_input(&["reply", "c1.3"], "Nothing.").ok();
     let waited = child.run(&["wait", "c1.3", "--timeout", "5s"]).ok();
     assert!(waited.contains("c1.4"), "{waited}");
-    let listed = child.run(&["agents"]).ok();
+    let listed = child.run(&["participants"]).ok();
     assert!(
         listed.lines().any(|line| line.starts_with("child ")),
         "{listed}"
@@ -61,7 +61,7 @@ fn a_token_holder_sends_reads_replies_and_waits_as_its_agent() {
 }
 
 #[test]
-fn on_the_main_socket_a_token_holder_is_its_agent_whatever_session_it_runs_in() {
+fn on_the_main_socket_a_token_holder_is_its_participant_whatever_session_it_runs_in() {
     let issuer = TestIssuer::new();
     let world = World::new();
     world.trust(&issuer);
@@ -71,7 +71,7 @@ fn on_the_main_socket_a_token_holder_is_its_agent_whatever_session_it_runs_in() 
         .claude("session-of-the-shell")
         .env("FORGE_IDENTITY", &token);
     child.run(&["register", "--name", "child"]).ok();
-    let parent = world.agent("parent");
+    let parent = world.participant("parent");
     parent.request("child", "Review it.");
     assert!(child.run(&["inbox"]).ok().starts_with("you are child\n"));
     child.run(&["read", "c1"]).ok();
@@ -80,7 +80,7 @@ fn on_the_main_socket_a_token_holder_is_its_agent_whatever_session_it_runs_in() 
     let waited = child.run(&["wait", "--timeout", "1s"]);
     assert_eq!(waited.code, 3, "{waited:?}");
     assert!(waited.stdout.starts_with("timeout: "), "{waited:?}");
-    child.run(&["agents"]).ok();
+    child.run(&["participants"]).ok();
     // The Session it runs in was never registered.
     let refused = world
         .claude("session-of-the-shell")
@@ -90,7 +90,7 @@ fn on_the_main_socket_a_token_holder_is_its_agent_whatever_session_it_runs_in() 
 }
 
 #[test]
-fn after_clear_or_a_restart_the_token_is_still_the_same_agent() {
+fn after_clear_or_a_restart_the_token_is_still_the_same_participant() {
     let issuer = TestIssuer::new();
     let world = World::restricted(&issuer);
     let token = issuer.token(&principal());
@@ -100,7 +100,7 @@ fn after_clear_or_a_restart_the_token_is_still_the_same_agent() {
         .env("CLAUDE_CODE_SESSION_ID", "before-clear")
         .run(&["register", "--name", "child"])
         .ok();
-    world.agent("parent").send("child", "Still there?");
+    world.participant("parent").send("child", "Still there?");
     // Another vendor Session, and another process, with no register in between.
     let again = world
         .token_holder(&token)
@@ -129,9 +129,9 @@ fn a_body_naming_a_session_or_the_operator_is_refused_with_a_token() {
     let token = issuer.token(&principal());
     let holder = world.token_holder(&token);
     holder.run(&["register", "--name", "child"]).ok();
-    world.agent("parent").send("child", "Hello.");
+    world.participant("parent").send("child", "Hello.");
     let bearer = format!("authorization: Bearer {token}\r\n");
-    let session = serde_json::json!({"vendor": "claude", "id": "session-of-parent", "herdr": null});
+    let session = serde_json::json!({"vendor": "claude", "id": "session-of-parent"});
     for socket in [world.restricted_socket(), world.socket()] {
         let answer = crate::support::post(
             &socket,
@@ -159,7 +159,7 @@ fn a_body_naming_a_session_or_the_operator_is_refused_with_a_token() {
     let refused = holder.run(&["read", "c1", "--operator"]).failed(1);
     assert_eq!(
         refused,
-        "refused: --operator is not for a token holder, who reads only as its own Agent.\n"
+        "refused: --operator is not for a token holder, who reads only as its own Participant.\n"
     );
     // Without a body Session, the same request is the token holder's own.
     let answer = crate::support::post(
@@ -175,7 +175,7 @@ fn a_parent_waiting_on_a_token_bound_child_times_out_rather_than_finding_no_sess
     let issuer = TestIssuer::new();
     let world = World::restricted(&issuer);
     registered(&world, &issuer, "child");
-    let parent = world.agent("parent");
+    let parent = world.participant("parent");
     let sent = parent
         .run_input(&["send", "child", "--request"], "Review it.")
         .ok();
@@ -191,7 +191,7 @@ fn a_parent_waiting_on_a_token_bound_child_times_out_rather_than_finding_no_sess
 }
 
 #[test]
-fn every_token_request_counts_as_its_agent_being_seen() {
+fn every_token_request_counts_as_its_participant_being_seen() {
     let issuer = TestIssuer::new();
     let world = World::restricted(&issuer);
     let directory = world.root().join("work/place");
@@ -200,7 +200,7 @@ fn every_token_request_counts_as_its_agent_being_seen() {
         .token_holder(&issuer.token(&principal()))
         .in_directory(&directory);
     zed.run(&["register", "--name", "zed"]).ok();
-    let abe = world.agent("abe");
+    let abe = world.participant("abe");
     let names = |listed: &str| -> Vec<String> {
         listed
             .lines()
@@ -209,9 +209,12 @@ fn every_token_request_counts_as_its_agent_being_seen() {
             .collect()
     };
     // Seen last first.
-    assert_eq!(names(&world.person().run(&["agents"]).ok()), ["abe", "zed"]);
-    // Listing Agents names no Session, and still counts.
-    let listed = zed.run(&["agents"]).ok();
+    assert_eq!(
+        names(&world.person().run(&["participants"]).ok()),
+        ["abe", "zed"]
+    );
+    // Listing Participants names no Session, and still counts.
+    let listed = zed.run(&["participants"]).ok();
     assert_eq!(names(&listed), ["zed", "abe"], "{listed}");
     let zed_row = listed.lines().nth(1).unwrap();
     assert!(
@@ -219,11 +222,14 @@ fn every_token_request_counts_as_its_agent_being_seen() {
         "{listed}"
     );
     abe.run(&["inbox"]).ok();
-    assert_eq!(names(&world.person().run(&["agents"]).ok()), ["abe", "zed"]);
+    assert_eq!(
+        names(&world.person().run(&["participants"]).ok()),
+        ["abe", "zed"]
+    );
 }
 
 #[test]
-fn agents_marks_token_bound_agents_and_shows_the_principal_of_one() {
+fn participants_marks_token_bound_participants_and_shows_the_principal_of_one() {
     let issuer = TestIssuer::new();
     let world = World::restricted(&issuer);
     let someone = principal();
@@ -231,8 +237,8 @@ fn agents_marks_token_bound_agents_and_shows_the_principal_of_one() {
         .token_holder(&issuer.token(&someone))
         .run(&["register", "--name", "child"])
         .ok();
-    world.agent("host");
-    let listed = world.person().run(&["agents"]).ok();
+    world.participant("host");
+    let listed = world.person().run(&["participants"]).ok();
     let row = |name: &str| -> Vec<String> {
         let line = listed
             .lines()
@@ -242,11 +248,11 @@ fn agents_marks_token_bound_agents_and_shows_the_principal_of_one() {
     };
     assert_eq!(row("child")[1], "token", "{listed}");
     assert_eq!(row("host")[1], "claude", "{listed}");
-    let shown = world.person().run(&["agents", "child"]).ok();
+    let shown = world.person().run(&["participants", "child"]).ok();
     assert!(
         shown.contains(&format!("\nbound to Principal {someone}\n")),
         "{shown}"
     );
-    let shown = world.person().run(&["agents", "host"]).ok();
+    let shown = world.person().run(&["participants", "host"]).ok();
     assert!(!shown.contains("Principal"), "{shown}");
 }

@@ -1,4 +1,4 @@
-//! A token-bound Agent taken back by a new process with its Principal's token, and what a host
+//! A token-bound Participant taken back by a new process with its Principal's token, and what a host
 //! Session may do to it.
 use crate::support::{Caller, TestIssuer, World, post, principal};
 
@@ -12,14 +12,14 @@ fn bound() -> (World, TestIssuer, String, Caller) {
         .token_holder(&issuer.token(&someone))
         .run(&["register", "--name", "child"])
         .ok();
-    let planner = world.agent("planner");
+    let planner = world.participant("planner");
     planner.request("child", "Review it.");
     (world, issuer, someone, planner)
 }
 
-/// What `agents child` shows of its Session periods.
+/// What `participants child` shows of its Session periods.
 fn periods(world: &World) -> Vec<String> {
-    let listed = world.person().run(&["agents", "child"]).ok();
+    let listed = world.person().run(&["participants", "child"]).ok();
     listed
         .lines()
         .skip_while(|line| !line.starts_with("SESSION"))
@@ -29,7 +29,7 @@ fn periods(world: &World) -> Vec<String> {
 }
 
 #[test]
-fn a_new_process_with_the_principals_token_takes_its_agent_back() {
+fn a_new_process_with_the_principals_token_takes_its_participant_back() {
     let (world, issuer, someone, planner) = bound();
     let before = periods(&world);
     assert_eq!(before.len(), 1, "{before:?}");
@@ -43,7 +43,7 @@ fn a_new_process_with_the_principals_token_takes_its_agent_back() {
         again.run(&["register", "--name", "child"]).ok(),
         "registered as child (already)\n"
     );
-    // The same Agent, in its one Session period, and its Conversation and Call carry on.
+    // The same Participant, in its one Session period, and its Conversation and Call carry on.
     assert_eq!(periods(&world).len(), 1, "{:?}", periods(&world));
     assert_eq!(
         planner.run_input(&["send", "c1"], "Any news?").ok(),
@@ -52,7 +52,7 @@ fn a_new_process_with_the_principals_token_takes_its_agent_back() {
 }
 
 #[test]
-fn a_bound_principal_cannot_rename_or_take_another_agent() {
+fn a_bound_principal_cannot_rename_or_take_another_participant() {
     let (world, issuer, someone, _planner) = bound();
     let again = world.token_holder(&issuer.token(&someone));
     assert_eq!(
@@ -64,18 +64,18 @@ fn a_bound_principal_cannot_rename_or_take_another_agent() {
             let refused = again.run(&["register", flag, name]).failed(1);
             assert_eq!(
                 refused,
-                "refused: a token holder is only ever the Agent its token is bound to, so --continue and --replace are not for it.\n\
+                "refused: a token holder is only ever the Participant its token is bound to, so --continue and --replace are not for it.\n\
                  next: forge-broker register\n"
             );
         }
     }
-    let listed = world.person().run(&["agents"]).ok();
+    let listed = world.person().run(&["participants"]).ok();
     assert!(!listed.contains("other"), "{listed}");
     assert_eq!(periods(&world).len(), 1);
 }
 
 #[test]
-fn a_host_session_cannot_continue_a_bound_agent() {
+fn a_host_session_cannot_continue_a_bound_participant() {
     let (world, issuer, someone, _planner) = bound();
     assert_eq!(
         world
@@ -97,7 +97,7 @@ fn a_host_session_cannot_continue_a_bound_agent() {
 }
 
 #[test]
-fn a_host_session_taking_a_bound_agents_name_is_not_told_to_continue_it() {
+fn a_host_session_taking_a_bound_participants_name_is_not_told_to_continue_it() {
     let (world, _issuer, _someone, _planner) = bound();
     let refused = world
         .claude("s9")
@@ -115,12 +115,12 @@ fn a_host_session_taking_a_bound_agents_name_is_not_told_to_continue_it() {
 }
 
 #[test]
-fn a_host_session_replacing_a_bound_agent_retires_it_and_its_principal() {
+fn a_host_session_replacing_a_bound_participant_retires_it_and_its_principal() {
     let (world, issuer, someone, _planner) = bound();
     let host = world.claude("s9");
     let replaced = host.run(&["register", "--replace", "child"]).ok();
     assert!(
-        replaced.starts_with("registered as child, a new Agent; the old child is Retired\n"),
+        replaced.starts_with("registered as child, a new Participant; the old child is Retired\n"),
         "{replaced}"
     );
     let token = issuer.token(&someone);
@@ -129,7 +129,7 @@ fn a_host_session_replacing_a_bound_agent_retires_it_and_its_principal() {
     for args in [
         &["register"][..],
         &["register", "--name", "child"],
-        &["agents"],
+        &["participants"],
         &["inbox"],
         &["read", "c1"],
         &["wait", "--timeout", "1s"],
@@ -137,7 +137,7 @@ fn a_host_session_replacing_a_bound_agent_retires_it_and_its_principal() {
     ] {
         let refused = holder.run(args).failed(5);
         assert!(
-            refused.starts_with("agent retired: child was Retired at "),
+            refused.starts_with("participant retired: child was Retired at "),
             "{args:?}: {refused}"
         );
     }
@@ -145,7 +145,7 @@ fn a_host_session_replacing_a_bound_agent_retires_it_and_its_principal() {
     for path in [
         "/register",
         "/status",
-        "/agents",
+        "/participants",
         "/send",
         "/inbox",
         "/read",
@@ -153,7 +153,6 @@ fn a_host_session_replacing_a_bound_agent_retires_it_and_its_principal() {
         "/reply",
         "/wait",
         "/trust/list",
-        "/spawn",
     ] {
         let request = format!(
             "POST {path} HTTP/1.1\r\nhost: broker\r\ncontent-type: application/json\r\n\
@@ -164,7 +163,7 @@ fn a_host_session_replacing_a_bound_agent_retires_it_and_its_principal() {
         for socket in [world.restricted_socket(), world.socket()] {
             let answer = post(&socket, &request);
             assert!(
-                answer.contains(r#""word":"agent-retired""#),
+                answer.contains(r#""word":"participant-retired""#),
                 "{path}: {answer}"
             );
         }
@@ -175,7 +174,7 @@ fn a_host_session_replacing_a_bound_agent_retires_it_and_its_principal() {
         .env("FORGE_IDENTITY", issuer.token(&someone))
         .run(&["register"])
         .failed(5);
-    assert!(refused.starts_with("agent retired: "), "{refused}");
+    assert!(refused.starts_with("participant retired: "), "{refused}");
     // The host Session holds the Name now.
     assert_eq!(
         host.run(&["register"]).ok(),

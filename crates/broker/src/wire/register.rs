@@ -13,7 +13,7 @@ pub(crate) struct Register {
     pub(crate) wanted: Wanted,
 }
 
-/// Which Agent a Session wants to be.
+/// Which Participant a Session wants to be.
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) enum Wanted {
     /// A new one with this Name, or a generated one.
@@ -28,7 +28,7 @@ pub(crate) enum Wanted {
 pub(crate) struct Registered {
     pub(crate) name: String,
     pub(crate) change: Change,
-    /// The Agent that the Session acted as until now, which has no current Session any more.
+    /// The Participant that the Session acted as until now, which has no current Session any more.
     pub(crate) left: Option<String>,
 }
 
@@ -37,11 +37,11 @@ pub(crate) struct Registered {
 pub(crate) enum Change {
     /// Nothing, because the Session already had this Name.
     Already,
-    /// Made an Agent under a free Name.
+    /// Made a Participant under a free Name.
     New,
-    /// Became an existing Agent, taking it from its current Session if it had one.
+    /// Became an existing Participant, taking it from its current Session if it had one.
     Continued(Option<Previous>),
-    /// Made an Agent under a Name whose Agent, with its current Session if it had one, is Retired.
+    /// Made a Participant under a Name whose Participant, with its current Session if it had one, is Retired.
     Replaced(Option<Previous>),
 }
 
@@ -50,51 +50,6 @@ pub(crate) enum Change {
 pub(crate) struct Previous {
     pub(crate) session: String,
     pub(crate) last_seen: i64,
-    pub(crate) running: Running,
-}
-
-impl Change {
-    /// The Session that lost its Name, if one did.
-    pub(crate) fn previous(&self) -> Option<&Previous> {
-        match self {
-            Self::Already | Self::New => None,
-            Self::Continued(previous) | Self::Replaced(previous) => previous.as_ref(),
-        }
-    }
-
-    pub(crate) fn previous_mut(&mut self) -> Option<&mut Previous> {
-        match self {
-            Self::Already | Self::New => None,
-            Self::Continued(previous) | Self::Replaced(previous) => previous.as_mut(),
-        }
-    }
-}
-
-/// Whether a Session that lost its Name appears to run.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Running {
-    Unknown,
-    /// herdr shows it.
-    Shown,
-    /// herdr showed it before, and shows it no more.
-    NotFound,
-}
-
-impl Running {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Unknown => "unknown",
-            Self::Shown => "shown",
-            Self::NotFound => "not_found",
-        }
-    }
-
-    pub(crate) fn parse(text: &str) -> Option<Self> {
-        [Self::Unknown, Self::Shown, Self::NotFound]
-            .into_iter()
-            .find(|running| running.as_str() == text)
-    }
 }
 
 impl Operation for Register {

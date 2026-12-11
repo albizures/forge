@@ -1,4 +1,4 @@
-//! Taking a Name over, and what becomes of the Session and the Agent that had it.
+//! Taking a Name over, and what becomes of the Session and the Participant that had it.
 use crate::support::{Proxy, World};
 
 /// A World whose Claude Session `s1` acts as `planner`.
@@ -14,13 +14,13 @@ fn planner() -> World {
 /// Hides the time in an output, which is `14:02` or has a date before that.
 fn timeless(output: &str) -> String {
     let (before, after) = output.split_once("(last seen ").unwrap();
-    let (time, after) = after.split_once(';').unwrap();
+    let (time, after) = after.split_once(')').unwrap();
     assert!(time.contains(':'), "{output}");
-    format!("{before}(last seen TIME;{after}")
+    format!("{before}(last seen TIME){after}")
 }
 
 #[test]
-fn a_new_session_continues_an_agent() {
+fn a_new_session_continues_a_participant() {
     let world = planner();
     let continued = world
         .claude("s2")
@@ -29,14 +29,14 @@ fn a_new_session_continues_an_agent() {
     assert_eq!(
         timeless(&continued),
         "registered as planner, continuing it\n\
-         Session s1 is displaced (last seen TIME; unknown whether it is still running)\n\
+         Session s1 is displaced (last seen TIME)\n\
          next: forge-broker inbox\n"
     );
     assert_eq!(
         world.claude("s2").run(&["register"]).ok(),
         "registered as planner (already)\n"
     );
-    let listed = world.person().run(&["agents"]).ok();
+    let listed = world.person().run(&["participants"]).ok();
     assert_eq!(listed.lines().count(), 2, "{listed}");
 }
 
@@ -57,7 +57,7 @@ fn a_displaced_session_is_told_who_acts_and_is_not_registered_again() {
     ] {
         assert_eq!(world.claude("s1").run(args).failed(5), displaced);
     }
-    let listed = world.person().run(&["agents"]).ok();
+    let listed = world.person().run(&["participants"]).ok();
     assert_eq!(listed.lines().count(), 2, "{listed}");
     // Whoever took the Name may lose it too, and then the last to take it acts.
     world
@@ -95,7 +95,7 @@ fn a_displaced_session_may_take_its_name_back_on_purpose() {
 }
 
 #[test]
-fn continuing_another_name_leaves_an_agent_without_a_session() {
+fn continuing_another_name_leaves_a_participant_without_a_session() {
     let world = planner();
     world
         .claude("s2")
@@ -108,11 +108,11 @@ fn continuing_another_name_leaves_an_agent_without_a_session() {
     assert_eq!(
         timeless(&moved),
         "registered as planner, continuing it\n\
-         Session s1 is displaced (last seen TIME; unknown whether it is still running)\n\
+         Session s1 is displaced (last seen TIME)\n\
          fixer keeps its Name and has no current Session\n\
          next: forge-broker inbox\n"
     );
-    let left = world.person().run(&["agents", "fixer"]).ok();
+    let left = world.person().run(&["participants", "fixer"]).ok();
     assert!(left.contains("fixer  claude"), "{left}");
     let taken = world
         .pi("s3")
@@ -157,7 +157,7 @@ fn a_displaced_session_is_told_when_nobody_acts() {
 }
 
 #[test]
-fn replacing_makes_a_new_agent_and_retires_the_old_one() {
+fn replacing_makes_a_new_participant_and_retires_the_old_one() {
     let world = planner();
     let replaced = world
         .pi("s2")
@@ -165,15 +165,15 @@ fn replacing_makes_a_new_agent_and_retires_the_old_one() {
         .ok();
     assert_eq!(
         timeless(&replaced),
-        "registered as planner, a new Agent; the old planner is Retired\n\
-         Session s1 is unregistered (last seen TIME; unknown whether it is still running)\n\
+        "registered as planner, a new Participant; the old planner is Retired\n\
+         Session s1 is unregistered (last seen TIME)\n\
          next: forge-broker inbox\n"
     );
     assert_eq!(
         world.pi("s2").run(&["register"]).ok(),
         "registered as planner (already)\n"
     );
-    // The old Agent's Session is nobody's, and may start anew.
+    // The old Participant's Session is nobody's, and may start anew.
     assert_eq!(
         world
             .claude("s1")
@@ -191,7 +191,7 @@ fn replacing_makes_a_new_agent_and_retires_the_old_one() {
 }
 
 #[test]
-fn replacing_another_name_leaves_an_agent_without_a_session() {
+fn replacing_another_name_leaves_a_participant_without_a_session() {
     let world = planner();
     world
         .claude("s2")
@@ -207,12 +207,12 @@ fn replacing_another_name_leaves_an_agent_without_a_session() {
     );
     assert_eq!(
         world.pi("s3").run(&["register", "--replace", "fixer"]).ok(),
-        "registered as fixer, a new Agent; the old fixer is Retired\nnext: forge-broker inbox\n"
+        "registered as fixer, a new Participant; the old fixer is Retired\nnext: forge-broker inbox\n"
     );
 }
 
 #[test]
-fn a_session_displaced_from_an_agent_since_retired_may_register_anew() {
+fn a_session_displaced_from_a_participant_since_retired_may_register_anew() {
     let world = planner();
     world
         .claude("s2")
@@ -251,7 +251,7 @@ fn taking_over_a_free_name_is_refused() {
         world.claude("s1").run(&["register"]).ok(),
         "registered as planner (already)\n"
     );
-    world.person().run(&["agents", "fixer"]).failed(1);
+    world.person().run(&["participants", "fixer"]).failed(1);
 }
 
 #[test]
@@ -297,10 +297,10 @@ fn race(world: &World, flag: &str) {
 }
 
 #[test]
-fn one_of_several_racing_to_continue_an_agent_acts_as_it() {
+fn one_of_several_racing_to_continue_a_participant_acts_as_it() {
     let world = planner();
     race(&world, "--continue");
-    let current = world.person().run(&["agents", "planner"]).ok();
+    let current = world.person().run(&["participants", "planner"]).ok();
     let current = current
         .lines()
         .find(|row| row.starts_with("racer-"))
@@ -323,16 +323,19 @@ fn one_of_several_racing_to_continue_an_agent_acts_as_it() {
 }
 
 #[test]
-fn one_of_several_racing_to_replace_an_agent_has_its_name() {
+fn one_of_several_racing_to_replace_a_participant_has_its_name() {
     let world = planner();
     race(&world, "--replace");
-    let listed = world.person().run(&["agents"]).ok();
+    let listed = world.person().run(&["participants"]).ok();
     assert_eq!(listed.lines().count(), 2, "{listed}");
     // The other seven and the first holder are Retired, each with its only Session.
-    let all = world.person().run(&["agents", "--retired"]).ok();
+    let all = world.person().run(&["participants", "--retired"]).ok();
     assert_eq!(all.lines().count(), 10, "{all}");
-    let all = world.person().run(&["agents", "planner", "--retired"]).ok();
-    assert_eq!(all.matches(" no       -       -  ").count(), 1, "{all}");
+    let all = world
+        .person()
+        .run(&["participants", "planner", "--retired"])
+        .ok();
+    assert_eq!(all.matches(" no       -        ").count(), 1, "{all}");
     assert_eq!(all.matches(" replace  -  ").count(), 1, "{all}");
     assert_eq!(all.matches(" retired  ").count(), 8, "{all}");
     let registered = (0..8)
@@ -369,10 +372,13 @@ fn a_takeover_whose_answer_was_lost_is_done_once() {
         let world = planner();
         let socket = world.side_socket("proxy");
         let _proxy = Proxy::start(&socket, &world.socket(), 1);
-        let agent = world.claude("s2").through(&socket);
-        let output = agent.run(&["register", flag, "planner"]).ok();
+        let participant = world.claude("s2").through(&socket);
+        let output = participant.run(&["register", flag, "planner"]).ok();
         assert!(output.starts_with("registered as planner"), "{output}");
-        let all = world.person().run(&["agents", "planner", "--retired"]).ok();
+        let all = world
+            .person()
+            .run(&["participants", "planner", "--retired"])
+            .ok();
         assert_eq!(all.matches("\ns2 ").count(), 1, "{all}");
     }
 }

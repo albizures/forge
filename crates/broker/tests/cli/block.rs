@@ -1,4 +1,4 @@
-//! Blocked Principals: the Operator refuses a Principal's tokens without Retiring its Agent.
+//! Blocked Principals: the Operator refuses a Principal's tokens without Retiring its Participant.
 use crate::support::{Caller, TestIssuer, World, principal};
 
 /// The rows of `block list`, as their Principals, after checking each shows a time.
@@ -103,7 +103,7 @@ fn blocks_are_kept_across_a_restart() {
 const COMMANDS: [&[&str]; 8] = [
     &["register"],
     &["register", "--name", "child"],
-    &["agents"],
+    &["participants"],
     &["send", "planner"],
     &["inbox"],
     &["read", "c1"],
@@ -133,7 +133,7 @@ fn a_blocked_principals_tokens_are_refused_at_once_on_both_sockets_until_unblock
     let issuer = TestIssuer::new();
     let world = World::restricted(&issuer);
     let operator = world.person();
-    world.agent("planner");
+    world.participant("planner");
     let someone = principal();
     let token = issuer.token(&someone);
     let holder = world.token_holder(&token);
@@ -150,8 +150,8 @@ fn a_blocked_principals_tokens_are_refused_at_once_on_both_sockets_until_unblock
         world.person().env("FORGE_IDENTITY", token.as_str()),
     ));
 
-    // Its Agent was not Retired, and its history stays readable.
-    let shown = operator.run(&["agents", "child"]).ok();
+    // Its Participant was not Retired, and its history stays readable.
+    let shown = operator.run(&["participants", "child"]).ok();
     assert!(shown.contains(&someone), "{shown}");
     assert!(!shown.to_lowercase().contains("retired"), "{shown}");
 
@@ -178,11 +178,11 @@ fn an_unknown_principal_blocked_ahead_cannot_register() {
         .run(&["register", "--name", "child"])
         .failed(5);
     assert!(refused.contains("its Principal is Blocked"), "{refused}");
-    assert!(!world.person().run(&["agents"]).ok().contains("child"));
+    assert!(!world.person().run(&["participants"]).ok().contains("child"));
 }
 
 #[test]
-fn every_block_command_is_the_operators_and_refused_to_agents_and_token_holders() {
+fn every_block_command_is_the_operators_and_refused_to_participants_and_token_holders() {
     let issuer = TestIssuer::new();
     let world = World::restricted(&issuer);
     let someone = principal();
@@ -200,12 +200,12 @@ fn every_block_command_is_the_operators_and_refused_to_agents_and_token_holders(
         );
         let mut as_operator = command.to_vec();
         as_operator.push("--operator");
-        for agent in [
+        for participant in [
             world.claude("s1"),
             world.person().env("AI_AGENT", "anything"),
         ] {
             assert_eq!(
-                agent.run(&as_operator).failed(1),
+                participant.run(&as_operator).failed(1),
                 "refused: --operator is for people, and AI_AGENT is set.\n",
                 "{command:?}"
             );

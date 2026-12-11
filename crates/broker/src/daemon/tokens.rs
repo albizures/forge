@@ -59,7 +59,7 @@ async fn check(State(gate): State<Gate>, mut request: Request, next: Next) -> Re
                         Word::NoIdentity,
                         "no Identity Token was sent, and the Restricted Socket serves only requests that carry one.",
                     )
-                    .next("tell your user. Agents on the Restricted Socket need FORGE_IDENTITY set."),
+                    .next("tell your user. Participants on the Restricted Socket need FORGE_IDENTITY set."),
                 )
             }
         };
@@ -85,7 +85,7 @@ pub(super) async fn not_for_token_holders(request: Request, next: Next) -> Respo
     if let Some(Bearer(principal)) = request.extensions().get::<Bearer>() {
         tracing::info!(principal = %principal, path = request.uri().path(), "refused a token holder");
         return refuse(Failure::refused(
-            "this is not for a token holder, who may register, send, read, reply, wait and list Agents only.",
+            "this is not for a token holder, who may register, send, read, reply, wait and list Participants only.",
         ));
     }
     next.run(request).await
@@ -113,7 +113,7 @@ async fn accept(shared: &Arc<Shared>, token: String) -> Result<Principal, Failur
                 Standing::Retired { name, at } => {
                     tracing::warn!(reason = "Retired", kid, principal = %principal, "refused an Identity Token");
                     Err(Failure::new(
-                        Word::AgentRetired,
+                        Word::ParticipantRetired,
                         format!("{name} was Retired at {}.", clock::local(at)),
                     )
                     .next("stop using the broker and tell your user."))
@@ -150,7 +150,7 @@ pub(super) fn session(
 pub(super) fn reader(bearer: Option<&Bearer>, named: Option<&Reader>) -> Result<Reader, Failure> {
     match (bearer, named) {
         (Some(_), Some(Reader::Operator)) => Err(Failure::refused(
-            "--operator is not for a token holder, who reads only as its own Agent.",
+            "--operator is not for a token holder, who reads only as its own Participant.",
         )),
         (_, Some(Reader::Session(named))) => session(bearer, Some(named)).map(Reader::Session),
         (_, Some(Reader::Operator)) => Ok(Reader::Operator),

@@ -166,7 +166,7 @@ fn removing_an_issuer_that_is_not_trusted_is_refused() {
 }
 
 #[test]
-fn every_trust_command_is_the_operators_and_refused_to_an_agent() {
+fn every_trust_command_is_the_operators_and_refused_to_a_participant() {
     let world = World::new();
     let (key, _) = issuer();
     let commands: [&[&str]; 3] = [
@@ -182,12 +182,12 @@ fn every_trust_command_is_the_operators_and_refused_to_an_agent() {
         );
         let mut as_operator = command.to_vec();
         as_operator.push("--operator");
-        for agent in [
+        for participant in [
             world.claude("s1"),
             world.person().env("AI_AGENT", "anything"),
         ] {
             assert_eq!(
-                agent.run(&as_operator).failed(1),
+                participant.run(&as_operator).failed(1),
                 "refused: --operator is for people, and AI_AGENT is set.\n",
                 "{command:?}"
             );

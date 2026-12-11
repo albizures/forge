@@ -1,21 +1,16 @@
 //! A daemon in a temporary directory, and callers who run the real CLI against it.
 
-pub mod herdr;
 mod identity;
 mod process;
 mod proxy;
 mod recorder;
-mod shell;
 
-pub use herdr::FakeHerdr;
 pub use identity::{TestIssuer, principal};
 pub use process::DaemonProcess;
 pub use proxy::Proxy;
 pub use recorder::{body, post, record, refused_as_other_content};
-pub use shell::Shell;
 
 use forge_broker::{Build, Daemon, DaemonConfig, Failure, Invocation, Limits};
-use serde_json::json;
 use std::{
     collections::BTreeMap,
     ffi::OsString,
@@ -134,40 +129,16 @@ impl World {
         self.root.path().join("broker")
     }
 
-    /// What `agents` shows of the state of an Agent's Session, and its pane. It asks herdr.
-    #[track_caller]
-    pub fn state(&self, name: &str) -> (String, String) {
-        let listed = self.person().run(&["agents"]).ok();
-        let mut lines = listed.lines();
-        let head = lines.next().unwrap();
-        let row = lines
-            .find(|line| line.split_whitespace().next() == Some(name))
-            .unwrap_or_else(|| panic!("no {name}: {listed}"));
-        let cell = |from: &str, to: &str| {
-            let (from, to) = (head.find(from).unwrap(), head.find(to).unwrap());
-            row[from..to].trim().to_owned()
-        };
-        (cell("STATE", "ROUTE"), cell("ROUTE", "WAITING"))
-    }
-
-    #[track_caller]
-    pub fn assert_state(&self, name: &str, state: &str) {
-        let shown = self.state(name).0;
-        // Without the time.
-        let shown = shown.split_once(" at ").map_or(&*shown, |(shown, _)| shown);
-        assert_eq!(shown, state);
-    }
-
-    /// Returns once `agents` shows whether this Agent has a pending wait as expected.
+    /// Returns once `participants` shows whether this Participant has a pending wait as expected.
     #[track_caller]
     pub fn until_waiting(&self, name: &str, expected: bool) {
         let deadline = Instant::now() + Duration::from_secs(30);
         let expected = if expected { "yes" } else { "no" };
         loop {
-            let listed = self.person().run(&["agents"]).ok();
+            let listed = self.person().run(&["participants"]).ok();
             let shown = listed.lines().find_map(|line| {
                 let mut cells = line.split_whitespace();
-                (cells.next() == Some(name)).then(|| cells.nth_back(2).unwrap())
+                (cells.next() == Some(name)).then(|| cells.nth_back(1).unwrap())
             });
             if shown == Some(expected) {
                 return;
@@ -175,15 +146,6 @@ impl World {
             assert!(Instant::now() < deadline, "not {expected}: {listed}");
             std::thread::sleep(Duration::from_millis(5));
         }
-    }
-
-    /// Where a fake herdr of this World listens, and what its panes have in `HERDR_SOCKET_PATH`.
-    pub fn herdr_socket(&self) -> PathBuf {
-        self.root.path().join("herdr.sock")
-    }
-
-    pub fn herdr(&self) -> FakeHerdr {
-        FakeHerdr::new(&self.herdr_socket())
     }
 
     pub fn socket(&self) -> PathBuf {
@@ -230,64 +192,12 @@ impl World {
             .env("PI_SESSION_ID", session)
     }
 
-    /// The same in a pane of this World's herdr.
-    #[track_caller]
-    pub fn agent_in_herdr(&self, name: &str) -> Caller {
-        let agent = self
-            .claude(&format!("session-of-{name}"))
-            .in_herdr(&self.herdr_socket());
-        agent.run(&["register", "--name", name]).ok();
-        agent
-    }
-
-    /// The same in a workspace of it, from which it can Spawn into a directory that Claude trusts.
-    #[track_caller]
-    pub fn parent(&self, name: &str) -> Caller {
-        let work = self.root().join("work").canonicalize().unwrap();
-        self.trust_claude(
-            &json!({"projects": {work.to_str().unwrap(): {"hasTrustDialogAccepted": true}}}),
-        );
-        self.agent_in_herdr(name).env("HERDR_WORKSPACE_ID", "w1")
-    }
-
-    /// The directory that callers start in, with no links.
-    pub fn work(&self) -> String {
-        let work = self.root().join("work").canonicalize().unwrap();
-        work.to_str().unwrap().to_owned()
-    }
-
-    /// The Operator in a workspace of this World's herdr, where Claude trusts the directory.
-    pub fn operator(&self) -> Caller {
-        self.trust_claude(&json!({"projects": {self.work(): {"hasTrustDialogAccepted": true}}}));
-        self.person()
-            .in_herdr(&self.herdr_socket())
-            .env("HERDR_WORKSPACE_ID", "w1")
-    }
-
-    /// Writes what Claude keeps of the directories its user trusts.
-    pub fn trust_claude(&self, file: &serde_json::Value) {
-        std::fs::write(self.root().join(".claude.json"), file.to_string()).unwrap();
-    }
-
-    /// The fake herdr, with this shell in each new pane.
-    pub fn herdr_with(&self, shell: &Shell) -> FakeHerdr {
-        let herdr = self.herdr();
-        herdr.shell(shell);
-        herdr
-    }
-
-    /// The Child that this herdr was last asked to start, in its pane.
-    pub fn child(&self, herdr: &FakeHerdr) -> Caller {
-        self.claude(&herdr.chosen_session())
-            .in_herdr(&self.herdr_socket())
-    }
-
     /// A Claude Session registered under this Name.
     #[track_caller]
-    pub fn agent(&self, name: &str) -> Caller {
-        let agent = self.claude(&format!("session-of-{name}"));
-        agent.run(&["register", "--name", name]).ok();
-        agent
+    pub fn participant(&self, name: &str) -> Caller {
+        let participant = self.claude(&format!("session-of-{name}"));
+        participant.run(&["register", "--name", name]).ok();
+        participant
     }
 }
 
@@ -302,12 +212,6 @@ impl Caller {
     pub fn env(mut self, name: &str, value: impl Into<OsString>) -> Self {
         self.env.insert(name.into(), value.into());
         self
-    }
-
-    /// In a pane of the herdr that listens here.
-    pub fn in_herdr(self, socket: &Path) -> Self {
-        self.env("HERDR_SOCKET_PATH", socket)
-            .env("HERDR_PANE_ID", "w9:p9")
     }
 
     /// Points `FORGE_BROKER_DIR` at the directory of this socket, which must be `broker.sock`.
@@ -353,17 +257,6 @@ impl Caller {
         let mut command = self.command(args);
         let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
         Started(Some(command.spawn().unwrap()))
-    }
-
-    /// The same with this text on standard input.
-    pub fn start_input(&self, args: &[&str], input: &str) -> Started {
-        let mut command = self.command(args);
-        let command = command.stdin(Stdio::piped());
-        let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = command.spawn().unwrap();
-        let mut stdin = child.stdin.take().unwrap();
-        stdin.write_all(input.as_bytes()).unwrap();
-        Started(Some(child))
     }
 
     /// Runs the real binary with this text on standard input.
@@ -465,22 +358,6 @@ impl Drop for Started {
             let _ = child.kill();
             let _ = child.wait();
         }
-    }
-}
-
-/// Limits with which a second look after one that found nothing is enough for Ended.
-pub fn hasty() -> Limits {
-    Limits {
-        absence: Duration::ZERO,
-        ..Limits::default()
-    }
-}
-
-/// Limits with which a Spawn is given up on soon, but not before it can ask to start the agent.
-pub fn brief() -> Limits {
-    Limits {
-        spawn: Duration::from_secs(3),
-        ..Limits::default()
     }
 }
 

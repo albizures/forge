@@ -5,7 +5,6 @@ use crate::{
     failure::Failure,
     identity::Session,
     reference::{MessageRef, Reference},
-    wire::sighting::Sighting,
 };
 use serde::{Deserialize, Serialize};
 
@@ -19,8 +18,8 @@ pub(crate) struct Wait {
     pub(crate) targets: Vec<Reference>,
     /// How much of the caller's time is left.
     pub(crate) milliseconds: u64,
-    /// The Agent that waits, once an earlier attempt was told. It must be the same until the end.
-    pub(crate) agent: Option<String>,
+    /// The Participant that waits, once an earlier attempt was told. It must be the same until the end.
+    pub(crate) participant: Option<String>,
 }
 
 impl Wait {
@@ -30,22 +29,10 @@ impl Wait {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Event {
-    /// It is waiting, as the Agent with this UUID. Said at once and repeated.
-    Waiting { agent: String },
+    /// It is waiting, as the Participant with this UUID. Said at once and repeated.
+    Waiting { participant: String },
     /// The last one.
     Returned(Result<Waited, Failure>),
-}
-
-impl Waited {
-    /// Whether it is only that Sessions were observed to stop, which may have changed since.
-    pub(crate) fn is_ended(&self) -> bool {
-        match self {
-            Self::Problems(problems) => problems
-                .iter()
-                .all(|problem| matches!(problem.what, WhatProblem::Ended { .. })),
-            Self::Arrived(_) | Self::TimedOut { .. } => false,
-        }
-    }
 }
 
 /// Why a wait returned. Every reason is found in one state of the database.
@@ -93,12 +80,8 @@ pub(crate) enum WhatProblem {
         at: i64,
     },
     NoSession {
-        /// The Agent that its last Session acts as now.
+        /// The Participant that its last Session acts as now.
         acts_as: Option<String>,
-    },
-    /// Its Session was observed to stop, after it was last seen at this time.
-    Ended {
-        last_seen: i64,
     },
 }
 
@@ -108,6 +91,4 @@ pub(crate) struct Awaited {
     pub(crate) request: MessageRef,
     pub(crate) recipient: String,
     pub(crate) last_seen: i64,
-    /// What is known from herdr of the Recipient's Session.
-    pub(crate) sighting: Sighting,
 }

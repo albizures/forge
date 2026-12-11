@@ -1,11 +1,11 @@
-//! Which vendor and Session a caller is. The pane is never identity.
+//! Which vendor and Session a caller is.
 use crate::{
     failure::{Failure, Word},
     paths::Env,
 };
 use forge_identity::Principal;
 use serde::{Deserialize, Serialize};
-use std::{ffi::OsStr, fmt, path::Path};
+use std::{ffi::OsStr, fmt};
 
 /// Whose agent a Session belongs to.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -16,19 +16,6 @@ pub(crate) enum Vendor {
 }
 
 impl Vendor {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Claude => "claude",
-            Self::Pi => "pi",
-        }
-    }
-
-    pub(crate) fn parse(text: &str) -> Option<Self> {
-        [Self::Claude, Self::Pi]
-            .into_iter()
-            .find(|vendor| vendor.as_str() == text)
-    }
-
     /// Reads the vendor from what it puts in `AI_AGENT` for the shells it starts.
     fn from_ai_agent(value: &str) -> Option<Self> {
         let claude_version = value
@@ -134,9 +121,6 @@ pub(crate) struct Session {
     #[serde(deserialize_with = "vendor_only")]
     pub(crate) vendor: SessionKind,
     pub(crate) id: SessionId,
-    /// The socket of the herdr it runs in, as its environment says. The pane that says is never
-    /// used, since an agent that another started inherits it.
-    pub(crate) herdr: Option<String>,
 }
 
 /// Who reads. A caller is the Operator only by saying so.
@@ -186,15 +170,9 @@ impl Session {
             .to_str()
             .and_then(|id| SessionId::try_from(id.to_owned()).ok())
             .ok_or_else(|| no_identity(format!("{variable} does not hold a session ID.")))?;
-        let herdr = env
-            .get(OsStr::new("HERDR_SOCKET_PATH"))
-            .and_then(|socket| socket.to_str())
-            .filter(|socket| Path::new(socket).is_absolute())
-            .map(str::to_owned);
         Ok(Self {
             vendor: vendor.into(),
             id,
-            herdr,
         })
     }
 
@@ -218,7 +196,6 @@ impl Session {
             vendor: SessionKind::Token,
             // A Principal is a UUID, which is a session ID.
             id: SessionId(principal.to_string()),
-            herdr: None,
         }
     }
 }

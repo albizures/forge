@@ -107,10 +107,10 @@ fn a_request_without_a_token_is_refused_on_the_restricted_socket() {
     assert_eq!(
         refused,
         "no identity: no Identity Token was sent, and the Restricted Socket serves only requests that carry one.\n\
-         next: tell your user. Agents on the Restricted Socket need FORGE_IDENTITY set.\n"
+         next: tell your user. Participants on the Restricted Socket need FORGE_IDENTITY set.\n"
     );
     // Nothing was registered.
-    assert!(!world.person().run(&["agents"]).ok().contains("host"));
+    assert!(!world.person().run(&["participants"]).ok().contains("host"));
 }
 
 #[test]
@@ -191,24 +191,4 @@ fn the_operators_commands_are_refused_on_the_restricted_socket() {
     let holder = world.token_holder(&issuer.token(&principal()));
     let refused = holder.run(&["trust", "list", "--operator"]).failed(1);
     assert!(refused.contains("not for a token holder"), "{refused}");
-}
-
-#[test]
-fn a_token_holder_cannot_spawn_on_either_socket() {
-    let issuer = TestIssuer::new();
-    let world = World::restricted(&issuer);
-    let token = issuer.token(&principal());
-    let parent = world.parent("planner");
-    for holder in [
-        world
-            .token_holder(&token)
-            .in_herdr(&world.herdr_socket())
-            .env("HERDR_WORKSPACE_ID", "w1")
-            .env("AI_AGENT", "claude-code_2-1-333_agent")
-            .env("CLAUDE_CODE_SESSION_ID", "s-holder"),
-        parent.env("FORGE_IDENTITY", token.as_str()),
-    ] {
-        let refused = holder.run_input(&["spawn", "claude"], "Look.").failed(1);
-        assert!(refused.contains("not for a token holder"), "{refused}");
-    }
 }

@@ -79,7 +79,7 @@ fn an_empty_directory_and_a_current_database_are_left_as_they_are() {
     assert_eq!(tree(&directory), before);
 }
 
-/// A stopped World whose database holds Agents of these Names, and its directory.
+/// A stopped World whose database holds Participants of these Names, and its directory.
 fn stopped_with(names: &[&str]) -> World {
     let mut world = World::new();
     for name in names {
@@ -184,10 +184,10 @@ fn a_newer_database_is_set_aside_and_the_newest_openable_backup_put_in_its_place
 
     // The next daemon runs on the restored database, and leaves what was set aside alone.
     let daemon = world.daemon_process();
-    let agents = world.person().run(&["agents"]).ok();
+    let participants = world.person().run(&["participants"]).ok();
     assert!(
-        agents.contains("planner") && agents.contains("coder"),
-        "{agents}"
+        participants.contains("planner") && participants.contains("coder"),
+        "{participants}"
     );
     daemon.terminate().failed(0);
     assert_eq!(tree(&set_aside), aside);

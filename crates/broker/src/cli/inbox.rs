@@ -3,10 +3,7 @@ use crate::{
     clock,
     identity::Session,
     paths::printable,
-    wire::{
-        inbox::{Inbox, Listed, OpenCall, UnreadConversation},
-        sighting::Sighting,
-    },
+    wire::inbox::{Inbox, Listed, OpenCall, UnreadConversation},
 };
 use std::io::{self, Write};
 
@@ -53,28 +50,17 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     writeln!(out)?;
     let (unanswerable, awaited): (Vec<_>, Vec<_>) =
         awaited.into_iter().partition(|call| call.other_retired);
-    let (ended, awaited): (Vec<_>, Vec<_>) = awaited
-        .into_iter()
-        .partition(|call| matches!(call.sighting, Sighting::Ended { .. }));
-    let rows: Vec<Cells> = awaited.iter().map(awaited_row).collect();
-    let what_to_do = format!(", with: {}", wait::long(vendor, "<request>"));
+    let rows: Vec<Cells> = awaited.iter().map(call_row).collect();
+    let what_to_do = format!(
+        ", with: {}",
+        wait::long(vendor, "<request>", wait::SUGGESTED)
+    );
     print("you await a Reply", &what_to_do, &rows, args.all, out)?;
     if !unanswerable.is_empty() && !args.retired {
         writeln!(
             out,
             "  and {} whose Recipient is Retired; add --retired",
             unanswerable.len()
-        )?;
-    }
-    if !ended.is_empty() {
-        let rows: Vec<Cells> = ended.iter().map(awaited_row).collect();
-        writeln!(out)?;
-        print(
-            "will not be answered unless the Session returns",
-            "; the full text: forge-broker read <request>",
-            &rows,
-            args.all,
-            out,
         )?;
     }
     if unanswerable.is_empty() || !args.retired {
@@ -92,7 +78,7 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     Ok(())
 }
 
-/// What it is about, the other Agent, and the rest.
+/// What it is about, the other Participant, and the rest.
 type Cells = [String; 3];
 
 fn unread_row(row: &UnreadConversation) -> Cells {
@@ -120,21 +106,6 @@ fn owed_row(call: &OpenCall) -> Cells {
     if call.unread {
         cells[2].push_str("  [unread]");
     }
-    cells
-}
-
-fn awaited_row(call: &OpenCall) -> Cells {
-    let mut cells = call_row(call);
-    let note = match call.sighting {
-        Sighting::Unknown | Sighting::Seen { .. } => return cells,
-        Sighting::NotFound { since } => format!("not found in herdr at {}", clock::local(since)),
-        Sighting::Ended { last_seen } => {
-            format!("ended-without-reply, last seen {}", clock::local(last_seen))
-        }
-    };
-    cells[2].push_str("  [");
-    cells[2].push_str(&note);
-    cells[2].push(']');
     cells
 }
 

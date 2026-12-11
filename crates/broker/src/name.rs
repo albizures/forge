@@ -1,8 +1,8 @@
-//! The short labels Agents go by.
+//! The short labels Participants go by.
 use crate::{failure::Failure, identity::SessionKind};
 use std::fmt;
 
-/// A Name an Agent may have.
+/// A Name a Participant may have.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Name(String);
 

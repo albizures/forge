@@ -149,7 +149,7 @@ npx skills add mattpocock/skills --skill grill-me writing-for-agents improve-cod
 | [spec](skills/spec/SKILL.md) | Publish a Spec and plan it into a linear chain of Tasks, or add missing Tasks to its plan. Requires the `forge-records` skill. |
 | [grilling](skills/grilling/SKILL.md) | Stress-test a plan or idea through structured questions and explicit decisions. |
 | [forge-crew](skills/forge-crew/SKILL.md) | Start, check and stop other coding agents in a herdr tab or headless, on the host or in a Workshop, and hand them work over the broker. Requires an installed [forge-crew](crates/crew/README.md), and the `forge-broker` skill for the hand-off. |
-| [forge-broker](skills/forge-broker/SKILL.md) | Exchange Messages with other running coding agents and spawn new ones. Requires an installed [forge-broker](crates/broker/README.md). |
+| [forge-broker](skills/forge-broker/SKILL.md) | Exchange Messages with other running coding agents. Requires an installed [forge-broker](crates/broker/README.md). |
 | [domain-modeling](skills/domain-modeling/SKILL.md) | Clarify domain terminology, maintain a glossary, and record architectural decisions. |
 | [review-implementation](skills/review-implementation/SKILL.md) | Review a Task's changes against what the Task and its Spec asked for. |
 | [review-coding-standards](skills/review-coding-standards/SKILL.md) | Review code changes against the project's coding standards. |

@@ -5,14 +5,10 @@ use crate::build::Build;
 use clap::CommandFactory;
 use std::collections::BTreeSet;
 
-const DOCUMENTS: [(&str, &str); 3] = [
+const DOCUMENTS: [(&str, &str); 2] = [
     (
         "skills/forge-broker/SKILL.md",
         include_str!("../../../../skills/forge-broker/SKILL.md"),
-    ),
-    (
-        "skills/forge-broker/SPAWN.md",
-        include_str!("../../../../skills/forge-broker/SPAWN.md"),
     ),
     ("crates/broker/README.md", include_str!("../../README.md")),
 ];
@@ -145,7 +141,7 @@ fn documented_commands_parse() {
 
 #[test]
 fn the_daemon_and_contract_commands_are_documented() {
-    let documented = examples(DOCUMENTS[2].1).unwrap();
+    let documented = examples(DOCUMENTS[1].1).unwrap();
     for group in ["daemon", "contract"] {
         for command in Cli::command()
             .find_subcommand(group)
@@ -162,6 +158,33 @@ fn the_daemon_and_contract_commands_are_documented() {
             );
         }
     }
+}
+
+#[test]
+fn no_document_describes_what_the_broker_no_longer_does() {
+    let glossary = ("crates/broker/CONTEXT.md", include_str!("../../CONTEXT.md"));
+    for (name, document) in DOCUMENTS.into_iter().chain([glossary]) {
+        // The broker's terms are capitalised; the glossary may still tell to avoid "route".
+        for gone in [
+            "Spawn",
+            "spawn",
+            "herdr",
+            "Ended",
+            "Route",
+            "Instructions",
+            "Parent",
+            "Child",
+            "--timeout 12h",
+        ] {
+            assert!(!document.contains(gone), "{name} names {gone}");
+        }
+    }
+}
+
+#[test]
+fn the_skill_names_no_tool_that_starts_agents() {
+    let skill = DOCUMENTS[0].1.to_lowercase();
+    assert!(!skill.contains("crew"), "{skill}");
 }
 
 #[test]
@@ -200,5 +223,5 @@ fn commands_are_found_and_a_document_that_hides_some_is_refused() {
     }
     let nonsense = ["forge-broker", "nonsense"].map(str::to_owned);
     assert!(is_command(&nonsense).is_err());
-    assert!(is_command(&["forge-broker", "spawn", "--help"].map(str::to_owned)).is_ok());
+    assert!(is_command(&["forge-broker", "send", "--help"].map(str::to_owned)).is_ok());
 }

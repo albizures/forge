@@ -2,7 +2,7 @@
 use crate::support::World;
 
 #[test]
-fn a_registered_agent_is_listed() {
+fn a_registered_participant_is_listed() {
     let world = World::new();
     let registered = world
         .claude("session-1")
@@ -12,23 +12,14 @@ fn a_registered_agent_is_listed() {
         registered,
         "registered as planner\nnext: forge-broker inbox\n"
     );
-    let listed = world.person().run(&["agents"]).ok();
+    let listed = world.person().run(&["participants"]).ok();
     let rows: Vec<Vec<&str>> = listed
         .lines()
         .map(|line| line.split_whitespace().collect())
         .collect();
     assert_eq!(
         rows[0],
-        [
-            "NAME",
-            "VENDOR",
-            "SEEN",
-            "STATE",
-            "ROUTE",
-            "WAITING",
-            "PARENT",
-            "DIRECTORY"
-        ]
+        ["NAME", "VENDOR", "SEEN", "SESSION", "WAITING", "DIRECTORY"]
     );
     assert_eq!(rows.len(), 2, "{listed}");
     assert_eq!(rows[1][..2], ["planner", "claude"]);
@@ -37,7 +28,7 @@ fn a_registered_agent_is_listed() {
         Some(&world.root().join("work").to_str().unwrap())
     );
     // The time it was last seen, after a date if that was not today.
-    let seen = rows[1][rows[1].len() - 6];
+    let seen = rows[1][rows[1].len() - 4];
     assert!(seen.len() == 5 && seen.as_bytes()[2] == b':', "{seen}");
 }
 
@@ -60,23 +51,23 @@ fn a_name_is_generated_when_none_is_given() {
                 .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit()),
             "{name}"
         );
-        world.person().run(&["agents", name]).ok();
+        world.person().run(&["participants", name]).ok();
     }
 }
 
 #[test]
 fn registering_again_prints_the_name_and_changes_nothing() {
     let world = World::new();
-    let agent = world.claude("s1");
-    agent.run(&["register", "--name", "planner"]).ok();
-    let elsewhere = agent.clone().in_directory(world.root());
+    let participant = world.claude("s1");
+    participant.run(&["register", "--name", "planner"]).ok();
+    let elsewhere = participant.clone().in_directory(world.root());
     for args in [&["register"][..], &["register", "--name", "planner"]] {
         assert_eq!(
             elsewhere.run(args).ok(),
             "registered as planner (already)\n"
         );
     }
-    let listed = world.person().run(&["agents"]).ok();
+    let listed = world.person().run(&["participants"]).ok();
     assert_eq!(listed.lines().count(), 2, "{listed}");
     let directory = world.root().join("work");
     assert!(listed.trim_end().ends_with(directory.to_str().unwrap()));
@@ -85,13 +76,15 @@ fn registering_again_prints_the_name_and_changes_nothing() {
 #[test]
 fn a_different_name_is_refused() {
     let world = World::new();
-    let agent = world.claude("s1");
-    agent.run(&["register", "--name", "planner"]).ok();
+    let participant = world.claude("s1");
+    participant.run(&["register", "--name", "planner"]).ok();
     assert_eq!(
-        agent.run(&["register", "--name", "reviewer"]).failed(1),
+        participant
+            .run(&["register", "--name", "reviewer"])
+            .failed(1),
         "refused: this Session is already planner. There is no renaming.\n"
     );
-    world.person().run(&["agents", "reviewer"]).failed(1);
+    world.person().run(&["participants", "reviewer"]).failed(1);
 }
 
 #[test]
@@ -110,7 +103,7 @@ fn a_taken_name_is_refused_with_when_its_holder_was_last_seen() {
         "{refused}"
     );
     assert!(refused.contains(&format!(" in {}", world.root().join("work").display())));
-    let listed = world.person().run(&["agents"]).ok();
+    let listed = world.person().run(&["participants"]).ok();
     assert_eq!(listed.lines().count(), 2, "{listed}");
 }
 
@@ -150,7 +143,7 @@ fn names_follow_the_rules() {
             .failed(1);
         assert!(refused.starts_with("refused: "), "{name}: {refused}");
     }
-    let listed = world.person().run(&["agents"]).ok();
+    let listed = world.person().run(&["participants"]).ok();
     assert_eq!(listed.lines().count(), 9, "{listed}");
 }
 
@@ -174,7 +167,7 @@ fn one_of_several_racing_for_a_name_gets_it() {
 }
 
 #[test]
-fn a_resumed_session_is_the_same_agent_after_a_daemon_restart() {
+fn a_resumed_session_is_the_same_participant_after_a_daemon_restart() {
     let mut world = World::new();
     world
         .claude("s1")

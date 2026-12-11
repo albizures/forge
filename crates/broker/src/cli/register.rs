@@ -4,7 +4,7 @@ use crate::{
     failure::Failure,
     identity::Session,
     ids,
-    wire::register::{Change, Previous, Register, Running, Wanted},
+    wire::register::{Change, Previous, Register, Wanted},
 };
 use std::io::{self, Write};
 
@@ -15,11 +15,11 @@ pub(super) struct Args {
     #[arg(long)]
     name: Option<String>,
 
-    /// Become the existing Agent with this Name, as after /clear
+    /// Become the existing Participant with this Name, as after /clear
     #[arg(long = "continue", value_name = "NAME")]
     continued: Option<String>,
 
-    /// Retire the Agent with this Name and take the Name for a new one
+    /// Retire the Participant with this Name and take the Name for a new one
     #[arg(long, value_name = "NAME")]
     replace: Option<String>,
 }
@@ -55,7 +55,7 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         Change::Replaced(previous) => {
             writeln!(
                 out,
-                "registered as {name}, a new Agent; the old {name} is Retired"
+                "registered as {name}, a new Participant; the old {name} is Retired"
             )?;
             lost(out, previous, "unregistered")?;
         }
@@ -67,24 +67,14 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     Ok(())
 }
 
-/// Names the Session that lost the Name, and what is known about it.
+/// Names the Session that lost the Name, and when it was last seen.
 fn lost(out: &mut dyn Write, previous: Option<Previous>, now: &str) -> io::Result<()> {
-    let Some(Previous {
-        session,
-        last_seen,
-        running,
-    }) = previous
-    else {
+    let Some(Previous { session, last_seen }) = previous else {
         return Ok(());
-    };
-    let running = match running {
-        Running::Unknown => "unknown whether it is still running",
-        Running::Shown => "herdr shows it, so it may still run",
-        Running::NotFound => "not found in herdr",
     };
     writeln!(
         out,
-        "Session {session} is {now} (last seen {}; {running})",
+        "Session {session} is {now} (last seen {})",
         clock::local(last_seen)
     )
 }

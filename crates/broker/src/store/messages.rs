@@ -1,7 +1,7 @@
 //! Messages as they are stored, whatever they are to a Call.
 use super::{
     Abort,
-    agents::{Acting, Recipient, parsed, unknown_value},
+    participants::{Acting, Recipient, parsed, unknown_value},
 };
 use crate::{
     body::Body,
@@ -57,7 +57,7 @@ impl New<'_> {
     pub(super) fn attention(&self, waits: &Waits) -> Attention {
         if !self.recipient.has_session {
             Attention::NoSession
-        } else if waits.cover(&self.recipient.agent, self.message.conversation) {
+        } else if waits.cover(&self.recipient.participant, self.message.conversation) {
             Attention::Waiting
         } else {
             Attention::NotWaiting
@@ -84,7 +84,7 @@ impl New<'_> {
                 self.id,
                 conversation.0,
                 number,
-                &self.sender.agent,
+                &self.sender.participant,
                 self.sender.session,
                 self.body.as_str(),
                 self.sent_at,
@@ -95,12 +95,12 @@ impl New<'_> {
             ),
         )?;
         transaction.execute(
-            "INSERT INTO recipients (message, conversation, agent_id, had_session)
+            "INSERT INTO recipients (message, conversation, participant_id, had_session)
              VALUES (?1, ?2, ?3, ?4)",
             (
                 self.id,
                 conversation.0,
-                &self.recipient.agent,
+                &self.recipient.participant,
                 self.recipient.has_session,
             ),
         )?;
@@ -124,11 +124,11 @@ pub(super) fn stored(transaction: &Transaction<'_>, id: &str) -> rusqlite::Resul
     transaction
         .query_row(
             &format!(
-                "SELECT messages.conversation, number, sender, body, sender_unread, agents.id, name,
+                "SELECT messages.conversation, number, sender, body, sender_unread, participants.id, name,
                      had_session, {KIND}
                  FROM messages
                  JOIN recipients ON recipients.message = messages.id
-                 JOIN agents ON agents.id = recipients.agent_id
+                 JOIN participants ON participants.id = recipients.participant_id
                  WHERE messages.id = ?1"
             ),
             [id],
@@ -171,7 +171,7 @@ impl Stored {
         same_target: bool,
     ) -> Result<(), Failure> {
         if same_target
-            && self.sender == sender.agent
+            && self.sender == sender.participant
             && self.kind == kind
             && self.body == body.as_str()
         {

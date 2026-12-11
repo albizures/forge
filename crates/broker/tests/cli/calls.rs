@@ -4,15 +4,15 @@ use crate::support::{Caller, Proxy, World, untimed};
 #[test]
 fn a_request_is_marked_and_may_open_or_continue_a_conversation() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     assert_eq!(
         planner
             .run_input(&["send", "reviewer", "--request"], "Review it.")
             .ok(),
         "sent c1.1 to reviewer as a Request, opening Conversation c1\n\
          reviewer is not waiting right now; it will see this when it next checks.\n\
-         next: forge-broker wait c1.1 --timeout 12h (run in the background)\n"
+         next: forge-broker wait c1.1 --timeout 30m (run in the background)\n"
     );
     assert_eq!(
         planner
@@ -20,7 +20,7 @@ fn a_request_is_marked_and_may_open_or_continue_a_conversation() {
             .ok(),
         "sent c1.2 to reviewer as a Request\n\
          reviewer is not waiting right now; it will see this when it next checks.\n\
-         next: forge-broker wait c1.2 --timeout 12h (run in the background)\n"
+         next: forge-broker wait c1.2 --timeout 30m (run in the background)\n"
     );
     reviewer.send("c1", "Both?");
     assert_eq!(
@@ -29,7 +29,7 @@ fn a_request_is_marked_and_may_open_or_continue_a_conversation() {
             .ok(),
         "sent c1.4 to planner as a Request\n\
          planner is not waiting right now; it will see this when it next checks.\n\
-         next: forge-broker read c1 (2 unread), then forge-broker wait c1.4 --timeout 12h (run in the background)\n"
+         next: forge-broker read c1 (2 unread), then forge-broker wait c1.4 --timeout 30m (run in the background)\n"
     );
     let printed = untimed(&world.person().run(&["read", "c1", "--operator"]).ok());
     assert_eq!(
@@ -44,8 +44,8 @@ fn a_request_is_marked_and_may_open_or_continue_a_conversation() {
 #[test]
 fn a_reply_settles_its_call_with_an_outcome() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     planner.request("reviewer", "Review it.");
     planner.request("c1", "And this.");
     reviewer.run(&["read", "c1"]).ok();
@@ -75,13 +75,13 @@ fn a_reply_settles_its_call_with_an_outcome() {
 #[test]
 fn several_calls_are_open_at_once_in_both_directions() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     planner.request("reviewer", "First.");
     reviewer.request("c1", "Second.");
     planner.request("c1", "Third.");
-    for agent in [&planner, &reviewer] {
-        agent.run(&["read", "c1"]).ok();
+    for participant in [&planner, &reviewer] {
+        participant.run(&["read", "c1"]).ok();
     }
     reviewer.run_input(&["reply", "c1.3"], "Done.").ok();
     planner.run(&["read", "c1"]).ok();
@@ -99,8 +99,8 @@ fn several_calls_are_open_at_once_in_both_directions() {
 #[test]
 fn a_question_may_come_before_the_reply_which_waits_for_the_answer_to_be_read() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     planner.request("reviewer", "Review it.");
     let unread = |count: usize| {
         format!(
@@ -137,9 +137,9 @@ fn a_question_may_come_before_the_reply_which_waits_for_the_answer_to_be_read() 
 #[test]
 fn only_the_recipient_replies_and_only_to_a_request() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
-    let other = world.agent("other");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
+    let other = world.participant("other");
     planner.request("reviewer", "Review it.");
     planner.send("c1", "Not urgent.");
     reviewer.run(&["read", "c1"]).ok();
@@ -189,8 +189,8 @@ fn only_the_recipient_replies_and_only_to_a_request() {
 #[test]
 fn a_second_reply_is_refused_and_shows_the_first() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     planner.request("reviewer", "Review it.");
     reviewer.run(&["read", "c1"]).ok();
     reviewer
@@ -207,10 +207,10 @@ fn a_second_reply_is_refused_and_shows_the_first() {
 }
 
 #[test]
-fn a_reply_needs_an_agent_and_a_body() {
+fn a_reply_needs_a_participant_and_a_body() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     planner.request("reviewer", "Review it.");
     reviewer.run(&["read", "c1"]).ok();
     for (body, expected) in [
@@ -240,8 +240,8 @@ fn a_reply_needs_an_agent_and_a_body() {
 #[test]
 fn of_two_racing_replies_one_is_stored_and_the_other_shows_it() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     for number in 1..=8 {
         let conversation = format!("c{number}");
         let target = planner.request("reviewer", "Review it.");
@@ -281,8 +281,8 @@ fn of_two_racing_replies_one_is_stored_and_the_other_shows_it() {
 #[test]
 fn a_reply_racing_an_incoming_message_is_stored_before_it_or_refused() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     for number in 1..=8 {
         let conversation = format!("c{number}");
         let target = planner.request("reviewer", "Review it.");
@@ -308,8 +308,8 @@ fn a_reply_racing_an_incoming_message_is_stored_before_it_or_refused() {
 #[test]
 fn a_message_that_arrives_once_the_reply_is_on_its_way_refuses_it() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     let target = planner.request("reviewer", "Review it.");
     reviewer.run(&["read", "c1"]).ok();
     let socket = world.side_socket("proxy");
@@ -332,15 +332,15 @@ fn a_message_that_arrives_once_the_reply_is_on_its_way_refuses_it() {
 #[test]
 fn reading_names_the_replies_owed() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     planner.request("reviewer", "Review it.");
     reviewer.request("c1", "Why?");
     planner.send("c1", "Not urgent.");
     planner.request("reviewer", "Elsewhere.");
     let owed = "you owe a Reply to c1.1\n\
                 next: do it, then forge-broker reply c1.1; to ask first, forge-broker send c1, \
-         then forge-broker wait c1 --timeout 12h (run in the background)\n";
+         then forge-broker wait c1 --timeout 30m (run in the background)\n";
     let message = "--- c1.1  Request from planner  TIME\n  Review it.\n\n";
     let rest = "--- c1.3  Message from planner  TIME\n  Not urgent.\n\n";
     assert_eq!(
@@ -366,7 +366,7 @@ fn reading_names_the_replies_owed() {
         printed.ends_with(
             "you owe a Reply to c1.1, c1.4\n\
              next: do it, then forge-broker reply c1.1; to ask first, forge-broker send c1, \
-         then forge-broker wait c1 --timeout 12h (run in the background)\n"
+         then forge-broker wait c1 --timeout 30m (run in the background)\n"
         ),
         "{printed}"
     );
@@ -382,8 +382,8 @@ fn reading_names_the_replies_owed() {
 #[test]
 fn the_replies_owed_are_named_once_nothing_more_is_unread() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     planner.request("reviewer", "Number 1.");
     for number in 2..=21 {
         planner.request("c1", &format!("Number {number}."));

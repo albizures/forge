@@ -9,12 +9,10 @@ CREATE TABLE registrations (
     wanted_name TEXT,
     name TEXT NOT NULL,
     change TEXT NOT NULL CHECK (change IN ('already', 'new', 'continued', 'replaced')),
-    -- The Name of the Agent that the Session acted as before.
+    -- The Name of the Participant that the Session acted as before.
     left_name TEXT,
-    -- The period of the Session that lost the Name, which is closed, and whether it appeared to run.
+    -- The period of the Session that lost the Name, which is closed.
     previous INTEGER REFERENCES sessions (id),
-    previous_running TEXT CHECK (previous_running IN ('unknown', 'shown', 'not_found')),
     CHECK (wanted = 'new' OR wanted_name IS NOT NULL),
-    CHECK ((previous IS NULL) = (previous_running IS NULL)),
     CHECK (previous IS NULL OR change IN ('continued', 'replaced'))
 ) STRICT;

@@ -47,7 +47,7 @@ fn a_second_daemon_is_refused_and_the_first_goes_on() {
         ran.failed(1),
         "refused: a daemon already runs in this directory.\n"
     );
-    world.person().run(&["agents"]).ok();
+    world.person().run(&["participants"]).ok();
 }
 
 /// A daemon directory, in the World's root, whose socket path is this many bytes long.
@@ -101,7 +101,7 @@ fn a_stale_socket_is_replaced() {
             .is_socket()
     );
     world.start(Limits::default());
-    world.person().run(&["agents"]).ok();
+    world.person().run(&["participants"]).ok();
 }
 
 #[test]
@@ -142,7 +142,7 @@ fn a_stopped_daemon_leaves_no_socket_and_another_can_start() {
     world.stop();
     assert!(!world.socket().exists());
     world.start(Limits::default());
-    world.person().run(&["agents"]).ok();
+    world.person().run(&["participants"]).ok();
 }
 
 #[test]
@@ -169,10 +169,16 @@ fn the_default_directory_is_in_the_home_directory_whatever_the_environment() {
             let planner = planner.env("CLAUDE_CODE_SESSION_ID", "s1");
             planner.run(&["register", "--name", "planner"]).ok();
         }
-        assert!(person.run(&["agents"]).ok().contains("planner"));
+        assert!(person.run(&["participants"]).ok().contains("planner"));
         daemon.terminate().failed(0);
     }
-    assert!(!elsewhere.person().run(&["agents"]).ok().contains("planner"));
+    assert!(
+        !elsewhere
+            .person()
+            .run(&["participants"])
+            .ok()
+            .contains("planner")
+    );
 }
 
 #[test]
@@ -193,13 +199,19 @@ fn forge_broker_dir_chooses_the_directory_of_every_command_and_the_daemon() {
         .env("FORGE_BROKER_DIR", &chosen)
         .env("BROKER_SOCKET", elsewhere.socket());
     planner.run(&["register", "--name", "planner"]).ok();
-    assert!(person.run(&["agents"]).ok().contains("planner"));
-    assert!(!elsewhere.person().run(&["agents"]).ok().contains("planner"));
+    assert!(person.run(&["participants"]).ok().contains("planner"));
+    assert!(
+        !elsewhere
+            .person()
+            .run(&["participants"])
+            .ok()
+            .contains("planner")
+    );
     // A relative one is taken from the current directory, as any path is.
     let relative = world
         .claude("s1")
         .env("FORGE_BROKER_DIR", "../chosen")
-        .run(&["agents"])
+        .run(&["participants"])
         .ok();
     assert!(relative.contains("planner"), "{relative}");
 }
@@ -216,7 +228,7 @@ fn without_forge_broker_dir_or_home_nothing_says_where_the_daemon_is() {
         if let Some(empty) = unset {
             nobody = nobody.env("FORGE_BROKER_DIR", empty);
         }
-        let failed = nobody.run(&["agents"]).failed(6);
+        let failed = nobody.run(&["participants"]).failed(6);
         assert!(failed.contains("FORGE_BROKER_DIR"), "{failed}");
         let refused = nobody.run(&["daemon", "run"]).failed(1);
         assert!(refused.contains("FORGE_BROKER_DIR"), "{refused}");
@@ -243,7 +255,7 @@ fn no_daemon_is_unavailable_after_5_seconds() {
 fn a_daemon_that_starts_in_time_is_found() {
     let mut world = World::without_daemon();
     let caller = world.person();
-    let command = std::thread::spawn(move || caller.run(&["agents"]));
+    let command = std::thread::spawn(move || caller.run(&["participants"]));
     world.start(Limits::default());
     command.join().unwrap().ok();
 }
@@ -258,7 +270,7 @@ fn why_a_socket_cannot_be_used_is_told() {
         silence: Duration::from_millis(300),
         ..short()
     };
-    for args in [&["agents"][..], &["wait"]] {
+    for args in [&["participants"][..], &["wait"]] {
         assert_eq!(
             person.run_with(limits, args).failed(6),
             "broker unavailable: no answer on ~/file/broker.sock for 300ms (Not a directory (os error 20)).\n\
@@ -275,7 +287,7 @@ fn a_daemon_that_never_answers_is_unavailable() {
     let failed = world
         .person()
         .through(&socket)
-        .run_with(short(), &["agents"])
+        .run_with(short(), &["participants"])
         .failed(6);
     // As long as its answer was waited for, and not only until it was reached.
     assert_eq!(

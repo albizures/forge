@@ -1,15 +1,13 @@
 //! What the CLI and the daemon say to each other. The CLI is the only supported client, so this
 //! is no public contract; an incompatible change raises the protocol number.
-pub(crate) mod agents;
 pub(crate) mod block;
 pub(crate) mod inbox;
+pub(crate) mod participants;
 pub(crate) mod read;
 pub(crate) mod register;
 pub(crate) mod reply;
 pub(crate) mod retire;
 pub(crate) mod send;
-pub(crate) mod sighting;
-pub(crate) mod spawn;
 pub(crate) mod status;
 pub(crate) mod trust;
 pub(crate) mod wait;

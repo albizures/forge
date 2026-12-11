@@ -1,5 +1,5 @@
-//! What an Agent has yet to see to.
-use super::{Store, agents, calls, conversations::UNREAD};
+//! What a Participant has yet to see to.
+use super::{Store, calls, conversations::UNREAD, participants};
 use crate::{
     clock,
     failure::Failure,
@@ -16,27 +16,30 @@ impl Store {
     pub(crate) fn inbox(&self, session: &Session) -> Result<Listed, Failure> {
         let now = clock::now()?;
         self.command(session, now, |transaction| {
-            let acting = agents::registered(transaction, session, now)?;
+            let acting = participants::registered(transaction, session, now)?;
             Ok(Listed {
-                unread: unread(transaction, &acting.agent)?,
-                owed: calls::owed(transaction, &acting.agent, None)?,
-                awaited: calls::awaited(transaction, &acting.agent)?,
+                unread: unread(transaction, &acting.participant)?,
+                owed: calls::owed(transaction, &acting.participant, None)?,
+                awaited: calls::awaited(transaction, &acting.participant)?,
                 name: acting.name,
             })
         })
     }
 }
 
-fn unread(transaction: &Transaction<'_>, agent: &str) -> rusqlite::Result<Vec<UnreadConversation>> {
+fn unread(
+    transaction: &Transaction<'_>,
+    participant: &str,
+) -> rusqlite::Result<Vec<UnreadConversation>> {
     transaction
         // With min(), SQLite takes the other columns from the row that has the minimum.
         .prepare(&format!(
             "SELECT messages.conversation, name, count(*), body, min(number) FROM {UNREAD}
-             JOIN agents ON agents.id = sender
-             WHERE participants.agent_id = ?1
+             JOIN participants ON participants.id = sender
+             WHERE conversation_participants.participant_id = ?1
              GROUP BY messages.conversation ORDER BY messages.conversation"
         ))?
-        .query_map([agent], |row| {
+        .query_map([participant], |row| {
             let body: String = row.get(3)?;
             Ok(UnreadConversation {
                 conversation: ConversationRef(row.get(0)?),

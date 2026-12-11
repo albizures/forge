@@ -90,7 +90,7 @@ impl Client {
             while let Some(end) = unfinished.iter().position(|byte| *byte == b'\n') {
                 let line: Vec<u8> = unfinished.drain(..=end).collect();
                 match serde_json::from_slice(&line).map_err(|_| Attempt::Foreign)? {
-                    Event::Waiting { agent } => wait.agent = Some(agent),
+                    Event::Waiting { participant } => wait.participant = Some(participant),
                     Event::Returned(result) => return Ok(result),
                 }
                 *heard = Instant::now();

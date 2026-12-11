@@ -313,7 +313,8 @@ fn the_skill_keeps_its_commands_and_warnings() {
         "**Only when asked.**",
         "hello: label",
         "--terminal headless",
-        "result from start",
+        "result from lint",
+        "no `$VAR`",
         "--timeout 30m",
         "forge-crew show s12",
         "--as <principal>",
@@ -329,6 +330,98 @@ fn the_skill_keeps_its_commands_and_warnings() {
     }
     assert_eq!(state_wording(&skill), Ok(()));
     assert!(!skill.contains("[?]"));
+}
+
+/// The commands a Child runs from the prompts of the `forge-crew start` templates in a document:
+/// the code in the prompt's text, its indented lines, and the bodies of their heredocs. Returns
+/// each with its line, or an error when a prompt has no end.
+fn child_commands(document: &str) -> Result<Vec<(usize, String)>, String> {
+    let mut found = Vec::new();
+    let mut lines = (1..).zip(document.lines());
+    while let Some((_, text)) = lines.next() {
+        let Some((command, end)) = text.trim().split_once(" <<") else {
+            continue;
+        };
+        if command.split_whitespace().next() != Some(PROGRAM) {
+            continue;
+        }
+        let end = end.trim_start_matches('-').trim_matches('\'');
+        let mut nested: Option<String> = None;
+        loop {
+            let Some((line, text)) = lines.next() else {
+                return Err(format!("a prompt without its end {end}"));
+            };
+            let trimmed = text.trim();
+            if nested.as_deref() == Some(trimmed) {
+                nested = None;
+            } else if nested.is_some() {
+                found.push((line, text.to_owned()));
+            } else if trimmed == end {
+                break;
+            } else if text.starts_with(char::is_whitespace) {
+                if let Some((_, inner)) = trimmed.split_once("<<") {
+                    let inner = inner.trim_start_matches('-').trim();
+                    nested = Some(inner.trim_matches(['\'', '"']).to_owned());
+                }
+                found.push((line, trimmed.to_owned()));
+            } else {
+                for code in text.split('`').skip(1).step_by(2) {
+                    found.push((line, code.to_owned()));
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Whether the shell would change something in a Child's command before running it: a variable,
+/// a command substitution, or a heredoc whose end is not quoted. Claude Code's permission check
+/// asks a person about such a command even when its program is allowed, and a headless Child has
+/// nobody to ask.
+fn expands(command: &str) -> bool {
+    let unquoted_heredoc = command
+        .split_once("<<")
+        .is_some_and(|(_, end)| !end.trim_start_matches('-').trim_start().starts_with('\''));
+    command.contains(['$', '`']) || unquoted_heredoc
+}
+
+#[test]
+fn a_child_command_that_expands_is_found() {
+    let template = "```sh\n\
+         forge-crew start claude --label lint --prompt-file - <<'EOF'\n\
+         Run `forge-broker register --name lint`, then send it:\n\
+         \x20 forge-broker send <you> <<X\n\
+         \x20 result from start $FORGE_CREW_START\n\
+         \x20 X\n\
+         Then `forge-broker wait $(cat id)`.\n\
+         EOF\n\
+         ```\n";
+    let expanding: Vec<usize> = child_commands(template)
+        .unwrap()
+        .into_iter()
+        .filter(|(_, command)| expands(command))
+        .map(|(line, _)| line)
+        .collect();
+    assert_eq!(expanding, [4, 5, 7]);
+    assert!(!expands("forge-broker send <you> <<'X'"));
+    assert!(!expands("result from lint: …"));
+    assert!(child_commands("forge-crew start claude --prompt-file - <<'EOF'\nhi\n").is_err());
+}
+
+/// A Child runs its template's commands under an allowlist such as `Bash(forge-broker:*)`, with
+/// nobody to approve what the allowlist does not cover.
+#[test]
+fn the_skill_templates_give_a_child_no_command_that_expands() {
+    let commands = child_commands(&skill()).unwrap();
+    assert!(
+        commands
+            .iter()
+            .any(|(_, command)| command.starts_with("forge-broker send")),
+        "no Child command found in {commands:?}"
+    );
+    for (line, command) in commands {
+        assert!(!expands(&command), "{SKILL}:{line}: {command}");
+    }
 }
 
 /// Refuses a document that calls a Start's State its outcome, or its status in prose. Code may

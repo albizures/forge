@@ -1,13 +1,9 @@
 //! What became of registrations, for attempts that come again.
-use super::{
-    Abort, Store,
-    agents::{parsed, unknown_value},
-    registration::Accepted,
-};
+use super::{Abort, participants::unknown_value, registration::Accepted};
 use crate::{
     failure::Failure,
     identity::Session,
-    wire::register::{Change, Previous, Register, Registered, Running, Wanted},
+    wire::register::{Change, Previous, Register, Registered, Wanted},
 };
 use rusqlite::{OptionalExtension, Row, Transaction};
 
@@ -22,7 +18,7 @@ pub(super) fn find(
         .query_row(
             "SELECT registrations.vendor = ?2 AND registrations.session_id = ?3
                  AND registrations.directory = ?4 AND wanted = ?5 AND wanted_name IS ?6,
-                 name, left_name, change, sessions.session_id, last_seen_at, previous_running
+                 name, left_name, change, sessions.session_id, last_seen_at
              FROM registrations LEFT JOIN sessions ON sessions.id = previous
              WHERE registrations.id = ?1",
             (
@@ -53,7 +49,6 @@ fn registered(row: &Row<'_>) -> rusqlite::Result<Registered> {
         Some(session) => Some(Previous {
             session,
             last_seen: row.get(5)?,
-            running: parsed(row, 6, Running::parse)?,
         }),
         None => None,
     };
@@ -86,14 +81,10 @@ pub(super) fn insert(
         Change::Continued(_) => "continued",
         Change::Replaced(_) => "replaced",
     };
-    let running = registered
-        .change
-        .previous()
-        .map(|lost| lost.running.as_str());
     transaction.execute(
         "INSERT INTO registrations (id, vendor, session_id, directory, wanted, wanted_name,
-             name, change, left_name, previous, previous_running)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+             name, change, left_name, previous)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         (
             &request.id,
             session.vendor.as_str(),
@@ -105,7 +96,6 @@ pub(super) fn insert(
             change,
             &registered.left,
             past,
-            running,
         ),
     )?;
     Ok(())
@@ -116,19 +106,5 @@ fn wanted(wanted: &Wanted) -> (&'static str, Option<&str>) {
         Wanted::New(name) => ("new", name.as_deref()),
         Wanted::Continue(name) => ("continue", Some(name)),
         Wanted::Replace(name) => ("replace", Some(name)),
-    }
-}
-
-impl Store {
-    /// Records whether the Session that lost its Name in a registration appears to run, as its
-    /// caller is about to be told.
-    pub(crate) fn appears(&self, registration: &str, running: Running) -> Result<(), Failure> {
-        self.write(|transaction| {
-            transaction.execute(
-                "UPDATE registrations SET previous_running = ?2 WHERE id = ?1",
-                (registration, running.as_str()),
-            )?;
-            Ok(())
-        })
     }
 }

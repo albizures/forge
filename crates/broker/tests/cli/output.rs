@@ -11,7 +11,7 @@ fn wrong_usage_exits_2_on_standard_error() {
         &["register", "--name"],
         &["daemon"],
         &["daemon", "run", "--socket", "x"],
-        &["agents", "one", "two"],
+        &["participants", "one", "two"],
     ] {
         let usage = world.claude("s1").run(args).failed(2);
         assert!(usage.starts_with("usage: "), "{args:?}: {usage}");
@@ -45,7 +45,7 @@ fn the_version_names_version_commit_protocol_and_schema() {
         [words[0], words[1], words[3], words[5]],
         ["forge-broker", "0.1.0", "protocol", "schema"]
     );
-    assert_eq!([words[4], words[6]], ["3", "2"]);
+    assert_eq!([words[4], words[6]], ["4", "3"]);
     assert_eq!(words.len(), 7, "{version}");
     // Without Git the commit is unknown, which is not this repository's case.
     assert!(words[2].len() == 7 && words[2].bytes().all(|byte| byte.is_ascii_hexdigit()));

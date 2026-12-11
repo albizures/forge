@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 #[test]
 fn a_timeout_settles_nothing_and_can_be_waited_out_again() {
     let world = World::new();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     planner.request("reviewer", "Review it.");
     let pi = world.pi("p1");
     pi.run(&["register", "--name", "fixer"]).ok();
@@ -16,17 +16,17 @@ fn a_timeout_settles_nothing_and_can_be_waited_out_again() {
             &["wait", "c1.1", "c1", "--timeout", "1s"][..],
             &planner,
             "c1.1: reviewer was last seen at TIME.\n\
-             next: tell your user, or wait again: forge-broker wait c1.1 c1 --timeout 12h (run in the background)\n",
+             next: tell your user, or wait again: forge-broker wait c1.1 c1 --timeout 1s (run in the background)\n",
         ),
         (
             &["wait", "--timeout", "1s"],
             &planner,
-            "next: tell your user, or wait again: forge-broker wait --timeout 12h (run in the background)\n",
+            "next: tell your user, or wait again: forge-broker wait --timeout 1s (run in the background)\n",
         ),
         (
             &["wait", "--timeout", "1s"],
             &pi,
-            "next: tell your user, or wait again: forge-broker wait --timeout 12h (in the foreground)\n",
+            "next: tell your user, or wait again: forge-broker wait --timeout 1s (in the foreground)\n",
         ),
     ] {
         let started = Instant::now();
@@ -61,10 +61,10 @@ fn untimed(output: &str) -> String {
 #[test]
 fn the_timeout_is_1_second_to_24_hours_and_100_seconds_by_default() {
     let world = World::new();
-    let planner = world.agent("planner");
+    let planner = world.participant("planner");
     let help = planner.run(&["wait", "--help"]).ok();
     assert!(help.contains("[default: 100s]"), "{help}");
-    world.agent("other").send("planner", "Hello.");
+    world.participant("other").send("planner", "Hello.");
     for accepted in ["1s", "100s", "86400s", "30m", "1440m", "24h"] {
         planner.run(&["wait", "--timeout", accepted]).ok();
     }

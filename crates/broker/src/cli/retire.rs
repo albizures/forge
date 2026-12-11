@@ -1,10 +1,10 @@
-//! Retiring the Agent that holds a Name. The Operator's only.
+//! Retiring the Participant that holds a Name. The Operator's only.
 use super::{Caller, Stopped};
 use crate::{failure::Failure, identity::check_operator, name::Name, wire::retire::Retire};
 
 #[derive(clap::Args)]
 pub(super) struct Args {
-    /// The Name of the Agent to Retire
+    /// The Name of the Participant to Retire
     name: String,
 
     /// Retire as the Operator (people only); retire needs it

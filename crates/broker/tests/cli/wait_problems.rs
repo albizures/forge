@@ -1,13 +1,13 @@
-//! A `wait` on an Agent that cannot answer.
+//! A `wait` on a Participant that cannot answer.
 use crate::support::{Caller, Ran, World};
 use forge_broker::Limits;
 use std::thread;
 
-/// Registers the Agents, and has the first send each other a Request, which it reads.
+/// Registers the Participants, and has the first send each other a Request, which it reads.
 fn asked(world: &World, names: &[&str]) -> (Caller, Vec<Caller>) {
-    let planner = world.agent("planner");
+    let planner = world.participant("planner");
     let others = names.iter().map(|name| {
-        let other = world.agent(name);
+        let other = world.participant(name);
         let request = planner.request(name, "Review it.");
         other
             .run(&["read", request.split_once('.').unwrap().0])
@@ -60,7 +60,7 @@ fn a_retired_recipient_is_reported_at_once() {
 fn a_recipient_whose_session_moved_is_reported_at_once() {
     let world = World::without_signs();
     let (planner, others) = asked(&world, &["reviewer"]);
-    world.agent("fixer");
+    world.participant("fixer");
     let wait = planner.start(&["wait", "c1.1"]);
     world.until_waiting("planner", true);
     others[0].run(&["register", "--continue", "fixer"]).ok();
@@ -87,7 +87,7 @@ fn a_recipient_whose_session_moved_is_reported_at_once() {
 fn a_continued_recipient_is_waited_for_on_its_new_session() {
     let world = World::without_signs();
     let (planner, others) = asked(&world, &["reviewer"]);
-    world.agent("fixer");
+    world.participant("fixer");
     let wait = planner.start(&["wait", "c1.1"]);
     world.until_waiting("planner", true);
     let new = world.pi("new");
@@ -172,8 +172,8 @@ fn mail_wins_over_every_problem() {
 #[test]
 fn what_is_stored_before_a_problem_wins_however_late_it_is_seen() {
     let world = World::without_signs();
-    let planner = world.agent("planner");
-    world.agent("fixer");
+    let planner = world.participant("planner");
+    world.participant("fixer");
     for round in 1..=30 {
         let reviewer = world.claude(&format!("s{round}"));
         let name = format!("reviewer-{round}");

@@ -1,13 +1,12 @@
 //! Conversations and who takes part in them.
 use super::{
     Abort,
-    agents::{self, Recipient},
-    spawns,
+    participants::{self, Recipient},
 };
 use crate::{failure::Failure, reference::ConversationRef};
 use rusqlite::{OptionalExtension, Transaction};
 
-/// The Conversations two Agents share, oldest first.
+/// The Conversations two Participants share, oldest first.
 pub(super) fn shared(
     transaction: &Transaction<'_>,
     one: &str,
@@ -15,8 +14,8 @@ pub(super) fn shared(
 ) -> rusqlite::Result<Vec<ConversationRef>> {
     transaction
         .prepare(
-            "SELECT conversation FROM participants WHERE agent_id = ?1
-             INTERSECT SELECT conversation FROM participants WHERE agent_id = ?2
+            "SELECT conversation FROM conversation_participants WHERE participant_id = ?1
+             INTERSECT SELECT conversation FROM conversation_participants WHERE participant_id = ?2
              ORDER BY conversation",
         )?
         .query_map((one, other), |row| row.get(0).map(ConversationRef))?
@@ -31,7 +30,7 @@ pub(super) fn open(
     let conversation = ConversationRef(transaction.last_insert_rowid());
     for participant in participants {
         transaction.execute(
-            "INSERT INTO participants (conversation, agent_id) VALUES (?1, ?2)",
+            "INSERT INTO conversation_participants (conversation, participant_id) VALUES (?1, ?2)",
             (conversation.0, participant),
         )?;
     }
@@ -58,38 +57,16 @@ pub(super) fn last(
     )?)
 }
 
-/// Refuses a Conversation with a Child that is hidden, which goes if its Spawn fails.
-pub(super) fn check_shown(
-    transaction: &Transaction<'_>,
-    conversation: ConversationRef,
-) -> Result<(), Abort> {
-    let hidden: Option<String> = transaction
-        .query_row(
-            &format!(
-                "SELECT name FROM participants JOIN agents ON agents.id = agent_id
-                 WHERE conversation = ?1 AND {}",
-                spawns::hidden("agent_id")
-            ),
-            [conversation.0],
-            |row| row.get(0),
-        )
-        .optional()?;
-    match hidden {
-        Some(name) => Err(agents::being_spawned(&name).into()),
-        None => Ok(()),
-    }
-}
-
 /// Finds a Participant's Read Position, and refuses anyone else.
 pub(super) fn position(
     transaction: &Transaction<'_>,
     conversation: ConversationRef,
-    agent: &str,
+    participant: &str,
 ) -> Result<i64, Abort> {
-    let position = transaction
+    transaction
         .query_row(
-            "SELECT read_position FROM participants WHERE conversation = ?1 AND agent_id = ?2",
-            (conversation.0, agent),
+            "SELECT read_position FROM conversation_participants WHERE conversation = ?1 AND participant_id = ?2",
+            (conversation.0, participant),
             |row| row.get(0),
         )
         .optional()?
@@ -97,28 +74,26 @@ pub(super) fn position(
             Abort::from(Failure::refused(format!(
                 "you are not a Participant of {conversation}."
             )))
-        })?;
-    check_shown(transaction, conversation)?;
-    Ok(position)
+        })
 }
 
-/// Joins Participants to the Messages they have unread.
-pub(super) const UNREAD: &str = "participants
-     JOIN messages ON messages.conversation = participants.conversation
-         AND number > read_position AND sender <> participants.agent_id";
+/// Joins Conversations' Participants to the Messages they have unread.
+pub(super) const UNREAD: &str = "conversation_participants
+     JOIN messages ON messages.conversation = conversation_participants.conversation
+         AND number > read_position AND sender <> conversation_participants.participant_id";
 
 /// Counts what a Participant has unread.
 pub(super) fn unread(
     transaction: &Transaction<'_>,
     conversation: ConversationRef,
-    agent: &str,
+    participant: &str,
 ) -> rusqlite::Result<i64> {
     transaction.query_row(
         &format!(
             "SELECT count(*) FROM {UNREAD}
-             WHERE participants.conversation = ?1 AND participants.agent_id = ?2"
+             WHERE conversation_participants.conversation = ?1 AND conversation_participants.participant_id = ?2"
         ),
-        (conversation.0, agent),
+        (conversation.0, participant),
         |row| row.get(0),
     )
 }
@@ -127,12 +102,12 @@ pub(super) fn unread(
 pub(super) fn recipient(
     transaction: &Transaction<'_>,
     conversation: ConversationRef,
-    agent: &str,
+    participant: &str,
 ) -> Result<Recipient, Abort> {
     let id: String = transaction.query_row(
-        "SELECT agent_id FROM participants WHERE conversation = ?1 AND agent_id <> ?2",
-        (conversation.0, agent),
+        "SELECT participant_id FROM conversation_participants WHERE conversation = ?1 AND participant_id <> ?2",
+        (conversation.0, participant),
         |row| row.get(0),
     )?;
-    agents::recipient(transaction, id)
+    participants::recipient(transaction, id)
 }

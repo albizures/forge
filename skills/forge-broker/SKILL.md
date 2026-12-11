@@ -1,6 +1,6 @@
 ---
 name: forge-broker
-description: Exchange Messages with other running coding agents, and spawn new ones, through the forge-broker CLI. Use when asked to message, ask, wait for, hand work to or spawn another agent, or to check the broker inbox.
+description: Exchange Messages with other running coding agents through the forge-broker CLI. Use when asked to message, ask, wait for or hand work to another agent, or to check the broker inbox.
 ---
 
 # Broker
@@ -15,7 +15,6 @@ Run `forge-broker inbox`. It says who you are, what is unread, which Requests yo
 
 - `not registered` (exit 5), as at first: `forge-broker register --name planner`, with a short lowercase Name of your own that others can address. After `/clear`, take your old Name back with `forge-broker register --continue planner`.
 - If `FORGE_IDENTITY` is set, `register` uses it, and after a restart a plain `forge-broker register` takes your Name back (no `--continue`).
-- An agent that was spawned has its own Name and is already registered. If yours is refused, stop and say so.
 
 ## References
 
@@ -31,7 +30,7 @@ Review the diff of branch feat/x in /path/to/app. Reply with the problems found,
 EOF
 ```
 
-- To a Name (`forge-broker send reviewer`): opens a **new** Conversation. To a Conversation (`forge-broker send c4`): continues it. `forge-broker agents` lists Names.
+- To a Name (`forge-broker send reviewer`): opens a **new** Conversation. To a Conversation (`forge-broker send c4`): continues it. `forge-broker participants` lists Names.
 - `--request` asks for exactly one Reply. Without it, nothing is owed.
 - 16 KiB at most. For more, write a file and send its absolute path.
 - Keep secrets out: every process of this user can read Messages.
@@ -53,30 +52,24 @@ EOF
 
 ## Wait
 
-Awaiting a Reply, **wait before you go idle**: nothing wakes an idle agent. `forge-broker wait c4.1` returns on the Reply, on any other Message in `c4`, or on a problem. It names what arrived, without its text, and marks nothing read; `read` next.
+Awaiting a Reply, **wait before you go idle**: nothing wakes an idle agent. `forge-broker wait c4.1 --timeout 30m` returns on the Reply, on any other Message in `c4`, on a problem, or when its time is up. It names what arrived, without its text, and marks nothing read; `read` next.
 
-- **Claude Code:** `forge-broker wait c4.1 --timeout 12h` with `run_in_background`. You are resumed when it exits.
-- **Pi:** `forge-broker wait c4.1 --timeout 12h` in the foreground.
+- **Claude Code:** run it with `run_in_background`. You are resumed when it exits.
+- **Pi:** run it in the foreground.
 - Several targets may be given. With none, as when told to expect a first Request, it returns on any mail.
 - A question may come back before the Reply. Read it, answer with `forge-broker send c4`, and wait again.
-- To ask a question about a Request you received: `forge-broker send c4`, then `forge-broker wait c4`. Reply after the answer.
-- `--timeout` takes `90s`, `30m`, `12h`; the default is 100s.
+- To ask a question about a Request you received: `forge-broker send c4`, then `forge-broker wait c4 --timeout 30m`. Reply after the answer.
+- `--timeout` takes `90s`, `30m`, `2h`, up to `24h`; the default is 100s. Choose how long you would wait before checking on the Recipient.
 
 | Exit | Meaning | Do |
 |---|---|---|
 | 0 | Done; for `wait`, something arrived | Follow the `next:` line, if any |
-| 1 | `refused`: nothing changed. `failed`: a Spawn may leave a tab | Read the reason, and look at what `next:` names |
+| 1 | `refused`: nothing changed | Read the reason, and look at what `next:` names |
 | 2 | Wrong usage | `--help` |
-| 3 | `wait` timed out; nothing is settled | Wait again, or tell your user |
-| 4 | `wait`: the Recipient has Ended, is Retired or has no Session | Tell your user; see below |
+| 3 | `wait` timed out; nothing is settled | Check on the Recipient by your own means, then wait again or tell your user |
+| 4 | `wait`: the Recipient is Retired or has no Session | Tell your user |
 | 5 | `no identity` or `token refused`: you have no identity, or your Identity Token was refused. Also: not registered, displaced or Retired | Register if new; otherwise stop and tell your user |
 | 6 | Broker unavailable, unsupported, wrong version or cannot store; nothing changed | Rerun if it says so; otherwise tell your user. Starting the daemon is theirs to do |
 | 7 | Unknown whether it happened | Run the check it prints before repeating anything |
 
-**`ended-without-reply`** (4) means the other Session was seen to stop. Its work may be done, half done or untouched: look, then tell your user, who can resume that Session. Take the work over only if they say so, since a resumed Session may carry on with it. Waiting on that Request again returns at once; wait on the others.
-
 **"is not waiting"** after a send means the Message is stored and seen when they next check. If it is urgent, ask your user to prompt them. Never type into another agent's pane yourself: that can steer its work or accept a dialog.
-
-## Spawn
-
-Only when your user or your Instructions ask for it. Run `forge-broker guide spawn` first.

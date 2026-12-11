@@ -1,16 +1,16 @@
-//! The Operator Retiring the Agent that holds a Name, which frees it.
+//! The Operator Retiring the Participant that holds a Name, which frees it.
 use crate::support::{TestIssuer, World, principal};
 
 #[test]
 fn the_operator_retires_the_holder_and_the_name_is_free() {
     let world = World::new();
     let operator = world.person();
-    world.agent("reviewer");
+    world.participant("reviewer");
     assert_eq!(
         operator.run(&["retire", "reviewer", "--operator"]).ok(),
         "Retired reviewer; the Name is free\n"
     );
-    let listed = operator.run(&["agents"]).ok();
+    let listed = operator.run(&["participants"]).ok();
     assert!(!listed.contains("reviewer"), "{listed}");
     // A second run finds nobody to Retire, and says so.
     let again = operator
@@ -21,7 +21,7 @@ fn the_operator_retires_the_holder_and_the_name_is_free() {
         "{again}"
     );
     assert!(again.ends_with(", and the Name is free.\n"), "{again}");
-    // Anyone may take the Name, as a new Agent.
+    // Anyone may take the Name, as a new Participant.
     assert_eq!(
         world
             .claude("s9")
@@ -54,22 +54,22 @@ fn a_name_nobody_ever_held_is_refused_as_free() {
 }
 
 #[test]
-fn retire_is_the_operators_and_refused_to_agents_and_token_holders() {
+fn retire_is_the_operators_and_refused_to_participants_and_token_holders() {
     let issuer = TestIssuer::new();
     let world = World::restricted(&issuer);
-    world.agent("reviewer");
+    world.participant("reviewer");
     let token = issuer.token(&principal());
     assert_eq!(
         world.person().run(&["retire", "reviewer"]).failed(1),
         "refused: retire is the Operator's, and needs --operator.\n"
     );
     let command = ["retire", "reviewer", "--operator"];
-    for agent in [
+    for participant in [
         world.claude("s1"),
         world.person().env("AI_AGENT", "anything"),
     ] {
         assert_eq!(
-            agent.run(&command).failed(1),
+            participant.run(&command).failed(1),
             "refused: --operator is for people, and AI_AGENT is set.\n"
         );
     }
@@ -89,7 +89,7 @@ fn retire_is_the_operators_and_refused_to_agents_and_token_holders() {
         .failed(5);
     assert!(reached.starts_with("no identity: "), "{reached}");
     // reviewer still holds its Name.
-    let listed = world.person().run(&["agents"]).ok();
+    let listed = world.person().run(&["participants"]).ok();
     assert!(listed.contains("reviewer"), "{listed}");
 }
 
@@ -97,7 +97,7 @@ fn retire_is_the_operators_and_refused_to_agents_and_token_holders() {
 const COMMANDS: [&[&str]; 8] = [
     &["register"],
     &["register", "--name", "child"],
-    &["agents"],
+    &["participants"],
     &["send", "planner"],
     &["inbox"],
     &["read", "c1"],
@@ -115,7 +115,7 @@ fn a_retired_principal_is_refused_on_every_command_on_both_sockets() {
         .token_holder(&token)
         .run(&["register", "--name", "child"])
         .ok();
-    world.agent("planner").request("child", "Review it.");
+    world.participant("planner").request("child", "Review it.");
     world.person().run(&["retire", "child", "--operator"]).ok();
     for holder in [
         world.token_holder(&token),
@@ -124,7 +124,7 @@ fn a_retired_principal_is_refused_on_every_command_on_both_sockets() {
         for command in COMMANDS {
             let refused = holder.run_input(command, "Hello.").failed(5);
             assert!(
-                refused.starts_with("agent retired: child was Retired at "),
+                refused.starts_with("participant retired: child was Retired at "),
                 "{command:?}: {refused}"
             );
             assert!(
@@ -138,23 +138,23 @@ fn a_retired_principal_is_refused_on_every_command_on_both_sockets() {
         .token_holder(&issuer.token(&someone))
         .run(&["register"])
         .failed(5);
-    assert!(refused.starts_with("agent retired: "), "{refused}");
+    assert!(refused.starts_with("participant retired: "), "{refused}");
 }
 
 #[test]
 fn a_retired_host_session_is_told_as_after_a_replace() {
     let world = World::without_signs();
-    let reviewer = world.agent("reviewer");
+    let reviewer = world.participant("reviewer");
     let wait = reviewer.start(&["wait"]);
     world.until_waiting("reviewer", true);
     world
         .person()
         .run(&["retire", "reviewer", "--operator"])
         .ok();
-    // Its wait is told, as a waiter whose Agent is replaced is.
+    // Its wait is told, as a waiter whose Participant is replaced is.
     let failed = wait.end().failed(5);
     assert!(
-        failed.starts_with("agent retired: reviewer was Retired at "),
+        failed.starts_with("participant retired: reviewer was Retired at "),
         "{failed}"
     );
     assert!(
@@ -167,10 +167,10 @@ fn a_retired_host_session_is_told_as_after_a_replace() {
 }
 
 #[test]
-fn unsettled_calls_to_a_retired_agent_go_as_after_a_replace() {
+fn unsettled_calls_to_a_retired_participant_go_as_after_a_replace() {
     let world = World::without_signs();
-    let planner = world.agent("planner");
-    let reviewer = world.agent("reviewer");
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
     planner.request("reviewer", "Review it.");
     reviewer.request("c1", "Which branch?");
     reviewer.run(&["read", "c1"]).ok();
