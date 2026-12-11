@@ -2,7 +2,7 @@
 -- that comes again is told the same and changes nothing.
 CREATE TABLE registrations (
     id TEXT PRIMARY KEY NOT NULL,
-    vendor TEXT NOT NULL CHECK (vendor IN ('claude', 'pi')),
+    vendor TEXT NOT NULL CHECK (vendor IN ('claude', 'pi', 'token')),
     session_id TEXT NOT NULL,
     directory TEXT NOT NULL,
     wanted TEXT NOT NULL CHECK (wanted IN ('new', 'continue', 'replace')),

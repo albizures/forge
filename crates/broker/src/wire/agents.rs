@@ -3,7 +3,10 @@ use super::{
     sighting::{Route, Sighting},
     spawn::{Place, SpawnResult},
 };
-use crate::{identity::Vendor, reference::MessageRef};
+use crate::{
+    identity::{SessionKind, Vendor},
+    reference::MessageRef,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -16,7 +19,7 @@ pub(crate) struct Agents {
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct AgentRow {
     pub(crate) name: String,
-    pub(crate) vendor: Vendor,
+    pub(crate) vendor: SessionKind,
     pub(crate) directory: String,
     pub(crate) last_seen: i64,
     pub(crate) retired: Option<i64>,
@@ -30,6 +33,9 @@ pub(crate) struct AgentRow {
     pub(crate) waiting: bool,
     /// Who spawned it, if it was.
     pub(crate) parent: Option<String>,
+    /// The Principal it is bound to, if a token holder registered it.
+    #[serde(default)]
+    pub(crate) principal: Option<String>,
     /// Its Session history, the latest first, if one Name was asked for.
     pub(crate) sessions: Vec<SessionRow>,
     /// How it was spawned, if it was and one Name was asked for.
@@ -67,7 +73,7 @@ pub(crate) struct ParentRow {
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct SessionRow {
     pub(crate) session: String,
-    pub(crate) vendor: Vendor,
+    pub(crate) vendor: SessionKind,
     pub(crate) directory: String,
     pub(crate) last_seen: i64,
     pub(crate) began: (i64, HowBegan),

@@ -30,6 +30,10 @@ struct State {
     starting: bool,
     /// Connections left open without an answer.
     unanswered: Vec<UnixStream>,
+    /// Connections accepted whose request is not yet recorded.
+    unrecorded: usize,
+    /// How many times it found no connection waiting to be accepted.
+    idle: u64,
 }
 
 /// Dropping it asserts that it served every request, and that none prompted an agent.
@@ -51,6 +55,8 @@ impl FakeHerdr {
             shell: None,
             starting: true,
             unanswered: Vec::new(),
+            unrecorded: 0,
+            idle: 0,
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let worker = thread::spawn({
@@ -60,11 +66,15 @@ impl FakeHerdr {
                 while !stop.load(Ordering::SeqCst) {
                     match listener.accept() {
                         // On its own, so that a slow answer delays no other.
-                        Ok((stream, _)) => serving.push(thread::spawn({
-                            let state = Arc::clone(&state);
-                            move || serve(stream, &state)
-                        })),
+                        Ok((stream, _)) => {
+                            lock(&state).unrecorded += 1;
+                            serving.push(thread::spawn({
+                                let state = Arc::clone(&state);
+                                move || serve(stream, &state)
+                            }));
+                        }
                         Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                            lock(&state).idle += 1;
                             thread::sleep(Duration::from_millis(1));
                         }
                         Err(error) => panic!("{error}"),
@@ -269,6 +279,25 @@ impl FakeHerdr {
     pub fn requests(&self) -> usize {
         lock(&self.state).requests.len()
     }
+
+    /// How many requests it had, once every connection already made to it is recorded. Call it
+    /// only when whoever connects has stopped: a connection made later may be missed.
+    #[track_caller]
+    pub fn settled_requests(&self) -> usize {
+        let idle = lock(&self.state).idle;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            {
+                // Found nothing waiting since this was called, and recorded what it accepted.
+                let state = lock(&self.state);
+                if state.idle > idle && state.unrecorded == 0 {
+                    return state.requests.len();
+                }
+            }
+            assert!(Instant::now() < deadline, "herdr never settled");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
 }
 
 impl Drop for FakeHerdr {
@@ -325,6 +354,7 @@ fn serve(mut stream: UnixStream, state: &Mutex<State>) {
     let mut line = String::new();
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     if reader.read_line(&mut line).unwrap() == 0 {
+        lock(state).unrecorded -= 1;
         return;
     }
     let request: Value = serde_json::from_str(&line).unwrap();
@@ -332,6 +362,7 @@ fn serve(mut stream: UnixStream, state: &Mutex<State>) {
     let answer = {
         let mut state = lock(state);
         state.requests.push(request.clone());
+        state.unrecorded -= 1;
         state.answer.clone()
     };
     let answer = match answer {

@@ -6,32 +6,32 @@ use super::{
 use crate::{
     clock,
     failure::Failure,
-    identity::Reader,
+    identity::{Reader, Session},
     reference::{ConversationRef, MessageRef},
-    wire::read::{MarkRead, Message, PAGE, Page, Read, What},
+    wire::read::{MarkRead, Message, PAGE, Page, What},
 };
 use rusqlite::{OptionalExtension, Params, Row, Transaction};
 
 impl Store {
-    pub(crate) fn messages(&self, request: &Read) -> Result<Page, Failure> {
+    pub(crate) fn messages(&self, what: &What, reader: &Reader) -> Result<Page, Failure> {
         let now = clock::now()?;
-        match &request.reader {
+        match reader {
             Reader::Session(session) => self.command(session, now, |transaction| {
                 let reader = agents::registered(transaction, session, now)?;
-                find(transaction, &request.what, Some(&reader.agent))
+                find(transaction, what, Some(&reader.agent))
             }),
-            Reader::Operator => self.read(|transaction| find(transaction, &request.what, None)),
+            Reader::Operator => self.read(|transaction| find(transaction, what, None)),
         }
     }
 
-    pub(crate) fn mark_read(&self, request: &MarkRead) -> Result<(), Failure> {
+    pub(crate) fn mark_read(&self, request: &MarkRead, session: &Session) -> Result<(), Failure> {
         let MessageRef {
             conversation,
             number,
         } = request.through;
         let now = clock::now()?;
-        self.command(&request.session, now, |transaction| {
-            let reader = agents::registered(transaction, &request.session, now)?;
+        self.command(session, now, |transaction| {
+            let reader = agents::registered(transaction, session, now)?;
             let last = conversations::last(transaction, conversation)?;
             conversations::position(transaction, conversation, &reader.agent)?;
             if number > last {

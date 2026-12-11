@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 pub(crate) struct Reply {
     /// The Message's UUID, the same on every attempt.
     pub(crate) id: String,
-    pub(crate) session: Session,
+    /// The caller's Session, unless it holds an Identity Token, which says who it is instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) session: Option<Session>,
     /// The Request it answers.
     pub(crate) request: MessageRef,
     pub(crate) outcome: Outcome,

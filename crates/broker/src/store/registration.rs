@@ -3,7 +3,7 @@ use super::{Abort, Store, agents, no_randomness, registrations, spawns};
 use crate::{
     clock,
     failure::Failure,
-    identity::{Session, Vendor},
+    identity::{Session, SessionKind},
     ids,
     name::Name,
     paths::printable,
@@ -54,26 +54,37 @@ struct Made {
 }
 
 impl Store {
-    pub(crate) fn register(&self, request: &Register) -> Result<Accepted, Failure> {
+    /// Registers the caller's Session, which is the one of a token holder if it gave a token.
+    pub(crate) fn register(
+        &self,
+        request: &Register,
+        session: &Session,
+    ) -> Result<Accepted, Failure> {
         let target = Target::parse(&request.wanted)?;
+        if session.vendor == SessionKind::Token && !matches!(target, Target::New(_)) {
+            return Err(Failure::refused(
+                "a token holder is only ever the Agent its token is bound to, so --continue and --replace are not for it.",
+            )
+            .next("forge-broker register"));
+        }
         let made = Made {
             id: ids::uuid().map_err(no_randomness)?,
-            names: make_up(request.session.vendor)?,
+            names: make_up(session.vendor)?,
         };
         let now = clock::now()?;
         let mut again = false;
-        let accepted = self.command(&request.session, now, |transaction| {
+        let accepted = self.command(session, now, |transaction| {
             // Whoever holds the Name by now.
-            if let Some(registered) = registrations::find(transaction, request)? {
-                agents::current(transaction, &request.session, now)?;
+            if let Some(registered) = registrations::find(transaction, request, session)? {
+                agents::current(transaction, session, now)?;
                 again = true;
                 return Ok(Accepted {
                     registered,
                     past: None,
                 });
             }
-            let accepted = accept(transaction, request, target, &made, now)?;
-            registrations::insert(transaction, request, &accepted)?;
+            let accepted = accept(transaction, request, session, target, &made, now)?;
+            registrations::insert(transaction, request, session, &accepted)?;
             Ok(accepted)
         })?;
         let (registration, name) = (&request.id, &accepted.registered.name);
@@ -93,11 +104,11 @@ impl Store {
 fn accept(
     transaction: &Transaction<'_>,
     request: &Register,
+    session: &Session,
     target: Target,
     made: &Made,
     now: i64,
 ) -> Result<Accepted, Abort> {
-    let session = &request.session;
     let acting = match target {
         Target::New(_) => agents::acting(transaction, session, now)?,
         Target::Continue(_) | Target::Replace(_) => agents::current(transaction, session, now)?,
@@ -124,13 +135,26 @@ fn accept(
                 ))
                 .into());
             }
-            let name = unheld(transaction, name, &made.names)?;
+            let name = match session.vendor {
+                SessionKind::Token => unheld_for_token(transaction, name, &made.names)?,
+                SessionKind::Claude | SessionKind::Pi => unheld(transaction, name, &made.names)?,
+            };
             create(transaction, &made.id, &name, Claim::Holds)?;
+            if session.vendor == SessionKind::Token {
+                // Bound for good: its one Session is the Principal's.
+                transaction.execute(
+                    "UPDATE agents SET principal = ?2 WHERE id = ?1",
+                    (&made.id, session.id.as_str()),
+                )?;
+            }
             begin(&made.id, HowBegan::Register)?;
             (name, Change::New, None)
         }
         Target::Continue(name) => {
             let agent = takeable(transaction, &name, free)?;
+            if is_bound(transaction, &agent)? {
+                return Err(bound(&name).into());
+            }
             move_away(transaction, session, now)?;
             let lost = close_current(transaction, &agent, HowClosed::Displaced, now)?;
             begin(&agent, HowBegan::Continue)?;
@@ -161,9 +185,9 @@ fn accept(
 const MADE_UP: usize = 16;
 
 /// Makes up Names, outside the transaction that may take one.
-pub(super) fn make_up(vendor: Vendor) -> Result<Vec<Name>, Failure> {
+pub(super) fn make_up(kind: SessionKind) -> Result<Vec<Name>, Failure> {
     (0..MADE_UP)
-        .map(|_| Name::generate(vendor).map_err(no_randomness))
+        .map(|_| Name::generate(kind).map_err(no_randomness))
         .collect()
 }
 
@@ -175,7 +199,10 @@ pub(super) fn unheld(
 ) -> Result<Name, Abort> {
     if let Some(name) = name {
         return match holder(transaction, &name)? {
-            Some(holder) => Err(taken(&name, &holder).into()),
+            Some(holder) => {
+                let bound = is_bound(transaction, &holder.agent)?;
+                Err(taken(&name, &holder, bound).into())
+            }
             None => Ok(name),
         };
     }
@@ -185,6 +212,24 @@ pub(super) fn unheld(
         }
     }
     Err(Failure::refused("every Name made up is taken. Give one, or run this again.").into())
+}
+
+/// The same for a token holder, which cannot take a Name over and is told to take a made-up one.
+fn unheld_for_token(
+    transaction: &Transaction<'_>,
+    name: Option<Name>,
+    made_up: &[Name],
+) -> Result<Name, Abort> {
+    if let Some(name) = &name
+        && holder(transaction, name)?.is_some()
+    {
+        return Err(Failure::refused(format!(
+            "{name} is taken by another Agent. Register without --name to be given a Name."
+        ))
+        .next("forge-broker register")
+        .into());
+    }
+    unheld(transaction, name, made_up)
 }
 
 /// What an Agent has of its Name.
@@ -353,13 +398,37 @@ pub(super) fn replaceable(
     Ok(agent)
 }
 
-fn taken(name: &Name, holder: &Holder) -> Failure {
+/// Whether an Agent is bound to an Identity Token's Principal, which no host Session may act as.
+fn is_bound(transaction: &Transaction<'_>, agent: &str) -> rusqlite::Result<bool> {
+    transaction.query_row(
+        "SELECT principal IS NOT NULL FROM agents WHERE id = ?1",
+        [agent],
+        |row| row.get(0),
+    )
+}
+
+fn bound(name: &Name) -> Failure {
     Failure::refused(format!(
-        "{name} is taken, last seen {} in {}. Choose another Name. \
-         If you were {name} before /clear: forge-broker register --continue {name}",
+        "{name} is bound to an Identity Token, and only a process holding it acts as {name}. \
+         To take the Name from it: forge-broker register --replace {name}"
+    ))
+}
+
+/// No Session continues a bound Agent, so its holder is not told how to.
+fn taken(name: &Name, holder: &Holder, bound: bool) -> Failure {
+    let seen = format!(
+        "{name} is taken, last seen {} in {}",
         clock::local(holder.last_seen),
         printable(&holder.directory)
-    ))
+    );
+    Failure::refused(if bound {
+        format!("{seen}, and bound to an Identity Token. Choose another Name.")
+    } else {
+        format!(
+            "{seen}. Choose another Name. \
+             If you were {name} before /clear: forge-broker register --continue {name}"
+        )
+    })
 }
 
 fn free(name: &Name) -> Failure {

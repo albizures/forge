@@ -25,7 +25,7 @@ pub(super) struct Args {
 }
 
 pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
-    let session = Session::from_env(caller.env)?;
+    let session = Session::unless_token(caller.env)?;
     let directory = caller
         .directory
         .as_ref()

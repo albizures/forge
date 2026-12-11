@@ -5,6 +5,8 @@ CREATE TABLE agents (
     -- that does.
     reserved INTEGER NOT NULL DEFAULT 0 CHECK (reserved IN (0, 1)),
     retired_at INTEGER,
+    -- The Principal of the Identity Token it is bound to, for good.
+    principal TEXT UNIQUE,
     CHECK (retired_at IS NULL OR NOT reserved)
 ) STRICT;
 
@@ -12,11 +14,12 @@ CREATE TABLE agents (
 CREATE UNIQUE INDEX agents_hold_names ON agents (name) WHERE retired_at IS NULL AND NOT reserved;
 CREATE UNIQUE INDEX agents_reserve_names ON agents (name) WHERE reserved;
 
--- One row per period in which a Session acted as an Agent.
+-- One row per period in which a Session acted as an Agent. A token-bound Agent has one, of the
+-- vendor `token`, whose session ID is its Principal.
 CREATE TABLE sessions (
     id INTEGER PRIMARY KEY,
     agent_id TEXT NOT NULL REFERENCES agents (id),
-    vendor TEXT NOT NULL CHECK (vendor IN ('claude', 'pi')),
+    vendor TEXT NOT NULL CHECK (vendor IN ('claude', 'pi', 'token')),
     session_id TEXT NOT NULL,
     directory TEXT NOT NULL,
     started_at INTEGER NOT NULL,

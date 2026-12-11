@@ -1,9 +1,11 @@
 //! The database. Only the holder of the daemon's lock opens it, on one connection.
 mod agents;
+mod blocks;
 mod calls;
 mod checks;
 mod conversations;
 mod inbox;
+mod issuers;
 mod messages;
 mod migration;
 mod open;
@@ -12,12 +14,14 @@ mod registration;
 mod registrations;
 mod replying;
 mod restore;
+mod retiring;
 mod sending;
 mod sightings;
 mod spawning;
 mod spawns;
 mod waiting;
 
+pub(crate) use issuers::Standing;
 pub(crate) use open::SCHEMA;
 pub(crate) use registration::Accepted;
 pub(crate) use restore::{Restored, restore};

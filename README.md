@@ -8,11 +8,14 @@ share data. `forgeup` installs local builds of any Tool that follows the
 [Tool Contract](docs/tool-contract.md), pins a version per isolated Profile and
 runs the daemons under the platform's service manager.
 
-Three Tools are in this repository: [forge-records](crates/records/README.md),
+Four Tools are in this repository: [forge-records](crates/records/README.md),
 which tracks work from planning to completion in Specs, Tasks and other Records
 (terms in its [glossary](crates/records/CONTEXT.md)); forge-workspaces, which
-registers this machine's Workspace Roots, Projects and Managed Worktrees; and
-the broker, which carries messages between coding agents. Each runs under
+registers this machine's Workspace Roots, Projects and Managed Worktrees; the
+broker, which carries messages between coding agents; and
+[forge-crew](crates/crew/README.md), which starts and stops coding agents in a
+herdr tab or headless, on the host or in a Workshop, and issues each one an
+Identity Token. Each runs under
 `forgeup` or under a supervisor of your own.
 
 You need Linux (macOS and Windows are planned but not yet supported) and the
@@ -23,12 +26,13 @@ Rust version in `rust-toolchain.toml`.
 `forgeup` is optional and Linux-only for now; it runs daemons as systemd user
 services. Every command's details are in `forgeup <command> --help`.
 
-`forgeup` manages three Tools: forge-records ([forge-records](crates/records/README.md), terms in
+`forgeup` manages four Tools: forge-records ([forge-records](crates/records/README.md), terms in
 its [glossary](crates/records/CONTEXT.md)), which keeps Workspaces, Projects and their Records; the
-broker ([forge-broker](crates/broker/README.md)); and forge-workspaces
+broker ([forge-broker](crates/broker/README.md)); forge-workspaces
 ([forge-workspaces](crates/workspaces/README.md), terms in its
 [glossary](crates/workspaces/CONTEXT.md)), which registers this machine's Workspace Roots, Projects
-and Managed Worktrees.
+and Managed Worktrees; and forge-crew ([forge-crew](crates/crew/README.md), terms in its
+[glossary](crates/crew/CONTEXT.md)), which starts and stops coding agents.
 
 One-time setup, from the repository root. Forge Home is `$FORGE_HOME`, by
 default `~/.local/share/forge`:
@@ -87,6 +91,16 @@ forgeup start workspaces
 forge-workspaces daemon status
 ```
 
+For forge-crew, the same:
+
+```sh
+cargo build --release --locked -p forge-crew
+forgeup install target/release/forge-crew
+forgeup pin crew <key>
+forgeup start crew
+forge-crew daemon status
+```
+
 `forge-<tool>` is the Tool Shim: it runs the build pinned in the selected
 Profile, against that Profile's data. Clone a Profile for an experiment or an
 agent (cloning needs the source's daemons stopped), then select it with
@@ -134,6 +148,7 @@ npx skills add mattpocock/skills --skill grill-me writing-for-agents improve-cod
 | [forge-workspaces](skills/forge-workspaces/SKILL.md) | Create, inspect and remove Managed Worktrees, find which Workspace, Project or worktree a folder is in, and check that forge-workspaces and forge-records agree on this machine's Workspaces and Projects. Requires an installed [forge-workspaces](crates/workspaces/README.md). |
 | [spec](skills/spec/SKILL.md) | Publish a Spec and plan it into a linear chain of Tasks, or add missing Tasks to its plan. Requires the `forge-records` skill. |
 | [grilling](skills/grilling/SKILL.md) | Stress-test a plan or idea through structured questions and explicit decisions. |
+| [forge-crew](skills/forge-crew/SKILL.md) | Start, check and stop other coding agents in a herdr tab or headless, on the host or in a Workshop, and hand them work over the broker. Requires an installed [forge-crew](crates/crew/README.md), and the `forge-broker` skill for the hand-off. |
 | [forge-broker](skills/forge-broker/SKILL.md) | Exchange Messages with other running coding agents and spawn new ones. Requires an installed [forge-broker](crates/broker/README.md). |
 | [domain-modeling](skills/domain-modeling/SKILL.md) | Clarify domain terminology, maintain a glossary, and record architectural decisions. |
 | [review-implementation](skills/review-implementation/SKILL.md) | Review a Task's changes against what the Task and its Spec asked for. |
@@ -147,6 +162,7 @@ skills they require:
 npx skills add albizures/forge --skill forge-records forge-workspaces
 npx skills add albizures/forge --skill spec forge-records forge-workspaces
 npx skills add albizures/forge --skill grilling forge-broker domain-modeling review-implementation review-coding-standards
+npx skills add albizures/forge --skill forge-crew forge-broker
 ```
 
 Agents resolve dependencies by skill name, not relative installation paths. A
@@ -187,6 +203,7 @@ and names the Operator's fix.
 | [Tool Contract](docs/tool-contract.md) | What a Tool provides so `forgeup` can install, identify, start, stop, check and roll it back |
 | [forge-records](crates/records/README.md) | Workspaces, Projects, Records, their lifecycle, Checks and Findings, readiness and Checkouts, a Tool under `forgeup` or standalone: installation, upgrades, backups, rollback, and accepted limits; terms in its [glossary](crates/records/CONTEXT.md) |
 | [forge-broker](crates/broker/README.md) | Messages between coding agents, a Tool under `forgeup` or standalone: installation, upgrades, backups, rollback, and accepted limits |
+| [forge-crew](crates/crew/README.md) | Starting, observing and stopping coding agents in a Place, Rosters, Identity Tokens, turning on Isolation with the Workshop template, troubleshooting and accepted limits, a Tool under `forgeup`; terms in its [glossary](crates/crew/CONTEXT.md) |
 | [forge-workspaces](crates/workspaces/README.md) | Workspace Roots, Projects, Managed Worktrees and Setup Hooks on this machine, a Tool under `forgeup` or standalone; terms in its [glossary](crates/workspaces/CONTEXT.md) |
 | [Development](docs/development.md) | Source setup, skill maintenance, and verification |
 | [Records database structure](crates/records/store/README.md) | forge-records' SQLite tables, relationships, constraints and indexes |

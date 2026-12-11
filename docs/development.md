@@ -9,8 +9,9 @@ Each Tool builds as its own package from the repository root, such as
 `cargo build --release --locked -p forge-records`, and its README says how to install it with
 `forgeup` and how to run its daemon on a directory of its own without `forgeup`: see
 [forge-records](../crates/records/README.md#standalone),
-[forge-broker](../crates/broker/README.md#standalone) and
-[forge-workspaces](../crates/workspaces/README.md#standalone). A daemon run by hand on a scratch
+[forge-broker](../crates/broker/README.md#standalone),
+[forge-workspaces](../crates/workspaces/README.md#standalone) and
+[forge-crew](../crates/crew/README.md#standalone). A daemon run by hand on a scratch
 directory, with the Tool's `FORGE_<NAME>_DIR` pointing its CLI there, never touches a Profile.
 
 ## Maintaining skills
@@ -49,6 +50,11 @@ checked the same way against the broker's commands by
 `cargo test -p forge-broker documented`, along with code in their text that begins
 with `forge-broker`; blocks there may also hold other programs and quoted heredocs.
 The binary embeds the skill, and `cargo test -p forge-broker guide` compares them.
+
+The `forge-crew` skill and crew's [README](../crates/crew/README.md) are checked the
+same way against crew's commands by `cargo test -p forge-crew documents`, which also
+requires every top-level command to appear somewhere and checks that the skill keeps
+the commands and warnings an agent needs.
 
 `python3 -m unittest discover -s tests -p 'test_skill_*.py'` copies each skill into
 an isolated directory and checks local documentation links without sibling skills

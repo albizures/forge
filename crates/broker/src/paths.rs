@@ -7,6 +7,8 @@ use std::{
 };
 
 pub(crate) const SOCKET: &str = "broker.sock";
+/// The Restricted Socket, when `config.toml` turns it on. A Place sees it as its `broker.sock`.
+pub(crate) const RESTRICTED_SOCKET: &str = "restricted.sock";
 pub(crate) const LOCK: &str = "broker.lock";
 pub(crate) const DATABASE: &str = "broker.sqlite3";
 pub(crate) const BACKUPS: &str = "backups";

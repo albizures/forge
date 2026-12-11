@@ -2,6 +2,7 @@
 #![cfg(unix)]
 
 mod agents;
+mod block;
 mod calls;
 mod contract;
 mod conversations;
@@ -18,8 +19,11 @@ mod lost_answers;
 mod no_session;
 mod output;
 mod read;
+mod reclaim;
 mod register;
 mod restore;
+mod restricted;
+mod retire;
 mod retired;
 mod route;
 mod running_daemon;
@@ -49,7 +53,10 @@ mod spawn_uncertain;
 mod storage;
 mod support;
 mod takeover;
+mod token_messaging;
+mod token_register;
 mod transport;
+mod trust;
 mod versions;
 mod wait_ended;
 mod wait_hints;

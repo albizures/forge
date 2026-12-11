@@ -1,5 +1,6 @@
 //! The daemon: one per directory, serving HTTP with JSON bodies on an owner-only socket. It does
 //! nothing that no command asks for.
+mod config;
 mod directory;
 mod listener;
 pub(crate) mod log;
@@ -8,6 +9,7 @@ mod prompt;
 mod router;
 mod sightings;
 mod spawning;
+mod tokens;
 mod waiting;
 
 use crate::{
@@ -15,10 +17,12 @@ use crate::{
     clock,
     failure::{Failure, Word},
     limits::Limits,
+    paths::{RESTRICTED_SOCKET, SOCKET},
     store::Store,
     waits::Waits,
     wire::status::DaemonStatus,
 };
+use config::Config;
 pub(crate) use directory::Lock;
 use directory::LockedDirectory;
 use std::{path::PathBuf, sync::Arc};
@@ -26,7 +30,7 @@ use tokio::{
     net::UnixListener,
     runtime::Runtime,
     signal::unix::{SignalKind, signal},
-    sync::{oneshot, watch},
+    sync::watch,
     task::JoinHandle,
 };
 use waiting::Waiting;
@@ -49,10 +53,11 @@ pub struct Daemon {
 
 struct Running {
     runtime: Runtime,
-    stop: oneshot::Sender<()>,
+    /// Dropped to stop serving both sockets.
+    stop: watch::Sender<()>,
     /// Dropped to end all pending waits.
     waits: watch::Sender<()>,
-    server: JoinHandle<std::io::Result<()>>,
+    servers: Vec<JoinHandle<std::io::Result<()>>>,
     // Dropped last: the socket and the lock outlive everything that uses them.
     directory: LockedDirectory,
 }
@@ -65,6 +70,8 @@ struct Shared {
     store: Store,
     waits: Arc<Waits>,
     limits: Limits,
+    /// Whether the Restricted Socket is on, which needs a trusted Issuer.
+    restricted: bool,
 }
 
 impl Shared {
@@ -105,23 +112,40 @@ impl Daemon {
             limits,
             build,
         } = config;
-        let locked = LockedDirectory::lock(&directory)?;
+        let mut locked = LockedDirectory::lock(&directory)?;
+        let config = Config::read(locked.path())?;
+        if config.restricted {
+            locked.fits(RESTRICTED_SOCKET)?;
+        }
         let store = Store::open(&directory, limits.database)?;
         store.give_up_interrupted()?;
+        if config.restricted && store.issuers()?.is_empty() {
+            return Err(Failure::refused(format!(
+                "the Restricted Socket is on in {}, and no Issuer is trusted, so no token could be accepted.",
+                config::CONFIG
+            ))
+            .next(
+                "turn it off, start the daemon, run forge-broker trust add <k4.public> --operator, then turn it on and restart.",
+            ));
+        }
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
             .map_err(|error| cannot("start", &error))?;
         let prepared = before_bind(&runtime)?;
-        let listener = {
-            let _entered = runtime.enter();
-            UnixListener::from_std(locked.bind()?)
-                .map_err(|error| cannot("listen on its socket", &error))?
-        };
+        if !config.restricted {
+            // So that a socket's being there says that it is on.
+            locked.clear(RESTRICTED_SOCKET)?;
+        }
+        let mut listeners = vec![(locked.bind(SOCKET)?, tokens::Rule::Optional)];
+        if config.restricted {
+            listeners.push((locked.bind(RESTRICTED_SOCKET)?, tokens::Rule::Required));
+        }
         tracing::info!(
             commit = build.commit,
             protocol = build.protocol,
             schema = build.schema,
+            restricted = config.restricted,
             "started"
         );
         let status = DaemonStatus {
@@ -129,34 +153,50 @@ impl Daemon {
             started: clock::now()?,
             directory: directory.to_string_lossy().into_owned(),
         };
-        let (stop, stopped) = oneshot::channel();
+        let (stop, stopped) = watch::channel(());
         let (waits, stopping) = watch::channel(());
+        let shared = Arc::new(Shared {
+            store,
+            waits: Arc::default(),
+            limits,
+            restricted: config.restricted,
+        });
         let waiting = Waiting {
-            shared: Arc::new(Shared {
-                store,
-                waits: Arc::default(),
-                limits,
-            }),
+            shared: Arc::clone(&shared),
             sign: limits.sign,
             stopping,
         };
-        let server = runtime.spawn(
-            axum::serve(
-                listener::OwnerOnly::new(listener),
-                router::router(status, waiting),
-            )
-            .with_graceful_shutdown(async {
-                // A dropped sender also means stop.
-                let _ = stopped.await;
-            })
-            .into_future(),
-        );
+        let build = Arc::new(status.build.clone());
+        let routes = router::router(status, waiting);
+        let mut servers = Vec::new();
+        for (listener, rule) in listeners {
+            let _entered = runtime.enter();
+            let listener = UnixListener::from_std(listener)
+                .map_err(|error| cannot("listen on its socket", &error))?;
+            let mut stopped = stopped.clone();
+            servers.push(
+                runtime.spawn(
+                    axum::serve(
+                        listener::OwnerOnly::new(listener),
+                        router::checked(
+                            tokens::layer(routes.clone(), Arc::clone(&shared), rule),
+                            Arc::clone(&build),
+                        ),
+                    )
+                    .with_graceful_shutdown(async move {
+                        // A dropped sender also means stop.
+                        let _ = stopped.changed().await;
+                    })
+                    .into_future(),
+                ),
+            );
+        }
         let daemon = Self {
             running: Some(Running {
                 runtime,
                 stop,
                 waits,
-                server,
+                servers,
                 directory: locked,
             }),
             limits,
@@ -178,14 +218,25 @@ impl Daemon {
             runtime,
             stop,
             waits,
-            server,
+            servers,
             directory,
         } = running;
         drop(waits);
-        // Fails only if the server has already ended.
-        let _ = stop.send(());
+        drop(stop);
         let drain = self.limits.drain;
-        let drained = runtime.block_on(async { tokio::time::timeout(drain, server).await.is_ok() });
+        let drained = runtime.block_on(async {
+            let all = async {
+                for server in servers {
+                    // One that failed has ended too, so stopping goes on; what failed is logged.
+                    match server.await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) => tracing::error!(%error, "a socket stopped serving"),
+                        Err(error) => tracing::error!(%error, "a socket's server did not finish"),
+                    }
+                }
+            };
+            tokio::time::timeout(drain, all).await.is_ok()
+        });
         if !drained {
             tracing::warn!("stopping with commands unfinished");
         }

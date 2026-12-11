@@ -7,7 +7,7 @@ use super::{
 use crate::{
     clock,
     failure::{Failure, Word},
-    identity::{Session, Vendor},
+    identity::{Session, SessionKind},
     ids::is_uuid,
     waits::Waits,
     wire::{
@@ -15,6 +15,7 @@ use crate::{
         sighting::{Route, Sighting},
     },
 };
+use forge_identity::Principal;
 use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
 
 /// The Agent a caller acts as.
@@ -109,6 +110,21 @@ fn displaced(
     Ok(Some(taken_over(&name, acts)))
 }
 
+impl Store {
+    /// Records that the holder of a token naming this Principal was seen, whatever it asks for,
+    /// if its Principal is bound to an Agent. Its one Session is current until that is Retired.
+    pub(crate) fn token_seen(&self, principal: &Principal, now: i64) -> Result<(), Failure> {
+        self.write(|transaction| {
+            transaction.execute(
+                "UPDATE sessions SET last_seen_at = max(last_seen_at, ?3)
+                 WHERE vendor = ?1 AND session_id = ?2 AND closed_at IS NULL",
+                (SessionKind::Token.as_str(), principal.to_string(), now),
+            )?;
+            Ok(())
+        })
+    }
+}
+
 /// What a Session is to do that lost its Agent.
 const STOP: &str = "stop using the broker and tell your user.";
 
@@ -160,7 +176,7 @@ pub(super) fn still_acting(
     Err(match (retired, moved_to) {
         (Some(retired), _) => Failure::new(
             Word::AgentRetired,
-            format!("{name} was replaced at {}.", clock::local(retired)),
+            format!("{name} was Retired at {}.", clock::local(retired)),
         )
         .next(STOP),
         (None, None) => taken_over(&name, acts),
@@ -209,7 +225,7 @@ pub(super) fn recipient(transaction: &Transaction<'_>, agent: String) -> Result<
     match retired {
         Some(retired) => Err(Failure::new(
             Word::RecipientRetired,
-            format!("{name} was replaced at {}.", clock::local(retired)),
+            format!("{name} was Retired at {}.", clock::local(retired)),
         )
         .into()),
         None => Ok(Recipient {
@@ -252,7 +268,8 @@ impl Store {
             let mut statement = transaction.prepare(&format!(
                 "SELECT agents.id, agents.name, sessions.vendor, sessions.directory, last_seen_at, agents.retired_at,
                      closed_at IS NULL, sessions.herdr_socket, sessions.pane, {SIGHTING},
-                     spawns.id IS NOT NULL, (SELECT name FROM agents AS parents WHERE parents.id = parent)
+                     spawns.id IS NOT NULL, (SELECT name FROM agents AS parents WHERE parents.id = parent),
+                     agents.principal
                  FROM agents
                  JOIN sessions ON sessions.id =
                      (SELECT id FROM sessions AS latest WHERE latest.agent_id = agents.id
@@ -308,7 +325,7 @@ fn agent_row(row: &Row<'_>, since: i64) -> rusqlite::Result<(String, AgentRow)> 
     };
     let agent = AgentRow {
         name: row.get(1)?,
-        vendor: parsed(row, 2, Vendor::parse)?,
+        vendor: parsed(row, 2, SessionKind::parse)?,
         directory: row.get(3)?,
         last_seen: row.get(4)?,
         retired: row.get(5)?,
@@ -322,6 +339,7 @@ fn agent_row(row: &Row<'_>, since: i64) -> rusqlite::Result<(String, AgentRow)> 
         } else {
             None
         },
+        principal: row.get(16)?,
         sessions: Vec::new(),
         spawn: None,
     };
@@ -339,7 +357,7 @@ fn history(transaction: &Transaction<'_>, agent: &str) -> rusqlite::Result<Vec<S
             let closed: Option<i64> = row.get(6)?;
             Ok(SessionRow {
                 session: row.get(0)?,
-                vendor: parsed(row, 1, Vendor::parse)?,
+                vendor: parsed(row, 1, SessionKind::parse)?,
                 directory: row.get(2)?,
                 last_seen: row.get(3)?,
                 began: (row.get(4)?, parsed(row, 5, HowBegan::parse)?),

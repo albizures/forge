@@ -169,6 +169,8 @@ fn until_the_child_shows_the_agent_stays() {
     assert_eq!(again, refused);
     let take = ["register", "--replace", "fixer"];
     assert_eq!(other.run(&take).failed(1), refused);
+    let retire = ["retire", "fixer", "--operator"];
+    assert_eq!(taken.world.person().run(&retire).failed(1), refused);
     taken.shell.show_prompt();
     spawning.end().ok();
     taken.assert_replaced();
@@ -217,7 +219,8 @@ fn it_is_retired_if_the_daemon_stops_midway() {
     let spawning = taken.spawn();
     taken.herdr.until_asked("pane.process_info");
     taken.world.stop();
-    let before = taken.herdr.requests();
+    // A request sent just before the stop may still be on its way into the record.
+    let before = taken.herdr.settled_requests();
     taken.world.start(Limits::default());
     spawning.end().failed(7);
     assert_eq!(taken.herdr.requests(), before);

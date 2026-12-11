@@ -18,6 +18,9 @@ pub enum Word {
     Failed,
     Usage,
     NoIdentity,
+    /// An Identity Token was sent and refused: not well formed, not signed by a trusted Issuer,
+    /// expired, or naming a Blocked Principal.
+    TokenRefused,
     NotRegistered,
     Displaced,
     AgentRetired,
@@ -43,7 +46,11 @@ impl Word {
         match self {
             Self::Refused | Self::RecipientRetired | Self::Failed => 1,
             Self::Usage => 2,
-            Self::NoIdentity | Self::NotRegistered | Self::Displaced | Self::AgentRetired => 5,
+            Self::NoIdentity
+            | Self::TokenRefused
+            | Self::NotRegistered
+            | Self::Displaced
+            | Self::AgentRetired => 5,
             Self::BrokerUnavailable
             | Self::VersionMismatch
             | Self::StorageError
@@ -60,6 +67,7 @@ impl Word {
     pub(crate) fn is_of_one_attempt(self) -> bool {
         match self {
             Self::NoIdentity
+            | Self::TokenRefused
             | Self::NotRegistered
             | Self::Displaced
             | Self::AgentRetired
@@ -85,6 +93,7 @@ impl Word {
             Self::Failed => "failed",
             Self::Usage => "usage",
             Self::NoIdentity => "no identity",
+            Self::TokenRefused => "token refused",
             Self::NotRegistered => "not registered",
             Self::Displaced => "displaced",
             Self::AgentRetired => "agent retired",

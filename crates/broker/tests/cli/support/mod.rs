@@ -1,23 +1,26 @@
 //! A daemon in a temporary directory, and callers who run the real CLI against it.
 
 pub mod herdr;
+mod identity;
 mod process;
 mod proxy;
 mod recorder;
 mod shell;
 
 pub use herdr::FakeHerdr;
+pub use identity::{TestIssuer, principal};
 pub use process::DaemonProcess;
 pub use proxy::Proxy;
 pub use recorder::{body, post, record, refused_as_other_content};
 pub use shell::Shell;
 
-use forge_broker::{Build, Daemon, DaemonConfig, Invocation, Limits};
+use forge_broker::{Build, Daemon, DaemonConfig, Failure, Invocation, Limits};
 use serde_json::json;
 use std::{
     collections::BTreeMap,
     ffi::OsString,
     io::{Cursor, Write},
+    os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     time::{Duration, Instant},
@@ -61,15 +64,62 @@ impl World {
     }
 
     pub fn start_build(&mut self, limits: Limits, build: Build) {
+        self.try_start(limits, build).unwrap();
+    }
+
+    /// Starts the daemon in this process, or says why it would not start.
+    pub fn try_start(&mut self, limits: Limits, build: Build) -> Result<(), Failure> {
         assert!(self.daemon.is_none(), "this World already runs a daemon");
-        self.daemon = Some(
-            Daemon::start(DaemonConfig {
-                directory: self.daemon_directory(),
-                limits,
-                build,
-            })
-            .unwrap(),
-        );
+        self.daemon = Some(Daemon::start(DaemonConfig {
+            directory: self.daemon_directory(),
+            limits,
+            build,
+        })?);
+        Ok(())
+    }
+
+    /// Writes the daemon's `config.toml`, which it reads when it starts.
+    pub fn write_config(&self, text: &str) {
+        let directory = self.daemon_directory();
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&directory)
+            .unwrap();
+        std::fs::write(directory.join("config.toml"), text).unwrap();
+    }
+
+    /// A World whose daemon also listens on the Restricted Socket, trusting this Issuer. The
+    /// daemon starts with the socket off, so that the Operator can trust the Issuer first.
+    pub fn restricted(issuer: &TestIssuer) -> Self {
+        let mut world = Self::new();
+        world.trust(issuer);
+        world.stop();
+        world.write_config("[restricted]\nenabled = true\n");
+        world.start(Limits::default());
+        world
+    }
+
+    /// Has the Operator trust this Issuer.
+    #[track_caller]
+    pub fn trust(&self, issuer: &TestIssuer) {
+        self.person()
+            .run(&["trust", "add", &issuer.public(), "--operator"])
+            .ok();
+    }
+
+    pub fn restricted_socket(&self) -> PathBuf {
+        self.daemon_directory().join("restricted.sock")
+    }
+
+    /// A process holding this Identity Token in `FORGE_IDENTITY`, in a Place whose
+    /// `FORGE_BROKER_DIR` has the Restricted Socket as `broker.sock`, as a Workshop's tunnel lays it.
+    pub fn token_holder(&self, token: &str) -> Caller {
+        let place = tempfile::tempdir_in(self.root.path()).unwrap().keep();
+        std::os::unix::fs::symlink(self.restricted_socket(), place.join("broker.sock")).unwrap();
+        self.person()
+            .env("FORGE_BROKER_DIR", place)
+            .env("FORGE_IDENTITY", token)
     }
 
     pub fn stop(&mut self) {

@@ -1,5 +1,7 @@
 # Local trust over a Unix socket
 
+Extended by [ADR-0002](0002-identity-tokens-on-a-restricted-socket.md), which adds Identity Tokens and the Restricted Socket.
+
 The broker listens only on an owner-only Unix socket and refuses peers with another uid. Within that boundary it accepts the Session, or the Operator role, that a caller states, without proof. A sender's identity is therefore a claim between cooperating processes of one user. Anything that could hold a secret for an Agent runs as that user, where its other processes could read the secret.
 
 ## Considered Options

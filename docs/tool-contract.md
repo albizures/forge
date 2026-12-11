@@ -196,12 +196,14 @@ Run by hand, without `--dir`, a Tool may default its directory to:
 2. else `$HOME/.local/share/forge-<name>`. `XDG_DATA_HOME` is ignored, and an empty `HOME` counts
    as unset.
 
-A Tool reads exactly two Forge variables: `FORGE_<NAME>_DIR` and `FORGE_<NAME>_LOG`. The second only
-sets the log level of the Tool's daemon, as `off`, `error`, `warn`, `info` (the default), `debug` or
-`trace`, and a value that is none of them is a `usage` failure. A Tool never looks at `FORGE_HOME` or
+A Tool reads exactly two Forge variables of its own: `FORGE_<NAME>_DIR` and `FORGE_<NAME>_LOG`. The
+second only sets the log level of the Tool's daemon, as `off`, `error`, `warn`, `info` (the
+default), `debug` or `trace`, and a value that is none of them is a `usage` failure. A Tool never looks at `FORGE_HOME` or
 `FORGE_PROFILE` to find its data or a Profile, and never works out a Profile's path: forgeup's Tool
 Shim does that and sets `FORGE_<NAME>_DIR`. Profiles and the Forge Home layout belong to forgeup and
-are not part of the contract.
+are not part of the contract. Besides its own two, a Tool may read the Identity Token in
+`FORGE_IDENTITY` to identify its caller ([ADR-0006](adr/0006-one-identity-token-for-every-tool.md)),
+and never logs it.
 
 A Tool may copy `FORGE_HOME` and `FORGE_PROFILE` unchanged, and its own `FORGE_<NAME>_DIR` made
 absolute, into the environment of a process started at its request, so that the process reaches the

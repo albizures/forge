@@ -4,6 +4,7 @@
 #![cfg(unix)]
 
 mod account;
+mod blocks;
 mod body;
 mod build;
 mod call;
@@ -15,6 +16,7 @@ mod failure;
 mod herdr;
 mod identity;
 mod ids;
+mod issuers;
 mod limits;
 mod name;
 mod native;
