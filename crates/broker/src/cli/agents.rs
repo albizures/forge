@@ -1,21 +1,17 @@
-use super::{Caller, ROWS, Stopped, spawn::shown_place};
+use super::{Caller, ROWS, Stopped};
 use crate::{
     clock,
-    paths::{self, Env, printable},
+    paths::printable,
     wire::{
-        agents::{AgentRow, Agents, ParentRow, SpawnRow},
+        agents::{AgentRow, Agents},
         sighting::{Route, Sighting},
-        spawn::SpawnResult,
     },
 };
-use std::{
-    io::{self, Write},
-    path::Path,
-};
+use std::io::{self, Write};
 
 #[derive(clap::Args)]
 pub(super) struct Args {
-    /// Only the Agent with this Name, or of the Spawn with this UUID
+    /// Only the Agent with this Name
     name: Option<String>,
 
     /// List every Agent, with those that are Retired
@@ -42,9 +38,6 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
                 writeln!(out, "\nbound to Principal {principal}")?;
             }
             print_route(row, out)?;
-            if let Some(spawn) = &row.spawn {
-                print_spawn(spawn, caller.env, out)?;
-            }
             print_history(row, limit, out)?;
         }
     }
@@ -58,9 +51,7 @@ fn print_agents(
     out: &mut dyn Write,
 ) -> io::Result<()> {
     let (shown, rest) = rows.split_at(limit.min(rows.len()));
-    let mut head = vec![
-        "NAME", "VENDOR", "SEEN", "STATE", "ROUTE", "WAITING", "PARENT",
-    ];
+    let mut head = vec!["NAME", "VENDOR", "SEEN", "STATE", "ROUTE", "WAITING"];
     if retired {
         head.push("RETIRED");
     }
@@ -72,7 +63,6 @@ fn print_agents(
             state(row),
             pane(row).unwrap_or_else(|| "-".to_owned()),
             if row.waiting { "yes" } else { "no" }.to_owned(),
-            row.parent.clone().unwrap_or_else(|| "-".to_owned()),
         ];
         if retired {
             cells.push(row.retired.map_or_else(|| "-".to_owned(), clock::local));
@@ -128,49 +118,6 @@ fn print_route(agent: &AgentRow, out: &mut dyn Write) -> io::Result<()> {
         ),
         printable(socket)
     )
-}
-
-/// Says how it was spawned, and what became of that.
-fn print_spawn(spawn: &SpawnRow, env: &Env, out: &mut dyn Write) -> io::Result<()> {
-    let parent = match &spawn.parent {
-        Some(ParentRow { name, session }) => format!("{name} (Session {session})"),
-        None => "the Operator".to_owned(),
-    };
-    let result = match spawn.result {
-        Some((SpawnResult::Started, at)) => format!("started at {}", clock::local(at)),
-        Some((SpawnResult::Uncertain(why), at)) => {
-            format!("uncertain at {}, {}", clock::local(at), why.told())
-        }
-        None => "not known yet, as it is still being spawned".to_owned(),
-    };
-    writeln!(
-        out,
-        "\nspawned by {parent} at {}: {result}",
-        clock::local(spawn.began)
-    )?;
-    writeln!(
-        out,
-        "  {}, account {}, in {}",
-        spawn.vendor.as_str(),
-        paths::shown(Path::new(&spawn.account), env),
-        printable(&spawn.directory)
-    )?;
-    let place = spawn.place.as_ref().map_or_else(
-        || "unknown whether a tab was opened".to_owned(),
-        shown_place,
-    );
-    writeln!(
-        out,
-        "  {place} in workspace {} of {}",
-        printable(&spawn.workspace),
-        printable(&spawn.herdr)
-    )?;
-    let arguments = serde_json::Value::from(spawn.arguments.clone()).to_string();
-    writeln!(out, "  arguments {}", printable(&arguments))?;
-    if let Some(message) = &spawn.message {
-        writeln!(out, "  Instructions are {message}")?;
-    }
-    Ok(())
 }
 
 fn print_history(agent: &AgentRow, limit: usize, out: &mut dyn Write) -> io::Result<()> {

@@ -1,12 +1,8 @@
 use super::{
     Operation,
     sighting::{Route, Sighting},
-    spawn::{Place, SpawnResult},
 };
-use crate::{
-    identity::{SessionKind, Vendor},
-    reference::MessageRef,
-};
+use crate::identity::SessionKind;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -31,42 +27,11 @@ pub(crate) struct AgentRow {
     pub(crate) route: Option<Route>,
     /// Whether it has a pending wait.
     pub(crate) waiting: bool,
-    /// Who spawned it, if it was.
-    pub(crate) parent: Option<String>,
     /// The Principal it is bound to, if a token holder registered it.
     #[serde(default)]
     pub(crate) principal: Option<String>,
     /// Its Session history, the latest first, if one Name was asked for.
     pub(crate) sessions: Vec<SessionRow>,
-    /// How it was spawned, if it was and one Name was asked for.
-    pub(crate) spawn: Option<SpawnRow>,
-}
-
-/// How an Agent was spawned.
-#[derive(Debug, Deserialize, Serialize)]
-pub(crate) struct SpawnRow {
-    /// The Agent that is its Parent, unless the Operator is.
-    pub(crate) parent: Option<ParentRow>,
-    pub(crate) vendor: Vendor,
-    pub(crate) directory: String,
-    pub(crate) arguments: Vec<String>,
-    pub(crate) account: String,
-    pub(crate) herdr: String,
-    pub(crate) workspace: String,
-    pub(crate) place: Option<Place>,
-    /// The Instructions, if they are a Message.
-    pub(crate) message: Option<MessageRef>,
-    pub(crate) began: i64,
-    /// What became of it, and since when that is known.
-    pub(crate) result: Option<(SpawnResult, i64)>,
-}
-
-/// The Agent that commanded a Spawn.
-#[derive(Debug, Deserialize, Serialize)]
-pub(crate) struct ParentRow {
-    pub(crate) name: String,
-    /// The Session it acted through.
-    pub(crate) session: String,
 }
 
 /// A period in which a Session acted as an Agent.
@@ -80,7 +45,7 @@ pub(crate) struct SessionRow {
     pub(crate) closed: Option<(i64, HowClosed)>,
 }
 
-/// How a Session began to act as an Agent.
+/// How a Session began to act as an Agent. No Session begins by Spawn any more; older ones did.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum HowBegan {

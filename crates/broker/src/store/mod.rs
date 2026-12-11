@@ -17,8 +17,6 @@ mod restore;
 mod retiring;
 mod sending;
 mod sightings;
-mod spawning;
-mod spawns;
 mod waiting;
 
 pub(crate) use issuers::Standing;
@@ -26,8 +24,6 @@ pub(crate) use open::SCHEMA;
 pub(crate) use registration::Accepted;
 pub(crate) use restore::{Restored, restore};
 pub(crate) use sightings::{Found, InPane, Look, Sought, Whom};
-pub(crate) use spawning::{Begun, NewChild, Step};
-pub(crate) use spawns::{Failed, TabIs};
 
 use crate::{
     failure::{Failure, Word},
@@ -40,8 +36,6 @@ use tokio::sync::watch;
 pub(crate) struct Store {
     connection: Mutex<Connection>,
     changed: watch::Sender<()>,
-    /// What became of Spawns, by their UUIDs, that could not be stored yet.
-    owed: Mutex<Vec<(String, Step)>>,
 }
 
 /// Why a transaction stops. None of its effects remain.
@@ -121,50 +115,10 @@ impl Store {
             .connection
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        self.pay(&mut connection)?;
         let transaction = connection.transaction_with_behavior(behavior)?;
         let result = command(&transaction)?;
         transaction.commit()?;
         Ok(result)
-    }
-}
-
-impl Store {
-    /// Has this stored before anything else is done or looked at.
-    fn owe(&self, spawn: &str, step: Step) {
-        let mut owed = self.owed.lock().unwrap_or_else(PoisonError::into_inner);
-        owed.push((spawn.to_owned(), step));
-    }
-
-    /// Stores what could not be stored before. A database that is still locked fails, as it would
-    /// whatever comes next.
-    fn pay(&self, connection: &mut Connection) -> Result<(), Abort> {
-        let mut owed = self.owed.lock().unwrap_or_else(PoisonError::into_inner);
-        if owed.is_empty() {
-            return Ok(());
-        }
-        let mut store = || {
-            let transaction =
-                connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            for (spawn, step) in &*owed {
-                step.store(&transaction, spawn)?;
-            }
-            transaction.commit()?;
-            Ok(())
-        };
-        match store() {
-            Ok(()) => {
-                tracing::info!(steps = owed.len(), "stored at last");
-                owed.clear();
-                self.changed.send_replace(());
-                Ok(())
-            }
-            Err(Abort::Sqlite(error)) if is_locked(&error) => Err(Abort::Sqlite(error)),
-            Err(abort) => {
-                tracing::error!(?abort, "still not stored");
-                Ok(())
-            }
-        }
     }
 }
 

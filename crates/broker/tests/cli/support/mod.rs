@@ -5,17 +5,14 @@ mod identity;
 mod process;
 mod proxy;
 mod recorder;
-mod shell;
 
 pub use herdr::FakeHerdr;
 pub use identity::{TestIssuer, principal};
 pub use process::DaemonProcess;
 pub use proxy::Proxy;
 pub use recorder::{body, post, record, refused_as_other_content};
-pub use shell::Shell;
 
 use forge_broker::{Build, Daemon, DaemonConfig, Failure, Invocation, Limits};
-use serde_json::json;
 use std::{
     collections::BTreeMap,
     ffi::OsString,
@@ -167,7 +164,7 @@ impl World {
             let listed = self.person().run(&["agents"]).ok();
             let shown = listed.lines().find_map(|line| {
                 let mut cells = line.split_whitespace();
-                (cells.next() == Some(name)).then(|| cells.nth_back(2).unwrap())
+                (cells.next() == Some(name)).then(|| cells.nth_back(1).unwrap())
             });
             if shown == Some(expected) {
                 return;
@@ -238,48 +235,6 @@ impl World {
             .in_herdr(&self.herdr_socket());
         agent.run(&["register", "--name", name]).ok();
         agent
-    }
-
-    /// The same in a workspace of it, from which it can Spawn into a directory that Claude trusts.
-    #[track_caller]
-    pub fn parent(&self, name: &str) -> Caller {
-        let work = self.root().join("work").canonicalize().unwrap();
-        self.trust_claude(
-            &json!({"projects": {work.to_str().unwrap(): {"hasTrustDialogAccepted": true}}}),
-        );
-        self.agent_in_herdr(name).env("HERDR_WORKSPACE_ID", "w1")
-    }
-
-    /// The directory that callers start in, with no links.
-    pub fn work(&self) -> String {
-        let work = self.root().join("work").canonicalize().unwrap();
-        work.to_str().unwrap().to_owned()
-    }
-
-    /// The Operator in a workspace of this World's herdr, where Claude trusts the directory.
-    pub fn operator(&self) -> Caller {
-        self.trust_claude(&json!({"projects": {self.work(): {"hasTrustDialogAccepted": true}}}));
-        self.person()
-            .in_herdr(&self.herdr_socket())
-            .env("HERDR_WORKSPACE_ID", "w1")
-    }
-
-    /// Writes what Claude keeps of the directories its user trusts.
-    pub fn trust_claude(&self, file: &serde_json::Value) {
-        std::fs::write(self.root().join(".claude.json"), file.to_string()).unwrap();
-    }
-
-    /// The fake herdr, with this shell in each new pane.
-    pub fn herdr_with(&self, shell: &Shell) -> FakeHerdr {
-        let herdr = self.herdr();
-        herdr.shell(shell);
-        herdr
-    }
-
-    /// The Child that this herdr was last asked to start, in its pane.
-    pub fn child(&self, herdr: &FakeHerdr) -> Caller {
-        self.claude(&herdr.chosen_session())
-            .in_herdr(&self.herdr_socket())
     }
 
     /// A Claude Session registered under this Name.
@@ -353,17 +308,6 @@ impl Caller {
         let mut command = self.command(args);
         let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
         Started(Some(command.spawn().unwrap()))
-    }
-
-    /// The same with this text on standard input.
-    pub fn start_input(&self, args: &[&str], input: &str) -> Started {
-        let mut command = self.command(args);
-        let command = command.stdin(Stdio::piped());
-        let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
-        let mut child = command.spawn().unwrap();
-        let mut stdin = child.stdin.take().unwrap();
-        stdin.write_all(input.as_bytes()).unwrap();
-        Started(Some(child))
     }
 
     /// Runs the real binary with this text on standard input.
@@ -472,14 +416,6 @@ impl Drop for Started {
 pub fn hasty() -> Limits {
     Limits {
         absence: Duration::ZERO,
-        ..Limits::default()
-    }
-}
-
-/// Limits with which a Spawn is given up on soon, but not before it can ask to start the agent.
-pub fn brief() -> Limits {
-    Limits {
-        spawn: Duration::from_secs(3),
         ..Limits::default()
     }
 }

@@ -17,6 +17,22 @@ const DOCUMENTS: [(&str, &str); 3] = [
     ("crates/broker/README.md", include_str!("../../README.md")),
 ];
 
+/// Commands that the removal release took away, which the skill and README still show until their
+/// own rewrite lands. That rewrite empties this, and then it goes.
+const REMOVED: [&[&str]; 3] = [&["spawn"], &["instructions"], &["guide", "spawn"]];
+
+/// Whether a documented command is one of [`REMOVED`].
+fn is_removed(words: &[String]) -> bool {
+    REMOVED.iter().any(|removed| {
+        words.get(1..=removed.len()).is_some_and(|words| {
+            words
+                .iter()
+                .zip(*removed)
+                .all(|(word, removed)| word == removed)
+        })
+    })
+}
+
 /// Why a command that begins with the broker's name before it joined the Forge family is refused.
 const OLD_NAME: &str = "a command of the old name, which is now forge-broker";
 
@@ -130,6 +146,13 @@ fn documented_commands_parse() {
     let mut covered = BTreeSet::new();
     for (name, document) in DOCUMENTS {
         for Example { line, words } in examples(document).expect(name) {
+            if is_removed(&words) {
+                assert!(
+                    is_command(&words).is_err(),
+                    "{name}:{line}: still a command"
+                );
+                continue;
+            }
             is_command(&words).unwrap_or_else(|wrong| panic!("{name}:{line}: {wrong}"));
             covered.insert(words[1].clone());
         }
@@ -200,5 +223,5 @@ fn commands_are_found_and_a_document_that_hides_some_is_refused() {
     }
     let nonsense = ["forge-broker", "nonsense"].map(str::to_owned);
     assert!(is_command(&nonsense).is_err());
-    assert!(is_command(&["forge-broker", "spawn", "--help"].map(str::to_owned)).is_ok());
+    assert!(is_command(&["forge-broker", "send", "--help"].map(str::to_owned)).is_ok());
 }

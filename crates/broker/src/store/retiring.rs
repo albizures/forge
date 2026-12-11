@@ -5,12 +5,12 @@ use rusqlite::OptionalExtension;
 
 impl Store {
     /// Retires the Agent holding a Name, as `register --replace` does, and leaves the Name free.
-    /// A Name that nobody holds, or that a Child being spawned holds or is to take, is refused.
+    /// A Name that nobody holds is refused.
     pub(crate) fn retire(&self, name: &Name, now: i64) -> Result<RetiredAgent, Failure> {
         self.write(|transaction| {
             let held: bool = transaction.query_row(
                 "SELECT EXISTS (SELECT 1 FROM agents
-                     WHERE name = ?1 AND retired_at IS NULL AND NOT reserved)",
+                     WHERE name = ?1 AND retired_at IS NULL)",
                 [name.as_str()],
                 |row| row.get(0),
             )?;
@@ -25,7 +25,7 @@ impl Store {
                     .flatten();
                 return Err(free(name, last).into());
             }
-            let agent = registration::replaceable(transaction, name, |name| free(name, None))?;
+            let agent = registration::holding(transaction, name, |name| free(name, None))?;
             registration::retire(transaction, &agent, now)?;
             Ok(RetiredAgent {
                 name: name.to_string(),

@@ -21,27 +21,18 @@ fn it_prints_the_skill_without_its_frontmatter() {
 }
 
 #[test]
-fn it_prints_the_spawn_part() {
-    let guide = World::without_daemon()
-        .person()
-        .run(&["guide", "spawn"])
-        .ok();
-    assert!(guide.starts_with("# Spawning\n"), "{guide}");
-    assert_eq!(guide, shipped("SPAWN.md"));
-}
-
-#[test]
 fn it_needs_neither_a_daemon_nor_an_identity_nor_a_home() {
     let world = World::without_daemon();
     let nobody = world
         .person()
         .without_env("HOME")
         .without_env("FORGE_BROKER_DIR");
-    for args in [&["guide"][..], &["guide", "spawn"]] {
-        let guide = nobody.run(args).ok();
-        assert_eq!(world.claude("s1").run(args).ok(), guide);
-        assert_eq!(world.person().env("AI_AGENT", "x").run(args).ok(), guide);
-    }
+    let guide = nobody.run(&["guide"]).ok();
+    assert_eq!(world.claude("s1").run(&["guide"]).ok(), guide);
+    assert_eq!(
+        world.person().env("AI_AGENT", "x").run(&["guide"]).ok(),
+        guide
+    );
     let usage = nobody.run(&["guide", "nonsense"]).failed(2);
     assert!(usage.starts_with("usage: "), "{usage}");
 }

@@ -19,12 +19,6 @@ pub struct Limits {
     pub absence: Duration,
     /// How often a pending wait on Requests has herdr asked.
     pub check: Duration,
-    /// How long a Spawn may take, from the tab on.
-    pub spawn: Duration,
-    /// How long a new pane's shell must be seen at its prompt.
-    pub prompt: Duration,
-    /// How often a Spawn looks for the Child in herdr.
-    pub look: Duration,
     /// How long the daemon waits for a database that something else has locked.
     pub database: Duration,
     /// How long a stopping daemon lets commands it has received finish.
@@ -41,9 +35,6 @@ impl Default for Limits {
             lookup: Duration::from_secs(2),
             absence: Duration::from_secs(10),
             check: Duration::from_secs(10),
-            spawn: Duration::from_secs(30),
-            prompt: Duration::from_millis(50),
-            look: Duration::from_millis(250),
             database: Duration::from_secs(5),
             drain: Duration::from_secs(1),
         }

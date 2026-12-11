@@ -1,9 +1,6 @@
 //! The broker's own first migration, schema 1 to 2: trusted Issuers, Blocked Principals and an
 //! Agent's Principal, with Sessions and registrations of the `token` kind.
-use crate::store::{
-    Store,
-    open::{SCHEMA, Schema},
-};
+use crate::store::{Store, open::Schema};
 use rusqlite::Connection;
 use std::{fs, path::Path, time::Duration};
 
@@ -18,7 +15,19 @@ const SCHEMA_1: Schema = Schema {
     migrations: &[],
 };
 
-const BUSY: Duration = Duration::from_millis(100);
+/// Schema 2 as release 1 made it, kept as it was, and the way to it.
+pub(super) const SCHEMA_2: Schema = Schema {
+    tables: &[
+        include_str!("schema-2/agents.sql"),
+        include_str!("schema-2/registrations.sql"),
+        include_str!("schema-2/messages.sql"),
+        include_str!("schema-2/spawns.sql"),
+        include_str!("schema-2/trust.sql"),
+    ],
+    migrations: &[include_str!("to-schema-2.sql")],
+};
+
+pub(super) const BUSY: Duration = Duration::from_millis(100);
 
 /// What schema 1 held: Agents with Sessions, a registration, a Conversation
 /// and a Retired Agent.
@@ -35,7 +44,7 @@ const MAIL: &str = "
     INSERT INTO participants (conversation, agent_id) VALUES (1, 'a1'), (1, 'a2');
 ";
 
-fn rows(path: &Path, sql: &str) -> Vec<String> {
+pub(super) fn rows(path: &Path, sql: &str) -> Vec<String> {
     let connection = Connection::open(path).unwrap();
     let mut statement = connection.prepare(sql).unwrap();
     statement
@@ -66,9 +75,8 @@ fn agents_and_sessions_survive_and_the_new_tables_are_empty() {
     let directory = schema_1();
     let database = directory.path().join("broker.sqlite3");
 
-    drop(Store::open(directory.path(), BUSY).unwrap());
+    drop(Store::open_as(directory.path(), BUSY, &SCHEMA_2).unwrap());
 
-    assert_eq!(SCHEMA, 2);
     assert_eq!(
         rows(&database, "SELECT user_version FROM pragma_user_version"),
         ["2"]
@@ -126,7 +134,7 @@ fn agents_and_sessions_survive_and_the_new_tables_are_empty() {
 
 /// Every table, index and trigger, with comments, spacing and quotes that do not change what it
 /// is left out.
-fn schema(path: &Path) -> Vec<String> {
+pub(super) fn schema(path: &Path) -> Vec<String> {
     let mut schema = rows(
         path,
         "SELECT format('%s %s %s', type, name, ifnull(sql, '')) FROM sqlite_schema ORDER BY name",
@@ -145,9 +153,9 @@ fn schema(path: &Path) -> Vec<String> {
 #[test]
 fn a_migrated_database_is_what_a_new_one_is() {
     let migrated = schema_1();
-    drop(Store::open(migrated.path(), BUSY).unwrap());
+    drop(Store::open_as(migrated.path(), BUSY, &SCHEMA_2).unwrap());
     let new = tempfile::tempdir().unwrap();
-    drop(Store::open(new.path(), BUSY).unwrap());
+    drop(Store::open_as(new.path(), BUSY, &SCHEMA_2).unwrap());
 
     let [migrated, new] =
         [migrated.path(), new.path()].map(|directory| schema(&directory.join("broker.sqlite3")));

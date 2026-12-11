@@ -5,10 +5,8 @@ mod directory;
 mod listener;
 pub(crate) mod log;
 mod peer;
-mod prompt;
 mod router;
 mod sightings;
-mod spawning;
 mod tokens;
 mod waiting;
 
@@ -118,7 +116,6 @@ impl Daemon {
             locked.fits(RESTRICTED_SOCKET)?;
         }
         let store = Store::open(&directory, limits.database)?;
-        store.give_up_interrupted()?;
         if config.restricted && store.issuers()?.is_empty() {
             return Err(Failure::refused(format!(
                 "the Restricted Socket is on in {}, and no Issuer is trusted, so no token could be accepted.",

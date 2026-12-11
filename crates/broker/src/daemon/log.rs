@@ -1,5 +1,5 @@
-//! The log, on standard error only. It holds IDs, Names, sizes and results, and never Bodies,
-//! Instructions, native arguments or environment values.
+//! The log, on standard error only. It holds IDs, Names, sizes and results, and never Bodies or
+//! environment values.
 use crate::{
     failure::{Failure, Word},
     paths::Env,

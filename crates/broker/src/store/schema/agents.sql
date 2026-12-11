@@ -1,18 +1,13 @@
 CREATE TABLE agents (
     id TEXT PRIMARY KEY NOT NULL,
     name TEXT NOT NULL,
-    -- Whether it does not hold its Name yet, as it is a hidden Child that is to replace the Agent
-    -- that does.
-    reserved INTEGER NOT NULL DEFAULT 0 CHECK (reserved IN (0, 1)),
     retired_at INTEGER,
     -- The Principal of the Identity Token it is bound to, for good.
-    principal TEXT UNIQUE,
-    CHECK (retired_at IS NULL OR NOT reserved)
+    principal TEXT UNIQUE
 ) STRICT;
 
--- A Name is held by one Agent until it is Retired, and reserved by one at most.
-CREATE UNIQUE INDEX agents_hold_names ON agents (name) WHERE retired_at IS NULL AND NOT reserved;
-CREATE UNIQUE INDEX agents_reserve_names ON agents (name) WHERE reserved;
+-- A Name is held by one Agent until it is Retired.
+CREATE UNIQUE INDEX agents_hold_names ON agents (name) WHERE retired_at IS NULL;
 
 -- One row per period in which a Session acted as an Agent. A token-bound Agent has one, of the
 -- vendor `token`, whose session ID is its Principal.
@@ -36,6 +31,7 @@ CREATE TABLE sessions (
     stopped_at INTEGER,
     -- When the period closed, which does not say that the Session Ended.
     closed_at INTEGER,
+    -- 'spawn' is history: no Session begins so any more.
     how_began TEXT NOT NULL CHECK (how_began IN ('register', 'continue', 'replace', 'spawn')),
     how_closed TEXT CHECK (how_closed IN ('displaced', 'moved', 'retired')),
     CHECK ((closed_at IS NULL) = (how_closed IS NULL)),

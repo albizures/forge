@@ -1,5 +1,5 @@
 //! What herdr showed of current Sessions. Only the latest is kept.
-use super::{Store, agents::parsed, calls::UNANSWERED, spawns};
+use super::{Store, agents::parsed, calls::UNANSWERED};
 use crate::{
     failure::Failure,
     identity::{Session, Vendor},
@@ -13,7 +13,7 @@ use std::time::Duration;
 pub(crate) enum Whom<'a> {
     /// The one that this Session acts as, and, with it, the past Session of this row.
     Acting(&'a Session, Option<i64>),
-    /// All, or the one with this Name, or the Child of the Spawn with this UUID.
+    /// All, or the one with this Name.
     Listed(Option<&'a str>),
     /// The Recipients of the Message with this UUID.
     SentTo(&'a str),
@@ -21,8 +21,6 @@ pub(crate) enum Whom<'a> {
     AwaitedBy(&'a Session),
     /// The Recipients of these Requests, unless they were answered.
     Asked(&'a [MessageRef]),
-    /// The Child of the Spawn with this UUID.
-    Spawned(&'a str),
 }
 
 /// A Session to look for in herdr.
@@ -92,13 +90,8 @@ impl Store {
                 ),
                 Whom::Listed(name) => select(
                     "closed_at IS NULL AND (?1 IS NULL OR agent_id =
-                         (SELECT id FROM agents WHERE name = ?1 AND retired_at IS NULL AND NOT reserved)
-                         OR id = (SELECT session FROM spawns WHERE spawns.id = ?1))",
+                         (SELECT id FROM agents WHERE name = ?1 AND retired_at IS NULL))",
                     params![name],
-                ),
-                Whom::Spawned(spawn) => select(
-                    "closed_at IS NULL AND id = (SELECT session FROM spawns WHERE spawns.id = ?1)",
-                    params![spawn],
                 ),
                 Whom::SentTo(message) => select(
                     "closed_at IS NULL AND agent_id IN
@@ -133,7 +126,7 @@ impl Store {
                     Found::Present(found) => {
                         let pane = found.as_ref().map(|found| &found.pane);
                         let state = found.as_ref().map(|found| found.state.as_str());
-                        let current = transaction.execute(
+                        transaction.execute(
                         // It clears an absence whenever that was, as the clock may have been set.
                         "UPDATE sessions SET last_seen_at = max(last_seen_at, ?3),
                              sighted_at = ?3, pane = ?4, herdr_state = ?5,
@@ -141,9 +134,6 @@ impl Store {
                          WHERE id = ?1 AND closed_at IS NULL AND herdr_socket = ?2",
                         params![row, socket, look.answered, pane, state],
                     )?;
-                        if current > 0 {
-                            spawns::seen(transaction, *row, look.answered)?;
-                        }
                     }
                     Found::Absent => drop(transaction.execute(
                         "UPDATE sessions SET absent_since = coalesce(absent_since, ?4),

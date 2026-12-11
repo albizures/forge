@@ -7,13 +7,11 @@ mod daemon;
 mod documents;
 mod guide;
 mod inbox;
-mod instructions;
 mod read;
 mod register;
 mod reply;
 mod retire;
 mod send;
-mod spawn;
 mod text;
 mod trust;
 mod wait;
@@ -78,10 +76,6 @@ enum Command {
     Wait(wait::Args),
     /// List Agents
     Agents(agents::Args),
-    /// Start a new agent; its Instructions go on standard input
-    Spawn(spawn::Args),
-    /// Print what the Operator told this Agent to do
-    Instructions(instructions::Args),
     /// Manage the Issuers whose Identity Tokens broker accepts (Operator only)
     Trust(trust::Args),
     /// Refuse a Principal's Identity Tokens without Retiring its Agent (Operator only)
@@ -176,8 +170,6 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
                 Command::Reply(args) => reply::run(&args, &mut caller),
                 Command::Wait(args) => wait::run(&args, &mut caller),
                 Command::Agents(args) => agents::run(args, &mut caller),
-                Command::Spawn(args) => spawn::run(args, &mut caller),
-                Command::Instructions(args) => instructions::run(&args, &mut caller),
                 Command::Trust(args) => trust::run(args, &mut caller),
                 Command::Block(args) => block::run(args, &mut caller),
                 Command::Retire(args) => retire::run(args, &mut caller),

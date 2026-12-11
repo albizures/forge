@@ -1,6 +1,5 @@
 //! The daemon as a process: its log and its exit.
 #[cfg(target_os = "linux")]
-use crate::support::Shell;
 use crate::support::{DaemonProcess, World};
 
 #[test]
@@ -145,67 +144,6 @@ fn it_logs_references_and_sizes_and_no_body() {
     }
     assert!(!log.contains("-body"), "{log}");
     assert!(!log.contains("session-of"), "{log}");
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn it_logs_spawns_and_neither_instructions_nor_arguments() {
-    let world = World::without_daemon();
-    let directory = world.daemon_directory();
-    let person = world.person().env("FORGE_BROKER_LOG", "trace");
-    let daemon = DaemonProcess::start(&person, &["--dir", directory.to_str().unwrap()]);
-    let shell = Shell::at_prompt();
-    let herdr = world.herdr_with(&shell);
-    let planner = world.parent("planner");
-    let spawn = [
-        "spawn",
-        "claude",
-        "--name",
-        "fixer",
-        "--",
-        "--model",
-        "native-argument",
-    ];
-    planner.run_input(&spawn, "given-instructions").ok();
-    planner.run_input(&spawn, "given-instructions").failed(1);
-    let account = world.root().join("account-environment-value");
-    std::fs::create_dir(&account).unwrap();
-    let operator = world.operator().env("CLAUDE_CONFIG_DIR", account);
-    operator
-        .run_input(
-            &[
-                "spawn",
-                "claude",
-                "--operator",
-                "--skip-trust-check",
-                "--",
-                "--model=native-argument",
-            ],
-            "given-instructions",
-        )
-        .ok();
-    world.child(&herdr).run(&["instructions"]).ok();
-    let session = herdr.chosen_session();
-    herdr.answer(|_| Some("native-argument given-instructions".to_owned()));
-    planner
-        .run_input(&["spawn", "claude"], "given-instructions")
-        .failed(1);
-    let log = daemon.terminate().failed(0);
-    for expected in [
-        "spawning", "fixer", "bytes=18", "w1:p7", "started", "refused",
-    ] {
-        assert!(log.contains(expected), "no {expected} in: {log}");
-    }
-    let root = world.root().to_str().unwrap();
-    for hidden in [
-        "native-argument",
-        "given-instructions",
-        "environment-value",
-        &session[..8],
-        root,
-    ] {
-        assert!(!log.contains(hidden), "{hidden} in {log}");
-    }
 }
 
 /// The socket appears only once a signal would stop it cleanly, so SIGTERM sent the moment it

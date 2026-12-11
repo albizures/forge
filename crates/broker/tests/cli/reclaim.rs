@@ -153,7 +153,6 @@ fn a_host_session_replacing_a_bound_agent_retires_it_and_its_principal() {
         "/reply",
         "/wait",
         "/trust/list",
-        "/spawn",
     ] {
         let request = format!(
             "POST {path} HTTP/1.1\r\nhost: broker\r\ncontent-type: application/json\r\n\

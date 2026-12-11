@@ -60,7 +60,6 @@ fn find(transaction: &Transaction<'_>, what: &What, reader: Option<&str>) -> Res
     let position = if let Some(agent) = reader {
         conversations::position(transaction, conversation, agent)?
     } else {
-        conversations::check_shown(transaction, conversation)?;
         0
     };
     let mut found = match what {

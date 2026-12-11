@@ -73,6 +73,26 @@ fn the_protocol_is_checked_before_the_path_and_the_body() {
             "{head}host: broker\r\nconnection: close\r\ncontent-length: 8\r\n\r\nnot json"
         ));
         assert!(answer.starts_with("HTTP/1.1 426 "), "{head}: {answer}");
-        assert!(answer.contains("x-broker-protocol: 3\r\n"), "{answer}");
+        assert!(answer.contains("x-broker-protocol: 4\r\n"), "{answer}");
     }
+}
+
+/// Release 2 took Spawn, its routes and its answers' fields away, so a CLI of release 1 must not
+/// talk to this daemon, nor the other way round.
+#[test]
+fn a_client_of_the_release_before_spawn_left_is_refused() {
+    let world = World::new();
+    let current = Build::current();
+    assert_eq!(current.protocol, 4);
+    let ran = world.claude("s1").run_build(
+        short(),
+        build("aaaaaaaaaaaa", 3),
+        &["register", "--name", "planner"],
+    );
+    let refused = ran.failed(6);
+    assert!(
+        refused.starts_with("version mismatch: this broker is aaaaaaa (protocol 3), the daemon ")
+            && refused.contains(" (protocol 4).\nnext: run the command again.\n"),
+        "{refused}"
+    );
 }

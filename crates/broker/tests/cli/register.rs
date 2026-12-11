@@ -26,7 +26,6 @@ fn a_registered_agent_is_listed() {
             "STATE",
             "ROUTE",
             "WAITING",
-            "PARENT",
             "DIRECTORY"
         ]
     );
@@ -37,7 +36,7 @@ fn a_registered_agent_is_listed() {
         Some(&world.root().join("work").to_str().unwrap())
     );
     // The time it was last seen, after a date if that was not today.
-    let seen = rows[1][rows[1].len() - 6];
+    let seen = rows[1][rows[1].len() - 5];
     assert!(seen.len() == 5 && seen.as_bytes()[2] == b':', "{seen}");
 }
 

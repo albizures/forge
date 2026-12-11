@@ -1,5 +1,5 @@
 //! Giving a Session a Name.
-use super::{Abort, Store, agents, no_randomness, registrations, spawns};
+use super::{Abort, Store, agents, no_randomness, registrations};
 use crate::{
     clock,
     failure::Failure,
@@ -139,7 +139,7 @@ fn accept(
                 SessionKind::Token => unheld_for_token(transaction, name, &made.names)?,
                 SessionKind::Claude | SessionKind::Pi => unheld(transaction, name, &made.names)?,
             };
-            create(transaction, &made.id, &name, Claim::Holds)?;
+            create(transaction, &made.id, &name)?;
             if session.vendor == SessionKind::Token {
                 // Bound for good: its one Session is the Principal's.
                 transaction.execute(
@@ -151,7 +151,7 @@ fn accept(
             (name, Change::New, None)
         }
         Target::Continue(name) => {
-            let agent = takeable(transaction, &name, free)?;
+            let agent = holding(transaction, &name, free)?;
             if is_bound(transaction, &agent)? {
                 return Err(bound(&name).into());
             }
@@ -162,10 +162,10 @@ fn accept(
             (name, Change::Continued(previous), past)
         }
         Target::Replace(name) => {
-            let old = replaceable(transaction, &name, free)?;
+            let old = holding(transaction, &name, free)?;
             move_away(transaction, session, now)?;
             let lost = retire(transaction, &old, now)?;
-            create(transaction, &made.id, &name, Claim::Holds)?;
+            create(transaction, &made.id, &name)?;
             begin(&made.id, HowBegan::Replace)?;
             let (past, previous) = lost.unzip();
             (name, Change::Replaced(previous), past)
@@ -232,23 +232,10 @@ fn unheld_for_token(
     unheld(transaction, name, made_up)
 }
 
-/// What an Agent has of its Name.
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) enum Claim {
-    Holds,
-    /// It is to take it from the Agent that holds it.
-    Reserves,
-}
-
-pub(super) fn create(
-    transaction: &Transaction<'_>,
-    agent: &str,
-    name: &Name,
-    claim: Claim,
-) -> rusqlite::Result<()> {
+fn create(transaction: &Transaction<'_>, agent: &str, name: &Name) -> rusqlite::Result<()> {
     transaction.execute(
-        "INSERT INTO agents (id, name, reserved) VALUES (?1, ?2, ?3)",
-        (agent, name.as_str(), claim == Claim::Reserves),
+        "INSERT INTO agents (id, name) VALUES (?1, ?2)",
+        (agent, name.as_str()),
     )?;
     Ok(())
 }
@@ -353,7 +340,7 @@ fn holder(transaction: &Transaction<'_>, name: &Name) -> rusqlite::Result<Option
         .query_row(
             "SELECT agents.id, last_seen_at, directory FROM agents
              JOIN sessions ON sessions.agent_id = agents.id
-             WHERE name = ?1 AND retired_at IS NULL AND NOT reserved
+             WHERE name = ?1 AND retired_at IS NULL
              ORDER BY last_seen_at DESC LIMIT 1",
             [name.as_str()],
             |row| {
@@ -367,35 +354,14 @@ fn holder(transaction: &Transaction<'_>, name: &Name) -> rusqlite::Result<Option
         .optional()
 }
 
-/// The Agent that holds a Name which may be taken over, or else this refusal of a free one.
-fn takeable(
+/// The Agent that holds a Name, which may be taken over or Retired, or else this refusal of a
+/// free one.
+pub(super) fn holding(
     transaction: &Transaction<'_>,
     name: &Name,
     free: fn(&Name) -> Failure,
 ) -> Result<String, Abort> {
-    let agent = holder(transaction, name)?.ok_or_else(|| free(name))?.agent;
-    if spawns::is_hidden(transaction, &agent)? {
-        return Err(agents::being_spawned(name.as_str()).into());
-    }
-    Ok(agent)
-}
-
-/// The same for an Agent that may be Retired, which no Child is about to replace.
-pub(super) fn replaceable(
-    transaction: &Transaction<'_>,
-    name: &Name,
-    free: fn(&Name) -> Failure,
-) -> Result<String, Abort> {
-    let agent = takeable(transaction, name, free)?;
-    let reserved: bool = transaction.query_row(
-        "SELECT EXISTS (SELECT 1 FROM agents WHERE name = ?1 AND reserved)",
-        [name.as_str()],
-        |row| row.get(0),
-    )?;
-    if reserved {
-        return Err(agents::being_spawned(name.as_str()).into());
-    }
-    Ok(agent)
+    Ok(holder(transaction, name)?.ok_or_else(|| free(name))?.agent)
 }
 
 /// Whether an Agent is bound to an Identity Token's Principal, which no host Session may act as.

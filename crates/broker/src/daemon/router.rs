@@ -1,6 +1,6 @@
 //! From requests to the store and back.
 use super::{
-    Shared, UNFINISHED, spawning,
+    Shared, UNFINISHED,
     tokens::{self, Bearer},
     waiting::Waiting,
 };
@@ -18,7 +18,6 @@ use crate::{
         register::Running,
         retire::Retire,
         sighting::Sighting,
-        spawn::Spawn,
         status::{DaemonStatus, Status},
         trust::{TrustAdd, TrustList, TrustRemove},
         wait::Wait,
@@ -97,24 +96,9 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
         shared.check(&Whom::AwaitedBy(&session));
         shared.store.inbox(&session)
     });
-    let routes = add(routes, |shared, request: &wire::spawn::Instructions| {
-        shared.store.instructions(request)
-    });
     let routes = trust(routes);
     let routes = retire(routes);
     let routes = block(routes);
-    let routes = routes.route(
-        Spawn::PATH,
-        post(
-            |State(shared): State<Arc<Shared>>, Json(request): Json<Spawn>| async move {
-                let check = request.check_if_lost();
-                // By itself, so that it goes on if its caller goes.
-                let spawning = tokio::spawn(spawning::spawn(shared, Arc::new(request)));
-                answer::<Spawn>(spawning.await, check)
-            },
-        )
-        .route_layer(middleware::from_fn(tokens::not_for_token_holders)),
-    );
     let shared = Arc::clone(&waiting.shared);
     let routes = routes.route(
         Wait::PATH,

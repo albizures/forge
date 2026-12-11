@@ -23,13 +23,15 @@ const TABLES: &[&str] = &[
     include_str!("schema/agents.sql"),
     include_str!("schema/registrations.sql"),
     include_str!("schema/messages.sql"),
-    include_str!("schema/spawns.sql"),
     include_str!("schema/trust.sql"),
 ];
 
 const CURRENT: Schema = Schema {
     tables: TABLES,
-    migrations: &[include_str!("migration/to-schema-2.sql")],
+    migrations: &[
+        include_str!("migration/to-schema-2.sql"),
+        include_str!("migration/to-schema-3.sql"),
+    ],
 };
 
 /// A schema and the way to it.
@@ -79,7 +81,6 @@ impl Store {
         Ok(Self {
             connection: Mutex::new(connection),
             changed: watch::Sender::new(()),
-            owed: Mutex::default(),
         })
     }
 }
