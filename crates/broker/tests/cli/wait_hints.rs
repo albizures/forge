@@ -1,10 +1,11 @@
-//! Where other commands suggest a `wait`: in the background on Claude, in the foreground on Pi.
+//! Where other commands suggest a `wait`: in the background on Claude, in the foreground on Pi,
+//! and for no length of time, which is the waiter's to choose.
 use crate::support::{Caller, World};
 
 fn vendors(world: &World) -> [(Caller, &'static str); 2] {
     [
-        (world.claude("a"), "--timeout 12h (run in the background)"),
-        (world.pi("b"), "--timeout 12h (in the foreground)"),
+        (world.claude("a"), "(run in the background)"),
+        (world.pi("b"), "(in the foreground)"),
     ]
 }
 

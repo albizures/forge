@@ -26,7 +26,7 @@ fn a_recipient_in_herdr_is_waited_for_until_the_timeout() {
         format!("{before} last seen at TIME.\n{after}"),
         "timeout: nothing after 1s. Nothing is settled; it is safe to wait again.\n\
          c1.1: reviewer was last seen at TIME.\n\
-         next: tell your user, or wait again: forge-broker wait c1.1 --timeout 12h (run in the background)\n"
+         next: tell your user, or wait again: forge-broker wait c1.1 --timeout 1s (run in the background)\n"
     );
     assert!(!ran.stdout.contains("herdr"), "{ran:?}");
     herdr.assert_unasked();

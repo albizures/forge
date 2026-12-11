@@ -16,17 +16,17 @@ fn a_timeout_settles_nothing_and_can_be_waited_out_again() {
             &["wait", "c1.1", "c1", "--timeout", "1s"][..],
             &planner,
             "c1.1: reviewer was last seen at TIME.\n\
-             next: tell your user, or wait again: forge-broker wait c1.1 c1 --timeout 12h (run in the background)\n",
+             next: tell your user, or wait again: forge-broker wait c1.1 c1 --timeout 1s (run in the background)\n",
         ),
         (
             &["wait", "--timeout", "1s"],
             &planner,
-            "next: tell your user, or wait again: forge-broker wait --timeout 12h (run in the background)\n",
+            "next: tell your user, or wait again: forge-broker wait --timeout 1s (run in the background)\n",
         ),
         (
             &["wait", "--timeout", "1s"],
             &pi,
-            "next: tell your user, or wait again: forge-broker wait --timeout 12h (in the foreground)\n",
+            "next: tell your user, or wait again: forge-broker wait --timeout 1s (in the foreground)\n",
         ),
     ] {
         let started = Instant::now();

@@ -12,7 +12,7 @@ fn a_request_is_marked_and_may_open_or_continue_a_conversation() {
             .ok(),
         "sent c1.1 to reviewer as a Request, opening Conversation c1\n\
          reviewer is not waiting right now; it will see this when it next checks.\n\
-         next: forge-broker wait c1.1 --timeout 12h (run in the background)\n"
+         next: forge-broker wait c1.1 (run in the background)\n"
     );
     assert_eq!(
         planner
@@ -20,7 +20,7 @@ fn a_request_is_marked_and_may_open_or_continue_a_conversation() {
             .ok(),
         "sent c1.2 to reviewer as a Request\n\
          reviewer is not waiting right now; it will see this when it next checks.\n\
-         next: forge-broker wait c1.2 --timeout 12h (run in the background)\n"
+         next: forge-broker wait c1.2 (run in the background)\n"
     );
     reviewer.send("c1", "Both?");
     assert_eq!(
@@ -29,7 +29,7 @@ fn a_request_is_marked_and_may_open_or_continue_a_conversation() {
             .ok(),
         "sent c1.4 to planner as a Request\n\
          planner is not waiting right now; it will see this when it next checks.\n\
-         next: forge-broker read c1 (2 unread), then forge-broker wait c1.4 --timeout 12h (run in the background)\n"
+         next: forge-broker read c1 (2 unread), then forge-broker wait c1.4 (run in the background)\n"
     );
     let printed = untimed(&world.person().run(&["read", "c1", "--operator"]).ok());
     assert_eq!(
@@ -340,7 +340,7 @@ fn reading_names_the_replies_owed() {
     planner.request("reviewer", "Elsewhere.");
     let owed = "you owe a Reply to c1.1\n\
                 next: do it, then forge-broker reply c1.1; to ask first, forge-broker send c1, \
-         then forge-broker wait c1 --timeout 12h (run in the background)\n";
+         then forge-broker wait c1 (run in the background)\n";
     let message = "--- c1.1  Request from planner  TIME\n  Review it.\n\n";
     let rest = "--- c1.3  Message from planner  TIME\n  Not urgent.\n\n";
     assert_eq!(
@@ -366,7 +366,7 @@ fn reading_names_the_replies_owed() {
         printed.ends_with(
             "you owe a Reply to c1.1, c1.4\n\
              next: do it, then forge-broker reply c1.1; to ask first, forge-broker send c1, \
-         then forge-broker wait c1 --timeout 12h (run in the background)\n"
+         then forge-broker wait c1 (run in the background)\n"
         ),
         "{printed}"
     );

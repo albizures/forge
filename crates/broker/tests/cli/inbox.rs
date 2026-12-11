@@ -90,7 +90,7 @@ fn it_lists_requests_owed_and_awaited() {
          you owe a Reply, with: forge-broker reply <request>\n\
          \u{20} c1.1  planner  TIME  \"Review it.\"\n\
          \u{20} c2.1  fixer    TIME  \"Fix\\r  c9.9  it.\"  [unread]\n\n\
-         you await a Reply, with: forge-broker wait <request> --timeout 12h (run in the background)\n\
+         you await a Reply, with: forge-broker wait <request> (run in the background)\n\
          \u{20} c1.2  planner  TIME  \"{}…\"\n",
         "é".repeat(59)
     );

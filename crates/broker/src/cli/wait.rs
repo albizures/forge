@@ -56,15 +56,19 @@ impl Timeout {
 
 /// How an agent of this vendor runs a long wait. Claude Code is resumed when a command in the
 /// background ends; Pi has no such thing, and no limit on one in the foreground. A token holder
-/// may be either.
+/// may be either. How long to wait is the waiter's to choose, so none is suggested.
 pub(super) fn long(vendor: SessionKind, targets: &str) -> String {
-    let space = if targets.is_empty() { "" } else { " " };
+    let targets = if targets.is_empty() {
+        String::new()
+    } else {
+        format!(" {targets}")
+    };
     let how = match vendor {
         SessionKind::Claude => "run in the background",
         SessionKind::Pi => "in the foreground",
         SessionKind::Token => "in the background if you can",
     };
-    format!("forge-broker wait{space}{targets} --timeout 12h ({how})")
+    format!("forge-broker wait{targets} ({how})")
 }
 
 pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
@@ -112,10 +116,13 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
             if problems.len() > ROWS {
                 writeln!(out, "and {} more", problems.len() - ROWS)?;
             }
+            // Waiting again is for as long as the caller chose before.
+            let mut again = args.targets.clone();
+            again.extend(["--timeout".to_owned(), args.timeout.text.clone()]);
             writeln!(
                 out,
                 "next: tell your user, or wait again: {}",
-                long(vendor, &args.targets.join(" "))
+                long(vendor, &again.join(" "))
             )?;
             return Err(Stopped::Printed(TIMED_OUT));
         }
