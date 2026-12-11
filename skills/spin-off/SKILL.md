@@ -7,7 +7,9 @@ disable-model-invocation: true
 
 # Spin-off
 
-A spin-off is a new agent that starts from this conversation's context and then carries on by itself, in its own tab, while this session keeps going. You start it through forge-crew and brief it over the broker: this skill needs the `forge-crew` and `forge-broker` skills, by name. If either is missing, stop and tell your user which.
+A spin-off is a new agent that starts from this conversation's context and then carries on by itself, in its own tab, while this session keeps going. forge-crew starts it and the broker carries its brief. For flags, add `--help` to a command. When a command prints a `next:` line, follow it.
+
+This skill copies the forge-crew skill's hello hand-off; a change to one belongs in the other.
 
 ## 1. Scope the brief
 
@@ -30,15 +32,38 @@ Write it to a new file in the OS temporary directory (`$TMPDIR`, else `/tmp`), n
 
 Leave out secrets (keys, passwords, tokens) and personal details. The brief is done when a fresh agent could start the work from it without asking this session anything, and, under a focus, every line bears on that focus.
 
-## 3. Start and brief the agent
+## 3. Join the broker
 
-Follow the `forge-crew` skill's "Start one and hand it work", with these choices:
+Run `forge-broker inbox`; its first line names you. If it says `not registered`, run `forge-broker register --name <you>`, with a short lowercase Name of your own. Your Name is `<you>` below.
 
-- **Label:** a short slug of the goal, such as `broker-spec`.
-- **Folder:** `--cwd` is the folder where the work lives, which may differ from this session's.
-- **Place:** leave `--terminal` and `--isolation` at crew's defaults, unless your user named others.
-- **The work** (its step 3) is the brief, sent from the file as a plain Message rather than a Request: `forge-broker send c7 < <brief file>`. A spin-off owes this session no Reply, and this session waits for none. Over 16 KiB, send the brief's absolute path instead.
+## 4. Start the agent
 
-## 4. Report
+Pick `<label>`: a short lowercase slug of the goal, such as `broker-spec`. It is the tab's label and the agent's broker Name. `--cwd` is the folder where the work lives, which may differ from this session's.
+
+```sh
+forge-crew start claude --label <label> --cwd /path/to/work --prompt-file - <<'EOF'
+Run `forge-broker register --name <label>`. If that Name is taken, run `forge-broker register` and use the Name it gives you.
+Then send <you> a new Message, not a Request:
+  forge-broker send <you> <<'X'
+  hello: label <label>
+  X
+Then wait for your brief: `forge-broker wait --timeout 30m`, read it, and do the work it describes. Ask your user, in this tab, anything it leaves open.
+EOF
+```
+
+- Write `<label>` and `<you>` into the prompt yourself, and every command in it in full: no `$VAR`, `$(…)` or unquoted heredoc. The new agent's permission check asks a person about those, and nobody may be watching its tab yet.
+- Give it no wider a permission mode than yours unless your user said so. Without a flag it uses its account's default.
+- Leave crew's Place at its defaults unless your user named another.
+- `started`: go on, with its Start id (`s12`). `failed` (exit 1): nothing runs; tell your user the reason. `uncertain` (exit 7): run `forge-crew show s12` and tell your user; never start it again blind.
+
+## 5. Send the brief
+
+1. Wait for the hello: `forge-broker wait --timeout 30m`, run in the background on Claude Code. It names a new Conversation from the agent, say `c7`.
+2. `forge-broker read c7`, to mark the hello read.
+3. Send the brief as a plain Message, not a Request: `forge-broker send c7 < <brief file>`. A spin-off owes this session no Reply, and this session waits for none. Over 16 KiB, send the brief's absolute path instead.
+
+If the wait times out, run `forge-crew show s12`. `started` or `uncertain`: wait once more. `ended`, `stopped` or `failed`: tell your user, and start it again only if they say so.
+
+## 6. Report
 
 Tell your user the Label, the Start id, where it runs (the pane, for a herdr tab), the brief's path, and that `forge-crew stop <label>` ends it. Then carry on with this session's work.
