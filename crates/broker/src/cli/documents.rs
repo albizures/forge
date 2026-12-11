@@ -5,39 +5,13 @@ use crate::build::Build;
 use clap::CommandFactory;
 use std::collections::BTreeSet;
 
-const DOCUMENTS: [(&str, &str); 3] = [
+const DOCUMENTS: [(&str, &str); 2] = [
     (
         "skills/forge-broker/SKILL.md",
         include_str!("../../../../skills/forge-broker/SKILL.md"),
     ),
-    (
-        "skills/forge-broker/SPAWN.md",
-        include_str!("../../../../skills/forge-broker/SPAWN.md"),
-    ),
     ("crates/broker/README.md", include_str!("../../README.md")),
 ];
-
-/// Commands that the removal release took away or renamed (`agents` is `participants` now), which
-/// the skill and README still show until their own rewrite lands. That rewrite empties this, and
-/// then it goes.
-const REMOVED: [&[&str]; 4] = [
-    &["spawn"],
-    &["instructions"],
-    &["guide", "spawn"],
-    &["agents"],
-];
-
-/// Whether a documented command is one of [`REMOVED`].
-fn is_removed(words: &[String]) -> bool {
-    REMOVED.iter().any(|removed| {
-        words.get(1..=removed.len()).is_some_and(|words| {
-            words
-                .iter()
-                .zip(*removed)
-                .all(|(word, removed)| word == removed)
-        })
-    })
-}
 
 /// Why a command that begins with the broker's name before it joined the Forge family is refused.
 const OLD_NAME: &str = "a command of the old name, which is now forge-broker";
@@ -152,13 +126,6 @@ fn documented_commands_parse() {
     let mut covered = BTreeSet::new();
     for (name, document) in DOCUMENTS {
         for Example { line, words } in examples(document).expect(name) {
-            if is_removed(&words) {
-                assert!(
-                    is_command(&words).is_err(),
-                    "{name}:{line}: still a command"
-                );
-                continue;
-            }
             is_command(&words).unwrap_or_else(|wrong| panic!("{name}:{line}: {wrong}"));
             covered.insert(words[1].clone());
         }
@@ -174,7 +141,7 @@ fn documented_commands_parse() {
 
 #[test]
 fn the_daemon_and_contract_commands_are_documented() {
-    let documented = examples(DOCUMENTS[2].1).unwrap();
+    let documented = examples(DOCUMENTS[1].1).unwrap();
     for group in ["daemon", "contract"] {
         for command in Cli::command()
             .find_subcommand(group)
@@ -191,6 +158,33 @@ fn the_daemon_and_contract_commands_are_documented() {
             );
         }
     }
+}
+
+#[test]
+fn no_document_describes_what_the_broker_no_longer_does() {
+    let glossary = ("crates/broker/CONTEXT.md", include_str!("../../CONTEXT.md"));
+    for (name, document) in DOCUMENTS.into_iter().chain([glossary]) {
+        // The broker's terms are capitalised; the glossary may still tell to avoid "route".
+        for gone in [
+            "Spawn",
+            "spawn",
+            "herdr",
+            "Ended",
+            "Route",
+            "Instructions",
+            "Parent",
+            "Child",
+            "--timeout 12h",
+        ] {
+            assert!(!document.contains(gone), "{name} names {gone}");
+        }
+    }
+}
+
+#[test]
+fn the_skill_names_no_tool_that_starts_agents() {
+    let skill = DOCUMENTS[0].1.to_lowercase();
+    assert!(!skill.contains("crew"), "{skill}");
 }
 
 #[test]
