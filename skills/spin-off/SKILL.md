@@ -60,7 +60,12 @@ EOF
 
 1. Wait for the hello: `forge-broker wait --timeout 30m`, run in the background on Claude Code. It names a new Conversation from the agent, say `c7`.
 2. `forge-broker read c7`, to mark the hello read.
-3. Send the brief as a plain Message, not a Request: `forge-broker send c7 < <brief file>`. A spin-off owes this session no Reply, and this session waits for none. Over 16 KiB, send the brief's absolute path instead.
+3. Append this closing line to the brief file, with the real Conversation written in:
+
+   > When the work is done, or you need something from this session, send it into this Conversation: `forge-broker send c7`. Questions for your user go in your tab.
+
+   It keeps the agent's report beside its hello and brief, instead of in a new Conversation.
+4. Send the brief as a plain Message, not a Request: `forge-broker send c7 < <brief file>`. A spin-off owes this session no Reply, and this session waits for none. Over 16 KiB, send the brief's absolute path instead.
 
 If the wait times out, run `forge-crew show s12`. `started` or `uncertain`: wait once more. `ended`, `stopped` or `failed`: tell your user, and start it again only if they say so.
 
