@@ -14,9 +14,9 @@ fn planner() -> World {
 /// Hides the time in an output, which is `14:02` or has a date before that.
 fn timeless(output: &str) -> String {
     let (before, after) = output.split_once("(last seen ").unwrap();
-    let (time, after) = after.split_once(';').unwrap();
+    let (time, after) = after.split_once(')').unwrap();
     assert!(time.contains(':'), "{output}");
-    format!("{before}(last seen TIME;{after}")
+    format!("{before}(last seen TIME){after}")
 }
 
 #[test]
@@ -29,7 +29,7 @@ fn a_new_session_continues_an_agent() {
     assert_eq!(
         timeless(&continued),
         "registered as planner, continuing it\n\
-         Session s1 is displaced (last seen TIME; unknown whether it is still running)\n\
+         Session s1 is displaced (last seen TIME)\n\
          next: forge-broker inbox\n"
     );
     assert_eq!(
@@ -108,7 +108,7 @@ fn continuing_another_name_leaves_an_agent_without_a_session() {
     assert_eq!(
         timeless(&moved),
         "registered as planner, continuing it\n\
-         Session s1 is displaced (last seen TIME; unknown whether it is still running)\n\
+         Session s1 is displaced (last seen TIME)\n\
          fixer keeps its Name and has no current Session\n\
          next: forge-broker inbox\n"
     );
@@ -166,7 +166,7 @@ fn replacing_makes_a_new_agent_and_retires_the_old_one() {
     assert_eq!(
         timeless(&replaced),
         "registered as planner, a new Agent; the old planner is Retired\n\
-         Session s1 is unregistered (last seen TIME; unknown whether it is still running)\n\
+         Session s1 is unregistered (last seen TIME)\n\
          next: forge-broker inbox\n"
     );
     assert_eq!(

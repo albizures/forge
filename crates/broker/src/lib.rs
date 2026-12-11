@@ -12,7 +12,6 @@ mod client;
 mod clock;
 mod daemon;
 mod failure;
-mod herdr;
 mod identity;
 mod ids;
 mod issuers;

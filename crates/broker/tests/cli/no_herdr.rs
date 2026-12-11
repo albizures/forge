@@ -1,0 +1,73 @@
+//! broker knows nothing of herdr: an Agent in a herdr pane is an Agent like any other, and no
+//! command asks herdr anything.
+use crate::support::{Herdr, World};
+
+/// Hides the time in `(last seen 14:02)`, which may have a date before it.
+fn timeless(output: &str) -> String {
+    let (before, after) = output.split_once("(last seen ").unwrap();
+    let (time, after) = after.split_once(')').unwrap();
+    assert!(time.contains(':'), "{output}");
+    format!("{before}(last seen TIME){after}")
+}
+
+#[test]
+fn a_recipient_in_herdr_is_waited_for_until_the_timeout() {
+    let world = World::new();
+    let herdr = Herdr::listening(&world);
+    world.agent_in_herdr("reviewer");
+    let planner = world.agent_in_herdr("planner");
+    planner.request("reviewer", "Review it.");
+    let ran = planner.run(&["wait", "c1.1", "--timeout", "1s"]);
+    assert_eq!((ran.code, ran.stderr.as_str()), (3, ""), "{ran:?}");
+    let (before, after) = ran.stdout.split_once(" last seen at ").unwrap();
+    let (time, after) = after.split_once(".\n").unwrap();
+    assert!(time.contains(':'), "{ran:?}");
+    assert_eq!(
+        format!("{before} last seen at TIME.\n{after}"),
+        "timeout: nothing after 1s. Nothing is settled; it is safe to wait again.\n\
+         c1.1: reviewer was last seen at TIME.\n\
+         next: tell your user, or wait again: forge-broker wait c1.1 --timeout 12h (run in the background)\n"
+    );
+    assert!(!ran.stdout.contains("herdr"), "{ran:?}");
+    herdr.assert_unasked();
+}
+
+#[test]
+fn agents_lists_an_agent_in_herdr_like_any_other() {
+    let world = World::new();
+    let herdr = Herdr::listening(&world);
+    world.agent_in_herdr("reviewer");
+    let listed = world.person().run(&["agents"]).ok();
+    let rows: Vec<Vec<&str>> = listed
+        .lines()
+        .map(|line| line.split_whitespace().collect())
+        .collect();
+    assert_eq!(
+        rows[0],
+        ["NAME", "VENDOR", "SEEN", "SESSION", "WAITING", "DIRECTORY"]
+    );
+    assert_eq!(rows[1][..2], ["reviewer", "claude"]);
+    assert_eq!(rows[1][3..5], ["yes", "no"]);
+    let one = world.person().run(&["agents", "reviewer"]).ok();
+    assert!(!one.contains("herdr"), "{one}");
+    herdr.assert_unasked();
+}
+
+#[test]
+fn a_session_that_lost_its_name_is_told_only_when_it_was_last_seen() {
+    let world = World::new();
+    let herdr = Herdr::listening(&world);
+    world.agent_in_herdr("planner");
+    let continued = world
+        .claude("s2")
+        .in_herdr(&world.herdr_socket())
+        .run(&["register", "--continue", "planner"])
+        .ok();
+    assert_eq!(
+        timeless(&continued),
+        "registered as planner, continuing it\n\
+         Session session-of-planner is displaced (last seen TIME)\n\
+         next: forge-broker inbox\n"
+    );
+    herdr.assert_unasked();
+}

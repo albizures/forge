@@ -1,7 +1,5 @@
 //! Answers that do not arrive.
-use crate::support::{
-    Proxy, Ran, World, body, herdr::claude, post, record, refused_as_other_content, short,
-};
+use crate::support::{Proxy, Ran, World, body, post, record, refused_as_other_content, short};
 use forge_broker::{Build, Limits};
 use std::{os::unix::net::UnixListener, path::Path};
 
@@ -153,15 +151,13 @@ fn a_registration_that_comes_again_is_told_the_same() {
 }
 
 #[test]
-fn a_registration_tells_again_what_herdr_showed() {
+fn a_registration_tells_again_which_session_lost_the_name() {
     let world = World::new();
-    let herdr = world.herdr();
-    herdr.list([claude("session-of-reviewer", "w1:p1", "idle")]);
-    world.agent_in_herdr("reviewer");
+    world.agent("reviewer");
     let args = ["register", "--continue", "reviewer"];
     let ran = register_twice(&world, "mine", &args, vec![]).ok();
     assert!(
-        ran.contains("; herdr shows it, so it may still run)"),
+        ran.contains("\nSession session-of-reviewer is displaced (last seen "),
         "{ran}"
     );
 }

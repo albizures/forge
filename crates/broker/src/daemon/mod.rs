@@ -6,7 +6,6 @@ mod listener;
 pub(crate) mod log;
 mod peer;
 mod router;
-mod sightings;
 mod tokens;
 mod waiting;
 
@@ -67,7 +66,6 @@ const UNFINISHED: &str = "the daemon failed while doing this.";
 struct Shared {
     store: Store,
     waits: Arc<Waits>,
-    limits: Limits,
     /// Whether the Restricted Socket is on, which needs a trusted Issuer.
     restricted: bool,
 }
@@ -155,7 +153,6 @@ impl Daemon {
         let shared = Arc::new(Shared {
             store,
             waits: Arc::default(),
-            limits,
             restricted: config.restricted,
         });
         let waiting = Waiting {

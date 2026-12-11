@@ -19,28 +19,12 @@ CREATE TABLE sessions (
     directory TEXT NOT NULL,
     started_at INTEGER NOT NULL,
     last_seen_at INTEGER NOT NULL,
-    -- The herdr it says it runs in, and what that herdr showed of it last.
-    herdr_socket TEXT,
-    sighted_at INTEGER,
-    pane TEXT,
-    herdr_state TEXT CHECK (herdr_state IN
-        ('idle', 'working', 'blocked', 'done', 'unknown', 'unrecognized')),
-    -- Since when that herdr has not shown it, and when that was found to mean that it Ended. A
-    -- sighting or a command of the Session clears both.
-    absent_since INTEGER,
-    stopped_at INTEGER,
-    -- When the period closed, which does not say that the Session Ended.
+    -- When the period closed, which does not say that the Session stopped running.
     closed_at INTEGER,
     -- 'spawn' is history: no Session begins so any more.
     how_began TEXT NOT NULL CHECK (how_began IN ('register', 'continue', 'replace', 'spawn')),
     how_closed TEXT CHECK (how_closed IN ('displaced', 'moved', 'retired')),
-    CHECK ((closed_at IS NULL) = (how_closed IS NULL)),
-    CHECK (sighted_at IS NULL OR herdr_socket IS NOT NULL),
-    -- Neither is known if it was in several panes.
-    CHECK ((pane IS NULL) = (herdr_state IS NULL)),
-    CHECK (pane IS NULL OR sighted_at IS NOT NULL),
-    CHECK (absent_since IS NULL OR sighted_at IS NOT NULL),
-    CHECK (stopped_at IS NULL OR absent_since IS NOT NULL)
+    CHECK ((closed_at IS NULL) = (how_closed IS NULL))
 ) STRICT;
 
 -- A vendor and session ID belong to at most one Agent at a time.

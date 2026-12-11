@@ -1,5 +1,5 @@
-//! The removal release's migration, schema 2 to 3: Spawn leaves the store. Later steps of the
-//! same release add their own tests here.
+//! The removal release's migration, schema 2 to 3: Spawn and herdr leave the store. Later steps of
+//! the same release add their own tests here.
 use super::to_schema_2::{BUSY, SCHEMA_2, rows, schema};
 use crate::{
     clock,
@@ -9,17 +9,29 @@ use crate::{
 use rusqlite::Connection;
 use std::{fs, path::Path};
 
-/// What schema 2 held: planner, with a Session; reviewer, a Child the Operator spawned that is
-/// shown; a second planner, a hidden Child reserving the Name to replace the first; a Spawn that
-/// failed; and a Conversation of planner and reviewer.
+/// What schema 2 held: planner, with a Session that herdr showed in a pane; reviewer, a Child the
+/// Operator spawned that herdr showed and then found to have Ended; a second planner, a hidden
+/// Child reserving the Name to replace the first; a Spawn that failed; a Conversation of planner
+/// and reviewer; and a registration that took planner over while herdr showed its Session.
 const MAIL: &str = "
     INSERT INTO agents (id, name) VALUES ('a1', 'planner'), ('a2', 'reviewer');
     INSERT INTO agents (id, name, reserved) VALUES ('a3', 'planner', 1);
     INSERT INTO sessions (id, agent_id, vendor, session_id, directory, started_at, last_seen_at,
                           how_began)
-        VALUES (1, 'a1', 'claude', 's1', '/work', 10, 20, 'register'),
-               (2, 'a2', 'claude', 's2', '/work', 11, 21, 'spawn'),
-               (3, 'a3', 'pi', 's3', '/work', 12, 12, 'spawn');
+        VALUES (3, 'a3', 'pi', 's3', '/work', 12, 12, 'spawn');
+    INSERT INTO sessions (id, agent_id, vendor, session_id, directory, started_at, last_seen_at,
+                          how_began, herdr_socket, sighted_at, pane, herdr_state, absent_since,
+                          stopped_at, closed_at, how_closed)
+        VALUES (1, 'a1', 'claude', 's1', '/work', 10, 20, 'register', '/herdr.sock', 20,
+                'w1:p1', 'idle', NULL, NULL, NULL, NULL),
+               (2, 'a2', 'claude', 's2', '/work', 11, 21, 'spawn', '/herdr.sock', 21, NULL, NULL,
+                22, 23, NULL, NULL),
+               (4, 'a1', 'claude', 's0', '/work', 5, 9, 'register', '/herdr.sock', 9, 'w1:p0',
+                'working', NULL, NULL, 10, 'displaced');
+    INSERT INTO registrations (id, vendor, session_id, directory, wanted, wanted_name, name,
+                               change, previous, previous_running)
+        VALUES ('r1', 'claude', 's1', '/work', 'continue', 'planner', 'planner', 'continued', 4,
+                'shown');
     INSERT INTO spawns (id, asked, child, session, replaces, vendor, directory, arguments, account,
                         herdr_socket, workspace, instructions, began_at, shown_at, result,
                         result_at)
@@ -93,6 +105,7 @@ fn reserved_agents_are_retired_and_spawns_are_forgotten() {
             "1 a1 register - -".to_owned(),
             "2 a2 spawn - -".to_owned(),
             format!("3 a3 spawn {retired} retired"),
+            "4 a1 register 10 displaced".to_owned(),
         ]
     );
     assert_eq!(
@@ -125,6 +138,71 @@ fn reserved_agents_are_retired_and_spawns_are_forgotten() {
         .unwrap()
         .execute("INSERT INTO agents (id, name) VALUES ('a4', 'planner')", [])
         .unwrap();
+}
+
+#[test]
+fn herdr_and_what_it_showed_are_forgotten() {
+    let directory = schema_2();
+    let database = directory.path().join("broker.sqlite3");
+    drop(Store::open(directory.path(), BUSY).unwrap());
+
+    let columns = |table: &str| {
+        rows(
+            &database,
+            &format!("SELECT name FROM pragma_table_info('{table}') ORDER BY cid"),
+        )
+    };
+    assert_eq!(
+        columns("sessions"),
+        [
+            "id",
+            "agent_id",
+            "vendor",
+            "session_id",
+            "directory",
+            "started_at",
+            "last_seen_at",
+            "closed_at",
+            "how_began",
+            "how_closed"
+        ]
+    );
+    assert!(
+        !columns("registrations").contains(&"previous_running".to_owned()),
+        "{:?}",
+        columns("registrations")
+    );
+    // Every Session keeps what broker itself knew of it.
+    assert_eq!(
+        rows(
+            &database,
+            "SELECT format('%d %s %s %s %d %d', id, agent_id, vendor, session_id, started_at,
+                           last_seen_at)
+             FROM sessions ORDER BY id"
+        ),
+        [
+            "1 a1 claude s1 10 20",
+            "2 a2 claude s2 11 21",
+            "3 a3 pi s3 12 12",
+            "4 a1 claude s0 5 9"
+        ]
+    );
+    // A registration that comes again is told what it was told, without what herdr showed.
+    assert_eq!(
+        rows(
+            &database,
+            "SELECT format('%s %s %s %d', id, name, change, previous) FROM registrations"
+        ),
+        ["r1 planner continued 4"]
+    );
+    assert_eq!(
+        rows(
+            &database,
+            "SELECT name FROM sqlite_schema
+             WHERE sql LIKE '%herdr%' OR sql LIKE '%sighted%' OR sql LIKE '%absent%'"
+        ),
+        Vec::<String>::new()
+    );
 }
 
 #[test]

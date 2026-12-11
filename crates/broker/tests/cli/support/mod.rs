@@ -1,12 +1,10 @@
 //! A daemon in a temporary directory, and callers who run the real CLI against it.
 
-pub mod herdr;
 mod identity;
 mod process;
 mod proxy;
 mod recorder;
 
-pub use herdr::FakeHerdr;
 pub use identity::{TestIssuer, principal};
 pub use process::DaemonProcess;
 pub use proxy::Proxy;
@@ -131,30 +129,6 @@ impl World {
         self.root.path().join("broker")
     }
 
-    /// What `agents` shows of the state of an Agent's Session, and its pane. It asks herdr.
-    #[track_caller]
-    pub fn state(&self, name: &str) -> (String, String) {
-        let listed = self.person().run(&["agents"]).ok();
-        let mut lines = listed.lines();
-        let head = lines.next().unwrap();
-        let row = lines
-            .find(|line| line.split_whitespace().next() == Some(name))
-            .unwrap_or_else(|| panic!("no {name}: {listed}"));
-        let cell = |from: &str, to: &str| {
-            let (from, to) = (head.find(from).unwrap(), head.find(to).unwrap());
-            row[from..to].trim().to_owned()
-        };
-        (cell("STATE", "ROUTE"), cell("ROUTE", "WAITING"))
-    }
-
-    #[track_caller]
-    pub fn assert_state(&self, name: &str, state: &str) {
-        let shown = self.state(name).0;
-        // Without the time.
-        let shown = shown.split_once(" at ").map_or(&*shown, |(shown, _)| shown);
-        assert_eq!(shown, state);
-    }
-
     /// Returns once `agents` shows whether this Agent has a pending wait as expected.
     #[track_caller]
     pub fn until_waiting(&self, name: &str, expected: bool) {
@@ -174,13 +148,9 @@ impl World {
         }
     }
 
-    /// Where a fake herdr of this World listens, and what its panes have in `HERDR_SOCKET_PATH`.
+    /// Where herdr would listen, and what its panes have in `HERDR_SOCKET_PATH`.
     pub fn herdr_socket(&self) -> PathBuf {
         self.root.path().join("herdr.sock")
-    }
-
-    pub fn herdr(&self) -> FakeHerdr {
-        FakeHerdr::new(&self.herdr_socket())
     }
 
     pub fn socket(&self) -> PathBuf {
@@ -243,6 +213,26 @@ impl World {
         let agent = self.claude(&format!("session-of-{name}"));
         agent.run(&["register", "--name", name]).ok();
         agent
+    }
+}
+
+/// A socket where herdr would listen, which tells whether anything connected to it.
+pub struct Herdr(std::os::unix::net::UnixListener);
+
+impl Herdr {
+    /// Listens at the World's herdr socket.
+    pub fn listening(world: &World) -> Self {
+        let listener = std::os::unix::net::UnixListener::bind(world.herdr_socket()).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        Self(listener)
+    }
+
+    #[track_caller]
+    pub fn assert_unasked(&self) {
+        match self.0.accept() {
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            other => panic!("herdr was asked: {other:?}"),
+        }
     }
 }
 
@@ -409,14 +399,6 @@ impl Drop for Started {
             let _ = child.kill();
             let _ = child.wait();
         }
-    }
-}
-
-/// Limits with which a second look after one that found nothing is enough for Ended.
-pub fn hasty() -> Limits {
-    Limits {
-        absence: Duration::ZERO,
-        ..Limits::default()
     }
 }
 

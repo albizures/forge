@@ -11,13 +11,10 @@ use crate::{
     failure::{Failure, Word},
     issuers,
     name::Name,
-    store::{Accepted, Found, Whom},
     wire::{
         self, COMMIT_HEADER, Operation, PROTOCOL_HEADER,
         block::{BlockAdd, BlockList, BlockRemove},
-        register::Running,
         retire::Retire,
-        sighting::Sighting,
         status::{DaemonStatus, Status},
         trust::{TrustAdd, TrustList, TrustRemove},
         wait::Wait,
@@ -41,47 +38,22 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
         routes,
         |shared, request: &wire::register::Register, bearer| {
             let session = tokens::session(bearer, request.session.as_ref())?;
-            let Accepted {
-                mut registered,
-                past,
-            } = shared.store.register(request, &session)?;
-            let looks = shared.check(&Whom::Acting(&session, past));
-            let look = looks.iter().find(|look| Some(look.sought.row) == past);
-            if let Some(previous) = registered.change.previous_mut()
-                && let Some(look) = look
-            {
-                let running = match look.found {
-                    Found::Present(_) => Running::Shown,
-                    Found::Absent if look.sought.sighted => Running::NotFound,
-                    Found::Absent => Running::Unknown,
-                };
-                // Told only if a second attempt is told it too. What goes wrong is logged.
-                if shared.store.appears(&request.id, running).is_ok() {
-                    previous.running = running;
-                }
-            }
-            Ok(registered)
+            let accepted = shared.store.register(request, &session)?;
+            Ok(accepted.registered)
         },
     );
     let routes = add_as(routes, |shared, request: &wire::agents::Agents, _| {
-        let (name, since) = (request.name.as_deref(), clock::now()?);
-        shared.check(&Whom::Listed(name));
         shared
             .store
-            .agents(name, request.retired, since, &shared.waits)
+            .agents(request.name.as_deref(), request.retired, &shared.waits)
     });
     let routes = add_as(routes, |shared, request: &wire::send::Send, bearer| {
         let session = tokens::session(bearer, request.session.as_ref())?;
-        let mut sent = shared.store.send(request, &session, &shared.waits)?;
-        shared.check(&Whom::SentTo(&request.id));
-        sent.sighting = known(shared, &request.id);
-        Ok(sent)
+        shared.store.send(request, &session, &shared.waits)
     });
     let routes = add_as(routes, |shared, request: &wire::reply::Reply, bearer| {
         let session = tokens::session(bearer, request.session.as_ref())?;
-        let mut replied = shared.store.reply(request, &session, &shared.waits)?;
-        replied.sighting = known(shared, &request.id);
-        Ok(replied)
+        shared.store.reply(request, &session, &shared.waits)
     });
     let routes = add_as(routes, |shared, request: &wire::read::Read, bearer| {
         let reader = tokens::reader(bearer, request.reader.as_ref())?;
@@ -93,7 +65,6 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
     });
     let routes = add_as(routes, |shared, request: &wire::inbox::Inbox, bearer| {
         let session = tokens::session(bearer, request.session.as_ref())?;
-        shared.check(&Whom::AwaitedBy(&session));
         shared.store.inbox(&session)
     });
     let routes = trust(routes);
@@ -183,12 +154,6 @@ fn block(routes: Router<Arc<Shared>>) -> Router<Arc<Shared>> {
     add(routes, |shared, BlockList {}: &BlockList| {
         shared.store.blocked()
     })
-}
-
-/// What is known of the Recipient of a Message that is stored, whatever becomes of this.
-fn known(shared: &Shared, message: &str) -> Sighting {
-    let known = shared.store.recipient_sighting(message);
-    known.unwrap_or(Sighting::Unknown)
 }
 
 /// What serves an operation for a caller who may have given a token.

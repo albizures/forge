@@ -16,14 +16,11 @@ mod replying;
 mod restore;
 mod retiring;
 mod sending;
-mod sightings;
 mod waiting;
 
 pub(crate) use issuers::Standing;
 pub(crate) use open::SCHEMA;
-pub(crate) use registration::Accepted;
 pub(crate) use restore::{Restored, restore};
-pub(crate) use sightings::{Found, InPane, Look, Sought, Whom};
 
 use crate::{
     failure::{Failure, Word},

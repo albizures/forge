@@ -11,10 +11,7 @@ use crate::{
     identity::Session,
     reference::{ConversationRef, MessageRef},
     waits::Waits,
-    wire::{
-        send::{Send, Sent, Target},
-        sighting::Sighting,
-    },
+    wire::send::{Send, Sent, Target},
 };
 use rusqlite::Transaction;
 
@@ -53,7 +50,6 @@ impl Store {
                 message: to.message,
                 recipient: to.recipient.name,
                 attention,
-                sighting: Sighting::Unknown,
                 unread: to.unread,
                 opened_beside: to.opened_beside,
             })
@@ -137,7 +133,6 @@ fn result_of(
     Ok(Sent {
         message: stored.message,
         attention: stored.attention(),
-        sighting: Sighting::Unknown,
         recipient: stored.recipient_name,
         unread: stored.unread,
         opened_beside,

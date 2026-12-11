@@ -9,7 +9,7 @@ use crate::{
     paths::printable,
     wire::{
         agents::{HowBegan, HowClosed},
-        register::{Change, Previous, Register, Registered, Running, Wanted},
+        register::{Change, Previous, Register, Registered, Wanted},
     },
 };
 use rusqlite::{OptionalExtension, Transaction};
@@ -265,9 +265,8 @@ pub(super) fn begin(
 ) -> rusqlite::Result<i64> {
     transaction.query_row(
         "INSERT INTO sessions
-             (agent_id, vendor, session_id, directory, started_at, last_seen_at,
-              how_began, herdr_socket)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6, ?7)
+             (agent_id, vendor, session_id, directory, started_at, last_seen_at, how_began)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)
          RETURNING id",
         (
             agent,
@@ -276,7 +275,6 @@ pub(super) fn begin(
             directory,
             now,
             how.as_str(),
-            &session.herdr,
         ),
         |row| row.get(0),
     )
@@ -310,17 +308,12 @@ fn close_current(
         .query_row(
             "UPDATE sessions SET closed_at = ?2, how_closed = ?3
              WHERE agent_id = ?1 AND closed_at IS NULL
-             RETURNING session_id, last_seen_at, id, absent_since IS NOT NULL",
+             RETURNING session_id, last_seen_at, id",
             (agent, now, how.as_str()),
             |row| {
                 let previous = Previous {
                     session: row.get(0)?,
                     last_seen: row.get(1)?,
-                    running: if row.get(3)? {
-                        Running::NotFound
-                    } else {
-                        Running::Unknown
-                    },
                 };
                 Ok((row.get(2)?, previous))
             },

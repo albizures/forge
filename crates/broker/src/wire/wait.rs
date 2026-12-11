@@ -5,7 +5,6 @@ use crate::{
     failure::Failure,
     identity::Session,
     reference::{MessageRef, Reference},
-    wire::sighting::Sighting,
 };
 use serde::{Deserialize, Serialize};
 
@@ -34,18 +33,6 @@ pub(crate) enum Event {
     Waiting { agent: String },
     /// The last one.
     Returned(Result<Waited, Failure>),
-}
-
-impl Waited {
-    /// Whether it is only that Sessions were observed to stop, which may have changed since.
-    pub(crate) fn is_ended(&self) -> bool {
-        match self {
-            Self::Problems(problems) => problems
-                .iter()
-                .all(|problem| matches!(problem.what, WhatProblem::Ended { .. })),
-            Self::Arrived(_) | Self::TimedOut { .. } => false,
-        }
-    }
 }
 
 /// Why a wait returned. Every reason is found in one state of the database.
@@ -96,10 +83,6 @@ pub(crate) enum WhatProblem {
         /// The Agent that its last Session acts as now.
         acts_as: Option<String>,
     },
-    /// Its Session was observed to stop, after it was last seen at this time.
-    Ended {
-        last_seen: i64,
-    },
 }
 
 /// A Request that its Recipient may still answer.
@@ -108,6 +91,4 @@ pub(crate) struct Awaited {
     pub(crate) request: MessageRef,
     pub(crate) recipient: String,
     pub(crate) last_seen: i64,
-    /// What is known from herdr of the Recipient's Session.
-    pub(crate) sighting: Sighting,
 }

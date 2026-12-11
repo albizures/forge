@@ -3,7 +3,6 @@ use super::{
     Abort, Store, agents, calls,
     conversations::{self, UNREAD},
     messages::{self, KIND},
-    sightings::{self, SIGHTING},
 };
 use crate::{
     call::{Kind, Outcome},
@@ -11,10 +10,7 @@ use crate::{
     failure::Failure,
     identity::Session,
     reference::{ConversationRef, MessageRef, Reference},
-    wire::{
-        sighting::Sighting,
-        wait::{Arrival, Awaited, Problem, Waited, WhatProblem},
-    },
+    wire::wait::{Arrival, Awaited, Problem, Waited, WhatProblem},
 };
 use rusqlite::{OptionalExtension, Transaction};
 
@@ -237,20 +233,17 @@ fn unanswered(
     id: &str,
 ) -> rusqlite::Result<Result<Awaited, Problem>> {
     transaction.query_row(
-        &format!(
-            "SELECT agents.name, agents.retired_at, current.last_seen_at,
+        "SELECT agents.name, agents.retired_at, current.last_seen_at,
              (SELECT others.name FROM sessions AS latest
               JOIN sessions AS acting ON acting.vendor = latest.vendor
                   AND acting.session_id = latest.session_id AND acting.closed_at IS NULL
               JOIN agents AS others ON others.id = acting.agent_id
-              WHERE latest.id = (SELECT max(id) FROM sessions WHERE agent_id = agents.id)),
-             {SIGHTING}
+              WHERE latest.id = (SELECT max(id) FROM sessions WHERE agent_id = agents.id))
          FROM recipients
          JOIN agents ON agents.id = recipients.agent_id
          LEFT JOIN sessions AS current
              ON current.agent_id = agents.id AND current.closed_at IS NULL
-         WHERE recipients.message = ?1"
-        ),
+         WHERE recipients.message = ?1",
         [id],
         |row| {
             let recipient = row.get(0)?;
@@ -259,17 +252,13 @@ fn unanswered(
                 (None, None) => WhatProblem::NoSession {
                     acts_as: row.get(3)?,
                 },
-                (None, Some(last_seen)) => match sightings::sighting(row, 4)? {
-                    Sighting::Ended { last_seen } => WhatProblem::Ended { last_seen },
-                    sighting => {
-                        return Ok(Ok(Awaited {
-                            request,
-                            recipient,
-                            last_seen,
-                            sighting,
-                        }));
-                    }
-                },
+                (None, Some(last_seen)) => {
+                    return Ok(Ok(Awaited {
+                        request,
+                        recipient,
+                        last_seen,
+                    }));
+                }
             };
             Ok(Err(Problem {
                 request,

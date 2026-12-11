@@ -20,14 +20,7 @@ fn it_logs_names_and_results_and_no_environment_value() {
     agent.run(&["register", "--name", "other"]).failed(1);
     agent.run(&["agents"]).ok();
     let log = daemon.terminate().failed(0);
-    for expected in [
-        " started ",
-        "herdr",
-        "registered",
-        "planner",
-        "refused",
-        "stopped",
-    ] {
+    for expected in [" started ", "registered", "planner", "refused", "stopped"] {
         assert!(log.contains(expected), "no {expected} in: {log}");
     }
     assert!(!log.contains("environment-value"), "{log}");

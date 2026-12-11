@@ -12,10 +12,7 @@ use crate::{
     paths::printable,
     reference::MessageRef,
     waits::Waits,
-    wire::{
-        reply::{Replied, Reply},
-        sighting::Sighting,
-    },
+    wire::reply::{Replied, Reply},
 };
 use rusqlite::{OptionalExtension, Transaction};
 
@@ -38,7 +35,6 @@ impl Store {
                 return Ok(Replied {
                     message: stored.message,
                     attention: stored.attention(),
-                    sighting: Sighting::Unknown,
                     recipient: stored.recipient_name,
                 });
             }
@@ -75,7 +71,6 @@ impl Store {
                 message,
                 recipient: recipient.name,
                 attention,
-                sighting: Sighting::Unknown,
             })
         })?;
         tracing::info!(

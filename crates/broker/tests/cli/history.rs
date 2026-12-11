@@ -77,7 +77,7 @@ fn an_agent_shows_each_period_of_its_sessions() {
     // The vendor and directory of the Agent are those of its current Session.
     assert!(listed.contains("planner  claude"), "{listed}");
     let listed = world.person().run(&["agents"]).ok();
-    assert!(!listed.contains("SESSION"), "{listed}");
+    assert!(!listed.contains("Sessions of"), "{listed}");
 }
 
 #[test]
@@ -112,15 +112,14 @@ fn retired_agents_are_shown_only_when_asked_for() {
             "NAME",
             "VENDOR",
             "SEEN",
-            "STATE",
-            "ROUTE",
+            "SESSION",
             "WAITING",
             "RETIRED",
             "DIRECTORY"
         ]
     );
-    assert_eq!(rows[1][3..7], ["unknown", "-", "no", "-"]);
-    assert!(is_time(rows[2][7]), "{listed}");
+    assert_eq!(rows[1][3..6], ["yes", "no", "-"]);
+    assert!(is_time(rows[2][5]), "{listed}");
 
     let listed = world.person().run(&["agents", "planner", "--retired"]).ok();
     assert_eq!(history(&listed, heading), current);

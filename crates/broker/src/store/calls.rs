@@ -1,9 +1,6 @@
 //! Calls that no Reply has settled. Those whose Recipient is Retired never will be; those whose
 //! sender is Retired cannot be, and are owed no more.
-use super::{
-    inbox::preview,
-    sightings::{self, SIGHTING},
-};
+use super::inbox::preview;
 use crate::{
     reference::{ConversationRef, MessageRef},
     wire::inbox::OpenCall,
@@ -56,13 +53,12 @@ fn open(
     transaction
         .prepare(&format!(
             "SELECT messages.conversation, number, name, sent_at, body, number > read_position,
-                 retired_at IS NOT NULL, {SIGHTING}
+                 retired_at IS NOT NULL
              FROM participants
              JOIN messages ON messages.conversation = participants.conversation
                  AND kind = 'request'
              JOIN recipients ON recipients.message = messages.id
              JOIN agents ON agents.id = {other}
-             LEFT JOIN sessions ON sessions.agent_id = agents.id AND closed_at IS NULL
              WHERE participants.agent_id = ?1 AND {role} = ?1
                  AND (?2 IS NULL OR messages.conversation = ?2)
                  AND {UNANSWERED}
@@ -80,7 +76,6 @@ fn open(
                 preview: preview(&body),
                 unread: row.get(5)?,
                 other_retired: row.get(6)?,
-                sighting: sightings::sighting(row, 7)?,
             })
         })?
         .collect()

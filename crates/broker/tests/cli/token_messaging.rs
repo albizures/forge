@@ -131,7 +131,7 @@ fn a_body_naming_a_session_or_the_operator_is_refused_with_a_token() {
     holder.run(&["register", "--name", "child"]).ok();
     world.agent("parent").send("child", "Hello.");
     let bearer = format!("authorization: Bearer {token}\r\n");
-    let session = serde_json::json!({"vendor": "claude", "id": "session-of-parent", "herdr": null});
+    let session = serde_json::json!({"vendor": "claude", "id": "session-of-parent"});
     for socket in [world.restricted_socket(), world.socket()] {
         let answer = crate::support::post(
             &socket,

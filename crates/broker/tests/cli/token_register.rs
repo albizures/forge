@@ -92,7 +92,7 @@ fn no_request_body_can_name_a_token_holders_session() {
     let someone = principal();
     let body = serde_json::json!({
         "id": "6a0e4b8e-3c1f-4d2a-9b7e-0f1e2d3c4b5a",
-        "session": {"vendor": "token", "id": someone, "herdr": null},
+        "session": {"vendor": "token", "id": someone},
         "directory": "/",
         "wanted": {"New": "child"},
     })
