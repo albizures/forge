@@ -417,19 +417,20 @@ Set it up once per workshop, in this order. Each step names the Tool whose READM
    ```sh
    workshop launch dev
    workshop stop dev
-   workshop remount dev/project-agents:root /home/you/work
-   workshop remount dev/project-agents:accounts /home/you/.workshop-accounts
+   workshop remount dev/agents:root /home/you/work
+   workshop remount dev/agents:accounts /home/you/.workshop-accounts
    workshop start dev
    ```
 
 5. Connect both tunnels. Each connection survives stopping the workshop:
 
    ```sh
-   workshop connect dev/project-agents:broker dev/system:broker
-   workshop connect dev/project-agents:herdr dev/system:herdr
+   workshop connect dev/agents:broker dev/system:broker
+   workshop connect dev/agents:herdr dev/system:herdr
    ```
 
-   `workshop connections dev` shows them, and the full name of each plug.
+   A plug is named after its SDK's `name:`, here `agents`. `workshop connections dev` shows them,
+   and the full name of each plug.
 6. Set crew's `config.toml` as [below](#crews-config-for-the-template).
 7. Try it:
 
@@ -494,8 +495,9 @@ plugs:
     endpoint: /home/you/.config/herdr/herdr.sock
 ```
 
-Its `setup-base` hook, `/home/you/work/.workshop/agents/hooks/setup-base`, installs the Kinds and
-creates both plug folders, since plugs create none and a refresh starts afresh:
+Its `setup-base` hook, `/home/you/work/.workshop/agents/hooks/setup-base`, installs the Kinds,
+creates both plug folders, since plugs create none and a refresh starts afresh, and puts
+`forge-broker` on the `PATH` inside:
 
 ```sh
 apt-get update -qq
@@ -503,10 +505,23 @@ apt-get install -y -qq git nodejs npm >/dev/null
 npm install -g @anthropic-ai/claude-code @mariozechner/pi-coding-agent
 install -d -o workshop -g workshop /home/workshop/.forge/broker
 install -d -o workshop -g workshop /home/you/.config/herdr
+ln -sf /home/you/work/.workshop/bin/forge-broker /usr/local/bin/forge-broker
 ```
 
-An Agent that joins the broker also needs `forge-broker` on its `PATH` inside; install a build of
-it from the same hook.
+The hook runs before the mounts exist, so the link points into the Workspace Root, where you copy a
+`forge-broker` built from the same release as your broker. Build it on a system whose glibc is no
+newer than the workshop base's (Ubuntu 24.04 has 2.39):
+
+```sh
+mkdir -p /home/you/work/.workshop/bin
+cp target/release/forge-broker /home/you/work/.workshop/bin/
+```
+
+For Claude, give the account folder herdr's SessionStart hook once, from the host:
+
+```sh
+CLAUDE_CONFIG_DIR=/home/you/.workshop-accounts/claude herdr integration install claude
+```
 
 ### Crew's config for the template
 
