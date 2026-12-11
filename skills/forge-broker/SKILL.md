@@ -58,7 +58,7 @@ Awaiting a Reply, **wait before you go idle**: nothing wakes an idle agent. `for
 - **Pi:** run it in the foreground.
 - Several targets may be given. With none, as when told to expect a first Request, it returns on any mail.
 - A question may come back before the Reply. Read it, answer with `forge-broker send c4`, and wait again.
-- To ask a question about a Request you received: `forge-broker send c4`, then `forge-broker wait c4`. Reply after the answer.
+- To ask a question about a Request you received: `forge-broker send c4`, then `forge-broker wait c4 --timeout 30m`. Reply after the answer.
 - `--timeout` takes `90s`, `30m`, `2h`, up to `24h`; the default is 100s. Choose how long you would wait before checking on the Recipient.
 
 | Exit | Meaning | Do |

@@ -54,10 +54,13 @@ impl Timeout {
     }
 }
 
+/// How long other commands suggest to wait for a Reply.
+pub(super) const SUGGESTED: &str = "30m";
+
 /// How an agent of this vendor runs a long wait. Claude Code is resumed when a command in the
 /// background ends; Pi has no such thing, and no limit on one in the foreground. A token holder
-/// may be either. How long to wait is the waiter's to choose, so none is suggested.
-pub(super) fn long(vendor: SessionKind, targets: &str) -> String {
+/// may be either. Other commands suggest [`SUGGESTED`]; a timed-out wait repeats its own.
+pub(super) fn long(vendor: SessionKind, targets: &str, timeout: &str) -> String {
     let targets = if targets.is_empty() {
         String::new()
     } else {
@@ -68,7 +71,7 @@ pub(super) fn long(vendor: SessionKind, targets: &str) -> String {
         SessionKind::Pi => "in the foreground",
         SessionKind::Token => "in the background if you can",
     };
-    format!("forge-broker wait{targets} ({how})")
+    format!("forge-broker wait{targets} --timeout {timeout} ({how})")
 }
 
 pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
@@ -117,12 +120,10 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
                 writeln!(out, "and {} more", problems.len() - ROWS)?;
             }
             // Waiting again is for as long as the caller chose before.
-            let mut again = args.targets.clone();
-            again.extend(["--timeout".to_owned(), args.timeout.text.clone()]);
             writeln!(
                 out,
                 "next: tell your user, or wait again: {}",
-                long(vendor, &again.join(" "))
+                long(vendor, &args.targets.join(" "), &args.timeout.text)
             )?;
             return Err(Stopped::Printed(TIMED_OUT));
         }

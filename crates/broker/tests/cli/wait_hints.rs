@@ -1,5 +1,5 @@
 //! Where other commands suggest a `wait`: in the background on Claude, in the foreground on Pi,
-//! and for no length of time, which is the waiter's to choose.
+//! for 30 minutes; a timed-out `wait` suggests waiting again as long as before.
 use crate::support::{Caller, World};
 
 fn vendors(world: &World) -> [(Caller, &'static str); 2] {
@@ -21,7 +21,7 @@ fn send_suggests_to_wait_for_the_reply() {
             .ok();
         assert!(
             sent.ends_with(&format!(
-                "\nnext: forge-broker wait {conversation}.1 {how}\n"
+                "\nnext: forge-broker wait {conversation}.1 --timeout 30m {how}\n"
             )),
             "{sent}"
         );
@@ -33,7 +33,7 @@ fn send_suggests_to_wait_for_the_reply() {
             .ok();
         assert!(
             sent.ends_with(&format!(
-                "\nnext: forge-broker read {conversation} (1 unread), then forge-broker wait {conversation}.4 {how}\n"
+                "\nnext: forge-broker read {conversation} (1 unread), then forge-broker wait {conversation}.4 --timeout 30m {how}\n"
             )),
             "{sent}"
         );
@@ -63,7 +63,7 @@ fn inbox_suggests_to_wait_for_replies() {
         let listed = caller.run(&["inbox"]).ok();
         assert!(
             listed.contains(&format!(
-                "\nyou await a Reply, with: forge-broker wait <request> {how}\n  c"
+                "\nyou await a Reply, with: forge-broker wait <request> --timeout 30m {how}\n  c"
             )),
             "{listed}"
         );
@@ -83,7 +83,7 @@ fn read_suggests_to_wait_for_the_answer_to_a_question() {
         assert!(
             read.ends_with(&format!(
                 "next: do it, then forge-broker reply c{number}.1; to ask first, forge-broker send c{number}, \
-                 then forge-broker wait c{number} {how}\n"
+                 then forge-broker wait c{number} --timeout 30m {how}\n"
             )),
             "{read}"
         );

@@ -51,7 +51,10 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     let (unanswerable, awaited): (Vec<_>, Vec<_>) =
         awaited.into_iter().partition(|call| call.other_retired);
     let rows: Vec<Cells> = awaited.iter().map(call_row).collect();
-    let what_to_do = format!(", with: {}", wait::long(vendor, "<request>"));
+    let what_to_do = format!(
+        ", with: {}",
+        wait::long(vendor, "<request>", wait::SUGGESTED)
+    );
     print("you await a Reply", &what_to_do, &rows, args.all, out)?;
     if !unanswerable.is_empty() && !args.retired {
         writeln!(

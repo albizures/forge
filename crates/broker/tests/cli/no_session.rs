@@ -39,7 +39,7 @@ fn mail_to_a_participant_with_no_current_session_is_stored_and_the_sender_told()
     // It awaits the Reply like any other, and the Session that left is shown none of it.
     let listed = planner.run(&["inbox"]).ok();
     assert!(
-        listed.contains("\nyou await a Reply, with: forge-broker wait <request> (run in the background)\n  c2.1  fixer  "),
+        listed.contains("\nyou await a Reply, with: forge-broker wait <request> --timeout 30m (run in the background)\n  c2.1  fixer  "),
         "{listed}"
     );
     assert!(!listed.contains("Retired"), "{listed}");

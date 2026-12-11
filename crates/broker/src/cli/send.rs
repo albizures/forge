@@ -72,7 +72,11 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         ));
     }
     if args.request && sent.attention != Attention::NoSession {
-        next.push(wait::long(vendor, &sent.message.to_string()));
+        next.push(wait::long(
+            vendor,
+            &sent.message.to_string(),
+            wait::SUGGESTED,
+        ));
     }
     if !next.is_empty() {
         writeln!(caller.stdout, "next: {}", next.join(", then "))?;

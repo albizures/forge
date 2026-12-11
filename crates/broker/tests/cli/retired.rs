@@ -126,7 +126,7 @@ fn the_lists_leave_out_what_cannot_be_settled_and_count_what_will_not_be() {
     for args in [&["inbox"][..], &["inbox", "--retired"]] {
         let listed = planner.run(args).ok();
         assert!(
-            listed.contains("\nyou await a Reply, with: forge-broker wait <request> (run in the background)\n  c2.1  reviewer  "),
+            listed.contains("\nyou await a Reply, with: forge-broker wait <request> --timeout 30m (run in the background)\n  c2.1  reviewer  "),
             "{listed}"
         );
     }
