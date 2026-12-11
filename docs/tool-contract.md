@@ -207,8 +207,8 @@ and never logs it.
 
 A Tool may copy `FORGE_HOME` and `FORGE_PROFILE` unchanged, and its own `FORGE_<NAME>_DIR` made
 absolute, into the environment of a process started at its request, so that the process reaches the
-same Profile. The broker does this when it spawns an agent. The Tool does nothing else with those
-values.
+same Profile. A Tool that starts agents, such as forge-crew, does this. The Tool does nothing else
+with those values.
 
 ## Proving conformance
 
