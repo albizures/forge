@@ -148,11 +148,6 @@ impl World {
         }
     }
 
-    /// Where herdr would listen, and what its panes have in `HERDR_SOCKET_PATH`.
-    pub fn herdr_socket(&self) -> PathBuf {
-        self.root.path().join("herdr.sock")
-    }
-
     pub fn socket(&self) -> PathBuf {
         self.daemon_directory().join("broker.sock")
     }
@@ -197,42 +192,12 @@ impl World {
             .env("PI_SESSION_ID", session)
     }
 
-    /// The same in a pane of this World's herdr.
-    #[track_caller]
-    pub fn participant_in_herdr(&self, name: &str) -> Caller {
-        let participant = self
-            .claude(&format!("session-of-{name}"))
-            .in_herdr(&self.herdr_socket());
-        participant.run(&["register", "--name", name]).ok();
-        participant
-    }
-
     /// A Claude Session registered under this Name.
     #[track_caller]
     pub fn participant(&self, name: &str) -> Caller {
         let participant = self.claude(&format!("session-of-{name}"));
         participant.run(&["register", "--name", name]).ok();
         participant
-    }
-}
-
-/// A socket where herdr would listen, which tells whether anything connected to it.
-pub struct Herdr(std::os::unix::net::UnixListener);
-
-impl Herdr {
-    /// Listens at the World's herdr socket.
-    pub fn listening(world: &World) -> Self {
-        let listener = std::os::unix::net::UnixListener::bind(world.herdr_socket()).unwrap();
-        listener.set_nonblocking(true).unwrap();
-        Self(listener)
-    }
-
-    #[track_caller]
-    pub fn assert_unasked(&self) {
-        match self.0.accept() {
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
-            other => panic!("herdr was asked: {other:?}"),
-        }
     }
 }
 
@@ -247,12 +212,6 @@ impl Caller {
     pub fn env(mut self, name: &str, value: impl Into<OsString>) -> Self {
         self.env.insert(name.into(), value.into());
         self
-    }
-
-    /// In a pane of the herdr that listens here.
-    pub fn in_herdr(self, socket: &Path) -> Self {
-        self.env("HERDR_SOCKET_PATH", socket)
-            .env("HERDR_PANE_ID", "w9:p9")
     }
 
     /// Points `FORGE_BROKER_DIR` at the directory of this socket, which must be `broker.sock`.
