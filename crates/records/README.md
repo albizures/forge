@@ -397,11 +397,41 @@ forgeup restart records
   `version-mismatch` if the protocol numbers differ.
 - A newer daemon moves an older database to its schema at start, forward only, after a checked copy
   in `backups/`. forge-records never deletes a backup.
-- The move from schema 1 to 2 turns Workspaces into one board, and each Slug into the Project Id with
-  the same text. Record ids and everything the Records hold stay. If one Slug exists in two
-  Workspaces it fails with `migration-failed`, since two Projects are never made one.
+- If the new build is not what you want, `forgeup rollback records` brings back the old one, and the
+  backup if the database was migrated: see [Roll back](#roll-back).
+
+### From Workspaces to one board
+
+The first migration, from schema 1 to 2, turns a database split into Workspaces into one board:
+
+- Each Slug becomes the Project Id with the same text, and the Workspaces go. Record ids and
+  everything the Records hold stay as they were, and new ones continue the numbering.
 - `.forge-records` files, which linked folders to Workspaces, are ignored from then on. Keep them
   while you may still roll back: the older build reads them.
+
+If one Slug exists in two or more Workspaces, the daemon stops with `migration-failed` and exit 8,
+even if the Remote URLs match or no Record uses them: forge-records never decides that two Projects
+are one. The database stays as it was, beside its backup. The message names every such Slug, with
+its Workspaces and Remote URLs; `forgeup logs records --lines 20` shows it. Go back to the old
+build, which still runs on that database:
+
+```sh
+forgeup rollback records
+```
+
+- **If no Record uses one of the clashing Projects**, remove that one with the old build, naming its
+  Workspace as that build does. It refuses with `project-in-use` if a Record does. Once each Slug is
+  in one Workspace only, upgrade again:
+
+  ```sh
+  forge-records project remove personal/api
+  forgeup pin records 0.1.0+3333333
+  forgeup restart records
+  ```
+
+- **If Records use both**, this build can't migrate that board. Stay on the old build, or archive the
+  board: put its database and backups aside as [Restore a backup](#restore-a-backup) describes, and
+  start with an empty one.
 
 ## Stop and remove
 
@@ -508,7 +538,8 @@ Restoring is not always the answer:
 - A database of a newer schema needs the newer binary: see [Upgrade](#upgrade). To go back
   instead, see [Roll back](#roll-back).
 - A failed migration left the database unchanged. The previous build still runs on it, so roll back
-  without restoring.
+  without restoring. If the message names Slugs in several Workspaces, see
+  [From Workspaces to one board](#from-workspaces-to-one-board).
 
 Restoring loses every Record and change made since the backup. Put the present database in
 `set-aside/`, with its journal if it has one, and copy your backup into its place:
