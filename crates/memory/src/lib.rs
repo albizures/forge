@@ -11,6 +11,7 @@ mod clock;
 mod daemon;
 mod failure;
 mod ids;
+mod index;
 mod limits;
 mod memory;
 mod paths;

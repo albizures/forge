@@ -6,6 +6,7 @@
 //! standard output.
 mod contract;
 mod daemon;
+mod index;
 mod memory;
 mod project;
 
@@ -73,6 +74,8 @@ enum Command {
     Confirm(memory::ConfirmArgs),
     /// Delete a Memory, and print it
     Remove(memory::RemoveArgs),
+    /// Print the Index: the Summaries that a session starts with
+    Index(index::Args),
     /// Register, list and remove Projects
     Project(project::Args),
     /// Run the daemon, or show which one runs
@@ -171,6 +174,7 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
                 Command::Edit(args) => memory::edit(args, &mut caller),
                 Command::Confirm(args) => memory::confirm(args, &mut caller),
                 Command::Remove(args) => memory::remove(&args, &mut caller),
+                Command::Index(args) => index::run(args, &mut caller),
                 Command::Project(args) => project::run(args, &mut caller),
                 Command::Daemon(args) => daemon::run(args, &mut caller),
                 Command::Contract(args) => contract::run(args, &mut caller),

@@ -1,6 +1,7 @@
 //! The daemon: one per directory, serving HTTP with JSON bodies on an owner-only socket. It alone
 //! opens the store, holds it for its whole run, and serves every operation.
 mod directory;
+mod index;
 mod listener;
 pub(crate) mod log;
 mod memories;

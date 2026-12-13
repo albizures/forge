@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::{ffi::OsStr, os::unix::ffi::OsStrExt, time::Duration};
 
 /// A World whose daemon reads this clock, with these Projects registered.
-fn world_at(clock: &TestClock, projects: &[&str]) -> (World, Caller) {
+pub fn world_at(clock: &TestClock, projects: &[&str]) -> (World, Caller) {
     let mut world = World::without_daemon();
     world.start_at(clock.clock());
     let person = world.person();

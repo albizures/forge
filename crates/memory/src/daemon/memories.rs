@@ -125,7 +125,7 @@ fn whole(mut memory: Memory, now: i64) -> wire::Memory {
 }
 
 /// A Memory as lists give it, with the state it has now.
-fn listed(memory: Memory, now: i64) -> ListedMemory {
+pub(super) fn listed(memory: Memory, now: i64) -> ListedMemory {
     ListedMemory {
         has_body: memory.body.is_some(),
         described: described(memory, now),

@@ -15,6 +15,7 @@ const COMMANDS: &[&[&str]] = &[
     &["edit", "1", "--no-projects"],
     &["confirm", "1"],
     &["remove", "1"],
+    &["index"],
     &["project", "add", "factory"],
     &["project", "list"],
     &["project", "remove", "factory"],
