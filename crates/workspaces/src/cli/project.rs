@@ -4,6 +4,7 @@ use crate::{
     failure::{Failure, Word},
     ids::Id,
     paths::printable,
+    suggest,
     wire::project::{
         AddProject, EditProject, ListProjectLinks, ListProjects, MoveProject, Project,
         RemoveProject, ShowProject,
@@ -143,8 +144,12 @@ fn list(caller: &mut Caller<'_>) -> Result<(), Stopped> {
     caller.show(&json, || {
         if listed.projects.is_empty() {
             return format!(
-                "Workspace {} has no Projects. Add one with forge-workspaces project add <project-id> [<path>].\n",
-                listed.workspace
+                "Workspace {} has no Projects. Add one with {}.\n",
+                listed.workspace,
+                suggest::in_workspace(
+                    &listed.workspace,
+                    &["project", "add", "<project-id>", "[<path>]"]
+                )
             );
         }
         table(

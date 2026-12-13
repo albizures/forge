@@ -394,6 +394,29 @@ fn pushed_or_not(pushed: bool) -> serde_json::Value {
 }
 
 #[test]
+fn a_workspace_without_managed_worktrees_says_how_to_create_one_from_any_folder() {
+    let world = World::new();
+    let root = world.workspace("factory");
+    for said in [
+        world
+            .person()
+            .in_directory(&root)
+            .run(&["worktree", "list"])
+            .ok(),
+        world
+            .person()
+            .run(&["worktree", "list", "--workspace", "factory"])
+            .ok(),
+    ] {
+        assert_eq!(
+            said,
+            "Workspace factory has no Managed Worktrees here. Create one with forge-workspaces \
+             worktree create <project-id> <worktree-id> --branch <branch> --workspace factory.\n"
+        );
+    }
+}
+
+#[test]
 fn info_and_list_read_the_branch_live_and_list_filters_by_project() {
     let world = World::new();
     let (root, _) = factory(&world);

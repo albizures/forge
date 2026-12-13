@@ -2,6 +2,7 @@
 use super::{Caller, Stopped, setup_hook};
 use crate::{
     paths::printable,
+    suggest,
     wire::{
         doctor::Doctor,
         recover::RecoverWorktree,
@@ -261,8 +262,19 @@ fn list(args: ListArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     caller.show(&json, || {
         if listed.worktrees.is_empty() {
             return format!(
-                "Workspace {} has no Managed Worktrees here. Create one with forge-workspaces worktree create <project> <worktree-id> --branch <branch>.\n",
-                listed.workspace
+                "Workspace {} has no Managed Worktrees here. Create one with {}.\n",
+                listed.workspace,
+                suggest::in_workspace(
+                    &listed.workspace,
+                    &[
+                        "worktree",
+                        "create",
+                        "<project-id>",
+                        "<worktree-id>",
+                        "--branch",
+                        "<branch>"
+                    ]
+                )
             );
         }
         let rows: Vec<[String; 6]> = listed
@@ -279,7 +291,8 @@ fn list(args: ListArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
                 ]
             })
             .collect();
-        let heading = ["PROJECT", "WORKTREE", "STATE", "BRANCH", "SAFETY", "PATH"].map(str::to_owned);
+        let heading =
+            ["PROJECT", "WORKTREE", "STATE", "BRANCH", "SAFETY", "PATH"].map(str::to_owned);
         let width = |column: usize| {
             std::iter::once(&heading)
                 .chain(&rows)

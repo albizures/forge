@@ -89,17 +89,35 @@ fn adding_the_same_project_again_changes_nothing() {
 }
 
 #[test]
-fn an_empty_workspace_says_how_to_add_a_project() {
+fn an_empty_workspace_says_how_to_add_a_project_from_any_folder() {
     let world = World::new();
     let root = world.workspace("factory");
-    assert_eq!(
-        world
-            .person()
-            .in_directory(&root)
-            .run(&["project", "list"])
+    let repository = repository(&root.join("forge"));
+    let inside = world.person().in_directory(&root);
+    let outside = world.person();
+    for said in [
+        inside.run(&["project", "list"]).ok(),
+        outside
+            .run(&["project", "list", "--workspace", "factory"])
             .ok(),
-        "Workspace factory has no Projects. Add one with forge-workspaces project add <project-id> [<path>].\n"
-    );
+    ] {
+        assert_eq!(
+            said,
+            "Workspace factory has no Projects. Add one with forge-workspaces project add \
+             <project-id> [<path>] --workspace factory.\n"
+        );
+    }
+    // The command works from outside every root as it is told.
+    outside
+        .run(&[
+            "project",
+            "add",
+            "forge",
+            arg(&repository),
+            "--workspace",
+            "factory",
+        ])
+        .ok();
 }
 
 #[test]
