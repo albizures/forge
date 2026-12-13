@@ -27,6 +27,7 @@ pub(super) fn router(status: DaemonStatus, shared: Shared) -> Router {
     let routes = add(routes, workspaces::remove);
     let routes = add(routes, projects::add);
     let routes = add(routes, projects::list);
+    let routes = add(routes, projects::links);
     let routes = add(routes, projects::info);
     let routes = add(routes, projects::edit);
     let routes = add(routes, projects::r#move);

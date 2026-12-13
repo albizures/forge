@@ -317,7 +317,7 @@ fn a_project_without_managed_worktrees_is_removed() {
     let person = world.person().in_directory(&root);
     assert_eq!(
         person.json(&["project", "remove", "engine"]),
-        json!({"project": "engine", "workspace": "factory", "removed": true})
+        json!({"project": "engine", "workspace": "factory", "removed": true, "other_workspaces": []})
     );
     assert_eq!(
         person.json(&["project", "list"])["projects"][0]["id"],

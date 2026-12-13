@@ -245,7 +245,7 @@ fn outside_every_root_a_project_of_several_workspaces_needs_one_named() {
         format!(
             "{} is inside no Workspace Root, and several Workspaces have the Project forge: \
              factory, lab. Choose one with --workspace <workspace-id>.\n\
-             hint: forge-workspaces workspace list\n",
+             hint: forge-workspaces project list --all-workspaces\n",
             arg(&two.world.root().join("work"))
         )
     );
@@ -296,7 +296,7 @@ fn outside_every_root_a_project_of_no_workspace_is_unknown() {
             .run(&["project", "info", "forge"])
             .refused(1, "unknown-project"),
         "no Workspace on this machine has a Project forge.\n\
-         hint: forge-workspaces workspace list\n"
+         hint: forge-workspaces project list --all-workspaces\n"
     );
     for args in NAMING_FORGE {
         outside
