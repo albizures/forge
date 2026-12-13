@@ -169,4 +169,14 @@ mod tests {
             );
         }
     }
+
+    /// Skills test for the words, so the user guide lists every one with its exit code.
+    #[test]
+    fn the_readme_lists_every_word_with_its_exit_code() {
+        let readme = include_str!("../README.md");
+        for word in EVERY_WORD {
+            let row = format!("| `{}` | {} |", word.text(), word.exit_code());
+            assert!(readme.contains(&row), "{row}");
+        }
+    }
 }

@@ -6,6 +6,8 @@
 //! standard output.
 mod contract;
 mod daemon;
+#[cfg(test)]
+mod documents;
 mod index;
 mod memory;
 mod project;

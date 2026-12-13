@@ -4,6 +4,7 @@
 
 mod contract;
 mod daemon_status;
+mod docs;
 mod index;
 mod memories;
 mod output;
