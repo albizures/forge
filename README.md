@@ -161,7 +161,7 @@ npx skills add mattpocock/skills --skill grill-me writing-for-agents improve-cod
 | Skill | Description |
 | --- | --- |
 | [forge-records](skills/forge-records/SKILL.md) | Track work in forge-records: finding and registering Projects, Records and their lifecycle, claiming and finishing Tasks, ready work, Checks and Findings, and working a Task in a Managed Worktree. Requires an installed [forge-records](crates/records/README.md), and the `forge-workspaces` skill for worktrees. |
-| [forge-workspaces](skills/forge-workspaces/SKILL.md) | Register Projects, create, inspect and remove their Managed Worktrees, find which Workspace, Project or worktree a folder is in, and check that forge-workspaces and forge-records agree on their Projects when you use both together. Requires an installed [forge-workspaces](crates/workspaces/README.md). |
+| [forge-workspaces](skills/forge-workspaces/SKILL.md) | Register Projects, create, inspect and remove their Managed Worktrees, find which Workspace, Project or worktree a folder is in, and check that forge-workspaces agrees on its Projects with forge-records or forge-memory, whichever you use together with it. Requires an installed [forge-workspaces](crates/workspaces/README.md). |
 | [forge-memory](skills/forge-memory/SKILL.md) | Write down facts that later sessions need, confirm those relied on, and review them until each reaches the docs or is dropped. Ships the script that loads them at session start. Requires an installed [forge-memory](crates/memory/README.md). |
 | [spec](skills/spec/SKILL.md) | Publish a Spec and plan it into a linear chain of Tasks, or add missing Tasks to its plan. Requires the `forge-records` skill. |
 | [grilling](skills/grilling/SKILL.md) | Stress-test a plan or idea through structured questions and explicit decisions. |
@@ -215,11 +215,12 @@ A Project is one Project Id, such as `forge`, that you choose and use in every
 Tool; no Tool checks it against another
 ([ADR 0008](docs/adr/0008-project-ids-are-matched-across-tools-by-convention.md)).
 Agents ask forge-workspaces which Project a folder belongs to and pass the id to
-forge-records. They may register a Project once you confirm its id, in each Tool
+forge-records and forge-memory. They may register a Project once you confirm its id, in each Tool
 you use Projects with. The Operator registers Workspaces, sets Setup Hooks,
 changes and removes Projects, and runs the daemons through `forgeup`. If you use
-forge-records and forge-workspaces together, the `forge-workspaces` skill's drift
-check reports where their Projects disagree and how to fix it.
+forge-workspaces together with forge-records or forge-memory, the
+`forge-workspaces` skill's drift check compares its Projects with each of them, and
+reports where they disagree and how to fix it.
 
 ## Documentation
 

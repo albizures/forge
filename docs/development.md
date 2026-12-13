@@ -26,7 +26,8 @@ skills by name. Use installed CLI help for syntax rather than duplicating the
 manual in a skill. The fenced `sh` blocks in the skills that call `forge-records`,
 `forge-workspaces` or `forge-memory` contain one complete command per line, with concrete
 illustrative arguments and shell quoting; they are parser fixtures, not a batch
-script. Each Tool's test reads every skill's Markdown files, skips other
+script. A `forge-memory` command may also take a Body from a quoted heredoc, which
+its test skips. Each Tool's test reads every skill's Markdown files, skips other
 programs' lines, and parses its own commands, in blocks and in code in running
 text, where placeholders such as `<id>` are allowed, without invoking handlers;
 it does not establish operational safety or authorization:
