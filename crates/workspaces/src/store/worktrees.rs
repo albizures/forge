@@ -6,6 +6,7 @@ use crate::{
     ids::Id,
     layout::WorktreeKey,
     store::ProjectLink,
+    suggest,
     wire::{workspace::Workspace, worktree::State},
 };
 use rusqlite::{OptionalExtension, Transaction};
@@ -225,12 +226,12 @@ pub(super) fn none_remain(
     if remaining.is_empty() {
         return Ok(());
     }
-    let (what, only) = match project {
-        Some(project) => (
-            format!("the Project {project}"),
-            format!("--project {project} "),
-        ),
-        None => (format!("Workspace {}", workspace.id), String::new()),
+    let mut list = vec!["worktree", "list"];
+    let what = if let Some(project) = project {
+        list.extend(["--project", project.as_str()]);
+        format!("the Project {project}")
+    } else {
+        format!("Workspace {}", workspace.id)
     };
     Err(Failure::new(
         Word::ManagedWorktreesExist,
@@ -239,9 +240,6 @@ pub(super) fn none_remain(
             remaining.join(", ")
         ),
     )
-    .hint(format!(
-        "forge-workspaces worktree list {only}--workspace {}",
-        workspace.id
-    ))
+    .hint(suggest::in_workspace(&workspace.id, &list))
     .into())
 }

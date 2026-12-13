@@ -9,10 +9,10 @@ use super::{
 use crate::{
     failure::{Failure, Word},
     ids::{Id, Kind},
-    layout,
+    layout::{self, WorktreeKey},
     linked::{self, Sides},
     paths::printable,
-    store::{Begun, ProjectLink, Stored},
+    store::{Begun, Stored},
     wire::{
         recover::{RecoverWorktree, WorktreeRecovered},
         worktree::State,
@@ -30,7 +30,7 @@ pub(super) fn recover(
     let _lane = shared.mutation_lane();
     let key = project.worktree(id.clone());
     if let Some(state) = shared.store.worktree(&key)? {
-        return Err(exists(&project, &id, state));
+        return Err(exists(&key, state));
     }
     let path = layout::check(&key)?;
     if let Err(error) = std::fs::symlink_metadata(&path) {
@@ -40,10 +40,7 @@ pub(super) fn recover(
                 Word::PathMissing,
                 format!("nothing is at {shown}, so there is no worktree to adopt."),
             )
-            .hint(format!(
-                "forge-workspaces worktree create {} {id} --branch <branch> --workspace {}",
-                project.id, project.workspace.id
-            ))
+            .hint(key.command("create", &["--branch", "<branch>"]))
         } else {
             Failure::new(
                 Word::PlacementInvalid,
@@ -74,7 +71,7 @@ pub(super) fn recover(
     };
     match shared.store.adopt_worktree(&project, &id, state)? {
         Begun::New => {}
-        Begun::Existing(state) => return Err(exists(&project, &id, state)),
+        Begun::Existing(state) => return Err(exists(&key, state)),
     }
     tracing::info!(workspace = %key.workspace.id, project = %key.project, worktree = %id, state = state.text(), "worktree recovered");
     let stored = Stored { key, state };
@@ -100,14 +97,15 @@ pub(super) fn recover(
 
 /// The Project already has the Managed Worktree, so there is nothing to adopt. An earlier
 /// recover of it whose answer was lost took effect.
-fn exists(project: &ProjectLink, id: &Id, state: State) -> Failure {
-    let (project_id, workspace) = (&project.id, &project.workspace.id);
+fn exists(key: &WorktreeKey, state: State) -> Failure {
     Failure::new(
         Word::WorktreeExists,
         format!(
-            "the Project {project_id} already has the Managed Worktree {id}, {}, so it is not recovered again.",
+            "the Project {} already has the Managed Worktree {}, {}, so it is not recovered again.",
+            key.project,
+            key.id,
             state.text()
         ),
     )
-    .hint(format!("forge-workspaces worktree info {project_id} {id} --workspace {workspace}"))
+    .hint(key.command("info", &[]))
 }

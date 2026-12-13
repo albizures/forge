@@ -31,7 +31,7 @@ pub(super) fn remove(
     let worktree = shown(shared, &stored, repository.as_deref());
     let safety = &worktree.safety;
     if !request.force && !safety.removable {
-        return Err(unsafe_removal(&worktree));
+        return Err(unsafe_removal(&stored.key, &worktree));
     }
     // Through a link or past something that is not a folder, nothing is touched: the row alone
     // goes.
@@ -102,7 +102,7 @@ fn take_off_disk(
     Ok(!missing)
 }
 
-fn unsafe_removal(worktree: &Worktree) -> Failure {
+fn unsafe_removal(key: &WorktreeKey, worktree: &Worktree) -> Failure {
     let blockers: Vec<&str> = worktree
         .safety
         .blockers
@@ -118,8 +118,5 @@ fn unsafe_removal(worktree: &Worktree) -> Failure {
             blockers.join(", ")
         ),
     )
-    .hint(format!(
-        "forge-workspaces worktree info {} {} --workspace {}",
-        worktree.project, worktree.id, worktree.workspace
-    ))
+    .hint(key.command("info", &[]))
 }

@@ -5,11 +5,12 @@ use super::{Shared, select, worktrees::present_repository};
 use crate::{
     failure::Failure,
     ids::{Id, Kind},
-    layout::{self, Ignore, WorktreeKey},
+    layout::{self, Ignore},
     linked,
     paths::printable,
     safety,
     store::{ProjectLink, Stored},
+    suggest,
     wire::{
         doctor::{Doctor, DoctorReport, Drift, Finding},
         workspace::Workspace,
@@ -61,7 +62,6 @@ pub(super) fn doctor(shared: &Shared, request: &Doctor) -> Result<DoctorReport, 
 fn worktree_root(workspace: &Workspace, projects: &[ProjectLink], findings: &mut Vec<Finding>) {
     let root = Path::new(&workspace.root);
     let path = layout::worktree_root(root);
-    let workspace_flag = format!("--workspace {}", workspace.id);
     match fs::symlink_metadata(&path) {
         // Nothing was made yet, so nothing drifted.
         Err(_) => return,
@@ -76,7 +76,7 @@ fn worktree_root(workspace: &Workspace, projects: &[ProjectLink], findings: &mut
                     "the Worktree Root {} is a symbolic link or no directory, so no Managed Worktree can be made, kept or removed under it. Put a directory there.",
                     shown(&path)
                 ),
-                suggestion: format!("forge-workspaces worktree list {workspace_flag}"),
+                suggestion: suggest::in_workspace(&workspace.id, &["worktree", "list"]),
             });
             return;
         }
@@ -120,7 +120,7 @@ fn worktree_root(workspace: &Workspace, projects: &[ProjectLink], findings: &mut
                 shown(&folder),
                 printable(&name)
             ),
-            suggestion: format!("forge-workspaces project list {workspace_flag}"),
+            suggestion: suggest::in_workspace(&workspace.id, &["project", "list"]),
         });
     }
 }
@@ -185,18 +185,16 @@ impl Examined<'_> {
             &self.project.workspace.root,
             &self.project.repository,
         ));
-        let (project, workspace) = (&self.project.id, &self.project.workspace.id);
+        let project = &self.project.id;
         let (message, suggestion) = if self.rows.is_empty() {
             (
                 "Put the Repository back there, or remove the Project (its Repository is left as it is) and add it again at its new path.",
-                format!("forge-workspaces project remove {project} --workspace {workspace}"),
+                self.project.command("remove", &[]),
             )
         } else {
             (
                 "Put the Repository back there: the Project cannot be moved or removed while it has Managed Worktrees.",
-                format!(
-                    "forge-workspaces worktree list --project {project} --workspace {workspace}"
-                ),
+                self.project.worktree_list(),
             )
         };
         Finding {
@@ -213,7 +211,6 @@ impl Examined<'_> {
     /// missing, redirected or no linked worktree of the Repository.
     fn worktree(&self, stored: &Stored, findings: &mut Vec<Finding>) {
         let (project, id) = (&self.project.id, &stored.key.id);
-        let workspace = &self.project.workspace.id;
         let path = stored.key.path();
         let repository = self.repository.as_deref();
         let checkout = safety::checkout(&self.shared.git, &stored.key, repository);
@@ -231,16 +228,14 @@ impl Examined<'_> {
                 format!(
                     "the layout of the Managed Worktree {project} {id} is redirected by a symbolic link, or something on its path is no directory. Put the folder back at its fixed path, or forget the Managed Worktree: with --force, remove deletes only its registration and touches nothing on disk."
                 ),
-                format!(
-                    "forge-workspaces worktree remove {project} {id} --force --workspace {workspace}"
-                ),
+                stored.key.command("remove", &["--force"]),
             ),
             Err(Fact::CheckoutMissing) => (
                 Drift::CheckoutMissing,
                 format!(
                     "nothing is at the fixed path of the Managed Worktree {project} {id}. Removing it forgets it and keeps its branch."
                 ),
-                format!("forge-workspaces worktree remove {project} {id} --workspace {workspace}"),
+                stored.key.command("remove", &[]),
             ),
             // Its Repository missing is reported once, for its Project.
             Err(_) => {
@@ -269,7 +264,6 @@ impl Examined<'_> {
 
     fn not_ready(&self, stored: &Stored, path: &Path, checkout: &Result<PathBuf, Fact>) -> Finding {
         let (project, id) = (&self.project.id, &stored.key.id);
-        let workspace = &self.project.workspace.id;
         let why = match stored.state {
             State::HookPending => "its Project's Setup Hook has not succeeded in it yet",
             State::Creating => "its create did not finish, or is running now",
@@ -286,24 +280,19 @@ impl Examined<'_> {
                 } else {
                     "Rerunning create on its branch repairs it."
                 },
-                format!(
-                    "forge-workspaces worktree create {project} {id} --branch {} --workspace {workspace}",
-                    quote(&branch)
-                ),
+                stored.key.command("create", &["--branch", &quote(&branch)]),
             ),
             (None, Err(Fact::CheckoutMissing)) => (
                 "Nothing is at its fixed path: rerun the create that made it with its --branch and --base, or remove it.",
-                format!("forge-workspaces worktree remove {project} {id} --workspace {workspace}"),
+                stored.key.command("remove", &[]),
             ),
             (None, Err(_)) if self.repository.is_some() => (
                 "What is at its fixed path is no worktree of its Repository: rerun the create that made it with its --branch and --base, which deletes it, or remove it with --force, which deletes it too.",
-                format!(
-                    "forge-workspaces worktree remove {project} {id} --force --workspace {workspace}"
-                ),
+                stored.key.command("remove", &["--force"]),
             ),
             _ => (
                 "Its branch cannot be read: check out a branch in it, or put its Repository back, then rerun create.",
-                format!("forge-workspaces worktree info {project} {id} --workspace {workspace}"),
+                stored.key.command("info", &[]),
             ),
         };
         Finding {
@@ -328,7 +317,7 @@ impl Examined<'_> {
             .iter()
             .map(|stored| stored.key.id.as_str())
             .collect();
-        let (project, workspace) = (&self.project.id, &self.project.workspace.id);
+        let project = &self.project.id;
         directories(&folder)
             .into_iter()
             .filter(|(name, _)| !known.contains(name.as_str()))
@@ -339,14 +328,14 @@ impl Examined<'_> {
                             "{} is at the fixed path of a Managed Worktree {id} of the Project {project}, which the store does not have. If it is a linked worktree of the Project's Repository, recover adopts it.",
                             shown(&path)
                         ),
-                        format!("forge-workspaces worktree recover {project} {id} --workspace {workspace}"),
+                        self.project.worktree(id).command("recover", &[]),
                     ),
                     Err(_) => (
                         format!(
                             "{} is in the folder of the Project {project}, and its name is no Worktree Id. Move it out.",
                             shown(&path)
                         ),
-                        format!("forge-workspaces worktree list --project {project} --workspace {workspace}"),
+                        self.project.worktree_list(),
                     ),
                 };
                 Finding {
@@ -369,7 +358,7 @@ impl Examined<'_> {
         let worktree_root = layout::worktree_root(self.root());
         let mut registered = linked::registrations(&self.shared.git, repository)?;
         registered.sort_by(|a, b| a.path.cmp(&b.path));
-        let (project, workspace) = (&self.project.id, &self.project.workspace.id);
+        let project = &self.project.id;
         let git = |args: String| format!("git -C {} worktree {args}", quote(&shown(repository)));
         for registration in registered {
             let path = Path::new(&registration.path);
@@ -396,12 +385,10 @@ impl Examined<'_> {
                     "Its folder is gone: git can drop its registration.".to_owned(),
                     git(format!("remove --force {quoted}")),
                 )
-            } else if let Some(WorktreeKey { id, .. }) = fixed {
+            } else if let Some(key) = fixed {
                 (
                     "It is at a Managed Worktree's fixed path: recover adopts it.".to_owned(),
-                    format!(
-                        "forge-workspaces worktree recover {project} {id} --workspace {workspace}"
-                    ),
+                    key.command("recover", &[]),
                 )
             } else {
                 (

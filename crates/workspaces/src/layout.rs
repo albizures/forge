@@ -5,6 +5,7 @@ use crate::{
     failure::{Failure, Word},
     ids::Id,
     paths::printable,
+    suggest,
     wire::workspace::Workspace,
 };
 use std::{
@@ -53,6 +54,12 @@ impl WorktreeKey {
         worktree_root(self.root())
             .join(self.project.as_str())
             .join(self.id.as_str())
+    }
+
+    /// The `worktree` command to suggest for it, such as `info`, with these flags.
+    pub(crate) fn command(&self, name: &str, flags: &[&str]) -> String {
+        let words = ["worktree", name, self.project.as_str(), self.id.as_str()];
+        suggest::in_workspace(&self.workspace.id, &[&words, flags].concat())
     }
 }
 

@@ -5,6 +5,7 @@ use crate::{
     ids::Id,
     layout::WorktreeKey,
     paths::printable,
+    suggest,
     wire::workspace::Workspace,
 };
 use rusqlite::{OptionalExtension, Transaction};
@@ -28,6 +29,18 @@ impl ProjectLink {
             project: self.id.clone(),
             id,
         }
+    }
+
+    /// The `project` command to suggest for it, such as `info`, with these flags.
+    pub(crate) fn command(&self, name: &str, flags: &[&str]) -> String {
+        let words = ["project", name, self.id.as_str()];
+        suggest::in_workspace(&self.workspace.id, &[&words, flags].concat())
+    }
+
+    /// The command that lists its Managed Worktrees.
+    pub(crate) fn worktree_list(&self) -> String {
+        let words = ["worktree", "list", "--project", self.id.as_str()];
+        suggest::in_workspace(&self.workspace.id, &words)
     }
 }
 
@@ -285,10 +298,7 @@ fn unknown(workspace: &Workspace, id: &Id) -> Failure {
         Word::UnknownProject,
         format!("Workspace {} has no Project {id}.", workspace.id),
     )
-    .hint(format!(
-        "forge-workspaces project list --workspace {}",
-        workspace.id
-    ))
+    .hint(suggest::in_workspace(&workspace.id, &["project", "list"]))
 }
 
 fn registered(other: &ProjectLink) -> Failure {
@@ -300,9 +310,7 @@ fn registered(other: &ProjectLink) -> Failure {
             printable(&other.repository),
         ),
     )
-    .hint(format!(
-        "forge-workspaces project info {id} --workspace {workspace}"
-    ))
+    .hint(other.command("info", &[]))
 }
 
 fn exists(existing: &ProjectLink, repository: &str) -> Failure {
@@ -314,9 +322,7 @@ fn exists(existing: &ProjectLink, repository: &str) -> Failure {
                 "the Project {id} is already registered in Workspace {workspace} with another Setup Hook. Change it with project edit."
             ),
         )
-        .hint(format!(
-            "forge-workspaces project edit {id} --setup-hook <command> --workspace {workspace}"
-        ));
+        .hint(existing.command("edit", &["--setup-hook", "<command>"]));
     }
     Failure::new(
         Word::ProjectExists,
@@ -325,7 +331,5 @@ fn exists(existing: &ProjectLink, repository: &str) -> Failure {
             printable(&existing.repository)
         ),
     )
-    .hint(format!(
-        "forge-workspaces project info {id} --workspace {workspace}"
-    ))
+    .hint(existing.command("info", &[]))
 }

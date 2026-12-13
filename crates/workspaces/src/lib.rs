@@ -21,6 +21,7 @@ mod roots;
 mod safety;
 mod selection;
 mod store;
+mod suggest;
 mod wire;
 
 pub use build::Build;

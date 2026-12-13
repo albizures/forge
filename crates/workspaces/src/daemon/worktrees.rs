@@ -159,10 +159,7 @@ fn make(
             ),
         )
         // Adopting a linked worktree found there is recover's job.
-        .hint(format!(
-            "forge-workspaces worktree recover {project_id} {id} --workspace {}",
-            key.workspace.id
-        )));
+        .hint(key.command("recover", &[])));
     }
     branch_rules(shared, repository, wanted)?;
     layout::prepare(key.root(), &key.project)?;
@@ -307,10 +304,7 @@ fn existing(
                 printable(wanted.branch)
             ),
         )
-        .hint(format!(
-            "forge-workspaces worktree info {project_id} {id} --workspace {}",
-            key.workspace.id
-        )));
+        .hint(key.command("info", &[])));
     }
     let (state, setup_hook) = match state {
         State::HookPending => {
@@ -394,14 +388,11 @@ pub(super) fn repository(project: &ProjectLink) -> Result<PathBuf, Failure> {
 
 /// The Project has no Managed Worktree with this Worktree Id.
 pub(super) fn unknown(project: &ProjectLink, id: &Id) -> Failure {
-    let (project_id, workspace) = (&project.id, &project.workspace.id);
     Failure::new(
         Word::UnknownWorktree,
-        format!("the Project {project_id} has no Managed Worktree {id}."),
+        format!("the Project {} has no Managed Worktree {id}.", project.id),
     )
-    .hint(format!(
-        "forge-workspaces worktree list --project {project_id} --workspace {workspace}"
-    ))
+    .hint(project.worktree_list())
 }
 
 /// The Repository of a Project, if it is still there.

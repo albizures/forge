@@ -10,6 +10,7 @@ use super::{Caller, Stopped};
 use crate::{
     failure::{Failure, Word},
     paths::{Env, printable},
+    suggest,
     wire::{
         scope::Scope,
         worktree::{HookSucceeded, SetupHook, Worktree},
@@ -65,12 +66,16 @@ fn failed(worktree: &Worktree, ended: &str) -> Failure {
         ),
     );
     match &worktree.branch {
-        Some(branch) => failure.hint(format!(
-            "forge-workspaces worktree create {} {} --branch {} --workspace {}",
-            worktree.project,
-            worktree.id,
-            printable(branch),
-            worktree.workspace
+        Some(branch) => failure.hint(suggest::in_workspace(
+            &worktree.workspace,
+            &[
+                "worktree",
+                "create",
+                worktree.project.as_str(),
+                worktree.id.as_str(),
+                "--branch",
+                &printable(branch),
+            ],
         )),
         None => failure,
     }
