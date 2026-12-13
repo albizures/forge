@@ -1,11 +1,11 @@
 ---
 name: forge-workspaces
-description: Register Projects, and make, inspect and remove their Managed Worktrees, through the forge-workspaces CLI. Use when asked to create a worktree for some work, to find which Workspace, Project or worktree the current folder is in, to register a repository as a Project, to check whether a worktree can be removed and remove it, or to check that forge-workspaces and forge-records, used together, agree on their Projects.
+description: Register Projects, and make, inspect and remove their Managed Worktrees, through the forge-workspaces CLI. Use when asked to create a worktree for some work, to find which Workspace, Project or worktree the current folder is in, to register a repository as a Project, to check whether a worktree can be removed and remove it, or to check that forge-workspaces agrees on its Projects with forge-records or forge-memory, where they are used together.
 ---
 
 # forge-workspaces
 
-forge-workspaces knows the Workspaces on this machine, which Repository under each Workspace Root belongs to which Project, and the Managed Worktrees made from those Repositories at `<workspace-root>/.forge-workspaces/<project-id>/<worktree-id>`. It knows nothing of Records, Tasks or what a branch is for: the caller names every Worktree Id and branch. For flags, add `--help` to a command.
+forge-workspaces knows the Workspaces on this machine, which Repository under each Workspace Root belongs to which Project, and the Managed Worktrees made from those Repositories at `<workspace-root>/.forge-workspaces/<project-id>/<worktree-id>`. It knows nothing of Records, Tasks, Memories or what a branch is for: the caller names every Worktree Id and branch. For flags, add `--help` to a command.
 
 Every command takes `--json` and then prints one JSON object on standard output. Read it by key.
 
@@ -50,7 +50,7 @@ You may register a Project whose id the user confirmed.
    forge-workspaces project add forge /home/me/work/factory/forge --json
    ```
 
-   In forge-records it is `forge-records project add <project-id>`. For any other Tool, follow its own skill.
+   In forge-records it is `forge-records project add <project-id>`, and in forge-memory `forge-memory project add <project-id>`. For any other Tool, follow its own skill.
 
 Done when every Tool named in step 2 lists the id.
 
@@ -151,7 +151,7 @@ A failure prints `forge-workspaces: <word>: <message>` on standard error, maybe 
 
 ## Drift check
 
-forge-workspaces and forge-records name the same Projects by convention only, and neither reads the other. Only when the user says they use both together (ask if you don't know), check that their Projects agree by following [DRIFT-CHECK.md](DRIFT-CHECK.md): when the Operator asks, or after a Project was added, changed or removed in either. Never run it at session start.
+forge-workspaces names the same Projects as forge-records and forge-memory by convention only, and none of them reads another. Check that the Projects of forge-workspaces and one of those agree by following [DRIFT-CHECK.md](DRIFT-CHECK.md), only when the user says they use the two together: having both installed is not enough, so ask if you don't know. Run it when the Operator asks, or after a Project was added, changed or removed in either. Never run it at session start.
 
 ## Left to the Operator
 
@@ -162,7 +162,7 @@ Ask the Operator, naming the command, rather than running any of these:
 - setting or clearing a Setup Hook, with `forge-workspaces project edit <project-id> --setup-hook <command>` or `--clear-setup-hook`;
 - forced removal, `forge-workspaces worktree remove <project-id> <worktree-id> --force`;
 - adopting a worktree made by hand or lost from the database, `forge-workspaces worktree recover <project-id> <worktree-id>`;
-- fixing what the [drift check](DRIFT-CHECK.md) finds, except adding a confirmed id that forge-records lacks;
+- fixing what the [drift check](DRIFT-CHECK.md) finds, except adding a confirmed id that forge-records or forge-memory lacks;
 - starting, stopping and upgrading the daemon, through forgeup.
 
 If a command you need is missing, report the gap rather than inventing one.
