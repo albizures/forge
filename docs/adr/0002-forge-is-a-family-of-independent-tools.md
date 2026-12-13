@@ -4,6 +4,8 @@ Status: accepted
 
 # Forge is a family of independent Tools with an optional Tool Manager
 
+Refined by [ADR-0007](0007-what-tools-may-share.md), which says what Tools may share.
+
 Forge is the name of a family, not of the record system. Each member is a Tool (`forge-<name>`): single-purpose, with its own CLI, daemon, store and migrations, and usable on its own. `forgeup` is the optional Tool Manager: it installs Tools, gives them one layout and one lifecycle CLI, and isolates them in Profiles. Tools never call one another, share data, or link forgeup; forgeup never migrates a Tool's data. This supersedes [ADR-0001](0001-independent-broker-with-its-own-daemon.md) where it says forgeup neither installs nor manages the broker: the broker stays independent of every other Tool, but forgeup now manages it like any Tool.
 
 ## Considered Options
