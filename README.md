@@ -4,15 +4,16 @@ Forge is a family of independent Tools plus an optional Tool Manager,
 `forgeup` ([ADR 0002](docs/adr/0002-forge-is-a-family-of-independent-tools.md)).
 Each Tool is a single-purpose `forge-<name>` program with its own CLI, daemon,
 store and migrations, and works on its own. Tools never call one another or
-share data. `forgeup` installs local builds of any Tool that follows the
+read each other's store ([ADR 0007](docs/adr/0007-what-tools-may-share.md)).
+`forgeup` installs local builds of any Tool that follows the
 [Tool Contract](docs/tool-contract.md), pins a version per isolated Profile and
 runs the daemons under the platform's service manager.
 
 Four Tools are in this repository: [forge-records](crates/records/README.md),
 which tracks work from planning to completion in Specs, Tasks and other Records
 (terms in its [glossary](crates/records/CONTEXT.md)); forge-workspaces, which
-registers this machine's Workspace Roots, Projects and Managed Worktrees; the
-broker, which carries messages between coding agents; and
+registers this machine's Workspace Roots, the Projects linked in them and their
+Managed Worktrees; the broker, which carries messages between coding agents; and
 [forge-crew](crates/crew/README.md), which starts and stops coding agents in a
 herdr tab or headless, on the host or in a Workshop, and issues each one an
 Identity Token. Each runs under
@@ -27,7 +28,7 @@ Rust version in `rust-toolchain.toml`.
 services. Every command's details are in `forgeup <command> --help`.
 
 `forgeup` manages four Tools: forge-records ([forge-records](crates/records/README.md), terms in
-its [glossary](crates/records/CONTEXT.md)), which keeps Workspaces, Projects and their Records; the
+its [glossary](crates/records/CONTEXT.md)), which keeps one board of Projects and their Records; the
 broker ([forge-broker](crates/broker/README.md)); forge-workspaces
 ([forge-workspaces](crates/workspaces/README.md), terms in its
 [glossary](crates/workspaces/CONTEXT.md)), which registers this machine's Workspace Roots, Projects
@@ -144,8 +145,8 @@ npx skills add mattpocock/skills --skill grill-me writing-for-agents improve-cod
 
 | Skill | Description |
 | --- | --- |
-| [forge-records](skills/forge-records/SKILL.md) | Track work in forge-records: Workspace and Project scope, Records and their lifecycle, claiming and finishing Tasks, ready work, Checks and Findings, and working a Task in a Managed Worktree. Requires an installed [forge-records](crates/records/README.md), and the `forge-workspaces` skill for worktrees. |
-| [forge-workspaces](skills/forge-workspaces/SKILL.md) | Create, inspect and remove Managed Worktrees, find which Workspace, Project or worktree a folder is in, and check that forge-workspaces and forge-records agree on this machine's Workspaces and Projects. Requires an installed [forge-workspaces](crates/workspaces/README.md). |
+| [forge-records](skills/forge-records/SKILL.md) | Track work in forge-records: finding and registering Projects, Records and their lifecycle, claiming and finishing Tasks, ready work, Checks and Findings, and working a Task in a Managed Worktree. Requires an installed [forge-records](crates/records/README.md), and the `forge-workspaces` skill for worktrees. |
+| [forge-workspaces](skills/forge-workspaces/SKILL.md) | Register Projects, create, inspect and remove their Managed Worktrees, find which Workspace, Project or worktree a folder is in, and check that forge-workspaces and forge-records agree on their Projects when you use both together. Requires an installed [forge-workspaces](crates/workspaces/README.md). |
 | [spec](skills/spec/SKILL.md) | Publish a Spec and plan it into a linear chain of Tasks, or add missing Tasks to its plan. Requires the `forge-records` skill. |
 | [grilling](skills/grilling/SKILL.md) | Stress-test a plan or idea through structured questions and explicit decisions. |
 | [forge-crew](skills/forge-crew/SKILL.md) | Start, check and stop other coding agents in a herdr tab or headless, on the host or in a Workshop, and hand them work over the broker. Requires an installed [forge-crew](crates/crew/README.md), and the `forge-broker` skill for the hand-off. |
@@ -193,26 +194,31 @@ agent works in the worktree, records reviews from `review-implementation` and
 Done. Once the branch is pushed it removes the worktree with
 `forge-workspaces worktree remove`; the Task keeps its Checkout.
 
-The Operator registers Workspaces and Projects in both Tools, links the
-Workspace Root with a Workspace Marker, and runs the daemons through `forgeup`.
-The `forge-workspaces` skill's drift check reports where the two Tools disagree
-and names the Operator's fix.
+A Project is one Project Id, such as `forge`, that you choose and use in every
+Tool; no Tool checks it against another
+([ADR 0008](docs/adr/0008-project-ids-are-matched-across-tools-by-convention.md)).
+Agents ask forge-workspaces which Project a folder belongs to and pass the id to
+forge-records. They may register a Project once you confirm its id, in each Tool
+you use Projects with. The Operator registers Workspaces, sets Setup Hooks,
+changes and removes Projects, and runs the daemons through `forgeup`. If you use
+forge-records and forge-workspaces together, the `forge-workspaces` skill's drift
+check reports where their Projects disagree and how to fix it.
 
 ## Documentation
 
 | Guide | Contents |
 | --- | --- |
 | [Tool Contract](docs/tool-contract.md) | What a Tool provides so `forgeup` can install, identify, start, stop, check and roll it back |
-| [forge-records](crates/records/README.md) | Workspaces, Projects, Records, their lifecycle, Checks and Findings, readiness and Checkouts, a Tool under `forgeup` or standalone: installation, upgrades, backups, rollback, and accepted limits; terms in its [glossary](crates/records/CONTEXT.md) |
+| [forge-records](crates/records/README.md) | Projects, Records, their lifecycle, Checks and Findings, readiness and Checkouts, a Tool under `forgeup` or standalone: installation, upgrades, backups, rollback, and accepted limits; terms in its [glossary](crates/records/CONTEXT.md) |
 | [forge-broker](crates/broker/README.md) | Messages between coding agents, a Tool under `forgeup` or standalone: installation, upgrades, backups, rollback, and accepted limits |
 | [forge-crew](crates/crew/README.md) | Starting, observing and stopping coding agents in a Place, Rosters, Identity Tokens, turning on Isolation with the Workshop template, troubleshooting and accepted limits, a Tool under `forgeup`; terms in its [glossary](crates/crew/CONTEXT.md) |
-| [forge-workspaces](crates/workspaces/README.md) | Workspace Roots, Projects, Managed Worktrees and Setup Hooks on this machine, a Tool under `forgeup` or standalone; terms in its [glossary](crates/workspaces/CONTEXT.md) |
+| [forge-workspaces](crates/workspaces/README.md) | Workspace Roots, Project Links, Managed Worktrees and Setup Hooks on this machine, a Tool under `forgeup` or standalone; terms in its [glossary](crates/workspaces/CONTEXT.md) |
 | [Development](docs/development.md) | Source setup, skill maintenance, and verification |
 | [Records database structure](crates/records/store/README.md) | forge-records' SQLite tables, relationships, constraints and indexes |
 
 ## Security
 
-Workspace selection is routing, not authentication or OS/process isolation.
+Naming a Workspace or a Project is routing, not authentication or OS/process isolation.
 
 Tool daemons listen on owner-only Unix sockets in their Profile's directory:
 file permissions are the only access control. Profiles isolate data but are not

@@ -23,9 +23,9 @@ The heading supplies the Spec's title within its Markdown Record Body; forge-rec
 
 ## 3. Publish and report
 
-Select the scope as the `forge-records` skill says, with the Project always explicit. Confirm the single Project against `forge-records project list --json`; if it cannot be determined, or isn't among the `projects`, ask the human to select or register it before writing.
+A Spec has exactly one Project. Find its Project Id, check that forge-records has it and register it if needed, as the `forge-records` skill says. If the Project cannot be determined, ask before writing.
 
-The following is a command-shape example, not a script. Substitute the inspected Project Id and supply the rendered Markdown on stdin:
+The following is a command-shape example, not a script. Substitute the Project Id and supply the rendered Markdown on stdin:
 
 ```sh
 forge-records spec open --project forge --body -

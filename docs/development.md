@@ -61,7 +61,8 @@ an isolated directory and checks local documentation links without sibling skill
 or repository docs. Fenced examples describe destination-project files rather
 than installation dependencies and are excluded from link checks. It also checks
 what the `spec`, `forge-records` and `forge-workspaces` skills must and must not
-say.
+say: among others, how an agent finds and registers a Project, what stays the
+Operator's, and when the drift check runs.
 
 ## Verification
 
