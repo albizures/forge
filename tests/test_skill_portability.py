@@ -35,6 +35,15 @@ def validate_links(package):
                 raise AssertionError(f"{document.name}: missing reference: {link}")
 
 
+def section(document, heading):
+    """The text under one `##` heading of a skill document, up to the next one."""
+    text = (SKILLS / document).read_text()
+    found = re.search(rf"(?ms)^{re.escape(heading)}$\n(.*?)(?=^## |\Z)", text)
+    if found is None:
+        raise AssertionError(f"{document}: no section {heading!r}")
+    return found.group(1)
+
+
 class SkillPortabilityTests(unittest.TestCase):
     def test_independent_installs(self):
         skills = sorted(path.parent for path in SKILLS.glob("*/SKILL.md"))
@@ -123,6 +132,76 @@ class SkillPortabilityTests(unittest.TestCase):
             for word in removed:
                 with self.subTest(document=document.name, word=word):
                     self.assertFalse(word.lower() in text, f"{document.name} mentions {word}")
+
+    def test_projects_stand_alone(self):
+        """A Project is one Project Id: no Workspace in its name, and none in forge-records."""
+        removed = {
+            "forge-records": ("workspace id", "marker", "checkout-unlinked", "forge-records here"),
+            "forge-workspaces": ("selector-conflict", "forge-records workspace"),
+            "spec": ("workspace",),
+        }
+        everywhere = ("slug", "project reference", "forge-records --workspace")
+        for skill, words in removed.items():
+            for document in sorted((SKILLS / skill).glob("*.md")):
+                text = " ".join(document.read_text().lower().split())
+                for word in (*everywhere, *words):
+                    with self.subTest(document=f"{skill}/{document.name}", word=word):
+                        self.assertNotIn(word, text)
+
+    def test_examples_name_projects_by_id(self):
+        for document in sorted(SKILLS.glob("*/*.md")):
+            for value in re.findall(r"--project[ =](\S+)", document.read_text()):
+                with self.subTest(document=document.name, value=value):
+                    self.assertNotIn("/", value)
+
+    def test_forge_records_finds_the_project_and_always_states_the_scope(self):
+        scope = section("forge-records/SKILL.md", "## Find the Project before writing")
+        for required in (
+            "forge-workspaces here",
+            "forge-workspaces project list",
+            "--project",
+            "--no-projects",
+            "forge-records record list --project forge",
+            "forge-records ready --project forge",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, scope)
+
+    def test_each_tracker_skill_lets_agents_register_only_a_confirmed_id(self):
+        for skill in ("forge-records", "forge-workspaces"):
+            with self.subTest(skill=skill):
+                register = section(f"{skill}/SKILL.md", "## Register a Project")
+                self.assertIn("confirm", register)
+                self.assertIn(f"{skill} project add", register)
+                operator = section(f"{skill}/SKILL.md", "## Left to the Operator")
+                self.assertIn("project remove", operator)
+                self.assertIn("project edit", operator)
+                self.assertNotIn("project add", operator)
+        operator = section("forge-workspaces/SKILL.md", "## Left to the Operator")
+        for command in ("project move", "workspace add", "--setup-hook"):
+            with self.subTest(command=command):
+                self.assertIn(command, operator)
+
+    def test_forge_workspaces_chooses_among_several_links(self):
+        choose = section("forge-workspaces/SKILL.md", "## Choose the Project")
+        for word in ("ambiguous-workspace", "other-workspace", "no-workspace", "--workspace"):
+            with self.subTest(word=word):
+                self.assertIn(word, choose)
+
+    def test_drift_check_compares_projects_only_when_the_tools_are_used_together(self):
+        check = (SKILLS / "forge-workspaces" / "DRIFT-CHECK.md").read_text()
+        for required in (
+            "forge-workspaces project list --all-workspaces --json",
+            "forge-records project list --json",
+            "remote get-url origin",
+            "forge-records project add",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, check)
+        self.assertNotIn("workspace list", check)
+        pointer = section("forge-workspaces/SKILL.md", "## Drift check")
+        self.assertIn("together", pointer)
+        self.assertIn("session start", pointer)
 
     def test_define_hands_task_requests_to_to_tasks(self):
         define = (SKILLS / "spec" / "define.md").read_text()

@@ -1,4 +1,3 @@
-use crate::WorkspaceRequest;
 use forge_records_app::checkout::{Checkout, CheckoutChanged};
 use jsonrpsee::{core::RpcResult, proc_macros::rpc};
 use serde::{Deserialize, Serialize};
@@ -35,9 +34,7 @@ pub struct CheckoutUpdateResponse {
     pub to: Option<CheckoutResponse>,
 }
 
-/// Sets a Task's Checkout. Sent in the [`WorkspaceRequest`] envelope, whose `workspace` is
-/// the Workspace Id of the Workspace Marker the CLI found above `path`: the daemon finds the
-/// Task's Workspace from its id and refuses a different one. It never looks at `path`.
+/// Sets a Task's Checkout. The CLI resolves `path`; the daemon never looks at it.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CheckoutSetRequest {
@@ -48,7 +45,7 @@ pub struct CheckoutSetRequest {
     pub replace: bool,
 }
 
-/// Clears a Task's Checkout. It names no Workspace: the Task decides it.
+/// Clears a Task's Checkout.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CheckoutClearRequest {
@@ -60,7 +57,6 @@ pub struct CheckoutClearRequest {
 #[serde(deny_unknown_fields)]
 pub struct CheckoutChangedResponse {
     pub task: u64,
-    pub workspace: String,
     pub checkout: Option<CheckoutResponse>,
     pub changed: bool,
 }
@@ -68,21 +64,17 @@ impl From<CheckoutChanged> for CheckoutChangedResponse {
     fn from(changed: CheckoutChanged) -> Self {
         Self {
             task: changed.record.id,
-            workspace: changed.record.workspace_id,
             checkout: changed.record.checkout.map(Into::into),
             changed: changed.changed,
         }
     }
 }
 
-/// A Task's Checkout. Neither call is confined to a selected Workspace.
+/// A Task's Checkout. The Task's id is enough for both.
 #[rpc(client, server, namespace = "checkout")]
 pub trait CheckoutApi {
     #[method(name = "set")]
-    async fn set(
-        &self,
-        request: WorkspaceRequest<CheckoutSetRequest>,
-    ) -> RpcResult<CheckoutChangedResponse>;
+    async fn set(&self, request: CheckoutSetRequest) -> RpcResult<CheckoutChangedResponse>;
     #[method(name = "clear")]
     async fn clear(&self, request: CheckoutClearRequest) -> RpcResult<CheckoutChangedResponse>;
 }

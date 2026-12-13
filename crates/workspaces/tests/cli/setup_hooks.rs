@@ -47,7 +47,6 @@ fn reporting_hook(out: &Path) -> String {
     let names = [
         "FORGE_WORKSPACES_WORKSPACE",
         "FORGE_WORKSPACES_PROJECT",
-        "FORGE_WORKSPACES_SLUG",
         "FORGE_WORKSPACES_WORKTREE_ID",
         "FORGE_WORKSPACES_WORKTREE_PATH",
         "FORGE_WORKSPACES_REPOSITORY_PATH",
@@ -108,8 +107,7 @@ fn the_hook_runs_in_the_new_worktree_with_its_variables_and_the_callers_environm
         BTreeMap::from(
             [
                 ("FORGE_WORKSPACES_WORKSPACE", "factory"),
-                ("FORGE_WORKSPACES_PROJECT", "factory/forge"),
-                ("FORGE_WORKSPACES_SLUG", "forge"),
+                ("FORGE_WORKSPACES_PROJECT", "forge"),
                 ("FORGE_WORKSPACES_WORKTREE_ID", id),
                 (
                     "FORGE_WORKSPACES_WORKTREE_PATH",
@@ -124,7 +122,7 @@ fn the_hook_runs_in_the_new_worktree_with_its_variables_and_the_callers_environm
         )
     };
     assert_eq!(vars(&out), expected("t1", "old", ""));
-    // No Forge variable but the eight and the caller's own FORGE_WORKSPACES_DIR: none of the old
+    // No Forge variable but the seven and the caller's own FORGE_WORKSPACES_DIR: none of the old
     // forge's hook variables.
     let exported = exported_names(&read(&out, ".exported"));
     let forge_names: Vec<&String> = exported
@@ -139,7 +137,6 @@ fn the_hook_runs_in_the_new_worktree_with_its_variables_and_the_callers_environm
             "FORGE_WORKSPACES_DIR",
             "FORGE_WORKSPACES_PROJECT",
             "FORGE_WORKSPACES_REPOSITORY_PATH",
-            "FORGE_WORKSPACES_SLUG",
             "FORGE_WORKSPACES_WORKSPACE",
             "FORGE_WORKSPACES_WORKTREE_ID",
             "FORGE_WORKSPACES_WORKTREE_PATH",
@@ -188,7 +185,7 @@ fn hook_output_goes_to_standard_error_and_never_into_the_json() {
     assert_eq!(
         stdout,
         format!(
-            "created Managed Worktree factory/forge t2 at {} on branch b2\n",
+            "created Managed Worktree forge t2 at {} on branch b2\n",
             arg(&worktree_path(&root, "t2"))
         )
     );
@@ -204,7 +201,7 @@ fn a_failing_hook_leaves_the_worktree_hook_pending_until_a_rerun_succeeds() {
     let create = [
         "worktree", "create", "forge", "t1", "--branch", "b1", "--base", "main",
     ];
-    let message = "the Setup Hook of the Project factory/forge failed in the Managed Worktree t1 (exit status: 3). It stays hook-pending; fix the hook and run create again.";
+    let message = "the Setup Hook of the Project forge failed in the Managed Worktree t1 (exit status: 3). It stays hook-pending; fix the hook and run create again.";
     // The hook's output comes first on standard error; standard output holds only the error.
     let ran = person.run(&[&create[..], &["--json"]].concat());
     assert_eq!(ran.code, 1, "{ran:?}");
@@ -224,8 +221,8 @@ fn a_failing_hook_leaves_the_worktree_hook_pending_until_a_rerun_succeeds() {
     assert_eq!(
         failed.stderr,
         "setting up\n\
-         forge-workspaces: setup-hook-failed: the Setup Hook of the Project factory/forge failed in the Managed Worktree t1 (exit status: 3). It stays hook-pending; fix the hook and run create again.\n\
-         hint: forge-workspaces worktree create factory/forge t1 --branch b1\n"
+         forge-workspaces: setup-hook-failed: the Setup Hook of the Project forge failed in the Managed Worktree t1 (exit status: 3). It stays hook-pending; fix the hook and run create again.\n\
+         hint: forge-workspaces worktree create forge t1 --branch b1 --workspace factory\n"
     );
     assert_eq!(state(&person, "t1"), "hook-pending");
     let path = worktree_path(&root, "t1");
@@ -247,7 +244,7 @@ fn a_failing_hook_leaves_the_worktree_hook_pending_until_a_rerun_succeeds() {
                 "worktree", "create", "forge", "t1", "--branch", "b2", "--json"
             ])
             .refused_json(1, "branch-mismatch"),
-        "the Managed Worktree factory/forge t1 has the branch b1 at its HEAD, not b2."
+        "the Managed Worktree forge t1 has the branch b1 at its HEAD, not b2."
     );
     assert!(!marker.exists());
     assert_eq!(state(&person, "t1"), "hook-pending");
@@ -302,7 +299,7 @@ fn no_hook_stops_at_hook_pending_and_a_project_without_a_hook_is_ready_at_once()
             ])
             .ok(),
         format!(
-            "Managed Worktree factory/forge t1 already exists at {} on branch old (hook-pending)\n",
+            "Managed Worktree forge t1 already exists at {} on branch old (hook-pending)\n",
             arg(&worktree_path(&root, "t1"))
         )
     );
@@ -354,9 +351,8 @@ fn a_hook_pending_worktree_whose_project_lost_its_hook_becomes_ready_on_a_rerun(
         person.json(&["worktree", "create", "forge", "t1", "--branch", "old"]),
         json!({
             "worktree": {
-                "project": "factory/forge",
+                "project": "forge",
                 "workspace": "factory",
-                "slug": "forge",
                 "id": "t1",
                 "path": arg(&worktree_path(&root, "t1")),
                 "state": "ready",

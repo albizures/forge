@@ -1,0 +1,236 @@
+//! A database of schema 1, which split Records and Projects by Workspace, becomes one board when
+//! the daemon starts.
+use crate::support::World;
+use rusqlite::Connection;
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    fs::{self, DirBuilder},
+    os::unix::fs::DirBuilderExt,
+    path::PathBuf,
+};
+
+/// Schema 1 as its release made it, frozen.
+const SCHEMA_1: [&str; 5] = [
+    include_str!("../../../store/src/database/migration/schema-1/workspaces.sql"),
+    include_str!("../../../store/src/database/migration/schema-1/projects.sql"),
+    include_str!("../../../store/src/database/migration/schema-1/records.sql"),
+    include_str!("../../../store/src/database/migration/schema-1/notes.sql"),
+    include_str!("../../../store/src/database/migration/schema-1/forced_completions.sql"),
+];
+
+/// A board with some of everything that schema 1 could hold, in two Workspaces.
+const BOARD: &str = include_str!("migration/board.sql");
+
+/// What the release of schema 1 showed of that board, by command.
+const SHOWN: &str = include_str!("migration/board.json");
+
+/// A World with no daemon yet, whose store is of schema 1 and holds `rows`.
+fn world_with(rows: &str) -> World {
+    let world = World::without_daemon();
+    DirBuilder::new()
+        .mode(0o700)
+        .create(world.daemon_directory())
+        .unwrap();
+    let connection = Connection::open(world.database()).unwrap();
+    for tables in SCHEMA_1 {
+        connection.execute_batch(tables).unwrap();
+    }
+    connection.execute_batch(rows).unwrap();
+    connection
+        .execute_batch("PRAGMA application_id = 0x52434453; PRAGMA user_version = 1;")
+        .unwrap();
+    connection.close().unwrap();
+    world
+}
+
+fn backups(world: &World) -> Vec<PathBuf> {
+    fs::read_dir(world.daemon_directory().join("backups"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect()
+}
+
+/// A database file without its header, where a copy counts its own changes.
+fn contents(database: &[u8]) -> &[u8] {
+    &database[100..]
+}
+
+/// Runs a command, given in words, with `--json`.
+fn shown(world: &World, command: &str) -> Value {
+    let words: Vec<&str> = command.split(' ').collect();
+    world.person().json(&words)
+}
+
+#[test]
+fn everything_on_a_board_of_schema_1_is_kept() {
+    let mut world = world_with(BOARD);
+    let old = fs::read(world.database()).unwrap();
+
+    world.start();
+
+    let expected: BTreeMap<String, Value> = serde_json::from_str(SHOWN).unwrap();
+    assert_eq!(expected.len(), 12 * 5);
+    for (command, expected) in &expected {
+        assert_eq!(&shown(&world, command), expected, "{command}");
+    }
+    let url = "git@example.test:forge.git";
+    assert_eq!(
+        shown(&world, "project list"),
+        json!({"projects": [
+            {"id": "Forge", "remote_url": null},
+            {"id": "forge", "remote_url": url},
+            {"id": "life-engine", "remote_url": null},
+            {"id": "notes", "remote_url": url},
+        ]})
+    );
+    let records = shown(&world, "record list");
+    let ids: Vec<u64> = records["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|record| record["id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(ids, [44, 43, 42, 41, 8, 7, 6, 5, 4, 3, 2, 1]);
+
+    // The old database is kept whole.
+    let [backup] = &backups(&world)[..] else {
+        panic!("{:?}", backups(&world));
+    };
+    assert!(
+        contents(&fs::read(backup).unwrap()) == contents(&old),
+        "the backup is another database"
+    );
+
+    // The next start has nothing to do.
+    world.stop();
+    world.start();
+    assert_eq!(backups(&world).len(), 1);
+}
+
+/// Every number is the one the older release would have given next.
+#[test]
+fn numbering_goes_on_after_the_migration() {
+    let mut world = world_with(BOARD);
+    world.start();
+    let person = world.person();
+
+    // Its Records were in two Workspaces, which schema 1 could not link.
+    person.json(&["record", "relate", "8", "--kind", "waits-for", "--to", "44"]);
+    assert_eq!(shown(&world, "record updates 8")["updates"][0]["id"], 64);
+
+    let note = ["--message", "New"];
+    let numbered = |command: &[&str]| person.json(command)["id"].clone();
+    let task = ["task", "open", "--body", "New", "--project", "notes"];
+    assert_eq!(numbered(&task), 45);
+    person.json(&[&["record", "comment", "45"], &note[..]].concat());
+    let comments = shown(&world, "record comments 45");
+    assert_eq!(comments["comments"][0]["id"], 3);
+    // 3 was a Check that is deleted.
+    let check = ["record", "check", "add", "45", "--name", "Tests"];
+    let verdict = ["--verdict", "pass"];
+    assert_eq!(numbered(&[&check[..], &verdict, &note].concat()), 4);
+    let finding = ["record", "finding", "raise", "45"];
+    assert_eq!(numbered(&[&finding[..], &note].concat()), 3);
+    let findings = shown(&world, "record finding list 45");
+    assert_eq!(findings[0]["activities"][0]["id"], 6);
+}
+
+/// Two Projects must never become one silently, whatever they have in common.
+#[test]
+fn slugs_in_several_workspaces_refuse_the_migration_and_are_all_named() {
+    let world = world_with(
+        "INSERT INTO workspaces VALUES ('factory'), ('personal'), ('spare');
+         INSERT INTO projects VALUES
+             ('factory', 'api', 'git@example.test:api.git'),
+             ('personal', 'api', 'git@example.test:api.git'),
+             ('factory', 'forge', NULL),
+             ('personal', 'forge', 'git@example.test:forge.git'),
+             ('spare', 'forge', 'git@example.test:other.git'),
+             ('factory', 'once', NULL),
+             ('personal', 'Once', NULL);",
+    );
+    let before = fs::read(world.database()).unwrap();
+    let directory = world.daemon_directory();
+
+    let message = world
+        .person()
+        .run(&["daemon", "run", "--dir", directory.to_str().unwrap()]);
+
+    let [backup] = &backups(&world)[..] else {
+        panic!("{:?}", backups(&world));
+    };
+    assert_eq!(message.code, 8, "{message:?}");
+    let failure = message
+        .stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("forge-records: migration-failed: "))
+        .unwrap_or_else(|| panic!("{message:?}"));
+    let expected = format!(
+        "records.sqlite3 could not be moved from schema 1 to schema 2 (a Slug becomes a Project Id, \
+         and these Slugs are each in several Workspaces: \
+         api in factory with Remote URL \"git@example.test:api.git\" \
+         and in personal with Remote URL \"git@example.test:api.git\"; \
+         forge in factory with no Remote URL \
+         and in personal with Remote URL \"git@example.test:forge.git\" \
+         and in spare with Remote URL \"git@example.test:other.git\"). \
+         It was left unchanged, and backups/{} is a copy of it. \
+         See Restore a backup in crates/records/README.md of the Forge repository.",
+        backup.file_name().unwrap().to_str().unwrap()
+    );
+    assert_eq!(failure, expected);
+    assert!(
+        fs::read(world.database()).unwrap() == before,
+        "the database changed"
+    );
+    assert!(
+        contents(&fs::read(backup).unwrap()) == contents(&before),
+        "the backup is another database"
+    );
+}
+
+/// A Remote URL is stored as typed, so it may hold a password or a token, which must reach neither
+/// the failure nor the log.
+#[test]
+fn a_refused_migration_names_remote_urls_without_their_credentials() {
+    let world = world_with(
+        "INSERT INTO workspaces VALUES ('a'), ('b'), ('c'), ('d'), ('e'), ('f');
+         INSERT INTO projects VALUES
+             ('a', 'forge', 'https://me:s3cret@example.test/me/forge.git'),
+             ('b', 'forge', 'https://s3cret@example.test:8443/forge.git?ref=a@b'),
+             ('c', 'forge', 'https://me:s3cr@t:s3cret@example.test/forge.git'),
+             ('d', 'forge', 'me:s3cret@example.test/forge.git'),
+             ('e', 'forge', 'git@example.test:forge.git'),
+             ('f', 'forge', 'https://example.test/@me/forge.git');",
+    );
+    let directory = world.daemon_directory();
+
+    let ran = world
+        .person()
+        .run(&["daemon", "run", "--dir", directory.to_str().unwrap()]);
+
+    assert_eq!(ran.code, 8, "{ran:?}");
+    let logged = ran
+        .stderr
+        .lines()
+        .find(|line| line.contains("migration failed"));
+    assert!(
+        logged.is_some_and(|line| line.contains("example.test")),
+        "{ran:?}"
+    );
+    for part in ["s3cr", "me:"] {
+        assert!(!ran.stderr.contains(part), "{part}: {ran:?}");
+        assert!(!ran.stdout.contains(part), "{part}: {ran:?}");
+    }
+    assert!(
+        ran.stderr.contains(
+            "forge in a with Remote URL \"https://example.test/me/forge.git\" \
+             and in b with Remote URL \"https://example.test:8443/forge.git?ref=a@b\" \
+             and in c with Remote URL \"https://example.test/forge.git\" \
+             and in d with Remote URL \"example.test/forge.git\" \
+             and in e with Remote URL \"git@example.test:forge.git\" \
+             and in f with Remote URL \"https://example.test/@me/forge.git\")"
+        ),
+        "{ran:?}"
+    );
+}

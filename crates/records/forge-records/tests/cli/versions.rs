@@ -35,8 +35,8 @@ fn a_mismatch_is_version_mismatch_and_names_both_builds_and_the_older_one() {
         world.start_build(named("bbbbbbbbbbbb", theirs));
         // Each would be refused for another reason if anything were checked before the protocol.
         for args in [
-            &["record", "show", "999", "--workspace", "missing"][..],
-            &["workspace", "list"],
+            &["record", "show", "999"][..],
+            &["project", "list"],
             &["daemon", "status"],
         ] {
             let ours = named("aaaaaaaaaaaa", ours);
@@ -48,7 +48,7 @@ fn a_mismatch_is_version_mismatch_and_names_both_builds_and_the_older_one() {
         }
         world.stop();
         world.start();
-        world.person().run(&["workspace", "list"]).ok();
+        world.person().run(&["project", "list"]).ok();
     }
 }
 
@@ -63,6 +63,6 @@ fn the_protocol_is_checked_before_the_path_and_the_body() {
     ] {
         let answer = exchange(&world.socket(), head, headers, "not json");
         assert!(answer.starts_with("HTTP/1.1 426 "), "{head}: {answer}");
-        assert!(answer.contains("x-records-protocol: 1\r\n"), "{answer}");
+        assert!(answer.contains("x-records-protocol: 2\r\n"), "{answer}");
     }
 }

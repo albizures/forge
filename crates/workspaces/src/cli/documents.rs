@@ -143,7 +143,7 @@ fn hides_a_command(line: &str) -> bool {
 }
 
 /// Splits a command line that holds nothing for the shell to change but plain quotes. With
-/// `placeholders`, as in running text, a word such as `<slug>` stands for a value.
+/// `placeholders`, as in running text, a word such as `<project-id>` stands for a value.
 fn words(line: &str, placeholders: bool) -> Option<Vec<String>> {
     let mut words = Vec::new();
     for (quoted, part) in line
@@ -231,8 +231,9 @@ fn own_commands_are_found_and_other_programs_lines_are_skipped() {
 
 #[test]
 fn running_text_may_hold_placeholders_for_values() {
-    let found = examples("Run `forge-workspaces worktree info <slug> <worktree-id>`.\n").unwrap();
-    assert_eq!(found[0].words[3..], ["<slug>", "<worktree-id>"]);
+    let found =
+        examples("Run `forge-workspaces worktree info <project-id> <worktree-id>`.\n").unwrap();
+    assert_eq!(found[0].words[3..], ["<project-id>", "<worktree-id>"]);
     assert!(is_command(&found[0].words).is_ok());
 }
 
@@ -254,7 +255,7 @@ fn a_document_that_hides_or_garbles_own_commands_is_refused() {
         "```sh\nforge-workspaces here <<EOF\nEOF\n```\n",
         "```sh\ngit log <<'EOF'\n```\n",
         "Run `forge-workspaces\nhere`, or `forge-workspaces here`.\n",
-        "```sh\nforge-workspaces worktree create <slug> 44 --branch task/44\n```\n",
+        "```sh\nforge-workspaces worktree create <project-id> 44 --branch task/44\n```\n",
     ] {
         assert!(examples(document).is_err(), "{document}");
     }

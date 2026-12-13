@@ -9,12 +9,10 @@ by migrations—not just the initial `CREATE TABLE` statements.
 - [`src/schema/`](src/schema/): the schema's DDL, one file per area, which a new database is
   created from in one transaction.
 - [`src/database/`](src/database/): creating, checking, migrating and restoring the database file.
-  [`src/database/open.rs`](src/database/open.rs) holds the schema number and its migrations.
+  [`src/database/open.rs`](src/database/open.rs) holds the schema number and its migrations, whose
+  steps are in [`src/database/migration/`](src/database/migration/).
 - [`src/lib.rs`](src/lib.rs): `SqliteStore` and the Record operations.
-- [`src/workspaces.rs`](src/workspaces.rs) and [`src/projects.rs`](src/projects.rs): Workspaces,
-  Projects and Project Scope's references to them.
-- [`src/record_workspaces.rs`](src/record_workspaces.rs): Record ownership and cross-Workspace
-  guards.
+- [`src/projects.rs`](src/projects.rs): Projects and Project Scope's references to them.
 - [`src/checks.rs`](src/checks.rs): Check and Finding notes on any Record.
 - [`src/lifecycle.rs`](src/lifecycle.rs): `start`, `done` and `reopen`, each in
   one writer transaction that reads only what may refuse the move.
@@ -36,8 +34,7 @@ migrates, backs up and refuses the database is in the guide's
   `PK`, `FK`, and `UNIQUE` describe database constraints.
 - Integer `id` primary keys use SQLite rowid allocation. Only `checks`,
   `findings` and `finding_activities` declare `AUTOINCREMENT`, so a deleted
-  newest Check's ID is never reused. Record IDs are global within the database, not
-  numbered separately per Workspace.
+  newest Check's ID is never reused. Record IDs are global within the database.
 - Foreign keys use SQLite's default delete behavior unless stated otherwise.
   Most references do **not** cascade.
 - Triggers and repository validation also enforce invariants.
@@ -62,7 +59,7 @@ writes new rows.
 
 ## Entity Relationship Diagrams
 
-These two views describe the schema 1 tables. Boxes without attributes are
+These two views describe the schema 2 tables. Boxes without attributes are
 references to a table defined in another view, not incomplete definitions.
 
 - Attribute comments beginning with `NULL` mark nullable columns. All other
@@ -76,22 +73,17 @@ references to a table defined in another view, not incomplete definitions.
 - Defaults, enum/check constraints and triggers remain in the
   table reference below to keep the diagrams readable.
 
-### 1. Workspaces, Projects, and Records
+### 1. Projects and Records
 
 ```mermaid
 erDiagram
-    workspaces {
-        TEXT id PK
-    }
     projects {
-        TEXT workspace_id PK,FK
-        TEXT slug PK
+        TEXT id PK
         TEXT remote_url "NULL"
     }
     records {
         INTEGER id PK
         TEXT record_type
-        TEXT workspace_id FK
         TEXT body
         TEXT status
         TEXT completion_resolution "NULL"
@@ -100,8 +92,7 @@ erDiagram
     }
     record_projects {
         INTEGER record_id PK,FK
-        TEXT workspace_id PK,FK
-        TEXT project_slug PK,FK
+        TEXT project_id PK,FK
     }
     record_relationships {
         INTEGER from_id PK,FK "Unique where kind is initiative"
@@ -137,9 +128,7 @@ erDiagram
         TEXT body
     }
 
-    workspaces ||--o{ projects : workspace_id
-    workspaces ||--o{ records : workspace_id
-    projects ||--o{ record_projects : "workspace_id, project_slug"
+    projects ||--o{ record_projects : project_id
     records ||--o{ record_projects : record_id
     records ||--o{ record_relationships : from_id
     records ||--o{ record_relationships : to_id
@@ -184,27 +173,16 @@ erDiagram
     findings ||--o{ finding_activities : finding_id
 ```
 
-## Workspaces and Projects
-
-### `workspaces`
-
-| Column | Type / constraint |
-| --- | --- |
-| `id` | TEXT, PK, 1 to 64 characters; the id rule is checked by application code |
-
-A Workspace is its Workspace Id and nothing else. A trigger prevents updates to `id`.
+## Projects
 
 ### `projects`
 
 | Column | Type / constraint |
 | --- | --- |
-| `workspace_id` | TEXT, FK → `workspaces.id`, ON DELETE RESTRICT |
-| `slug` | TEXT, 1 to 64 characters; the id rule is checked by application code |
+| `id` | TEXT, PK, 1 to 64 characters; the Project Id, whose rule is checked by application code |
 | `remote_url` | TEXT?; a label stored as typed, never checked and not unique |
 
-The composite PK `(workspace_id, slug)` is the Project's identity: Slugs are
-unique per Workspace, and Project Scope refers to the pair. A trigger prohibits
-updates to `workspace_id` or `slug`. A Project has no folder.
+Project Scope refers to `id`, and a trigger prohibits updates to it. A Project has no folder.
 
 ## Records, scope, and history
 
@@ -214,30 +192,26 @@ updates to `workspace_id` or `slug`. A Project has no folder.
 | --- | --- |
 | `id` | INTEGER, PK |
 | `record_type` | TEXT: `generic`, `spec`, `task`, `wayfinder`, `grilling`, `initiative` |
-| `workspace_id` | TEXT, FK → `workspaces.id`, ON DELETE RESTRICT |
 | `body` | TEXT |
 | `status` | TEXT: `open`, `in_progress`, `done` |
 | `completion_resolution` | TEXT?; cleared on reopen into the `reopened` Update |
 | `checkout_machine` | TEXT?; a Task's Checkout Machine, nonblank |
 | `checkout_path` | TEXT?; a Task's Checkout path, nonempty |
 
-`workspace_records` indexes `(workspace_id, id)`. Triggers require ownership on
-insert and prevent Workspace changes. Type applicability, lifecycle rules,
-and completion semantics are enforced by repository/application code. The two Checkout
+Type applicability, lifecycle rules, and completion semantics are enforced by repository/application code. The two Checkout
 columns are both set or both null, and only a Task has them; the path is stored as the CLI sent
 it, and nothing checks the folder.
 
 ### `record_projects`
 
 - `record_id INTEGER`, FK → `records.id`.
-- `workspace_id TEXT`, `project_slug TEXT`, FK → `projects (workspace_id, slug)`.
-- Composite PK: `(record_id, workspace_id, project_slug)`.
+- `project_id TEXT`, FK → `projects.id`.
+- Composite PK: `(record_id, project_id)`.
 
 Represents a Record's Project scope, including multi-Project Records. A Record
-with no rows here still belongs to a Workspace. An insert trigger rejects
-a `workspace_id` other than the Record's; an update trigger rejects all updates
-to these rows. A Project named here cannot be removed: `project remove` refuses
-it in the same transaction, and the foreign key backs that up.
+with no rows here is Projectless. A trigger rejects all updates to these rows.
+A Project named here cannot be removed: `project remove` refuses it in the same transaction, and the
+foreign key backs that up.
 
 ### `record_relationships`
 
@@ -257,7 +231,7 @@ nulls. The unique `child_id` permits at most one parent per child.
 
 `record_initiative_membership` uniquely indexes `from_id` where
 `kind = 'initiative'`, allowing at most one Initiative membership per Record.
-Triggers reject cross-Workspace endpoints on insert and all row updates.
+A trigger rejects all row updates.
 Cycle checks, allowed endpoint types, and hierarchy/scope compatibility are
 repository/application rules rather than SQL checks.
 

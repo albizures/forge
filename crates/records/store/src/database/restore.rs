@@ -364,8 +364,12 @@ fn cannot(what: &str, error: &io::Error) -> RegistrationError {
 
 #[cfg(test)]
 mod tests {
-    use super::{Location, SCHEMA, restore_as};
-    use crate::database::{BACKUPS, open};
+    use super::{CHECKING, Location, Restored, SCHEMA, restore_as};
+    use crate::database::{
+        BACKUPS,
+        migration::SCHEMA_1,
+        open::{open, open_as},
+    };
     use rusqlite::Connection;
     use std::{
         collections::BTreeMap,
@@ -434,5 +438,58 @@ mod tests {
             );
             assert_eq!(tree(directory), before, "{failing}");
         }
+    }
+
+    /// A rollback across the first migration: the rules are the same in the release of schema 1,
+    /// for which 1 is the newest schema.
+    #[test]
+    fn a_build_of_schema_1_goes_back_to_the_backup_the_migration_made() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("records.sqlite3");
+        open_as(&path, CHECKING, &SCHEMA_1)
+            .unwrap()
+            .execute_batch(
+                "INSERT INTO workspaces VALUES ('factory');
+                 INSERT INTO projects VALUES ('factory', 'forge', NULL);",
+            )
+            .unwrap();
+        open(&path)
+            .unwrap()
+            .execute("INSERT INTO projects VALUES ('later', NULL)", [])
+            .unwrap();
+
+        let restored = restore_as(&Location::new(&path), 1, &mut |from, to| {
+            fs::rename(from, to)
+        })
+        .unwrap();
+
+        let Restored::Replaced {
+            schema: 2,
+            backup,
+            set_aside,
+        } = restored
+        else {
+            panic!("{restored:?}");
+        };
+        assert!(backup.starts_with("backups/schema-1-"), "{backup}");
+        assert!(directory.path().join(backup).is_file());
+        let projects = |path: &Path, columns: &str| -> String {
+            Connection::open(path)
+                .unwrap()
+                .query_row(
+                    &format!("SELECT group_concat({columns}) FROM projects"),
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        drop(open_as(&path, CHECKING, &SCHEMA_1).unwrap());
+        assert_eq!(
+            projects(&path, "workspace_id || '/' || slug"),
+            "factory/forge"
+        );
+        // What came after the migration is only in the database set aside.
+        let set_aside = directory.path().join(set_aside);
+        assert_eq!(projects(&set_aside, "id ORDER BY id"), "forge,later");
     }
 }

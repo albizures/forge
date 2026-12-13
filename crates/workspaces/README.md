@@ -5,14 +5,17 @@ agents' instructions for it. Terms are in its [glossary](CONTEXT.md); why Setup 
 caller is in [ADR-0001](docs/adr/0001-setup-hooks-run-in-the-caller.md).
 
 forge-workspaces registers the folders on this machine where agents work. A Workspace has a
-Workspace Root, the folder where agent sessions for it start. Its Projects each have a Repository
-inside that root and an optional Setup Hook. Managed Worktrees are linked git worktrees of a
-Project's Repository at a fixed place, `<workspace-root>/.forge-workspaces/<slug>/<worktree-id>`.
+Workspace Root, the folder where agent sessions for it start. A Project Link ties a Project, named
+by one Project Id such as `forge`, to a Repository inside that root, with an optional Setup Hook.
+One Project may be linked in several Workspaces. Managed Worktrees are linked git worktrees of that
+Repository at a fixed place, `<workspace-root>/.forge-workspaces/<project-id>/<worktree-id>`.
 It is a Tool of the Forge family, named `workspaces`, and its program is `forge-workspaces`. It
 depends on no other Tool and on no part of Forge but the
-[Tool Contract](../../docs/tool-contract.md). It never looks up Records: Workspace Ids and Project
-References mean the same in forge-records only because you register them alike
-([ADR-0005](../../docs/adr/0005-workspace-ids-and-project-references-match-by-convention.md)).
+[Tool Contract](../../docs/tool-contract.md): what Tools may share is in
+[ADR-0007](../../docs/adr/0007-what-tools-may-share.md). A Project Id means the same in another
+Tool only because you register it alike there
+([ADR-0008](../../docs/adr/0008-project-ids-are-matched-across-tools-by-convention.md)). A Workspace
+Id means something on this machine only, and no other Tool reads it.
 
 The daemon is `forge-workspaces daemon run`, kept running by forgeup or by a supervisor of your
 own. No other command starts it. It alone opens the database and runs git; the CLI is its client,
@@ -24,9 +27,9 @@ database `workspaces.sqlite3`, `backups/` and `set-aside/`. Under forgeup it is 
 default `~/.local/share/forge/profiles/default/workspaces/`. The examples below use that one; for
 another Profile or Forge Home, use its `profiles/<profile>/workspaces/`.
 
-Agents learn it from the [`forge-workspaces` skill](../../skills/forge-workspaces/SKILL.md), which
-leaves registration, Setup Hooks, `--force` and `recover` to you, and from
-`forge-workspaces --help`.
+Agents learn it from the [`forge-workspaces` skill](../../skills/forge-workspaces/SKILL.md), and from
+`forge-workspaces --help`. The skill lets an agent register a Project whose id its user confirmed.
+Workspaces, Setup Hooks, `--force`, `recover`, and moving, editing and removing Projects stay yours.
 
 ## Install
 
@@ -50,7 +53,7 @@ forge-workspaces daemon status
   directory. `forge-workspaces daemon status` shows the build of the command and of the daemon, its
   uptime and directory, or why none is reached. `forgeup status` shows the same for every Tool.
 
-The log goes to the service manager, and holds Workspace Ids, Slugs, Worktree Ids, operations and
+The log goes to the service manager, and holds Workspace Ids, Project Ids, Worktree Ids, operations and
 results, never Setup Hooks or environment values:
 
 ```sh
@@ -85,27 +88,29 @@ forge-workspaces project list
 forge-workspaces project info forge
 ```
 
-- Workspace Ids, Slugs and Worktree Ids follow one rule: 1 to 64 ASCII letters, digits, `-` and
+- Workspace Ids, Project Ids and Worktree Ids follow one rule: 1 to 64 ASCII letters, digits, `-` and
   `_`, starting with a letter or digit. None of them can be renamed, and a Workspace has no other
   name.
 - `workspace add <id> [<root>]` takes the current directory when no root is given. The root must
   be an existing directory, is kept with symbolic links resolved, and may not lie inside another
   Workspace's root, hold one, or lie inside a Worktree Root. Adding the same id with the same root
   again changes nothing and succeeds (`"added":false`).
-- `project add <slug> [<path>]` takes the current directory when no path is given. The Repository
+- `project add <project-id> [<path>]` links the Project in the Workspace. It takes the current directory when no path is given. The Repository
   must be inside the Workspace Root, at any depth, once links are resolved, and must be the top
   level of a repository's main worktree: a subdirectory of a repository, a linked worktree, a bare
   repository, a path inside the Worktree Root and a path registered as another Project are refused.
   Its path is kept relative to the root, so `workspace move` carries it along. Adding the same
-  Slug with the same path and Setup Hook again changes nothing and succeeds (`"added":false`).
+  Project with the same path and Setup Hook again changes nothing and succeeds (`"added":false`).
 - A Workspace Root that is itself a repository's top level can be a Project with path `.`, and
   repositories nested in it further Projects.
-- The same repository in two Workspaces needs two clones, one in each root.
+- In one Workspace a Project has one Repository, and a Repository one Project. The same Project can
+  be linked in another Workspace too, with a clone in that root, its own Setup Hook and its own
+  Managed Worktrees: add it there under the same id.
 - `project list` shows the fact `repository-missing` for a Project whose Repository is no longer at
   its path. Its Managed Worktrees can't be created or recovered, until `project move` points it at
   the Repository's new place or `project remove` drops it.
 
-Change or drop registrations:
+Change or remove Projects and Workspaces:
 
 ```sh
 forge-workspaces project edit forge --setup-hook 'cargo fetch'
@@ -130,10 +135,10 @@ forge-workspaces workspace remove factory
 With `--json`, a Project is shown as
 
 ```json
-{"facts":[],"reference":"factory/forge","repository":"forge","repository_path":"/home/me/work/factory/forge","setup_hook":null,"slug":"forge","workspace":"factory"}
+{"facts":[],"id":"forge","repository":"forge","repository_path":"/home/me/work/factory/forge","setup_hook":null,"workspace":"factory"}
 ```
 
-where `repository` is relative to the root, `setup_hook` is the command or `null`, and `facts` holds
+where `id` is the Project Id, `repository` is relative to the root, `setup_hook` is the command or `null`, and `facts` holds
 `repository-missing` when it applies. The commands answer:
 
 | Command | `--json` answer |
@@ -142,32 +147,60 @@ where `repository` is relative to the root, `setup_hook` is the command or `null
 | `workspace list` | `{"workspaces":[{"id":"factory","root":"/home/me/work/factory"}]}` |
 | `workspace move` | `{"moved":true,"workspace":{"id":…,"root":…}}` |
 | `workspace remove` | `{"removed":true,"workspace":"factory"}` |
-| `project add` | `{"added":true,"project":{…}}` |
+| `project add` | `{"added":true,"other_workspaces":[],"project":{…}}` |
 | `project list` | `{"projects":[{…}],"workspace":"factory"}` |
-| `project info` | `{"managed_worktrees":0,"project":{…}}` |
+| `project list --all-workspaces` | `{"projects":[{…}]}` |
+| `project info` | `{"managed_worktrees":0,"other_workspaces":[],"project":{…}}` |
 | `project edit` | `{"project":{…}}` |
 | `project move` | `{"moved":true,"project":{…}}` |
-| `project remove` | `{"project":"factory/forge","removed":true}` |
+| `project remove` | `{"other_workspaces":[],"project":"forge","removed":true,"workspace":"factory"}` |
+
+`other_workspaces` holds the ids of the other Workspaces that link the Project, such as `["lab"]`.
+
+### Project Links across Workspaces
+
+```sh
+forge-workspaces project list --all-workspaces
+```
+
+It lists every Project Link on this machine, from any folder, with a Workspace column:
+
+```text
+PROJECT      WORKSPACE  REPOSITORY   SETUP HOOK  FACTS
+forge        factory    forge        no
+forge        lab        tools/forge  yes
+life-engine  factory    life-engine  yes
+```
+
+- It only reads, and is the one command that shows another Workspace's Projects from inside a root.
+  With `--workspace` it is refused with `usage`.
+- `project add`, `project info` and `project remove` name the other Workspaces that link the Project,
+  if there are any.
+- `project remove` says when it removed the last Project Link. forge-workspaces then no longer
+  knows the Project.
 
 ### Choosing the Workspace and Project
 
-Commands that work on a Project take a selector: a bare Slug (`forge`) or a Project Reference
-(`factory/forge`). `--workspace <id>` names the Workspace for commands such as `project list`. The
-CLI sends the current directory, with links resolved, and the daemon finds the Workspace Root that
-holds it:
+Commands that work on a Project take its Project Id, such as `forge`, and only `--workspace <id>`
+names a Workspace. A Project Id written `factory/forge` is refused with `invalid-id`. The CLI sends
+the current directory, with links resolved, and the daemon finds the Workspace Root that holds it:
 
-- Inside a root, a bare Slug means that Workspace's Project. A Project Reference or `--workspace`
-  naming another Workspace is refused with `other-workspace`, so an agent in one Workspace can't
-  reach into another.
-- Outside every root, a Project Reference or `--workspace` is needed. A bare Slug, or nothing, is
-  refused with `no-workspace`.
-- `--workspace` and a Project Reference that name different Workspaces are refused with
-  `selector-conflict`.
+- Inside a root, a Project Id means that Workspace's Project Link. `--workspace` naming another
+  Workspace is refused with `other-workspace`, so an agent in one Workspace can't reach into
+  another. A Project it doesn't link is `unknown-project`, whatever other Workspaces link.
+- Outside every root, a command that names a Project uses `--workspace` if given, else the only
+  Workspace that links the Project. When several link it, it is refused with `ambiguous-workspace`,
+  which lists them: choose one with `--workspace`. When none does, it is refused with
+  `unknown-project`.
+- Outside every root, `project add` and commands that name no Project, such as `project list`, need
+  the Workspace named, else they are refused with `no-workspace`.
+- `project list --all-workspaces` takes no Workspace, inside a root or outside.
 - `workspace` and `daemon` commands, and `here`, ignore `--workspace`.
 
 ```sh
 cd /tmp
-forge-workspaces project info factory/forge
+forge-workspaces project info forge
+forge-workspaces project info forge --workspace factory
 forge-workspaces project list --workspace factory
 forge-workspaces worktree list --workspace factory --project forge
 ```
@@ -186,7 +219,7 @@ outside every Managed Worktree, and in a root outside every Project, it reports 
 Outside every root it fails with `not-in-workspace`. With `--json`:
 
 ```json
-{"workspace":{"id":"factory","root":"/home/me/work/factory"},"project":{"reference":"factory/forge","repository":"forge","repository_path":"/home/me/work/factory/forge"},"worktree":{"id":"t1","path":"/home/me/work/factory/.forge-workspaces/forge/t1","state":"ready","branch":"t1"}}
+{"workspace":{"id":"factory","root":"/home/me/work/factory"},"project":{"id":"forge","repository":"forge","repository_path":"/home/me/work/factory/forge"},"worktree":{"id":"t1","path":"/home/me/work/factory/.forge-workspaces/forge/t1","state":"ready","branch":"t1"}}
 ```
 
 `project` and `worktree` are left out when there is none. `branch` is `null` when the worktree's
@@ -204,16 +237,16 @@ forge-workspaces worktree list --project forge
 ```
 
 - `create <project> <worktree-id> --branch <branch>` makes a linked worktree of the Project's
-  Repository at `<workspace-root>/.forge-workspaces/<slug>/<worktree-id>`. `--branch` has no
+  Repository at `<workspace-root>/.forge-workspaces/<project-id>/<worktree-id>`. `--branch` has no
   default. A branch that exists is checked out as it is, and `--base` is then refused with
   `branch-exists`; a new branch needs `--base <rev>` to start from, else `base-required`.
 - The daemon writes `.forge-workspaces/.gitignore` holding `*` when it makes the Worktree Root, and
   `create` writes it again when it is missing, so no enclosing repository's `git status` shows the
   Managed Worktrees. Your own `.gitignore` and `.git/info/exclude` are left alone.
-- A symbolic link at `.forge-workspaces`, at the Slug folder or at the worktree's path, even a
+- A symbolic link at `.forge-workspaces`, at the Project's folder in it or at the worktree's path, even a
   dangling one, makes the layout `placement-invalid`, and nothing is made or deleted through it.
-- A Worktree Id is unique within its Project and can be used again once its Managed Worktree is
-  removed.
+- A Worktree Id is unique within its Project Link, so `forge t1` can exist in two Workspaces, and it
+  can be used again once its Managed Worktree is removed.
 - `info`, `list` and `here` read the branch live from the worktree's HEAD. The database keeps
   neither branch nor base. A detached HEAD shows no branch.
 - Creates in one daemon run one at a time, so parallel agents never race on a Repository's git
@@ -241,7 +274,7 @@ With `--json`, `create`, `recover` and `info` answer with the Managed Worktree, 
 says whether this run made it:
 
 ```json
-{"created":true,"worktree":{"branch":"t1","id":"t1","path":"/home/me/work/factory/.forge-workspaces/forge/t1","project":"factory/forge","safety":{"blockers":[],"facts":["clean","head-in-remote-branch"],"removable":true},"slug":"forge","state":"ready","workspace":"factory"}}
+{"created":true,"worktree":{"branch":"t1","id":"t1","path":"/home/me/work/factory/.forge-workspaces/forge/t1","project":"forge","safety":{"blockers":[],"facts":["clean","head-in-remote-branch"],"removable":true},"state":"ready","workspace":"factory"}}
 ```
 
 `list` answers `{"workspace":"factory","worktrees":[…]}` with one such worktree each. `branch` is
@@ -262,8 +295,7 @@ The CLI that runs `create`, not the daemon, runs it once git has made the worktr
   | Variable | Value |
   | --- | --- |
   | `FORGE_WORKSPACES_WORKSPACE` | the Workspace Id |
-  | `FORGE_WORKSPACES_PROJECT` | the Project Reference, `<workspace-id>/<slug>` |
-  | `FORGE_WORKSPACES_SLUG` | the Slug |
+  | `FORGE_WORKSPACES_PROJECT` | the Project Id |
   | `FORGE_WORKSPACES_WORKTREE_ID` | the Worktree Id |
   | `FORGE_WORKSPACES_WORKTREE_PATH` | the Managed Worktree's absolute path |
   | `FORGE_WORKSPACES_REPOSITORY_PATH` | the Repository's absolute path, its main checkout |
@@ -374,7 +406,8 @@ finding has a word, a message and a command to run, and doctor exits 0 whether o
 
 With `--json` it answers
 `{"findings":[{"message":…,"path":…,"project":…,"suggestion":…,"word":…,"worktree":…}],"workspace":"factory"}`,
-where `project`, `worktree` and `path` are `null` when the finding is not about one.
+where `project` is a Project Id, and `project`, `worktree` and `path` are `null` when the finding is
+not about one.
 
 For `gitignore-missing`, the suggestion is a shell command that writes the file again, with the
 path quoted for the shell:
@@ -404,21 +437,21 @@ The failure words are stable, and skills may test for them:
 | Word | Exit | Meaning |
 | --- | --- | --- |
 | `refused` | 1 | another rule refused it, such as a daemon running during `contract restore` |
-| `usage` | 2 | the arguments are not a command, or `FORGE_WORKSPACES_LOG` is no level |
-| `invalid-id` | 1 | an id breaks the id rule |
+| `usage` | 2 | the arguments are not a command, `--workspace` is given with `--all-workspaces`, or `FORGE_WORKSPACES_LOG` is no level |
+| `invalid-id` | 1 | an id breaks the id rule, as a Project Id written `factory/forge` does |
 | `invalid-path` | 1 | a path can't be carried as text |
 | `workspace-exists` | 1 | the Workspace Id is registered with another root |
 | `root-missing` | 1 | the root does not exist |
 | `root-not-directory` | 1 | the root is no directory |
 | `root-overlap` | 1 | the root is inside another Workspace's root, or holds one |
 | `root-in-worktree-root` | 1 | the root is inside a Worktree Root |
-| `no-workspace` | 1 | outside every root, and no Project Reference or `--workspace` names a Workspace |
-| `other-workspace` | 1 | inside a root, a selector names another Workspace |
+| `no-workspace` | 1 | outside every root, and `project add` or a command that names no Project was given no Workspace |
+| `ambiguous-workspace` | 1 | outside every root, no Workspace was named, and several link the Project |
+| `other-workspace` | 1 | inside a root, `--workspace` names another Workspace |
 | `not-in-workspace` | 1 | `here` outside every root |
-| `selector-conflict` | 1 | `--workspace` and a Project Reference disagree |
 | `unknown-workspace` | 1 | no Workspace has this id |
-| `unknown-project` | 1 | the Workspace has no Project with this Slug |
-| `project-exists` | 1 | the Slug is registered with another Repository or Setup Hook |
+| `unknown-project` | 1 | the Workspace links no Project with this id, or, outside every root with none named, no Workspace does |
+| `project-exists` | 1 | the Workspace has the Project with another Repository or Setup Hook |
 | `repository-registered` | 1 | the Repository is already another Project of the Workspace |
 | `path-missing` | 1 | the path does not exist |
 | `repository-outside-root` | 1 | the Repository resolves outside the Workspace Root |
@@ -483,6 +516,42 @@ forgeup restart workspaces
 - A newer daemon moves an older database to its schema at start, forward only, after a checked copy
   in `backups/`. forge-workspaces never deletes a backup.
 - Managed Worktrees and their folders are untouched by an upgrade.
+
+### From Slugs to Project Ids
+
+Up to protocol 1, a Project was a Slug in one Workspace, named `factory/forge` from outside. From
+protocol 2 it is a Project Id, the same in every Workspace. Each Slug becomes the Project Id with the
+same text, and nothing is migrated: Project Links and Managed Worktrees carry on as they are, and
+`forgeup rollback workspaces` loses nothing.
+
+So a Slug that two Workspaces have becomes one Project linked in both, without a warning. Look for
+repeated Slugs before you upgrade, with the old build, by listing each Workspace's Projects from
+outside every root:
+
+```sh
+cd /tmp
+forge-workspaces workspace list
+forge-workspaces project list --workspace factory
+forge-workspaces project list --workspace lab
+```
+
+- If both are the same Project, leave them.
+- If they are two different Projects, separate them, before or after the upgrade: in one Workspace,
+  remove the Project's Managed Worktrees, then the Project, and add its Repository again under a new
+  id. `project info` shows its Repository and the Setup Hook to give again.
+
+```sh
+cd /home/me/work/lab
+forge-workspaces project info engine
+forge-workspaces worktree list --project engine
+forge-workspaces worktree remove engine t1
+forge-workspaces project remove engine
+forge-workspaces project add lab-engine engine --setup-hook 'cargo fetch'
+```
+
+Setup Hooks that read `FORGE_WORKSPACES_SLUG` must read `FORGE_WORKSPACES_PROJECT` instead, which now
+holds the Project Id. Anything that reads `reference` or `slug` from the JSON reads `id`, or `project`
+of a Managed Worktree.
 
 ## Stop and remove
 
@@ -644,8 +713,9 @@ hand: delete any `workspaces.sqlite3.new`, then copy the backup the restore chos
 
 ## Accepted limits
 
-- **Registrations are matched with forge-records by convention only.** A Workspace or Project
-  registered in one Tool and not the other, or under another id, is noticed by neither.
+- **Project Ids are matched with other Tools by convention only.** A Project registered in one Tool
+  and not another, or under another id, is noticed by neither. Two different Projects given the same
+  id are one Project.
 - **A Setup Hook runs whatever its Project says, as the caller.** Anyone who can run `project edit`
   chooses what every later `create` runs in an agent's environment.
 - **A hook's result depends on the caller's environment**, and two callers running one Worktree

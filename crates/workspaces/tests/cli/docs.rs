@@ -90,15 +90,32 @@ fn every_command_in_the_readme_is_one_the_cli_takes() {
 }
 
 #[test]
-fn the_readme_names_the_glossary_and_both_adrs_that_exist() {
+fn the_readme_names_the_glossary_and_the_adrs_that_exist() {
     let crate_directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     for link in [
         "CONTEXT.md",
         "docs/adr/0001-setup-hooks-run-in-the-caller.md",
-        "../../docs/adr/0005-workspace-ids-and-project-references-match-by-convention.md",
+        "../../docs/adr/0007-what-tools-may-share.md",
+        "../../docs/adr/0008-project-ids-are-matched-across-tools-by-convention.md",
         "../../docs/tool-contract.md",
     ] {
         assert!(README.contains(&format!("]({link})")), "{link}");
         assert!(crate_directory.join(link).is_file(), "{link}");
+    }
+}
+
+/// Names that went when a Project became one id. Only the upgrade instructions still give them.
+#[test]
+fn the_readme_names_nothing_that_is_gone() {
+    let guide = README.split("## Upgrade").next().unwrap();
+    for gone in [
+        "selector-conflict",
+        "Project Reference",
+        "\"factory/forge\"",
+        "FORGE_WORKSPACES_SLUG",
+        "\"slug\"",
+        "\"reference\"",
+    ] {
+        assert!(!guide.contains(gone), "{gone}");
     }
 }

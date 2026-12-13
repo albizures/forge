@@ -1,6 +1,6 @@
--- One row per Project. Its Repository path is relative to the Workspace Root ('.' for the root
--- itself), so that moving the root keeps it. A Slug and a Repository each name one Project of a
--- Workspace.
+-- One row per Project Link. Its Repository path is relative to the Workspace Root ('.' for the root
+-- itself), so that moving the root keeps it. A Project has one Repository in a Workspace and
+-- a Repository one Project. The column `slug` holds the Project Id, which was once called a Slug.
 CREATE TABLE projects (
     workspace TEXT NOT NULL REFERENCES workspaces (id),
     slug TEXT NOT NULL CHECK (length(slug) BETWEEN 1 AND 64),

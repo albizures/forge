@@ -142,7 +142,6 @@ impl SqliteStore {
             .connection
             .lock()
             .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        self.ensure_record_workspace(&connection, record)?;
         load_record(&connection, record)?;
         read(&connection)
     }
@@ -154,7 +153,6 @@ impl SqliteStore {
     ) -> Result<Check, RegistrationError> {
         input.validate()?;
         self.immediate_writer(|c| {
-            self.ensure_record_workspace(c, record)?;
             load_record(c, record)?;
             c.execute(
                 "INSERT INTO checks (record_id, name, verdict, message, author, created_at_millis) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -190,7 +188,6 @@ impl SqliteStore {
                 .optional()
                 .map_err(storage_error)?
                 .ok_or_else(|| RegistrationError::new("check-not-found", "Check does not exist"))?;
-            self.ensure_record_workspace(c, found.record_id)?;
             c.execute("DELETE FROM checks WHERE id = ?1", [id.cast_signed()])
                 .map_err(storage_error)?;
             insert_update(
@@ -213,7 +210,6 @@ impl SqliteStore {
     ) -> Result<Finding, RegistrationError> {
         input.validate()?;
         self.immediate_writer(|c| {
-            self.ensure_record_workspace(c, record)?;
             load_record(c, record)?;
             c.execute(
                 "INSERT INTO findings (record_id, state) VALUES (?1, 'open')",
@@ -240,7 +236,6 @@ impl SqliteStore {
         input.validate()?;
         self.immediate_writer(|c| {
             let finding = load_finding(c, id)?;
-            self.ensure_record_workspace(c, finding.record_id)?;
             if finding.state == to {
                 return Err(match to {
                     FindingState::Resolved => RegistrationError::new(

@@ -6,7 +6,7 @@ use crate::{
     layout, linked,
     paths::printable,
     repositories,
-    store::Registration,
+    store::ProjectLink,
     wire::{
         here::{Here, Position, ProjectPosition, WorktreePosition},
         workspace::Workspace,
@@ -66,7 +66,7 @@ fn in_a_worktree(shared: &Shared, workspace: Workspace, cwd: &Path) -> Result<Po
         });
     };
     let path = key.path();
-    let project = shared.store.project(&workspace, &key.slug)?;
+    let project = shared.store.project(&workspace, &key.project)?;
     Ok(Position {
         project: Some(position(project)),
         worktree: Some(WorktreePosition {
@@ -79,10 +79,10 @@ fn in_a_worktree(shared: &Shared, workspace: Workspace, cwd: &Path) -> Result<Po
     })
 }
 
-fn position(project: Registration) -> ProjectPosition {
+fn position(project: ProjectLink) -> ProjectPosition {
     let repository_path = repositories::absolute(&project.workspace.root, &project.repository);
     ProjectPosition {
-        reference: project.reference().to_string(),
+        id: project.id,
         repository: project.repository,
         repository_path,
     }

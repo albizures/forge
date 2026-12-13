@@ -43,7 +43,7 @@ fn database(directory: &Path) -> PathBuf {
     directory.join("records.sqlite3")
 }
 
-/// A stopped World whose store holds a Workspace of each of these ids.
+/// A stopped World whose store holds a Project of each of these ids.
 fn stopped_with(ids: &[&str]) -> World {
     let mut world = World::new();
     for id in ids {
@@ -53,9 +53,9 @@ fn stopped_with(ids: &[&str]) -> World {
     world
 }
 
-/// Registers a Workspace of this id.
+/// Registers a Project of this id.
 fn add(world: &World, id: &str) {
-    world.person().json(&["workspace", "add", id]);
+    world.person().json(&["project", "add", id]);
 }
 
 /// The same store with a schema from a later forge-records.
@@ -181,7 +181,7 @@ fn a_newer_store_is_set_aside_and_the_newest_openable_backup_put_in_its_place() 
 
     // The next daemon runs on the restored store, and leaves what was set aside alone.
     let daemon = world.daemon_process();
-    let listed = world.person().run(&["workspace", "list"]).ok();
+    let listed = world.person().run(&["project", "list"]).ok();
     assert!(
         listed.contains("planner") && listed.contains("coder"),
         "{listed}"

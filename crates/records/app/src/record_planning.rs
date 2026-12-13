@@ -1,6 +1,6 @@
 //! Workflow Readiness: whether an Open Record may start. `start` and `ready` give the
 //! same answer because both read the repository's `readiness`.
-use crate::{Application, Record, RecordStatus, RecordType, RegistrationError};
+use crate::{Application, Record, RecordStatus, RecordType, RegistrationError, ScopeFilter};
 
 /// Why an Open Record may not start yet. It may start when both are empty.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -25,19 +25,20 @@ pub struct RecordReadiness {
 }
 
 impl Application {
-    /// Lists the selected Workspace's Open Records that may start, optionally including
-    /// planning and human-in-the-loop Records, or those that may not start yet.
+    /// Lists the Open Records that may start, optionally only those in
+    /// `scope`, including planning and human-in-the-loop Records, or those that may not start yet.
     /// Generic Records are never listed.
     ///
     /// # Errors
     /// Returns a storage or relationship lookup error.
     pub fn ready_records(
         &self,
+        scope: Option<ScopeFilter>,
         planning: bool,
         include_hitl: bool,
         blocked: bool,
     ) -> Result<Vec<RecordReadiness>, RegistrationError> {
-        let records = self.list_records(None, Some(RecordStatus::Open), None)?;
+        let records = self.list_records(scope, Some(RecordStatus::Open), None)?;
         let mut frontier = Vec::new();
         for record in records {
             let included = match record.record_type {

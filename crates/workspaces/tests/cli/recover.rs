@@ -38,15 +38,7 @@ fn by_hand(repository: &Path, path: &Path, branch: &str) {
 /// The parts of a shown Managed Worktree that recover settles; a later field, such as its safety,
 /// is left out.
 fn settled(worktree: &Value) -> Value {
-    let keys = [
-        "project",
-        "workspace",
-        "slug",
-        "id",
-        "path",
-        "state",
-        "branch",
-    ];
+    let keys = ["project", "workspace", "id", "path", "state", "branch"];
     keys.iter()
         .map(|key| ((*key).to_owned(), worktree[*key].clone()))
         .collect::<serde_json::Map<_, _>>()
@@ -62,9 +54,8 @@ fn a_linked_worktree_made_by_hand_at_the_fixed_path_is_adopted_ready_on_its_bran
     by_hand(&forge, &path, "feat/by-hand");
     let person = world.person().in_directory(&root);
     let expected = json!({
-        "project": "factory/forge",
+        "project": "forge",
         "workspace": "factory",
-        "slug": "forge",
         "id": "t1",
         "path": arg(&path),
         "state": "ready",
@@ -91,7 +82,6 @@ fn run_hook_adopts_it_and_runs_the_setup_hook_with_its_variables_until_it_is_rea
     let names = [
         "FORGE_WORKSPACES_WORKSPACE",
         "FORGE_WORKSPACES_PROJECT",
-        "FORGE_WORKSPACES_SLUG",
         "FORGE_WORKSPACES_WORKTREE_ID",
         "FORGE_WORKSPACES_WORKTREE_PATH",
         "FORGE_WORKSPACES_REPOSITORY_PATH",
@@ -124,8 +114,7 @@ fn run_hook_adopts_it_and_runs_the_setup_hook_with_its_variables_until_it_is_rea
     assert_eq!(read(".cwd"), format!("{}\n", arg(&path)));
     let expected: String = [
         ("FORGE_WORKSPACES_WORKSPACE", "factory"),
-        ("FORGE_WORKSPACES_PROJECT", "factory/forge"),
-        ("FORGE_WORKSPACES_SLUG", "forge"),
+        ("FORGE_WORKSPACES_PROJECT", "forge"),
         ("FORGE_WORKSPACES_WORKTREE_ID", "t1"),
         ("FORGE_WORKSPACES_WORKTREE_PATH", arg(&path)),
         ("FORGE_WORKSPACES_REPOSITORY_PATH", arg(&forge)),
@@ -155,8 +144,8 @@ fn a_failing_hook_leaves_a_recovered_worktree_hook_pending_for_create_to_retry()
     assert_eq!(
         ran.failed(1),
         "setting up\n\
-         forge-workspaces: setup-hook-failed: the Setup Hook of the Project factory/forge failed in the Managed Worktree t1 (exit status: 3). It stays hook-pending; fix the hook and run create again.\n\
-         hint: forge-workspaces worktree create factory/forge t1 --branch feat/by-hand\n"
+         forge-workspaces: setup-hook-failed: the Setup Hook of the Project forge failed in the Managed Worktree t1 (exit status: 3). It stays hook-pending; fix the hook and run create again.\n\
+         hint: forge-workspaces worktree create forge t1 --branch feat/by-hand --workspace factory\n"
     );
     let state = |person: &crate::support::Caller| {
         person.json(&["worktree", "info", "forge", "t1"])["worktree"]["state"].clone()
@@ -250,8 +239,8 @@ fn a_worktree_the_store_already_has_is_not_recovered_again() {
     let ran = person.run(&["worktree", "recover", "forge", "t1"]);
     assert_eq!(
         ran.failed(1),
-        "forge-workspaces: worktree-exists: the Project factory/forge already has the Managed Worktree t1, ready, so it is not recovered again.\n\
-         hint: forge-workspaces worktree info factory/forge t1\n"
+        "forge-workspaces: worktree-exists: the Project forge already has the Managed Worktree t1, ready, so it is not recovered again.\n\
+         hint: forge-workspaces worktree info forge t1 --workspace factory\n"
     );
     // A recovered one, too.
     by_hand(&forge, &worktree_path(&root, "t2"), "feat/t2");
@@ -356,18 +345,18 @@ fn a_worktree_reached_through_a_link_is_refused() {
     let (root, forge) = factory(&world, None);
     let elsewhere = world.root().join("elsewhere");
     by_hand(&forge, &elsewhere.join("t1"), "feat/linked");
-    let slug_folder = root.join(".forge-workspaces/forge");
-    std::fs::create_dir_all(&slug_folder).unwrap();
-    // The worktree path itself, the Slug folder, and a dangling link.
-    std::os::unix::fs::symlink(elsewhere.join("t1"), slug_folder.join("t1")).unwrap();
+    let project_folder = root.join(".forge-workspaces/forge");
+    std::fs::create_dir_all(&project_folder).unwrap();
+    // The worktree path itself, the Project's folder, and a dangling link.
+    std::os::unix::fs::symlink(elsewhere.join("t1"), project_folder.join("t1")).unwrap();
     refused(&world, &root, "placement-invalid");
-    std::fs::remove_file(slug_folder.join("t1")).unwrap();
-    std::fs::remove_dir(&slug_folder).unwrap();
-    std::os::unix::fs::symlink(&elsewhere, &slug_folder).unwrap();
+    std::fs::remove_file(project_folder.join("t1")).unwrap();
+    std::fs::remove_dir(&project_folder).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &project_folder).unwrap();
     refused(&world, &root, "placement-invalid");
-    std::fs::remove_file(&slug_folder).unwrap();
-    std::fs::create_dir(&slug_folder).unwrap();
-    std::os::unix::fs::symlink(world.root().join("gone"), slug_folder.join("t1")).unwrap();
+    std::fs::remove_file(&project_folder).unwrap();
+    std::fs::create_dir(&project_folder).unwrap();
+    std::os::unix::fs::symlink(world.root().join("gone"), project_folder.join("t1")).unwrap();
     refused(&world, &root, "placement-invalid");
     assert_eq!(branch_at(&elsewhere.join("t1")), "feat/linked");
 }
@@ -383,7 +372,7 @@ fn a_workspace_root_that_now_resolves_elsewhere_is_out_of_the_layout() {
     std::os::unix::fs::symlink(&moved, &root).unwrap();
     let message = world
         .person()
-        .run(&["worktree", "recover", "factory/forge", "t1", "--json"])
+        .run(&["worktree", "recover", "forge", "t1", "--json"])
         .refused_json(1, "placement-invalid");
     assert!(
         message.contains("no longer resolves to itself"),
@@ -418,8 +407,8 @@ fn create_points_at_recover_for_a_worktree_made_by_hand_which_recover_then_adopt
     assert_eq!(
         ran.refused(1, "worktree-path-occupied"),
         format!(
-            "{} already holds something, and the Project factory/forge has no Managed Worktree t1 there.\n\
-             hint: forge-workspaces worktree recover factory/forge t1\n",
+            "{} already holds something, and the Project forge has no Managed Worktree t1 there.\n\
+             hint: forge-workspaces worktree recover forge t1 --workspace factory\n",
             arg(&path)
         )
     );

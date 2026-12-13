@@ -1,8 +1,10 @@
 ---
-Status: accepted
+Status: superseded by ADR-0008
 ---
 
 # Workspace Ids and Project References are matched across Tools by convention only
+
+Superseded by [ADR-0008](0008-project-ids-are-matched-across-tools-by-convention.md): Tools share only Project Ids, and a Project belongs to no Workspace. The body below is historical.
 
 forge-records and forge-workspaces both name Workspaces by Workspace Id and Projects by Project Reference (`<workspace-id>/<slug>`), and agents pass the same strings to both. Neither Tool validates them against the other, looks the other's registry up, or keeps a copy of it: each registers its own Workspaces and Projects, and the strings mean the same thing only because the Operator registers them alike. This keeps [ADR-0002](0002-forge-is-a-family-of-independent-tools.md)'s rule that Tools never call one another or share data, and lets each Tool run, upgrade and roll back without the other.
 

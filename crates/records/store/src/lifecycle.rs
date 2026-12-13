@@ -8,7 +8,7 @@ use super::{
 use forge_records_app::{
     Readiness, Record, RecordStatus, RecordType, RecordUpdateKind, RegistrationError,
 };
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 fn parent(c: &Connection, id: u64) -> Result<Option<Record>, RegistrationError> {
     let parent: Option<i64> = c
@@ -37,21 +37,8 @@ pub(super) fn readiness(c: &Connection, id: u64) -> Result<Readiness, Registrati
 }
 
 impl SqliteStore {
-    /// A writer transaction on Record `id` of this Workspace.
-    fn writer<T>(
-        &self,
-        id: u64,
-        change: impl FnOnce(&Transaction<'_>) -> Result<T, RegistrationError>,
-    ) -> Result<T, RegistrationError> {
-        // Reserve the writer before reading what may refuse the move.
-        self.immediate_writer(|tx| {
-            self.ensure_record_workspace(tx, id)?;
-            change(tx)
-        })
-    }
-
     pub(super) fn start(&self, id: u64) -> Result<Record, RegistrationError> {
-        self.writer(id, |tx| {
+        self.immediate_writer(|tx| {
             let record = load_record(tx, id)?;
             if record.status != RecordStatus::Open {
                 return record_or_transition_error(tx, id);
@@ -88,7 +75,7 @@ impl SqliteStore {
         id: u64,
         resolution: Option<&str>,
     ) -> Result<Record, RegistrationError> {
-        self.writer(id, |tx| {
+        self.immediate_writer(|tx| {
             let record = load_record(tx, id)?;
             if record.status == RecordStatus::Done {
                 return record_or_transition_error(tx, id);
@@ -135,7 +122,7 @@ impl SqliteStore {
     }
 
     pub(super) fn reopen(&self, id: u64, message: &str) -> Result<Record, RegistrationError> {
-        self.writer(id, |tx| {
+        self.immediate_writer(|tx| {
             let record = load_record(tx, id)?;
             if record.status == RecordStatus::Open {
                 return record_or_transition_error(tx, id);

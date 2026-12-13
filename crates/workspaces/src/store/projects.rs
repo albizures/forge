@@ -1,61 +1,75 @@
-//! Registered Projects.
+//! Registered Projects, as their Project Links. The column `slug` holds the Project Id.
 use super::{Abort, Store, is_unique_violation, workspaces, worktrees};
 use crate::{
     failure::{Failure, Word},
-    ids::{Id, ProjectReference},
+    ids::Id,
     layout::WorktreeKey,
     paths::printable,
+    suggest,
     wire::workspace::Workspace,
 };
 use rusqlite::{OptionalExtension, Transaction};
 
-/// A Project as it is stored, with its Workspace.
+/// A Project Link: a Project's place in one Workspace, as it is stored.
 #[derive(Clone, Debug)]
-pub(crate) struct Registration {
+pub(crate) struct ProjectLink {
     pub(crate) workspace: Workspace,
-    pub(crate) slug: Id,
+    /// The Project Id.
+    pub(crate) id: Id,
     /// Relative to the Workspace Root; `.` for the root itself.
     pub(crate) repository: String,
     pub(crate) setup_hook: Option<String>,
 }
 
-impl Registration {
-    pub(crate) fn reference(&self) -> ProjectReference<'_> {
-        ProjectReference::new(&self.workspace.id, &self.slug)
-    }
-
+impl ProjectLink {
     /// The key of this Project's Managed Worktree with a Worktree Id.
     pub(crate) fn worktree(&self, id: Id) -> WorktreeKey {
         WorktreeKey {
             workspace: self.workspace.clone(),
-            slug: self.slug.clone(),
+            project: self.id.clone(),
             id,
         }
+    }
+
+    /// The `project` command to suggest for it, such as `info`, with these flags.
+    pub(crate) fn command(&self, name: &str, flags: &[&str]) -> String {
+        let words = ["project", name, self.id.as_str()];
+        suggest::in_workspace(&self.workspace.id, &[&words, flags].concat())
+    }
+
+    /// The command that lists its Managed Worktrees.
+    pub(crate) fn worktree_list(&self) -> String {
+        let words = ["worktree", "list", "--project", self.id.as_str()];
+        suggest::in_workspace(&self.workspace.id, &words)
     }
 }
 
 /// What adding a Project did.
 pub(crate) struct Added {
-    pub(crate) project: Registration,
+    pub(crate) project: ProjectLink,
     /// False when the same Project was already registered, as by an earlier attempt.
     pub(crate) new: bool,
+    /// The other Workspaces that link it, by Workspace Id.
+    pub(crate) other_workspaces: Vec<Id>,
 }
 
 impl Store {
-    /// Registers a Project in a Workspace, unless its Slug or its Repository is taken there.
+    /// Registers a Project in a Workspace, unless its Project Id or its Repository is taken there.
     /// Registering it again exactly as it is changes nothing. The Repository was checked at the
     /// root the Workspace had then, which must still be its root.
-    pub(crate) fn add_project(&self, project: &Registration) -> Result<Added, Failure> {
+    pub(crate) fn add_project(&self, project: &ProjectLink) -> Result<Added, Failure> {
         self.write(|transaction| {
             current(transaction, &project.workspace)?;
             let id = &project.workspace.id;
-            if let Some(existing) = find(transaction, &project.workspace, &project.slug)? {
+            let other_workspaces = others(transaction, &project.workspace, &project.id)?;
+            if let Some(existing) = find(transaction, &project.workspace, &project.id)? {
                 if existing.repository == project.repository
                     && existing.setup_hook == project.setup_hook
                 {
                     return Ok(Added {
                         project: existing,
                         new: false,
+                        other_workspaces,
                     });
                 }
                 return Err(exists(&existing, &project.repository).into());
@@ -67,7 +81,7 @@ impl Store {
                 "INSERT INTO projects (workspace, slug, repository, setup_hook) VALUES (?1, ?2, ?3, ?4)",
                 (
                     id.as_str(),
-                    project.slug.as_str(),
+                    project.id.as_str(),
                     &project.repository,
                     &project.setup_hook,
                 ),
@@ -75,14 +89,15 @@ impl Store {
                 Ok(_) => Ok(Added {
                     project: project.clone(),
                     new: true,
+                    other_workspaces,
                 }),
                 // The checks above leave only a concurrent writer, which the store's lock rules
                 // out; the constraints hold the rule all the same.
                 Err(error) if is_unique_violation(&error) => Err(Failure::new(
                     Word::ProjectExists,
                     format!(
-                        "the Project {} or its Repository is already registered.",
-                        project.reference()
+                        "the Project {} or its Repository is already registered in Workspace {}.",
+                        project.id, project.workspace.id
                     ),
                 )
                 .into()),
@@ -91,19 +106,42 @@ impl Store {
         })
     }
 
-    /// A Workspace's Projects, by Slug.
-    pub(crate) fn projects(&self, workspace: &Workspace) -> Result<Vec<Registration>, Failure> {
+    /// A Workspace's Projects, by Project Id.
+    pub(crate) fn projects(&self, workspace: &Workspace) -> Result<Vec<ProjectLink>, Failure> {
         self.read(|transaction| all(transaction, workspace))
     }
 
-    /// One Project of a Workspace.
-    pub(crate) fn project(
+    /// Every Project Link on the machine, by Project Id, then by Workspace Id.
+    pub(crate) fn every_project_link(&self) -> Result<Vec<ProjectLink>, Failure> {
+        self.read(|transaction| {
+            let mut found = Vec::new();
+            for workspace in workspaces::all(transaction)? {
+                found.extend(all(transaction, &workspace)?);
+            }
+            // Stable, so the Project Links of one Project stay by Workspace Id.
+            found.sort_by(|one, other| one.id.cmp(&other.id));
+            Ok(found)
+        })
+    }
+
+    /// Every Project Link of a Project, by Workspace Id.
+    pub(crate) fn project_links(&self, id: &Id) -> Result<Vec<ProjectLink>, Failure> {
+        self.read(|transaction| project_links(transaction, id))
+    }
+
+    /// The Workspaces besides this one that link a Project, by Workspace Id.
+    pub(crate) fn other_workspaces(
         &self,
         workspace: &Workspace,
-        slug: &Id,
-    ) -> Result<Registration, Failure> {
+        id: &Id,
+    ) -> Result<Vec<Id>, Failure> {
+        self.read(|transaction| others(transaction, workspace, id))
+    }
+
+    /// One Project of a Workspace.
+    pub(crate) fn project(&self, workspace: &Workspace, id: &Id) -> Result<ProjectLink, Failure> {
         self.read(|transaction| {
-            find(transaction, workspace, slug)?.ok_or_else(|| unknown(workspace, slug).into())
+            find(transaction, workspace, id)?.ok_or_else(|| unknown(workspace, id).into())
         })
     }
 
@@ -111,38 +149,43 @@ impl Store {
     /// unless it has a Managed Worktree or another Project has that Repository.
     pub(crate) fn move_project(
         &self,
-        project: &Registration,
+        project: &ProjectLink,
         repository: &str,
-    ) -> Result<Registration, Failure> {
+    ) -> Result<ProjectLink, Failure> {
         self.write(|transaction| {
             worktrees::unchanged(transaction, project)?;
-            let (workspace, slug) = (&project.workspace, &project.slug);
-            worktrees::none_remain(transaction, workspace, Some(slug), "moved")?;
+            let (workspace, id) = (&project.workspace, &project.id);
+            worktrees::none_remain(transaction, workspace, Some(id), "moved")?;
             if let Some(other) = at(transaction, workspace, repository)? {
                 return Err(registered(&other).into());
             }
             transaction.execute(
                 "UPDATE projects SET repository = ?3 WHERE workspace = ?1 AND slug = ?2",
-                (workspace.id.as_str(), slug.as_str(), repository),
+                (workspace.id.as_str(), id.as_str(), repository),
             )?;
-            find(transaction, workspace, slug)?.ok_or_else(|| unknown(workspace, slug).into())
+            find(transaction, workspace, id)?.ok_or_else(|| unknown(workspace, id).into())
         })
     }
 
-    /// Removes a Project's registration, refused while it has a Managed Worktree, and refused with
-    /// `unknown-project` when the Workspace has no such Project.
-    pub(crate) fn remove_project(&self, workspace: &Workspace, slug: &Id) -> Result<(), Failure> {
+    /// Removes a Project from a Workspace, refused while it has a Managed Worktree, and refused with
+    /// `unknown-project` when the Workspace has no such Project. Returns the Workspaces that
+    /// still link it, by Workspace Id.
+    pub(crate) fn remove_project(
+        &self,
+        workspace: &Workspace,
+        id: &Id,
+    ) -> Result<Vec<Id>, Failure> {
         self.write(|transaction| {
             current(transaction, workspace)?;
-            if find(transaction, workspace, slug)?.is_none() {
-                return Err(unknown(workspace, slug).into());
+            if find(transaction, workspace, id)?.is_none() {
+                return Err(unknown(workspace, id).into());
             }
-            worktrees::none_remain(transaction, workspace, Some(slug), "removed")?;
+            worktrees::none_remain(transaction, workspace, Some(id), "removed")?;
             transaction.execute(
                 "DELETE FROM projects WHERE workspace = ?1 AND slug = ?2",
-                (workspace.id.as_str(), slug.as_str()),
+                (workspace.id.as_str(), id.as_str()),
             )?;
-            Ok(())
+            others(transaction, workspace, id)
         })
     }
 
@@ -150,18 +193,18 @@ impl Store {
     pub(crate) fn set_setup_hook(
         &self,
         workspace: &Workspace,
-        slug: &Id,
+        id: &Id,
         setup_hook: Option<&str>,
-    ) -> Result<Registration, Failure> {
+    ) -> Result<ProjectLink, Failure> {
         self.write(|transaction| {
             let changed = transaction.execute(
                 "UPDATE projects SET setup_hook = ?3 WHERE workspace = ?1 AND slug = ?2",
-                (workspace.id.as_str(), slug.as_str(), setup_hook),
+                (workspace.id.as_str(), id.as_str(), setup_hook),
             )?;
             if changed == 0 {
-                return Err(unknown(workspace, slug).into());
+                return Err(unknown(workspace, id).into());
             }
-            find(transaction, workspace, slug)?.ok_or_else(|| unknown(workspace, slug).into())
+            find(transaction, workspace, id)?.ok_or_else(|| unknown(workspace, id).into())
         })
     }
 }
@@ -179,101 +222,114 @@ pub(super) fn current(transaction: &Transaction<'_>, workspace: &Workspace) -> R
     }
 }
 
-/// A Workspace's Projects, by Slug.
+/// A Workspace's Projects, by Project Id.
 pub(super) fn all(
     transaction: &Transaction<'_>,
     workspace: &Workspace,
-) -> Result<Vec<Registration>, Abort> {
+) -> Result<Vec<ProjectLink>, Abort> {
     let mut statement = transaction.prepare(
         "SELECT slug, repository, setup_hook FROM projects WHERE workspace = ?1 ORDER BY slug",
     )?;
-    let rows = statement.query_map([workspace.id.as_str()], |row| registration(workspace, row))?;
+    let rows = statement.query_map([workspace.id.as_str()], |row| project_link(workspace, row))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
 pub(super) fn find(
     transaction: &Transaction<'_>,
     workspace: &Workspace,
-    slug: &Id,
-) -> Result<Option<Registration>, Abort> {
+    id: &Id,
+) -> Result<Option<ProjectLink>, Abort> {
     Ok(transaction
         .query_row(
             "SELECT slug, repository, setup_hook FROM projects WHERE workspace = ?1 AND slug = ?2",
-            [workspace.id.as_str(), slug.as_str()],
-            |row| registration(workspace, row),
+            [workspace.id.as_str(), id.as_str()],
+            |row| project_link(workspace, row),
         )
         .optional()?)
+}
+
+/// Every Project Link of a Project, by Workspace Id.
+fn project_links(transaction: &Transaction<'_>, id: &Id) -> Result<Vec<ProjectLink>, Abort> {
+    let mut found = Vec::new();
+    for workspace in workspaces::all(transaction)? {
+        found.extend(find(transaction, &workspace, id)?);
+    }
+    Ok(found)
+}
+
+/// The Workspaces besides this one that link a Project, by Workspace Id.
+fn others(transaction: &Transaction<'_>, workspace: &Workspace, id: &Id) -> Result<Vec<Id>, Abort> {
+    let others = project_links(transaction, id)?.into_iter();
+    Ok(others
+        .map(|project| project.workspace.id)
+        .filter(|other| *other != workspace.id)
+        .collect())
 }
 
 fn at(
     transaction: &Transaction<'_>,
     workspace: &Workspace,
     repository: &str,
-) -> Result<Option<Registration>, Abort> {
+) -> Result<Option<ProjectLink>, Abort> {
     Ok(transaction
         .query_row(
             "SELECT slug, repository, setup_hook FROM projects WHERE workspace = ?1 AND repository = ?2",
             [workspace.id.as_str(), repository],
-            |row| registration(workspace, row),
+            |row| project_link(workspace, row),
         )
         .optional()?)
 }
 
-fn registration(workspace: &Workspace, row: &rusqlite::Row<'_>) -> rusqlite::Result<Registration> {
-    let slug: String = row.get(0)?;
-    let slug = Id::try_from(slug).map_err(|error| {
+fn project_link(workspace: &Workspace, row: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectLink> {
+    let id: String = row.get(0)?;
+    let id = Id::try_from(id).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, error.into())
     })?;
-    Ok(Registration {
+    Ok(ProjectLink {
         workspace: workspace.clone(),
-        slug,
+        id,
         repository: row.get(1)?,
         setup_hook: row.get(2)?,
     })
 }
 
-fn unknown(workspace: &Workspace, slug: &Id) -> Failure {
+fn unknown(workspace: &Workspace, id: &Id) -> Failure {
     Failure::new(
         Word::UnknownProject,
-        format!("Workspace {} has no Project {slug}.", workspace.id),
+        format!("Workspace {} has no Project {id}.", workspace.id),
     )
-    .hint(format!(
-        "forge-workspaces project list --workspace {}",
-        workspace.id
-    ))
+    .hint(suggest::in_workspace(&workspace.id, &["project", "list"]))
 }
 
-fn registered(other: &Registration) -> Failure {
-    let reference = other.reference();
+fn registered(other: &ProjectLink) -> Failure {
+    let (id, workspace) = (&other.id, &other.workspace.id);
     Failure::new(
         Word::RepositoryRegistered,
         format!(
-            "the Repository at {} is already registered as the Project {reference}.",
+            "the Repository at {} is already registered in Workspace {workspace} as the Project {id}.",
             printable(&other.repository),
         ),
     )
-    .hint(format!("forge-workspaces project info {reference}"))
+    .hint(other.command("info", &[]))
 }
 
-fn exists(existing: &Registration, repository: &str) -> Failure {
-    let reference = existing.reference();
+fn exists(existing: &ProjectLink, repository: &str) -> Failure {
+    let (id, workspace) = (&existing.id, &existing.workspace.id);
     if existing.repository == repository {
         return Failure::new(
             Word::ProjectExists,
             format!(
-                "the Project {reference} is already registered with another Setup Hook. Change it with project edit."
+                "the Project {id} is already registered in Workspace {workspace} with another Setup Hook. Change it with project edit."
             ),
         )
-        .hint(format!(
-            "forge-workspaces project edit {reference} --setup-hook <command>"
-        ));
+        .hint(existing.command("edit", &["--setup-hook", "<command>"]));
     }
     Failure::new(
         Word::ProjectExists,
         format!(
-            "the Project {reference} is already registered with the Repository at {}. Slugs are immutable and unique in their Workspace.",
+            "the Project {id} is already registered in Workspace {workspace} with the Repository at {}. A Project has one Repository in a Workspace.",
             printable(&existing.repository)
         ),
     )
-    .hint(format!("forge-workspaces project info {reference}"))
+    .hint(existing.command("info", &[]))
 }

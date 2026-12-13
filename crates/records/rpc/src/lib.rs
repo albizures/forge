@@ -5,174 +5,98 @@ pub use checkout::*;
 mod daemon;
 pub use daemon::*;
 
-mod workspaces;
-pub use workspaces::*;
-mod workspace_request;
 pub use forge_records_app::checks::{Check, CurrentVerdict, NewCheck, Verdict};
 pub use forge_records_app::findings::{
     Finding, FindingAction, FindingActivity, FindingNote, FindingState, RecordNotes,
 };
-/// The id rule that Workspace Ids and Slugs follow, which the CLI also checks in Workspace Markers.
-pub use forge_records_app::is_valid_id;
-pub use workspace_request::*;
-
 use forge_records_app::{
-    Added, Project, Record, RecordComment, RecordRelationshipKind, RecordStatus, RecordUpdate,
-    RecordUpdateKind, RegistrationError,
+    Project, ProjectAdded, Record, RecordComment, RecordRelationshipKind, RecordStatus,
+    RecordUpdate, RecordUpdateKind, RegistrationError,
 };
 use jsonrpsee::{core::RpcResult, proc_macros::rpc};
 use serde::{Deserialize, Serialize};
 
-/// Projects of the selected Workspace. A `project` names one by Project Reference or by its
-/// Slug in the selected Workspace.
+/// Projects, each named by its Project Id.
 #[rpc(client, server, namespace = "project")]
 pub trait ProjectApi {
-    /// Registers the Slug; an exact repeat answers `added: false`.
+    /// Registers the id; an exact repeat answers `added: false`.
     #[method(name = "add")]
-    async fn add(
-        &self,
-        request: WorkspaceRequest<ProjectAddRequest>,
-    ) -> RpcResult<ProjectAddedResponse>;
+    async fn add(&self, request: ProjectAddRequest) -> RpcResult<ProjectAddedResponse>;
     #[method(name = "list")]
-    async fn list(
-        &self,
-        request: WorkspaceRequest<ProjectListRequest>,
-    ) -> RpcResult<ProjectListResponse>;
+    async fn list(&self) -> RpcResult<ProjectListResponse>;
     #[method(name = "edit")]
-    async fn edit(
-        &self,
-        request: WorkspaceRequest<ProjectEditRequest>,
-    ) -> RpcResult<ProjectResponse>;
+    async fn edit(&self, request: ProjectEditRequest) -> RpcResult<ProjectResponse>;
     #[method(name = "remove")]
-    async fn remove(
-        &self,
-        request: WorkspaceRequest<ProjectRemoveRequest>,
-    ) -> RpcResult<ProjectRemoved>;
+    async fn remove(&self, request: ProjectRemoveRequest) -> RpcResult<ProjectRemoved>;
 }
+/// Records. A request names Projects by their ids, and a Record, a Check or a Finding by its own.
 #[rpc(client, server, namespace = "record")]
 pub trait RecordApi {
     #[method(name = "openInitiative")]
-    async fn open_initiative(
-        &self,
-        request: WorkspaceRequest<OpenRecordRequest>,
-    ) -> RpcResult<RecordResponse>;
+    async fn open_initiative(&self, request: OpenRecordRequest) -> RpcResult<RecordResponse>;
     #[method(name = "ready")]
-    async fn ready(
-        &self,
-        request: WorkspaceRequest<ReadyRecordsRequest>,
-    ) -> RpcResult<ReadyRecordsResponse>;
+    async fn ready(&self, request: ReadyRecordsRequest) -> RpcResult<ReadyRecordsResponse>;
     #[method(name = "open")]
-    async fn open(&self, request: WorkspaceRequest<OpenRecordRequest>)
-    -> RpcResult<RecordResponse>;
+    async fn open(&self, request: OpenRecordRequest) -> RpcResult<RecordResponse>;
     #[method(name = "openSpec")]
-    async fn open_spec(
-        &self,
-        request: WorkspaceRequest<OpenSpecRequest>,
-    ) -> RpcResult<RecordResponse>;
+    async fn open_spec(&self, request: OpenSpecRequest) -> RpcResult<RecordResponse>;
     #[method(name = "checkAdd")]
-    async fn check_add(&self, request: WorkspaceRequest<CheckAddRequest>) -> RpcResult<Check>;
+    async fn check_add(&self, request: CheckAddRequest) -> RpcResult<Check>;
     #[method(name = "checkDelete")]
-    async fn check_delete(&self, request: WorkspaceRequest<NoteIdRequest>) -> RpcResult<Check>;
+    async fn check_delete(&self, request: NoteIdRequest) -> RpcResult<Check>;
     #[method(name = "checkList")]
-    async fn check_list(
-        &self,
-        request: WorkspaceRequest<CheckListRequest>,
-    ) -> RpcResult<Vec<Check>>;
+    async fn check_list(&self, request: CheckListRequest) -> RpcResult<Vec<Check>>;
     #[method(name = "findingRaise")]
-    async fn finding_raise(
-        &self,
-        request: WorkspaceRequest<FindingRaiseRequest>,
-    ) -> RpcResult<Finding>;
+    async fn finding_raise(&self, request: FindingRaiseRequest) -> RpcResult<Finding>;
     #[method(name = "findingResolve")]
-    async fn finding_resolve(
-        &self,
-        request: WorkspaceRequest<FindingChangeRequest>,
-    ) -> RpcResult<Finding>;
+    async fn finding_resolve(&self, request: FindingChangeRequest) -> RpcResult<Finding>;
     #[method(name = "findingReopen")]
-    async fn finding_reopen(
-        &self,
-        request: WorkspaceRequest<FindingChangeRequest>,
-    ) -> RpcResult<Finding>;
+    async fn finding_reopen(&self, request: FindingChangeRequest) -> RpcResult<Finding>;
     #[method(name = "findingList")]
-    async fn finding_list(
-        &self,
-        request: WorkspaceRequest<FindingListRequest>,
-    ) -> RpcResult<Vec<Finding>>;
+    async fn finding_list(&self, request: FindingListRequest) -> RpcResult<Vec<Finding>>;
     #[method(name = "openTask")]
-    async fn open_task(
-        &self,
-        request: WorkspaceRequest<OpenTaskRequest>,
-    ) -> RpcResult<RecordResponse>;
+    async fn open_task(&self, request: OpenTaskRequest) -> RpcResult<RecordResponse>;
     #[method(name = "openWayfinder")]
-    async fn open_wayfinder(
-        &self,
-        request: WorkspaceRequest<OpenWayfinderRequest>,
-    ) -> RpcResult<RecordResponse>;
+    async fn open_wayfinder(&self, request: OpenWayfinderRequest) -> RpcResult<RecordResponse>;
     #[method(name = "openTaskUnderSpec")]
     async fn open_task_under_spec(
         &self,
-        request: WorkspaceRequest<OpenTaskUnderSpecRequest>,
+        request: OpenTaskUnderSpecRequest,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "openTaskUnderWayfinder")]
     async fn open_task_under_wayfinder(
         &self,
-        request: WorkspaceRequest<OpenTaskUnderWayfinderRequest>,
+        request: OpenTaskUnderWayfinderRequest,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "openGrillingUnderWayfinder")]
     async fn open_grilling_under_wayfinder(
         &self,
-        request: WorkspaceRequest<OpenGrillingUnderWayfinderRequest>,
+        request: OpenGrillingUnderWayfinderRequest,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "show")]
-    async fn show(&self, request: WorkspaceRequest<RecordIdRequest>) -> RpcResult<RecordResponse>;
+    async fn show(&self, request: RecordIdRequest) -> RpcResult<RecordResponse>;
     #[method(name = "list")]
-    async fn list(
-        &self,
-        request: WorkspaceRequest<ListRecordsRequest>,
-    ) -> RpcResult<ListRecordsResponse>;
+    async fn list(&self, request: ListRecordsRequest) -> RpcResult<ListRecordsResponse>;
     #[method(name = "edit")]
-    async fn edit(&self, request: WorkspaceRequest<EditRecordRequest>)
-    -> RpcResult<RecordResponse>;
+    async fn edit(&self, request: EditRecordRequest) -> RpcResult<RecordResponse>;
     #[method(name = "start")]
-    async fn start(&self, request: WorkspaceRequest<RecordIdRequest>) -> RpcResult<RecordResponse>;
+    async fn start(&self, request: RecordIdRequest) -> RpcResult<RecordResponse>;
     #[method(name = "done")]
-    async fn done(&self, request: WorkspaceRequest<DoneRecordRequest>)
-    -> RpcResult<RecordResponse>;
+    async fn done(&self, request: DoneRecordRequest) -> RpcResult<RecordResponse>;
     #[method(name = "reopen")]
-    async fn reopen(
-        &self,
-        request: WorkspaceRequest<ReopenRecordRequest>,
-    ) -> RpcResult<RecordResponse>;
+    async fn reopen(&self, request: ReopenRecordRequest) -> RpcResult<RecordResponse>;
     #[method(name = "relate")]
-    async fn relate(
-        &self,
-        request: WorkspaceRequest<RelateRecordRequest>,
-    ) -> RpcResult<RecordResponse>;
+    async fn relate(&self, request: RelateRecordRequest) -> RpcResult<RecordResponse>;
     #[method(name = "unrelate")]
-    async fn unrelate(
-        &self,
-        request: WorkspaceRequest<RelateRecordRequest>,
-    ) -> RpcResult<RecordResponse>;
+    async fn unrelate(&self, request: RelateRecordRequest) -> RpcResult<RecordResponse>;
     #[method(name = "updates")]
-    async fn updates(
-        &self,
-        request: WorkspaceRequest<RecordIdRequest>,
-    ) -> RpcResult<ListRecordUpdatesResponse>;
+    async fn updates(&self, request: RecordIdRequest) -> RpcResult<ListRecordUpdatesResponse>;
     #[method(name = "comment")]
-    async fn comment(
-        &self,
-        request: WorkspaceRequest<AddRecordCommentRequest>,
-    ) -> RpcResult<RecordCommentResponse>;
+    async fn comment(&self, request: AddRecordCommentRequest) -> RpcResult<RecordCommentResponse>;
     #[method(name = "comments")]
-    async fn comments(
-        &self,
-        request: WorkspaceRequest<RecordIdRequest>,
-    ) -> RpcResult<ListRecordCommentsResponse>;
+    async fn comments(&self, request: RecordIdRequest) -> RpcResult<ListRecordCommentsResponse>;
     #[method(name = "commentDelete")]
-    async fn comment_delete(
-        &self,
-        request: WorkspaceRequest<DeleteRecordCommentRequest>,
-    ) -> RpcResult<()>;
+    async fn comment_delete(&self, request: DeleteRecordCommentRequest) -> RpcResult<()>;
 }
 
 /// Adds a Check to any Record.
@@ -217,37 +141,31 @@ pub struct FindingListRequest {
     pub open: bool,
 }
 
-/// Registers a Slug in the selected Workspace, with an optional Remote URL kept as typed.
+/// Registers a Project, with an optional Remote URL kept as typed.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectAddRequest {
-    pub slug: String,
+    pub id: String,
     #[serde(default)]
     pub remote_url: Option<String>,
 }
-/// Lists the selected Workspace's Projects.
-#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct ProjectListRequest {}
 /// Sets the Remote URL, or clears it with `null`. Nothing else of a Project changes.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectEditRequest {
-    pub project: String,
+    pub id: String,
     pub remote_url: Option<String>,
 }
 /// Removes a Project no Record has in its Project Scope.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectRemoveRequest {
-    pub project: String,
+    pub id: String,
 }
-/// A Project: its Project Reference, Workspace, Slug and Remote URL (`null` when there is none).
+/// A Project: its Project Id and Remote URL (`null` when there is none).
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ProjectResponse {
-    pub reference: String,
-    pub workspace: String,
-    pub slug: String,
+    pub id: String,
     pub remote_url: Option<String>,
 }
 /// A Project just registered, with `added` false when the same Project was registered already.
@@ -257,10 +175,10 @@ pub struct ProjectAddedResponse {
     pub project: ProjectResponse,
     pub added: bool,
 }
-impl From<Added<Project>> for ProjectAddedResponse {
-    fn from(value: Added<Project>) -> Self {
+impl From<ProjectAdded> for ProjectAddedResponse {
+    fn from(value: ProjectAdded) -> Self {
         Self {
-            project: value.item.into(),
+            project: value.project.into(),
             added: value.added,
         }
     }
@@ -268,9 +186,7 @@ impl From<Added<Project>> for ProjectAddedResponse {
 impl From<Project> for ProjectResponse {
     fn from(project: Project) -> Self {
         Self {
-            reference: project.reference(),
-            workspace: project.workspace_id,
-            slug: project.slug,
+            id: project.id.into(),
             remote_url: project.remote_url,
         }
     }
@@ -281,16 +197,17 @@ pub struct ProjectListResponse {
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ProjectRemoved {
-    pub reference: String,
+    /// The Project Id.
+    pub project: String,
     pub removed: bool,
 }
 
-/// Opens a Record. An empty `project_slugs` explicitly represents no Projects.
+/// Opens a Record. An empty `project_scope` explicitly represents no Projects.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct OpenRecordRequest {
     pub body: String,
-    pub project_scope: ProjectScopeRequest,
+    pub project_scope: Vec<String>,
     pub generated_by_ids: Vec<u64>,
 }
 /// Opens a Spec with its required single-Project scope.
@@ -298,15 +215,15 @@ pub struct OpenRecordRequest {
 #[serde(deny_unknown_fields)]
 pub struct OpenSpecRequest {
     pub body: String,
-    pub project_slug: String,
+    pub project: String,
     pub generated_by_ids: Vec<u64>,
 }
-/// Opens a Wayfinder with zero or more Projects in its selected Workspace.
+/// Opens a Wayfinder with zero or more Projects.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct OpenWayfinderRequest {
     pub body: String,
-    pub project_scope: ProjectScopeRequest,
+    pub project_scope: Vec<String>,
     pub generated_by_ids: Vec<u64>,
 }
 /// Opens a standalone Task with an optional single-Project scope.
@@ -314,7 +231,7 @@ pub struct OpenWayfinderRequest {
 #[serde(deny_unknown_fields)]
 pub struct OpenTaskRequest {
     pub body: String,
-    pub project_slug: Option<String>,
+    pub project: Option<String>,
     pub generated_by_ids: Vec<u64>,
 }
 /// Opens a Task under a Spec, inheriting its scope atomically.
@@ -331,7 +248,7 @@ pub struct OpenTaskUnderSpecRequest {
 pub struct OpenTaskUnderWayfinderRequest {
     pub body: String,
     pub wayfinder_id: u64,
-    pub project_slug: Option<String>,
+    pub project: Option<String>,
     pub generated_by_ids: Vec<u64>,
 }
 /// Opens a Grilling under a Wayfinder, inheriting its scope unless a subset is selected.
@@ -340,20 +257,27 @@ pub struct OpenTaskUnderWayfinderRequest {
 pub struct OpenGrillingUnderWayfinderRequest {
     pub body: String,
     pub wayfinder_id: u64,
-    pub project_scope: Option<ProjectScopeRequest>,
+    pub project_scope: Option<Vec<String>>,
     pub generated_by_ids: Vec<u64>,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct ProjectScopeRequest {
-    pub project_slugs: Vec<String>,
-}
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct RecordIdRequest {
     pub id: u64,
 }
+/// Which Records a listing keeps, by their Project Scope.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScopeFilter {
+    /// Only Records whose Project Scope includes this Project, named by its Project Id.
+    Project(String),
+    /// Only Projectless Records: those with an empty Project Scope.
+    NoProjects,
+}
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ReadyRecordsRequest {
+    pub scope: Option<ScopeFilter>,
     pub planning: bool,
     pub include_hitl: bool,
     pub blocked: bool,
@@ -371,11 +295,11 @@ pub struct ReadyRecordsResponse {
     pub records: Vec<ReadyRecordResponse>,
 }
 
-/// Optional Record discovery filters. Both filters combine with AND.
+/// Optional Record discovery filters, which combine with AND.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ListRecordsRequest {
-    pub project_slug: Option<String>,
+    pub scope: Option<ScopeFilter>,
     pub status: Option<String>,
     pub record_type: Option<String>,
 }
@@ -389,12 +313,14 @@ pub struct ListRecordUpdatesResponse {
     pub updates: Vec<RecordUpdateResponse>,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct AddRecordCommentRequest {
     pub record_id: u64,
     pub body: String,
     pub author: Option<String>,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct DeleteRecordCommentRequest {
     pub record_id: u64,
     pub comment_id: u64,
@@ -558,6 +484,7 @@ fn record_status_name(status: RecordStatus) -> String {
     .into()
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct EditRecordRequest {
     pub id: u64,
     pub body: String,
@@ -580,6 +507,7 @@ pub struct ReopenRecordRequest {
 /// `waits-for` is the only prerequisite kind; `builds-on`, `depends-on` and
 /// `ordering-only-depends-on` are refused with an error naming `waits-for`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct RelateRecordRequest {
     pub from_id: u64,
     pub to_id: u64,
@@ -605,11 +533,10 @@ pub struct RecordResponse {
     /// How many Findings are Open; present on `show` and `done`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_findings: Option<u64>,
-    pub workspace_id: String,
     pub id: u64,
     pub record_type: String,
     pub body: String,
-    pub project_scope: ProjectScopeRequest,
+    pub project_scope: Vec<String>,
     pub status: String,
     pub completion_resolution: Option<String>,
     pub relationships: Vec<RecordRelationshipResponse>,
@@ -622,13 +549,10 @@ impl From<Record> for RecordResponse {
             forced_completion: None,
             checks: None,
             open_findings: None,
-            workspace_id: record.workspace_id,
             id: record.id,
             record_type: record.record_type.as_str().into(),
             body: record.body,
-            project_scope: ProjectScopeRequest {
-                project_slugs: record.project_slugs,
-            },
+            project_scope: record.project_scope.into_iter().map(Into::into).collect(),
             status: record_status_name(record.status),
             completion_resolution: record.completion_resolution,
             relationships: record

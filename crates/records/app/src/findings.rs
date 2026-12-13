@@ -118,7 +118,7 @@ impl Application {
     /// Raise a Finding on any Record, at any status.
     ///
     /// # Errors
-    /// Rejects invalid input, a Record outside the Workspace or storage failures.
+    /// Rejects invalid input, a missing Record or storage failures.
     pub fn raise_finding(
         &self,
         record: u64,
@@ -145,7 +145,7 @@ impl Application {
     /// A Record's Findings, newest first, each with its activities.
     ///
     /// # Errors
-    /// Rejects a Record outside the Workspace or storage failures.
+    /// Rejects a missing Record or storage failures.
     pub fn list_findings(
         &self,
         record: u64,
@@ -161,7 +161,7 @@ impl Application {
     /// The open Finding count and the current verdict per Check name.
     ///
     /// # Errors
-    /// Rejects a Record outside the Workspace or storage failures.
+    /// Rejects a missing Record or storage failures.
     pub fn record_notes(&self, record: u64) -> Result<RecordNotes, RegistrationError> {
         Ok(RecordNotes {
             open_findings: self

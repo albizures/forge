@@ -1,11 +1,11 @@
 ---
 name: forge-workspaces
-description: Make, inspect and remove Managed Worktrees of a Workspace's Projects through the forge-workspaces CLI. Use when asked to create a worktree for some work, to find which Workspace, Project or worktree the current folder is in, to check whether a worktree can be removed and remove it, or to check that forge-workspaces and forge-records agree on this machine's Workspaces and Projects.
+description: Register Projects, and make, inspect and remove their Managed Worktrees, through the forge-workspaces CLI. Use when asked to create a worktree for some work, to find which Workspace, Project or worktree the current folder is in, to register a repository as a Project, to check whether a worktree can be removed and remove it, or to check that forge-workspaces and forge-records, used together, agree on their Projects.
 ---
 
 # forge-workspaces
 
-forge-workspaces knows the Workspaces on this machine, the Projects in each Workspace Root, and the Managed Worktrees made from each Project's Repository at `<workspace-root>/.forge-workspaces/<slug>/<worktree-id>`. It knows nothing of Records, Tasks or what a branch is for: the caller names every Worktree Id and branch. For flags, add `--help` to a command.
+forge-workspaces knows the Workspaces on this machine, which Repository under each Workspace Root belongs to which Project, and the Managed Worktrees made from those Repositories at `<workspace-root>/.forge-workspaces/<project-id>/<worktree-id>`. It knows nothing of Records, Tasks or what a branch is for: the caller names every Worktree Id and branch. For flags, add `--help` to a command.
 
 Every command takes `--json` and then prints one JSON object on standard output. Read it by key.
 
@@ -15,25 +15,57 @@ Every command takes `--json` and then prints one JSON object on standard output.
 forge-workspaces here --json
 ```
 
-- It names the `workspace`, plus the `project` inside a Repository and the `worktree` inside a Managed Worktree, whose `.worktree.id` is the Worktree Id.
+- It names the `workspace`, plus the `project` inside a Repository and the `worktree` inside a Managed Worktree. `.project.id` is the Project Id and `.worktree.id` the Worktree Id.
+- No `project`: the folder is in the Workspace but in no linked Repository, as at its root. See [Choose the Project](#choose-the-project).
 - `not-in-workspace`: the folder is outside every Workspace Root. Ask which Workspace is meant; don't guess.
 - A Worktree Id means only what its caller chose. The `forge-records` skill uses a Task's Record Identifier as the Worktree Id, so follow that skill to get from a worktree to its Task.
 
 ## Choose the Project
 
-Commands on a Project take a Slug (`forge`) or a Project Reference (`factory/forge`).
+A Project Id, such as `forge`, names the same Project in every Workspace. Each Workspace may link it to one Repository of its own, with its own Setup Hook and Managed Worktrees. Only `--workspace` names a Workspace: `factory/forge` is refused with `invalid-id`.
 
-- Inside a Workspace Root, a bare Slug is that Workspace's Project. A reference or `--workspace` naming another Workspace is refused with `other-workspace`: work on another Workspace from outside every root, or ask.
-- Outside every root, give a Project Reference or `--workspace`. A bare Slug is refused with `no-workspace`.
-- `selector-conflict`: `--workspace` and the reference name different Workspaces.
+- Inside a Workspace Root, a Project Id means that Workspace's Project Link. `--workspace` naming another Workspace is refused with `other-workspace`: work on another Workspace from outside every root, or ask.
+- Outside every root, a Project Id is enough when only one Workspace links the Project. `ambiguous-workspace`: several link it, and the message lists them. Choose with `--workspace` if your work says which one is meant, else ask.
+- `no-workspace`: outside every root, `project add` and a command that names no Project, such as `project list`, need `--workspace`.
+- `project list --all-workspaces` shows every Project Link on this machine from any folder, and only reads.
 
 ```sh
 forge-workspaces project list --json
-forge-workspaces project info factory/forge --json
+forge-workspaces project list --all-workspaces --json
+forge-workspaces project info forge --json
 forge-workspaces worktree list --workspace factory --project forge --json
 ```
 
-`project info` shows the Repository path, the Setup Hook and `facts`. `repository-missing` among the facts means no worktree can be made from it: tell the Operator. `unknown-project` means it isn't registered: ask, don't register it.
+`project info` shows the Repository path, the Setup Hook, `facts` and `other_workspaces`, the other Workspaces that link the Project. `repository-missing` among the facts means no worktree can be made from it: tell the Operator. `unknown-project` means this Workspace doesn't link it, though another may: look with `--all-workspaces`, then [register it](#register-a-project) if it belongs here.
+
+## Register a Project
+
+You may register a Project whose id the user confirmed.
+
+1. **Propose an id.** Read `forge-workspaces project list --all-workspaces --json`, and the Projects of each other Tool the user uses Projects with. If one of them is this Project, propose its id. Else propose a short unused one, such as `forge`: it can never be renamed, and two Projects under one id become one.
+2. **Get it confirmed.** Ask the user to confirm the id, the Repository and, unless you know, which Tools they use Projects with. An installed Tool isn't necessarily one of them.
+3. **Run `project add` in each of those Tools**, and only those. Here it takes the id and the Repository's top level, from inside the Workspace Root, or from outside every root with `--workspace`:
+
+   ```sh
+   forge-workspaces project add forge /home/me/work/factory/forge --json
+   ```
+
+   In forge-records it is `forge-records project add <project-id>`. For any other Tool, follow its own skill.
+
+Done when every Tool named in step 2 lists the id.
+
+- Repeating the same add is safe (`added: false`). After a failure, fix the cause and repeat it.
+- `project-exists`: the id is linked here already, to another Repository or with a Setup Hook. `repository-registered`: the Repository already belongs to another Project. Either way look with `project list`: use what is registered if it is right, else ask.
+- `other_workspaces` in the answer names the other Workspaces that link this id. If you didn't expect any, tell the user: they may be two different Projects under one id.
+- Add without a Setup Hook: setting one is the Operator's.
+
+To offer Projects for registering, list the repositories under the Workspace Root and leave out the linked ones:
+
+```sh
+find /home/me/work/factory -name .forge-workspaces -prune -o -name .git -type d -print -prune
+```
+
+A repository that no Project links is not a fault.
 
 ## Create a Managed Worktree
 
@@ -119,17 +151,18 @@ A failure prints `forge-workspaces: <word>: <message>` on standard error, maybe 
 
 ## Drift check
 
-forge-workspaces and forge-records name the same Workspaces and Projects by convention only, and neither reads the other. When the Operator asks, and after a Workspace or Project was registered or moved, check that they agree by following [DRIFT-CHECK.md](DRIFT-CHECK.md). Never run it at session start. It only reports: every fix is the Operator's.
+forge-workspaces and forge-records name the same Projects by convention only, and neither reads the other. Only when the user says they use both together (ask if you don't know), check that their Projects agree by following [DRIFT-CHECK.md](DRIFT-CHECK.md): when the Operator asks, or after a Project was added, changed or removed in either. Never run it at session start.
 
 ## Left to the Operator
 
 Ask the Operator, naming the command, rather than running any of these:
 
-- registering, moving or removing Workspaces and Projects, such as `forge-workspaces project add <slug> <path>`;
-- setting or clearing a Setup Hook, with `forge-workspaces project edit <slug> --setup-hook <command>` or `--clear-setup-hook`;
-- forced removal, `forge-workspaces worktree remove <slug> <worktree-id> --force`;
-- adopting a worktree made by hand or lost from the database, `forge-workspaces worktree recover <slug> <worktree-id>`;
-- fixing what the [drift check](DRIFT-CHECK.md) finds;
+- moving or removing a Project, `forge-workspaces project move <project-id> <path>` or `forge-workspaces project remove <project-id>`;
+- everything that changes a Workspace: `workspace add`, `workspace move` and `workspace remove`;
+- setting or clearing a Setup Hook, with `forge-workspaces project edit <project-id> --setup-hook <command>` or `--clear-setup-hook`;
+- forced removal, `forge-workspaces worktree remove <project-id> <worktree-id> --force`;
+- adopting a worktree made by hand or lost from the database, `forge-workspaces worktree recover <project-id> <worktree-id>`;
+- fixing what the [drift check](DRIFT-CHECK.md) finds, except adding a confirmed id that forge-records lacks;
 - starting, stopping and upgrading the daemon, through forgeup.
 
 If a command you need is missing, report the gap rather than inventing one.

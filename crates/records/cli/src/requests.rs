@@ -1,15 +1,15 @@
 //! The typed calls the commands make, and how their answers are shown to people.
 use crate::{
+    client::Client,
     failure::{Failure, from_call},
-    record_selection::{RecordEndpoint, record_client},
 };
 
 use forge_records_rpc::{
     AddRecordCommentRequest, DeleteRecordCommentRequest, DoneRecordRequest, EditRecordRequest,
     ListRecordCommentsResponse, ListRecordUpdatesResponse, ListRecordsRequest, ListRecordsResponse,
     OpenGrillingUnderWayfinderRequest, OpenRecordRequest, OpenSpecRequest, OpenTaskRequest,
-    OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest, OpenWayfinderRequest,
-    ProjectScopeRequest, RecordIdRequest, RecordResponse, RelateRecordRequest,
+    OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest, OpenWayfinderRequest, RecordApiClient,
+    RecordIdRequest, RecordResponse, RelateRecordRequest, ScopeFilter,
 };
 
 /// Opens a generic Record through the daemon.
@@ -18,15 +18,15 @@ use forge_records_rpc::{
 ///
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_open_record(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     body: &str,
-    project_slugs: Vec<String>,
+    project_scope: Vec<String>,
     generated_by_ids: Vec<u64>,
 ) -> Result<RecordResponse, Failure> {
-    record_client(endpoint)
+    client
         .open(OpenRecordRequest {
             body: body.into(),
-            project_scope: ProjectScopeRequest { project_slugs },
+            project_scope,
             generated_by_ids,
         })
         .await
@@ -40,19 +40,19 @@ pub(crate) fn render_record_opened(record: &RecordResponse) -> String {
     )
 }
 
-/// Opens a Workspace-owned Initiative through the daemon.
+/// Opens an Initiative through the daemon.
 /// # Errors
-/// Returns selection, endpoint or validation errors.
+/// Returns endpoint or validation errors.
 pub(crate) async fn request_open_initiative(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     body: &str,
-    project_slugs: Vec<String>,
+    project_scope: Vec<String>,
     generated_by_ids: Vec<u64>,
 ) -> Result<RecordResponse, Failure> {
-    record_client(endpoint)
+    client
         .open_initiative(OpenRecordRequest {
             body: body.into(),
-            project_scope: ProjectScopeRequest { project_slugs },
+            project_scope,
             generated_by_ids,
         })
         .await
@@ -61,15 +61,17 @@ pub(crate) async fn request_open_initiative(
 
 /// Lists workflow readiness without requiring provider configuration.
 /// # Errors
-/// Returns selection, endpoint or validation errors.
+/// Returns endpoint or validation errors.
 pub(crate) async fn request_ready_records(
-    endpoint: &RecordEndpoint,
+    client: &Client,
+    scope: Option<ScopeFilter>,
     planning: bool,
     include_hitl: bool,
     blocked: bool,
 ) -> Result<forge_records_rpc::ReadyRecordsResponse, Failure> {
-    record_client(endpoint)
+    client
         .ready(forge_records_rpc::ReadyRecordsRequest {
+            scope,
             planning,
             include_hitl,
             blocked,
@@ -84,15 +86,15 @@ pub(crate) async fn request_ready_records(
 ///
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_open_spec(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     body: &str,
-    project_slug: String,
+    project: String,
     generated_by_ids: Vec<u64>,
 ) -> Result<RecordResponse, Failure> {
-    record_client(endpoint)
+    client
         .open_spec(OpenSpecRequest {
             body: body.into(),
-            project_slug,
+            project,
             generated_by_ids,
         })
         .await
@@ -105,15 +107,15 @@ pub(crate) async fn request_open_spec(
 ///
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_open_wayfinder(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     body: &str,
-    project_slugs: Vec<String>,
+    project_scope: Vec<String>,
     generated_by_ids: Vec<u64>,
 ) -> Result<RecordResponse, Failure> {
-    record_client(endpoint)
+    client
         .open_wayfinder(OpenWayfinderRequest {
             body: body.into(),
-            project_scope: ProjectScopeRequest { project_slugs },
+            project_scope,
             generated_by_ids,
         })
         .await
@@ -126,15 +128,15 @@ pub(crate) async fn request_open_wayfinder(
 ///
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_open_task(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     body: &str,
-    project_slug: Option<String>,
+    project: Option<String>,
     generated_by_ids: Vec<u64>,
 ) -> Result<RecordResponse, Failure> {
-    record_client(endpoint)
+    client
         .open_task(OpenTaskRequest {
             body: body.into(),
-            project_slug,
+            project,
             generated_by_ids,
         })
         .await
@@ -147,12 +149,12 @@ pub(crate) async fn request_open_task(
 ///
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_open_task_under_spec(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     body: &str,
     spec_id: u64,
     generated_by_ids: Vec<u64>,
 ) -> Result<RecordResponse, Failure> {
-    record_client(endpoint)
+    client
         .open_task_under_spec(OpenTaskUnderSpecRequest {
             body: body.into(),
             spec_id,
@@ -168,17 +170,17 @@ pub(crate) async fn request_open_task_under_spec(
 ///
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_open_task_under_wayfinder(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     body: &str,
     wayfinder_id: u64,
-    project_slug: Option<String>,
+    project: Option<String>,
     generated_by_ids: Vec<u64>,
 ) -> Result<RecordResponse, Failure> {
-    record_client(endpoint)
+    client
         .open_task_under_wayfinder(OpenTaskUnderWayfinderRequest {
             body: body.into(),
             wayfinder_id,
-            project_slug,
+            project,
             generated_by_ids,
         })
         .await
@@ -191,17 +193,17 @@ pub(crate) async fn request_open_task_under_wayfinder(
 ///
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_open_grilling_under_wayfinder(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     body: &str,
     wayfinder_id: u64,
-    project_slugs: Option<Vec<String>>,
+    project_scope: Option<Vec<String>>,
     generated_by_ids: Vec<u64>,
 ) -> Result<RecordResponse, Failure> {
-    record_client(endpoint)
+    client
         .open_grilling_under_wayfinder(OpenGrillingUnderWayfinderRequest {
             body: body.into(),
             wayfinder_id,
-            project_scope: project_slugs.map(|project_slugs| ProjectScopeRequest { project_slugs }),
+            project_scope,
             generated_by_ids,
         })
         .await
@@ -214,14 +216,14 @@ pub(crate) async fn request_open_grilling_under_wayfinder(
 ///
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_list_records(
-    endpoint: &RecordEndpoint,
-    project_slug: Option<String>,
+    client: &Client,
+    scope: Option<ScopeFilter>,
     status: Option<String>,
     record_type: Option<String>,
 ) -> Result<ListRecordsResponse, Failure> {
-    record_client(endpoint)
+    client
         .list(ListRecordsRequest {
-            project_slug,
+            scope,
             status,
             record_type,
         })
@@ -232,13 +234,13 @@ pub(crate) async fn request_list_records(
 /// Adds a Check to any Record.
 ///
 /// # Errors
-/// Returns endpoint, Workspace selection or validation errors.
+/// Returns endpoint or validation errors.
 pub(crate) async fn request_check_add(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     record: u64,
     check: forge_records_rpc::NewCheck,
 ) -> Result<forge_records_rpc::Check, Failure> {
-    record_client(endpoint)
+    client
         .check_add(forge_records_rpc::CheckAddRequest { record, check })
         .await
         .map_err(from_call)
@@ -248,10 +250,10 @@ pub(crate) async fn request_check_add(
 /// # Errors
 /// Returns endpoint, missing or migrated Check errors.
 pub(crate) async fn request_check_delete(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     id: u64,
 ) -> Result<forge_records_rpc::Check, Failure> {
-    record_client(endpoint)
+    client
         .check_delete(forge_records_rpc::NoteIdRequest { id })
         .await
         .map_err(from_call)
@@ -259,12 +261,12 @@ pub(crate) async fn request_check_delete(
 /// Lists a Record's Checks, newest first.
 ///
 /// # Errors
-/// Returns endpoint or Workspace selection errors.
+/// Returns endpoint or daemon validation errors.
 pub(crate) async fn request_check_list(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     record: u64,
 ) -> Result<Vec<forge_records_rpc::Check>, Failure> {
-    record_client(endpoint)
+    client
         .check_list(forge_records_rpc::CheckListRequest { record })
         .await
         .map_err(from_call)
@@ -272,13 +274,13 @@ pub(crate) async fn request_check_list(
 /// Raises a Finding on any Record.
 ///
 /// # Errors
-/// Returns endpoint, Workspace selection or validation errors.
+/// Returns endpoint or validation errors.
 pub(crate) async fn request_finding_raise(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     record: u64,
     note: forge_records_rpc::FindingNote,
 ) -> Result<forge_records_rpc::Finding, Failure> {
-    record_client(endpoint)
+    client
         .finding_raise(forge_records_rpc::FindingRaiseRequest { record, note })
         .await
         .map_err(from_call)
@@ -288,12 +290,11 @@ pub(crate) async fn request_finding_raise(
 /// # Errors
 /// Returns endpoint, validation or state errors.
 pub(crate) async fn request_finding_change(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     id: u64,
     to: forge_records_rpc::FindingState,
     note: forge_records_rpc::FindingNote,
 ) -> Result<forge_records_rpc::Finding, Failure> {
-    let client = record_client(endpoint);
     let request = forge_records_rpc::FindingChangeRequest { id, note };
     match to {
         forge_records_rpc::FindingState::Resolved => {
@@ -307,13 +308,13 @@ pub(crate) async fn request_finding_change(
 /// Lists a Record's Findings with their activities, newest first.
 ///
 /// # Errors
-/// Returns endpoint or Workspace selection errors.
+/// Returns endpoint or daemon validation errors.
 pub(crate) async fn request_finding_list(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     record: u64,
     open: bool,
 ) -> Result<Vec<forge_records_rpc::Finding>, Failure> {
-    record_client(endpoint)
+    client
         .finding_list(forge_records_rpc::FindingListRequest { record, open })
         .await
         .map_err(from_call)
@@ -325,23 +326,20 @@ pub(crate) async fn request_finding_list(
 ///
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_show_record(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     id: u64,
 ) -> Result<RecordResponse, Failure> {
-    record_client(endpoint)
-        .show(RecordIdRequest { id })
-        .await
-        .map_err(from_call)
+    client.show(RecordIdRequest { id }).await.map_err(from_call)
 }
 /// # Errors
 ///
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_edit_record(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     id: u64,
     body: &str,
 ) -> Result<RecordResponse, Failure> {
-    record_client(endpoint)
+    client
         .edit(EditRecordRequest {
             id,
             body: body.into(),
@@ -352,10 +350,10 @@ pub(crate) async fn request_edit_record(
 /// # Errors
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_start_record(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     id: u64,
 ) -> Result<RecordResponse, Failure> {
-    record_client(endpoint)
+    client
         .start(RecordIdRequest { id })
         .await
         .map_err(from_call)
@@ -366,11 +364,11 @@ pub(crate) async fn request_start_record(
 ///
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_done_record(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     id: u64,
     completion_resolution: Option<String>,
 ) -> Result<RecordResponse, Failure> {
-    record_client(endpoint)
+    client
         .done(DoneRecordRequest {
             id,
             completion_resolution,
@@ -384,11 +382,11 @@ pub(crate) async fn request_done_record(
 ///
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_reopen_record(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     id: u64,
     message: String,
 ) -> Result<RecordResponse, Failure> {
-    record_client(endpoint)
+    client
         .reopen(forge_records_rpc::ReopenRecordRequest { id, message })
         .await
         .map_err(from_call)
@@ -399,12 +397,12 @@ pub(crate) async fn request_reopen_record(
 ///
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_relate_record(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     from_id: u64,
     to_id: u64,
     kind: String,
 ) -> Result<RecordResponse, Failure> {
-    record_client(endpoint)
+    client
         .relate(RelateRecordRequest {
             from_id,
             to_id,
@@ -419,12 +417,12 @@ pub(crate) async fn request_relate_record(
 ///
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_unrelate_record(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     from_id: u64,
     to_id: u64,
     kind: String,
 ) -> Result<RecordResponse, Failure> {
-    record_client(endpoint)
+    client
         .unrelate(RelateRecordRequest {
             from_id,
             to_id,
@@ -439,12 +437,12 @@ pub(crate) async fn request_unrelate_record(
 ///
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_add_record_comment(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     record_id: u64,
     body: &str,
     author: Option<String>,
 ) -> Result<forge_records_rpc::RecordCommentResponse, Failure> {
-    record_client(endpoint)
+    client
         .comment(AddRecordCommentRequest {
             record_id,
             body: body.into(),
@@ -456,10 +454,10 @@ pub(crate) async fn request_add_record_comment(
 /// # Errors
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_record_comments(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     id: u64,
 ) -> Result<ListRecordCommentsResponse, Failure> {
-    record_client(endpoint)
+    client
         .comments(RecordIdRequest { id })
         .await
         .map_err(from_call)
@@ -467,11 +465,11 @@ pub(crate) async fn request_record_comments(
 /// # Errors
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_delete_record_comment(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     record_id: u64,
     comment_id: u64,
 ) -> Result<(), Failure> {
-    record_client(endpoint)
+    client
         .comment_delete(DeleteRecordCommentRequest {
             record_id,
             comment_id,
@@ -482,10 +480,10 @@ pub(crate) async fn request_delete_record_comment(
 /// # Errors
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_record_updates(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     id: u64,
 ) -> Result<ListRecordUpdatesResponse, Failure> {
-    record_client(endpoint)
+    client
         .updates(RecordIdRequest { id })
         .await
         .map_err(from_call)
@@ -724,13 +722,10 @@ mod tests {
                 forced_completion: None,
                 checks: None,
                 open_findings: None,
-                workspace_id: "test".into(),
                 id: 4,
                 record_type: "generic".into(),
                 body: "body".into(),
-                project_scope: ProjectScopeRequest {
-                    project_slugs: vec![],
-                },
+                project_scope: vec![],
                 status: "open".into(),
                 completion_resolution: None,
                 relationships: vec![],
@@ -771,13 +766,10 @@ mod tests {
                 forced_completion: None,
                 checks: None,
                 open_findings: None,
-                workspace_id: "test".into(),
                 id: 4,
                 record_type: "generic".into(),
                 body: "body".into(),
-                project_scope: ProjectScopeRequest {
-                    project_slugs: vec![]
-                },
+                project_scope: vec![],
                 status: "open".into(),
                 completion_resolution: None,
                 relationships: vec![],

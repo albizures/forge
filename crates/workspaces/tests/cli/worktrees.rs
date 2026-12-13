@@ -16,8 +16,8 @@ fn factory(world: &World) -> (PathBuf, PathBuf) {
     (root, forge)
 }
 
-fn worktree_path(root: &Path, slug: &str, id: &str) -> PathBuf {
-    root.join(".forge-workspaces").join(slug).join(id)
+fn worktree_path(root: &Path, project: &str, id: &str) -> PathBuf {
+    root.join(".forge-workspaces").join(project).join(id)
 }
 
 #[test]
@@ -40,9 +40,8 @@ fn a_new_branch_from_a_base_makes_a_ready_linked_worktree_at_the_fixed_path() {
         created,
         json!({
             "worktree": {
-                "project": "factory/forge",
+                "project": "forge",
                 "workspace": "factory",
-                "slug": "forge",
                 "id": "t1",
                 "path": arg(&path),
                 "state": "ready",
@@ -82,7 +81,7 @@ fn an_existing_branch_is_checked_out_as_it_is() {
     assert_eq!(
         created.ok(),
         format!(
-            "created Managed Worktree factory/forge t2 at {} on branch old\n",
+            "created Managed Worktree forge t2 at {} on branch old\n",
             arg(&worktree_path(&root, "forge", "t2"))
         )
     );
@@ -145,7 +144,7 @@ fn create_is_refused_for_a_project_whose_repository_is_missing() {
     assert_eq!(
         message,
         format!(
-            "the Repository of the Project factory/forge is missing from {}, so no Managed Worktree can be made from it.",
+            "the Repository of the Project forge is missing from {}, so no Managed Worktree can be made from it.",
             arg(&forge)
         )
     );
@@ -171,7 +170,7 @@ fn a_failed_git_step_surfaces_gits_own_text() {
         ])
         .refused_json(1, "git-failed");
     assert!(
-        message.starts_with("git could not make the Managed Worktree factory/forge t1. git said: "),
+        message.starts_with("git could not make the Managed Worktree forge t1. git said: "),
         "{message}"
     );
     assert!(message.contains("no-such-commit"), "{message}");
@@ -206,7 +205,7 @@ fn rerunning_create_returns_a_ready_worktree_unchanged_unless_the_branch_differs
             .run(&["worktree", "create", "forge", "t1", "--branch", "b1"])
             .ok(),
         format!(
-            "Managed Worktree factory/forge t1 already exists at {} on branch b1\n",
+            "Managed Worktree forge t1 already exists at {} on branch b1\n",
             arg(&path)
         )
     );
@@ -220,7 +219,7 @@ fn rerunning_create_returns_a_ready_worktree_unchanged_unless_the_branch_differs
                 "worktree", "create", "forge", "t1", "--branch", "b2", "--base", "main", "--json"
             ])
             .refused_json(1, "branch-mismatch"),
-        "the Managed Worktree factory/forge t1 has the branch b1 at its HEAD, not b2."
+        "the Managed Worktree forge t1 has the branch b1 at its HEAD, not b2."
     );
     // The branch exists, so --base is refused even on a rerun.
     person
@@ -395,10 +394,29 @@ fn pushed_or_not(pushed: bool) -> serde_json::Value {
 }
 
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one scenario: three worktrees seen through info and list"
-)]
+fn a_workspace_without_managed_worktrees_says_how_to_create_one_from_any_folder() {
+    let world = World::new();
+    let root = world.workspace("factory");
+    for said in [
+        world
+            .person()
+            .in_directory(&root)
+            .run(&["worktree", "list"])
+            .ok(),
+        world
+            .person()
+            .run(&["worktree", "list", "--workspace", "factory"])
+            .ok(),
+    ] {
+        assert_eq!(
+            said,
+            "Workspace factory has no Managed Worktrees here. Create one with forge-workspaces \
+             worktree create <project-id> <worktree-id> --branch <branch> --workspace factory.\n"
+        );
+    }
+}
+
+#[test]
 fn info_and_list_read_the_branch_live_and_list_filters_by_project() {
     let world = World::new();
     let (root, _) = factory(&world);
@@ -426,16 +444,15 @@ fn info_and_list_read_the_branch_live_and_list_filters_by_project() {
         &worktree_path(&root, "forge", "t2"),
         &["switch", "-q", "--detach"],
     );
-    let entry = |slug: &str, id: &str, branch: Option<&str>| {
+    let entry = |project: &str, id: &str, branch: Option<&str>| {
         json!({
-            "project": format!("factory/{slug}"),
+            "project": project,
             "workspace": "factory",
-            "slug": slug,
             "id": id,
-            "path": arg(&worktree_path(&root, slug, id)),
+            "path": arg(&worktree_path(&root, project, id)),
             "state": "ready",
             "branch": branch,
-            "safety": pushed_or_not(slug == "forge"),
+            "safety": pushed_or_not(project == "forge"),
         })
     };
     assert_eq!(
@@ -443,11 +460,10 @@ fn info_and_list_read_the_branch_live_and_list_filters_by_project() {
         json!({"worktree": entry("forge", "t1", Some("by-hand"))})
     );
     assert_eq!(
-        person
-            .run(&["worktree", "info", "factory/forge", "t2"])
-            .ok(),
+        person.run(&["worktree", "info", "forge", "t2"]).ok(),
         format!(
-            "project      factory/forge\n\
+            "project      forge\n\
+             workspace    factory\n\
              worktree id  t2\n\
              path         {}\n\
              state        ready\n\
@@ -468,10 +484,10 @@ fn info_and_list_read_the_branch_live_and_list_filters_by_project() {
         person.json(&["worktree", "list", "--project", "tools"]),
         json!({"workspace": "factory", "worktrees": [entry("tools", "t1", Some("tools-t1"))]})
     );
-    // From outside every root, with a Project Reference or --workspace.
+    // From outside every root, with a Project Id or --workspace.
     let outside = world.person();
     assert_eq!(
-        outside.json(&["worktree", "list", "--project", "factory/tools"])["worktrees"],
+        outside.json(&["worktree", "list", "--project", "tools"])["worktrees"],
         json!([entry("tools", "t1", Some("tools-t1"))])
     );
     assert_eq!(
@@ -492,7 +508,7 @@ fn info_and_list_read_the_branch_live_and_list_filters_by_project() {
         ["PROJECT", "WORKTREE", "STATE", "BRANCH", "SAFETY", "PATH"]
     );
     assert!(
-        listed.contains("factory/forge  t2        ready  (none)"),
+        listed.contains("forge    t2        ready  (none)"),
         "{listed}"
     );
     // The real count of each Project's Managed Worktrees.
@@ -515,8 +531,8 @@ fn info_of_a_worktree_id_the_project_lacks_is_refused() {
         person
             .run(&["worktree", "info", "forge", "t9"])
             .refused(1, "unknown-worktree"),
-        "the Project factory/forge has no Managed Worktree t9.\n\
-         hint: forge-workspaces worktree list --project factory/forge\n"
+        "the Project forge has no Managed Worktree t9.\n\
+         hint: forge-workspaces worktree list --project forge --workspace factory\n"
     );
     person
         .run(&["worktree", "info", "nope", "t9", "--json"])

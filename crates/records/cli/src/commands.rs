@@ -3,7 +3,6 @@ mod checkout;
 mod help;
 mod notes;
 mod projects;
-mod workspaces;
 
 pub(crate) use help::recursive as recursive_help;
 
@@ -23,34 +22,28 @@ use crate::{
     },
 };
 use clap::{Args, Parser, Subcommand};
+use forge_records_rpc::ScopeFilter;
 use serde_json::json;
 use std::io::Read;
 
 #[derive(Debug, Parser)]
 #[command(
     name = "forge-records",
-    about = "Records the work of Workspaces: Specs, Tasks and the other Records, through the forge-records daemon.",
-    after_long_help = "Every command that works in a Workspace chooses it on this side, before calling the daemon: --workspace, else the Workspace of a qualified Project Reference <workspace>/<slug>, else the nearest .forge-records Workspace Marker at or above the current directory (see forge-records workspace link). --workspace and a Project Reference that disagree are refused; a marker always gives way. Selection is routing, not authentication."
+    about = "Tracks work on one board: Specs, Tasks and the other Records, through the forge-records daemon.",
+    after_long_help = "One daemon serves one board, the same from every folder. A Record, Check or Finding is found by its id, and a Project is named by its Project Id, such as forge. Nothing is worked out from the current directory except the default folder of checkout set. Commands that open a Record by scope take --project or --no-projects; record list and ready cover the whole board, unless filtered by one of the two."
 )]
 pub(crate) struct Cli {
     /// Print the result, or the failure, as one JSON object on standard output
     #[arg(long, global = true)]
     pub(crate) json: bool,
-    /// The Workspace Id to work in; overrides a Project Reference's and the Workspace Marker's.
-    #[arg(long, global = true)]
-    pub(crate) workspace: Option<String>,
     #[command(subcommand)]
     pub(crate) command: Command,
 }
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
-    /// Register Workspaces by id, and link folders to them with Workspace Markers.
-    Workspace(workspaces::WorkspaceArgs),
-    /// Manage the selected Workspace's Projects: Slugs with optional Remote URLs.
+    /// Manage Projects: Project Ids with optional Remote URLs.
     Project(projects::ProjectArgs),
-    /// Show the selected Workspace, where it was chosen from, and its Projects.
-    Here,
     /// Run the daemon, or show which one runs
     Daemon(DaemonArgs),
     /// The Tool Contract's commands, for forgeup
@@ -60,9 +53,9 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: RecordCommand,
     },
-    /// List workflow-ready work in the selected Workspace (no dispatch setup required).
+    /// List workflow-ready work: the Open Tasks that may start, and with flags other Records.
     Ready(ReadyRecordsArgs),
-    /// Manage Workspace-owned Initiatives.
+    /// Manage Initiatives.
     Initiative {
         #[command(subcommand)]
         command: InitiativeCommand,
@@ -92,12 +85,14 @@ pub(crate) enum Command {
 }
 #[derive(Debug, Subcommand)]
 pub(crate) enum InitiativeCommand {
-    /// Open an Initiative; Project scope may be empty or contain several Projects.
-    Open(OpenWayfinderArgs),
+    /// Open an Initiative in one or more Projects, or --no-projects.
+    Open(OpenScopedArgs),
 }
 #[derive(Args, Debug)]
 #[allow(clippy::struct_excessive_bools)] // Independent workflow and output switches, not state.
 pub(crate) struct ReadyRecordsArgs {
+    #[command(flatten)]
+    scope: ScopeFilterArgs,
     #[arg(long)]
     planning: bool,
     #[arg(long)]
@@ -112,8 +107,8 @@ pub(crate) enum SpecCommand {
 }
 #[derive(Debug, Subcommand)]
 pub(crate) enum WayfinderCommand {
-    /// Open a Wayfinder with zero or more Projects in the selected Workspace.
-    Open(OpenWayfinderArgs),
+    /// Open a Wayfinder in one or more Projects, or --no-projects.
+    Open(OpenScopedArgs),
 }
 #[derive(Debug, Subcommand)]
 pub(crate) enum GrillingCommand {
@@ -122,7 +117,7 @@ pub(crate) enum GrillingCommand {
 }
 #[derive(Debug, Subcommand)]
 pub(crate) enum TaskCommand {
-    /// Open a standalone Task with zero or one Project.
+    /// Open a standalone Task in one Project, or --no-projects.
     Open(OpenTaskArgs),
     /// Open a Task beneath a Spec, inheriting the Spec's Project Scope.
     UnderSpec(OpenTaskUnderSpecArgs),
@@ -141,11 +136,11 @@ pub(crate) enum RecordCommand {
         #[command(subcommand)]
         command: notes::CheckCommand,
     },
-    /// Open a Record with an explicit Project Scope. Use --no-projects for an empty scope.
-    Open(OpenRecordArgs),
+    /// Open a generic Record in one or more Projects, or --no-projects.
+    Open(OpenScopedArgs),
     /// Show a Record.
     Show(RecordIdArgs),
-    /// List Records by optional Project Scope membership and status.
+    /// List Records, optionally by Project Scope, status and Record Type.
     List(ListRecordsArgs),
     /// Edit a non-Done Record Body.
     Edit(EditRecordArgs),
@@ -168,11 +163,29 @@ pub(crate) enum RecordCommand {
     /// List a Record's Forge-authored Update Log newest first.
     Updates(RecordIdArgs),
 }
+/// The optional filter by Project Scope that listings share.
+#[derive(Args, Debug)]
+#[group(multiple = false)]
+pub(crate) struct ScopeFilterArgs {
+    /// Restrict results to Records whose Project Scope includes this Project.
+    #[arg(long, value_name = "PROJECT_ID")]
+    project: Option<String>,
+    /// Restrict results to Projectless Records, whose Project Scope is empty.
+    #[arg(long)]
+    no_projects: bool,
+}
+impl ScopeFilterArgs {
+    fn into_filter(self) -> Option<ScopeFilter> {
+        match self.project {
+            Some(project) => Some(ScopeFilter::Project(project)),
+            None => self.no_projects.then_some(ScopeFilter::NoProjects),
+        }
+    }
+}
 #[derive(Args, Debug)]
 pub(crate) struct ListRecordsArgs {
-    /// Restrict results to Records whose Project Scope includes this Project.
-    #[arg(long, value_name = "SLUG")]
-    project: Option<String>,
+    #[command(flatten)]
+    scope: ScopeFilterArgs,
     /// Restrict results to open, in-progress, or done Records.
     #[arg(long, value_parser = ["open", "in-progress", "done"])]
     status: Option<String>,
@@ -244,32 +257,24 @@ pub(crate) struct OpenSpecArgs {
     #[arg(long)]
     body: String,
     /// The Spec's required Project.
-    #[arg(long, value_name = "SLUG")]
+    #[arg(long, value_name = "PROJECT_ID")]
     project: String,
     /// Record that generated this Record. Repeat for multiple generators.
     #[arg(long = "generated-by", value_name = "ID")]
     generated_by_ids: Vec<u64>,
 }
 #[derive(Args, Debug)]
-pub(crate) struct OpenWayfinderArgs {
-    /// Markdown body, or - to read it from standard input.
-    #[arg(long)]
-    body: String,
-    /// A Project in the Wayfinder's immutable Project Scope.
-    #[arg(long = "project", value_name = "SLUG")]
-    project: Vec<String>,
-    /// Record that generated this Record. Repeat for multiple generators.
-    #[arg(long = "generated-by", value_name = "ID")]
-    generated_by_ids: Vec<u64>,
-}
-#[derive(Args, Debug)]
+#[command(group(clap::ArgGroup::new("scope").required(true).args(["project", "no_projects"])))]
 pub(crate) struct OpenTaskArgs {
     /// Markdown body, or - to read it from standard input.
     #[arg(long)]
     body: String,
-    /// The standalone Task's optional Project.
-    #[arg(long, value_name = "SLUG")]
+    /// The standalone Task's one Project, immutable once opened.
+    #[arg(long, value_name = "PROJECT_ID")]
     project: Option<String>,
+    /// Explicitly select no Project.
+    #[arg(long = "no-projects")]
+    no_projects: bool,
     /// Record that generated this Record. Repeat for multiple generators.
     #[arg(long = "generated-by", value_name = "ID")]
     generated_by_ids: Vec<u64>,
@@ -295,7 +300,7 @@ pub(crate) struct OpenGrillingUnderWayfinderArgs {
     #[arg(long)]
     wayfinder: u64,
     /// A Project in the Grilling's scope. Omit to inherit the whole Wayfinder scope.
-    #[arg(long = "project", value_name = "SLUG")]
+    #[arg(long = "project", value_name = "PROJECT_ID")]
     project: Option<Vec<String>>,
     /// Record that generated this Record. Repeat for multiple generators.
     #[arg(long = "generated-by", value_name = "ID")]
@@ -310,20 +315,21 @@ pub(crate) struct OpenTaskUnderWayfinderArgs {
     #[arg(long)]
     wayfinder: u64,
     /// The selected Project; inferred only for a single-Project Wayfinder.
-    #[arg(long, value_name = "SLUG")]
+    #[arg(long, value_name = "PROJECT_ID")]
     project: Option<String>,
     /// Record that generated this Record. Repeat for multiple generators.
     #[arg(long = "generated-by", value_name = "ID")]
     generated_by_ids: Vec<u64>,
 }
+/// What opens a Record with any number of Projects: a generic Record, a Wayfinder, an Initiative.
 #[derive(Args, Debug)]
 #[command(group(clap::ArgGroup::new("scope").required(true).args(["project", "no_projects"])))]
-pub(crate) struct OpenRecordArgs {
+pub(crate) struct OpenScopedArgs {
     /// Markdown body, or - to read it from standard input.
     #[arg(long)]
     body: String,
-    /// A Project in the Record's immutable Project Scope.
-    #[arg(long = "project", value_name = "SLUG")]
+    /// A Project in the Record's immutable Project Scope. Repeat for several.
+    #[arg(long = "project", value_name = "PROJECT_ID")]
     project: Vec<String>,
     /// Explicitly select no Projects.
     #[arg(long = "no-projects")]
@@ -336,9 +342,7 @@ pub(crate) struct OpenRecordArgs {
 /// Runs a command that talks to the daemon.
 pub(crate) async fn run(command: Command, caller: &mut Caller<'_>) -> Result<(), Failure> {
     match command {
-        Command::Workspace(args) => workspaces::run(args, caller).await,
         Command::Project(args) => projects::run(args, caller).await,
-        Command::Here => workspaces::here(caller).await,
         Command::Record { command } => run_record(command, caller).await,
         Command::Ready(args) => ready_records(args, caller).await,
         Command::Initiative {
@@ -346,7 +350,7 @@ pub(crate) async fn run(command: Command, caller: &mut Caller<'_>) -> Result<(),
         } => {
             let body = read_body(args.body)?;
             let record = request_open_initiative(
-                &caller.endpoint_for(&args.project)?,
+                &caller.client()?,
                 &body,
                 args.project,
                 args.generated_by_ids,
@@ -359,7 +363,7 @@ pub(crate) async fn run(command: Command, caller: &mut Caller<'_>) -> Result<(),
         } => {
             let body = read_body(args.body)?;
             let record = request_open_spec(
-                &caller.endpoint_for(&[&args.project])?,
+                &caller.client()?,
                 &body,
                 args.project,
                 args.generated_by_ids,
@@ -372,7 +376,7 @@ pub(crate) async fn run(command: Command, caller: &mut Caller<'_>) -> Result<(),
         } => {
             let body = read_body(args.body)?;
             let record = request_open_wayfinder(
-                &caller.endpoint_for(&args.project)?,
+                &caller.client()?,
                 &body,
                 args.project,
                 args.generated_by_ids,
@@ -385,7 +389,7 @@ pub(crate) async fn run(command: Command, caller: &mut Caller<'_>) -> Result<(),
         } => {
             let body = read_body(args.body)?;
             let record = request_open_grilling_under_wayfinder(
-                &caller.endpoint_for(args.project.as_deref().unwrap_or_default())?,
+                &caller.client()?,
                 &body,
                 args.wayfinder,
                 args.project,
@@ -407,18 +411,18 @@ async fn open_task(command: TaskCommand, caller: &mut Caller<'_>) -> Result<(), 
     let record = match command {
         TaskCommand::Open(args) => {
             let body = read_body(args.body)?;
-            let endpoint = caller.endpoint_for(args.project.as_slice())?;
-            request_open_task(&endpoint, &body, args.project, args.generated_by_ids).await?
+            let client = caller.client()?;
+            request_open_task(&client, &body, args.project, args.generated_by_ids).await?
         }
         TaskCommand::UnderSpec(args) => {
             let body = read_body(args.body)?;
-            let endpoint = caller.endpoint()?;
-            request_open_task_under_spec(&endpoint, &body, args.spec, args.generated_by_ids).await?
+            request_open_task_under_spec(&caller.client()?, &body, args.spec, args.generated_by_ids)
+                .await?
         }
         TaskCommand::UnderWayfinder(args) => {
             let body = read_body(args.body)?;
             request_open_task_under_wayfinder(
-                &caller.endpoint_for(args.project.as_slice())?,
+                &caller.client()?,
                 &body,
                 args.wayfinder,
                 args.project,
@@ -437,7 +441,7 @@ async fn run_record(command: RecordCommand, caller: &mut Caller<'_>) -> Result<(
         RecordCommand::Open(args) => {
             let body = read_body(args.body)?;
             let record = request_open_record(
-                &caller.endpoint_for(&args.project)?,
+                &caller.client()?,
                 &body,
                 args.project,
                 args.generated_by_ids,
@@ -448,8 +452,8 @@ async fn run_record(command: RecordCommand, caller: &mut Caller<'_>) -> Result<(
         RecordCommand::List(args) => {
             let status = args.status.map(|status| status.replace('-', "_"));
             let records = request_list_records(
-                &caller.endpoint_for(args.project.as_slice())?,
-                args.project,
+                &caller.client()?,
+                args.scope.into_filter(),
                 status,
                 args.record_type,
             )
@@ -457,19 +461,19 @@ async fn run_record(command: RecordCommand, caller: &mut Caller<'_>) -> Result<(
             caller.show(&records, || render_record_list(&records))
         }
         RecordCommand::Show(args) => {
-            let record = request_show_record(&caller.endpoint()?, args.id).await?;
+            let record = request_show_record(&caller.client()?, args.id).await?;
             shown(&record, caller)
         }
         RecordCommand::Edit(args) => {
-            let record = request_edit_record(&caller.endpoint()?, args.id, &args.body).await?;
+            let record = request_edit_record(&caller.client()?, args.id, &args.body).await?;
             shown(&record, caller)
         }
         RecordCommand::Start(args) => {
-            let record = request_start_record(&caller.endpoint()?, args.id).await?;
+            let record = request_start_record(&caller.client()?, args.id).await?;
             shown(&record, caller)
         }
         RecordCommand::Done(args) => {
-            let record = request_done_record(&caller.endpoint()?, args.id, args.message).await?;
+            let record = request_done_record(&caller.client()?, args.id, args.message).await?;
             shown(&record, caller)?;
             // One line about open Findings or failing Checks; stderr keeps JSON parseable.
             if let Some(line) = completion_notice(&record) {
@@ -478,33 +482,29 @@ async fn run_record(command: RecordCommand, caller: &mut Caller<'_>) -> Result<(
             Ok(())
         }
         RecordCommand::Reopen(args) => {
-            let record = request_reopen_record(&caller.endpoint()?, args.id, args.message).await?;
+            let record = request_reopen_record(&caller.client()?, args.id, args.message).await?;
             shown(&record, caller)
         }
         RecordCommand::Relate(args) => {
             let record =
-                request_relate_record(&caller.endpoint()?, args.from_id, args.to_id, args.kind)
+                request_relate_record(&caller.client()?, args.from_id, args.to_id, args.kind)
                     .await?;
             shown(&record, caller)
         }
         RecordCommand::Unrelate(args) => {
             let record =
-                request_unrelate_record(&caller.endpoint()?, args.from_id, args.to_id, args.kind)
+                request_unrelate_record(&caller.client()?, args.from_id, args.to_id, args.kind)
                     .await?;
             shown(&record, caller)
         }
         RecordCommand::Comment(args) => {
-            let comment = request_add_record_comment(
-                &caller.endpoint()?,
-                args.id,
-                &args.message,
-                args.author,
-            )
-            .await?;
+            let comment =
+                request_add_record_comment(&caller.client()?, args.id, &args.message, args.author)
+                    .await?;
             caller.show(&comment, || format!("Added Comment {}", comment.id))
         }
         RecordCommand::CommentDelete(args) => {
-            request_delete_record_comment(&caller.endpoint()?, args.record_id, args.comment_id)
+            request_delete_record_comment(&caller.client()?, args.record_id, args.comment_id)
                 .await?;
             caller.show(
                 &json!({"record_id": args.record_id, "comment_id": args.comment_id, "deleted": true}),
@@ -512,11 +512,11 @@ async fn run_record(command: RecordCommand, caller: &mut Caller<'_>) -> Result<(
             )
         }
         RecordCommand::Comments(args) => {
-            let comments = request_record_comments(&caller.endpoint()?, args.id).await?;
+            let comments = request_record_comments(&caller.client()?, args.id).await?;
             caller.show(&comments, || render_record_comments(&comments))
         }
         RecordCommand::Updates(args) => {
-            let updates = request_record_updates(&caller.endpoint()?, args.id).await?;
+            let updates = request_record_updates(&caller.client()?, args.id).await?;
             caller.show(&updates, || render_record_updates(&updates))
         }
     }
@@ -524,7 +524,8 @@ async fn run_record(command: RecordCommand, caller: &mut Caller<'_>) -> Result<(
 
 async fn ready_records(args: ReadyRecordsArgs, caller: &mut Caller<'_>) -> Result<(), Failure> {
     let response = request_ready_records(
-        &caller.endpoint()?,
+        &caller.client()?,
+        args.scope.into_filter(),
         args.planning,
         args.include_hitl,
         args.blocked,
@@ -913,12 +914,12 @@ mod tests {
             })
             .collect();
         for command in [
-            "here --json",
+            "project list",
             "record show",
             "record start",
             "record comment",
             "record done",
-            "ready --json",
+            "ready --project",
             "checkout set",
             "checkout clear",
             "record check",
@@ -940,29 +941,19 @@ mod tests {
     }
 
     #[test]
-    fn workspace_contract_is_visible_in_generated_help() {
+    fn the_board_and_project_ids_are_explained_in_generated_help() {
         use clap::CommandFactory;
         let mut command = Cli::command();
         let help = command.render_long_help().to_string();
-        for required in [
-            "--workspace, else",
-            ".forge-records Workspace Marker",
-            "not authentication",
-            "<workspace>/<slug>",
-        ] {
+        for required in ["one board", "Project Id", "current directory"] {
             assert!(help.contains(required), "missing {required}: {help}");
         }
         let help = command
-            .find_subcommand_mut("workspace")
+            .find_subcommand_mut("project")
             .unwrap()
             .render_long_help()
             .to_string();
-        for required in [
-            "Workspace Id and nothing else",
-            "never change",
-            "Markers never nest",
-            "never touches files",
-        ] {
+        for required in ["1 to 64 ASCII letters", "never change", "never checked"] {
             assert!(help.contains(required), "missing {required}: {help}");
         }
     }
@@ -974,12 +965,12 @@ mod tests {
                 .unwrap();
         assert_eq!(examples[0].words.last().unwrap(), "two words");
         for document in [
-            "```sh\nforge-records here",
+            "```sh\nforge-records ready",
             "```sh\nforge-records record comment 42 --message 'unclosed\n```",
             "```sh\nforge-records task open --body - <<EOF\n# Body\nEOF\n```",
-            "```sh\ncd /tmp && forge-records here\n```",
+            "```sh\ncd /tmp && forge-records ready\n```",
             "```sh\nforge-records record start <id>\n```",
-            "Run `forge-records\nhere`.",
+            "Run `forge-records\nready`.",
             "```sh\nforge-records record comment 42 --message \"two words\"\n```",
             "```sh\nforge-records record show $ID\n```",
             "```sh\nforge-records record show `id`\n```",
@@ -1006,7 +997,7 @@ mod tests {
              forge-records nonsense in another program's heredoc\n\
              END\n\
              # forge-records nonsense in a comment\n\
-             cargo run -p forge-records -- here\n\
+             cargo run -p forge-records -- ready\n\
              ```\n\
              ```text\n\
              forge-records nonsense in another language\n\
@@ -1027,7 +1018,7 @@ mod tests {
                     5,
                     "forge-records+task+open+--project+forge+--body+-".to_owned()
                 ),
-                (12, "forge-records+here".to_owned()),
+                (12, "forge-records+ready".to_owned()),
                 (20, "forge-records+ready".to_owned()),
             ]
         );
@@ -1095,7 +1086,8 @@ mod tests {
         };
         assert_eq!(args.project, ["alpha", "beta"]);
 
-        let cli = Cli::try_parse_from(["forge", "task", "open", "--body", "Task"]).unwrap();
+        let cli = Cli::try_parse_from(["forge", "task", "open", "--body", "Task", "--no-projects"])
+            .unwrap();
         let Command::Task {
             command: TaskCommand::Open(args),
         } = cli.command
@@ -1181,7 +1173,7 @@ mod tests {
         else {
             panic!("expected record list command");
         };
-        assert_eq!(args.project.as_deref(), Some("alpha"));
+        assert_eq!(args.scope.project.as_deref(), Some("alpha"));
         assert_eq!(args.status.as_deref(), Some("in-progress"));
         assert_eq!(args.record_type.as_deref(), Some("spec"));
         assert!(Cli::try_parse_from(["forge", "record", "list", "--type", "invalid"]).is_err());

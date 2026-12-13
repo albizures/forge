@@ -12,11 +12,8 @@ mod commands;
 mod daemon;
 mod failure;
 mod limits;
-mod marker;
 mod paths;
-mod record_selection;
 mod requests;
-mod selection;
 
 pub use client::Client;
 pub use daemon::{Restored, Server};
@@ -24,10 +21,12 @@ pub use failure::{Failure, NEEDS_OPERATOR, REFUSED, UNAVAILABLE, UNKNOWN, USAGE}
 pub use forge_records_rpc::{Build, PROTOCOL};
 pub use limits::Limits;
 
-use clap::{CommandFactory, FromArgMatches, error::ErrorKind};
+use clap::{
+    CommandFactory, FromArgMatches,
+    error::{ContextKind, ContextValue, ErrorKind},
+};
 use commands::{Cli, Command};
 use paths::Env;
-use record_selection::RecordEndpoint;
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
@@ -64,8 +63,6 @@ pub(crate) struct Caller<'a> {
     build: &'a Build,
     server: &'a dyn Server,
     json: bool,
-    /// `--workspace`, as given.
-    workspace: Option<String>,
     stdout: &'a mut dyn Write,
     stderr: &'a mut dyn Write,
 }
@@ -73,31 +70,6 @@ pub(crate) struct Caller<'a> {
 impl Caller<'_> {
     fn client(&self) -> Result<Client, Failure> {
         Client::new(self.env, self.limits, self.build)
-    }
-
-    /// Chooses the Workspace for a command naming `projects`, each a Project Reference or a
-    /// bare Slug.
-    fn select(&self, projects: &[&str]) -> Result<selection::Selected, Failure> {
-        selection::select(
-            self.workspace.as_deref(),
-            projects,
-            self.directory.as_deref(),
-        )
-    }
-
-    /// Where calls in the chosen Workspace go, for a command naming no Project.
-    fn endpoint(&self) -> Result<RecordEndpoint, Failure> {
-        self.endpoint_for::<&str>(&[])
-    }
-
-    /// Where calls in the chosen Workspace go, for a command naming `projects`.
-    fn endpoint_for<S: AsRef<str>>(&self, projects: &[S]) -> Result<RecordEndpoint, Failure> {
-        let projects: Vec<&str> = projects.iter().map(AsRef::as_ref).collect();
-        let workspace = self.select(&projects)?.workspace;
-        Ok(RecordEndpoint {
-            client: self.client()?,
-            workspace,
-        })
     }
 
     /// A path given on the command line: a relative one is inside the working directory.
@@ -184,7 +156,6 @@ pub fn run(invocation: Invocation<'_>, stdout: &mut dyn Write, stderr: &mut dyn 
                 build: &build,
                 server,
                 json: cli.json,
-                workspace: cli.workspace,
                 stdout: &mut *stdout,
                 stderr: &mut *stderr,
             };
@@ -250,8 +221,25 @@ fn parse(args: Vec<String>, build: &Build) -> Result<Parsed, Failure> {
         })
 }
 
+/// What to do about a command that opens a Record and was told no Project Scope.
+const SCOPE_ADVICE: &str = "Name the Project with --project: where forge-workspaces is in use, `forge-workspaces here` shows the one the current folder belongs to. Pass --no-projects only for work outside every Project; a Record's Project Scope never changes.";
+
+/// Whether the arguments lack the choice between `--project` and `--no-projects`.
+fn misses_scope(error: &clap::Error) -> bool {
+    let Some(ContextValue::Strings(missing)) = error.get(ContextKind::InvalidArg) else {
+        return false;
+    };
+    error.kind() == ErrorKind::MissingRequiredArgument
+        && missing
+            .iter()
+            .any(|argument| argument.contains("--no-projects"))
+}
+
 fn usage(error: &clap::Error) -> Failure {
     let text = error.to_string();
-    let text = text.strip_prefix("error: ").unwrap_or(&text);
-    Failure::usage(text.trim_end())
+    let text = text.strip_prefix("error: ").unwrap_or(&text).trim_end();
+    if misses_scope(error) {
+        return Failure::usage(format!("{text}\n\n{SCOPE_ADVICE}"));
+    }
+    Failure::usage(text)
 }

@@ -1,22 +1,22 @@
-//! `forge-records checkout`: a Task's record of where its work happens, guarded on this side by
-//! the Workspace Marker above the path.
+//! `forge-records checkout`: a Task's record of where its work happens.
 use crate::{
     Caller,
     client::answer,
     failure::Failure,
-    marker,
     paths::{printable, printable_path},
 };
 use clap::{Args, Subcommand};
 use forge_records_rpc::{
     CheckoutApiClient, CheckoutChangedResponse, CheckoutClearRequest, CheckoutSetRequest,
-    WorkspaceRequest,
 };
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 #[derive(Debug, Args)]
 #[command(
-    after_long_help = "A Checkout is a Task's record of where its work happens: a Machine and the canonical path of a folder on it. The path must be an existing directory below a .forge-records Workspace Marker naming the Task's Workspace (see forge-records workspace link). The Machine is this host's short name in lowercase unless --machine names another. The Task's id decides the Workspace, so neither command takes --workspace. Records never creates, checks or removes the folder. A Done Task keeps its Checkout unchanged until it is reopened; past Checkouts stay in the Update Log."
+    after_long_help = "A Checkout is a Task's record of where its work happens: a Machine and the canonical path of a folder on it. The path must be an existing directory. The Machine is this host's short name in lowercase unless --machine names another. Records never creates, checks or removes the folder. A Done Task keeps its Checkout unchanged until it is reopened; past Checkouts stay in the Update Log."
 )]
 pub(crate) struct CheckoutArgs {
     #[command(subcommand)]
@@ -42,11 +42,6 @@ enum CheckoutCommand {
 }
 
 pub(super) async fn run(args: CheckoutArgs, caller: &mut Caller<'_>) -> Result<(), Failure> {
-    if caller.workspace.is_some() {
-        return Err(Failure::usage(
-            "checkout takes no --workspace: the Task's id decides its Workspace.",
-        ));
-    }
     let changed = match args.command {
         CheckoutCommand::Set {
             task,
@@ -71,7 +66,7 @@ async fn set(
     replace: bool,
     caller: &Caller<'_>,
 ) -> Result<CheckoutChangedResponse, Failure> {
-    let folder = marker::canonical_directory(&caller.absolute(path.unwrap_or(Path::new(".")))?)?;
+    let folder = canonical_directory(&caller.absolute(path.unwrap_or(Path::new(".")))?)?;
     let shown = printable_path(&folder);
     let path = folder
         .to_str()
@@ -82,28 +77,15 @@ async fn set(
             )
         })?
         .to_owned();
-    // The walk starts at the path, not the working directory.
-    let Some(marker) = marker::nearest(&folder)? else {
-        return Err(Failure::refused(
-            "checkout-unlinked",
-            format!(
-                "no Workspace Marker is at or above {shown}; a Checkout must lie in a folder linked with forge-records workspace link."
-            ),
-        )
-        .hint(format!("forge-records workspace link <id> {shown}")));
-    };
     let machine = machine.unwrap_or_else(host);
     answer(CheckoutApiClient::set(
         &caller.client()?,
-        WorkspaceRequest::new(
-            marker.workspace,
-            CheckoutSetRequest {
-                task,
-                machine,
-                path,
-                replace,
-            },
-        ),
+        CheckoutSetRequest {
+            task,
+            machine,
+            path,
+            replace,
+        },
     ))
     .await
     .map_err(|failure| match failure.word.as_str() {
@@ -115,6 +97,26 @@ async fn set(
         )),
         _ => with_hint(failure, task),
     })
+}
+
+/// `folder`, canonical, which must be an existing directory.
+/// # Errors
+/// `invalid-folder` naming the folder otherwise.
+fn canonical_directory(folder: &Path) -> Result<PathBuf, Failure> {
+    let canonical = fs::canonicalize(folder).map_err(|error| {
+        Failure::refused(
+            "invalid-folder",
+            format!("{} cannot be resolved ({error}).", printable_path(folder)),
+        )
+    })?;
+    if canonical.is_dir() {
+        Ok(canonical)
+    } else {
+        Err(Failure::refused(
+            "invalid-folder",
+            format!("{} is not a directory.", printable_path(&canonical)),
+        ))
+    }
 }
 
 fn with_hint(failure: Failure, task: u64) -> Failure {

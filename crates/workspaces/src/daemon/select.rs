@@ -4,37 +4,42 @@ use super::Shared;
 use crate::{
     failure::{Failure, Word},
     ids::{Id, Kind},
-    selection::{self, ProjectSelector, Selecting},
-    store::Registration,
+    selection,
+    store::ProjectLink,
     wire::{scope::Scope, workspace::Workspace},
 };
 use std::path::Path;
 
 /// The Workspace a request means, when it names no Project.
 pub(super) fn workspace(shared: &Shared, scope: &Scope) -> Result<Workspace, Failure> {
-    pick(shared, scope, Selecting::Workspace)
+    match pick(shared, scope)? {
+        Some(workspace) => Ok(workspace),
+        None => Err(selection::unnamed(cwd(scope)?)),
+    }
 }
 
-/// The Workspace a Project selector means, and the Slug it names there, whether or not that
-/// Project is registered yet.
-pub(super) fn slug(
+/// The Workspace a new Project Link goes in, and its Project Id. Outside every Workspace Root the
+/// Workspace must be named, whichever Workspaces link that Project already.
+pub(super) fn new_project(
     shared: &Shared,
     scope: &Scope,
-    selector: &str,
+    project: &str,
 ) -> Result<(Workspace, Id), Failure> {
-    let selector = ProjectSelector::parse(selector)?;
-    let workspace = pick(shared, scope, Selecting::Project(&selector))?;
-    Ok((workspace, selector.slug().clone()))
+    let id = selection::project_id(project)?;
+    Ok((workspace(shared, scope)?, id))
 }
 
-/// The registered Project a selector means.
+/// The Project Link that a Project Id means.
 pub(super) fn project(
     shared: &Shared,
     scope: &Scope,
-    selector: &str,
-) -> Result<Registration, Failure> {
-    let (workspace, slug) = slug(shared, scope, selector)?;
-    shared.store.project(&workspace, &slug)
+    project: &str,
+) -> Result<ProjectLink, Failure> {
+    let id = selection::project_id(project)?;
+    match pick(shared, scope)? {
+        Some(workspace) => shared.store.project(&workspace, &id),
+        None => selection::only(cwd(scope)?, &id, shared.store.project_links(&id)?),
+    }
 }
 
 /// The Workspace whose root holds the caller's working directory, if one does, whatever the
@@ -43,18 +48,15 @@ pub(super) fn containing(shared: &Shared, scope: &Scope) -> Result<Option<Worksp
     Ok(selection::containing(&shared.store.workspaces()?, cwd(scope)?).cloned())
 }
 
-fn pick(shared: &Shared, scope: &Scope, selecting: Selecting<'_>) -> Result<Workspace, Failure> {
-    let flag = scope
+/// The Workspace the working directory or the caller picks; none outside every Workspace Root when
+/// the caller names none.
+fn pick(shared: &Shared, scope: &Scope) -> Result<Option<Workspace>, Failure> {
+    let named = scope
         .workspace
         .as_deref()
-        .map(|flag| Id::parse(Kind::Workspace, flag))
+        .map(|named| Id::parse(Kind::Workspace, named))
         .transpose()?;
-    selection::workspace(
-        &shared.store.workspaces()?,
-        cwd(scope)?,
-        flag.as_ref(),
-        selecting,
-    )
+    selection::workspace(&shared.store.workspaces()?, cwd(scope)?, named.as_ref())
 }
 
 fn cwd(scope: &Scope) -> Result<&Path, Failure> {

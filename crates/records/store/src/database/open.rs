@@ -2,7 +2,7 @@
 use super::{
     Location,
     checks::{self, APPLICATION_ID, unusable},
-    migration,
+    migration::{self, Step},
 };
 use forge_records_app::RegistrationError;
 use rusqlite::{Connection, OpenFlags};
@@ -16,21 +16,17 @@ use std::{
 /// The schema this forge-records uses, stored as the database's `user_version`.
 pub const SCHEMA: u32 = CURRENT.number();
 
-// Schema 1 is not released until the cutover to forge-records. Until then, the tickets that
-// reshape Projects, Workspaces and Checkouts change these files in place and add no migration;
-// from the cutover on, every change is a new migration step.
 /// The whole schema, one file per capability, in dependency order.
 const TABLES: &[&str] = &[
-    include_str!("../schema/workspaces.sql"),
     include_str!("../schema/projects.sql"),
     include_str!("../schema/records.sql"),
     include_str!("../schema/notes.sql"),
     include_str!("../schema/forced_completions.sql"),
 ];
 
-const CURRENT: Schema = Schema {
+pub(super) const CURRENT: Schema = Schema {
     tables: TABLES,
-    migrations: &[],
+    migrations: &[migration::TO_SCHEMA_2],
 };
 
 /// How long a write waits for another connection to finish its own.
@@ -41,9 +37,7 @@ pub(super) struct Schema {
     /// What a new database gets.
     pub(super) tables: &'static [&'static str],
     /// What takes a database from each earlier schema to the next one, starting with schema 1.
-    /// A step runs in a transaction that also runs the others, with references unchecked until
-    /// its end, so that it can rebuild tables.
-    pub(super) migrations: &'static [&'static str],
+    pub(super) migrations: &'static [Step],
 }
 
 impl Schema {

@@ -2,17 +2,17 @@
 
 Break a published Spec into a **Linear Task Plan**: tracer-bullet Tasks in one chain, each Waits-For the one before. The request authorizes creating the Tasks and starting an Open Spec; no further approval is needed. Working the Tasks is a separate workflow.
 
-Examples use illustrative IDs and selectors; substitute inspected values. A Record Identifier alone never selects a Workspace: run every command where the same Workspace Marker selects it, or add the same `--workspace` to each, as the `forge-records` skill says.
+Examples use illustrative Record Identifiers and Project Ids; substitute inspected values. A Record Identifier is enough from any folder.
 
 ## 1. Read the Spec and its Tasks
 
-Resolve the Spec from the request or unambiguous conversation context. Select the Workspace as the `forge-records` skill says, then read the Spec, its Comments, Update Log and child Tasks with their relationships:
+Resolve the Spec from the request or unambiguous conversation context. Read the Spec, its Comments, Update Log and child Tasks with their relationships:
 
 ```sh
 forge-records record show 42 --json
 forge-records record comments 42
 forge-records record updates 42
-forge-records record list --project factory/forge --type task --json
+forge-records record list --project forge --type task --json
 ```
 
 Confirm the Spec's single Project and its direct children, Done Tasks included. If the target or scope is ambiguous, ask before writing. Return material contradictions or missing decisions to grilling rather than redefining the outcome.

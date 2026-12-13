@@ -27,8 +27,8 @@ pub(crate) struct Position {
 /// The Project part of a [`Position`].
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct ProjectPosition {
-    /// `<workspace-id>/<slug>`.
-    pub(crate) reference: String,
+    /// The Project Id.
+    pub(crate) id: Id,
     /// Relative to the Workspace Root; `.` for the root itself.
     pub(crate) repository: String,
     /// Absolute, under the Workspace Root.
@@ -40,7 +40,7 @@ pub(crate) struct ProjectPosition {
 pub(crate) struct WorktreePosition {
     /// The Worktree Id.
     pub(crate) id: Id,
-    /// Absolute: `<workspace-root>/.forge-workspaces/<slug>/<worktree-id>`.
+    /// Absolute: `<workspace-root>/.forge-workspaces/<project-id>/<worktree-id>`.
     pub(crate) path: String,
     pub(crate) state: State,
     /// The branch checked out, read from its HEAD when the daemon answered: none when HEAD is

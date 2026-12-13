@@ -1,11 +1,9 @@
-//! Checkout: `checkout set` and `checkout clear`, the Workspace Marker guard above the Path, the
-//! rules the daemon keeps, the Update Log entries, and how `show` reports a Checkout.
+//! Checkout: `checkout set` and `checkout clear` in any existing folder, the rules the daemon keeps, the Update Log entries, and how `show` reports a Checkout.
 use crate::support::{Caller, World, arg};
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::symlink, path::PathBuf};
 
-/// Workspaces `a` and `b`, the folders `a` and `b` under the root linked to them, and a Task in
-/// `a`. The caller stands outside every linked folder.
+/// A board with a Task, a folder `a` and a caller.
 struct Checkouts {
     world: World,
     caller: Caller,
@@ -16,18 +14,13 @@ impl Checkouts {
     fn new() -> Self {
         let world = World::new();
         let caller = world.person().in_directory(world.root());
-        for id in ["a", "b"] {
-            caller.json(&["workspace", "add", id]);
-            let linked = world.root().join(id);
-            fs::create_dir(&linked).unwrap();
-            caller.json(&["workspace", "link", id, arg(&linked)]);
-        }
+        fs::create_dir(world.root().join("a")).unwrap();
         let mut checkouts = Self {
             world,
             caller,
             task: String::new(),
         };
-        checkouts.task = checkouts.open("task", "a");
+        checkouts.task = checkouts.open("task");
         checkouts
     }
 
@@ -38,36 +31,29 @@ impl Checkouts {
         folder
     }
 
-    /// Opens a Record of this type in `workspace`, returning its id.
-    fn open(&self, record_type: &str, workspace: &str) -> String {
+    /// Opens a Record of this type, returning its id.
+    fn open(&self, record_type: &str) -> String {
         let args: &[&str] = match record_type {
-            "task" => &["task", "open", "--body", "Work"],
+            "task" => &["task", "open", "--body", "Work", "--no-projects"],
             "spec" => &["spec", "open", "--body", "Plan", "--project", "x"],
-            "wayfinder" => &["wayfinder", "open", "--body", "Map"],
-            "initiative" => &["initiative", "open", "--body", "Aim"],
+            "wayfinder" => &["wayfinder", "open", "--body", "Map", "--no-projects"],
+            "initiative" => &["initiative", "open", "--body", "Aim", "--no-projects"],
             "generic" => &["record", "open", "--body", "Note", "--no-projects"],
             _ => unreachable!(),
         };
         if record_type == "spec" {
-            self.caller
-                .json(&["project", "add", "x", "--workspace", workspace]);
+            self.caller.json(&["project", "add", "x"]);
         }
-        self.caller
-            .json(&[args, &["--workspace", workspace]].concat())["id"]
-            .as_u64()
-            .unwrap()
-            .to_string()
+        self.caller.json(args)["id"].as_u64().unwrap().to_string()
     }
 
     fn show(&self, record: &str) -> Value {
-        self.caller
-            .json(&["record", "show", record, "--workspace", "a"])
+        self.caller.json(&["record", "show", record])
     }
 
     /// The Task's Update Log entries of kind `checkout`, newest first.
     fn entries(&self, record: &str) -> Vec<Value> {
-        self.caller
-            .json(&["record", "updates", record, "--workspace", "a"])["updates"]
+        self.caller.json(&["record", "updates", record])["updates"]
             .as_array()
             .unwrap()
             .iter()
@@ -89,7 +75,6 @@ fn set_records_the_canonical_path_defaulting_to_the_cwd() {
         inside.json(&["checkout", "set", task, "--machine", "laptop"]),
         json!({
             "task": task.parse::<u64>().unwrap(),
-            "workspace": "a",
             "checkout": {"machine": "laptop", "path": folder},
             "changed": true,
         })
@@ -116,11 +101,10 @@ fn set_resolves_a_relative_or_symlinked_path_and_refuses_a_missing_or_non_direct
         json!(target)
     );
 
-    // A symlink, even one outside every linked folder, resolves to its target, and the marker
-    // is looked for above the target.
+    // A symlink resolves to its target.
     let alias = checkouts.world.root().join("alias");
     symlink(&target, &alias).unwrap();
-    let other = checkouts.open("task", "a");
+    let other = checkouts.open("task");
     assert_eq!(
         checkouts
             .caller
@@ -188,68 +172,24 @@ fn machine_overrides_the_default_which_is_the_lowercased_short_host_name() {
 }
 
 #[test]
-fn the_marker_above_the_path_must_name_the_tasks_workspace() {
+fn a_leftover_marker_changes_nothing_about_a_checkout() {
     let checkouts = Checkouts::new();
     let task = checkouts.task.as_str();
-    let other = checkouts.folder("b/work");
-
-    // The walk starts at the path, not at the current directory, which is linked to `a`.
-    let in_a = checkouts
-        .caller
-        .clone()
-        .in_directory(checkouts.world.root().join("a"));
-    let message = in_a
-        .run(&[
-            "checkout",
-            "set",
-            task,
-            arg(&other),
-            "--machine",
-            "m",
-            "--json",
-        ])
-        .refused_json(1, "checkout-other-workspace");
-    assert!(
-        message.contains("Workspace b") && message.contains("Workspace a"),
-        "{message}"
-    );
-    assert_eq!(checkouts.show(task)["checkout"], Value::Null);
-
-    // A Task in `b` takes the same folder.
-    let in_b = checkouts.open("task", "b");
-    assert_eq!(
-        in_a.json(&["checkout", "set", &in_b, arg(&other), "--machine", "m"])["workspace"],
-        "b"
-    );
-}
-
-#[test]
-fn an_unlinked_path_is_refused_before_the_daemon_is_called() {
-    let mut checkouts = Checkouts::new();
-    let task = checkouts.task.clone();
-    let unlinked = checkouts.folder("unlinked");
-    let refused = |checkouts: &Checkouts| {
-        let message = checkouts
+    for (name, marker) in [("linked", "workspace = \"b\"\n"), ("broken", "nonsense")] {
+        let folder = checkouts.folder(name);
+        fs::write(folder.join(".forge-records"), marker).unwrap();
+        let set = checkouts
             .caller
-            .run(&["checkout", "set", &task, arg(&unlinked), "--machine", "m"])
-            .refused(1, "checkout-unlinked");
-        assert!(
-            message.contains("hint: forge-records workspace link"),
-            "{message}"
-        );
-        assert!(message.contains(arg(&unlinked)), "{message}");
-    };
-    refused(&checkouts);
-    // With no daemon to ask, it fails the same way.
-    checkouts.world.stop();
-    refused(&checkouts);
+            .json(&["checkout", "set", task, arg(&folder), "--replace"]);
+        assert_eq!(set["checkout"]["path"], json!(folder));
+    }
 }
 
 #[test]
 fn only_a_task_holds_a_checkout() {
     let checkouts = Checkouts::new();
     let folder = checkouts.world.root().join("a");
-    let wayfinder = checkouts.open("wayfinder", "a");
+    let wayfinder = checkouts.open("wayfinder");
     let grilling = checkouts.caller.json(&[
         "grilling",
         "open",
@@ -257,16 +197,14 @@ fn only_a_task_holds_a_checkout() {
         "Ask",
         "--wayfinder",
         &wayfinder,
-        "--workspace",
-        "a",
     ])["id"]
         .to_string();
     for record in [
-        checkouts.open("spec", "a"),
+        checkouts.open("spec"),
         wayfinder,
         grilling,
-        checkouts.open("initiative", "a"),
-        checkouts.open("generic", "a"),
+        checkouts.open("initiative"),
+        checkouts.open("generic"),
     ] {
         checkouts
             .caller
@@ -353,9 +291,9 @@ fn done_freezes_the_checkout_and_reopening_makes_it_editable() {
     let second = checkouts.folder("a/second");
     let caller = &checkouts.caller;
     caller.json(&["checkout", "set", task, arg(&first), "--machine", "m"]);
-    caller.json(&["record", "start", task, "--workspace", "a"]);
+    caller.json(&["record", "start", task]);
     caller.json(&["checkout", "set", task, arg(&first), "--machine", "m"]);
-    caller.json(&["record", "done", task, "--workspace", "a"]);
+    caller.json(&["record", "done", task]);
     let kept = json!({"machine": "m", "path": first});
     assert_eq!(checkouts.show(task)["checkout"], kept);
 
@@ -380,15 +318,7 @@ fn done_freezes_the_checkout_and_reopening_makes_it_editable() {
     }
     assert_eq!(checkouts.show(task)["checkout"], kept);
 
-    caller.json(&[
-        "record",
-        "reopen",
-        task,
-        "--message",
-        "More",
-        "--workspace",
-        "a",
-    ]);
+    caller.json(&["record", "reopen", task, "--message", "More"]);
     assert_eq!(checkouts.show(task)["checkout"], kept);
     caller.json(&[
         "checkout",
@@ -444,9 +374,7 @@ fn each_change_writes_one_checkout_entry_with_the_old_and_new_values() {
             json!({"from": null, "to": one}),
         ]
     );
-    let human = caller
-        .run(&["record", "updates", task, "--workspace", "a"])
-        .ok();
+    let human = caller.run(&["record", "updates", task]).ok();
     assert!(
         human.contains(&format!(
             "checkout m {} -> n {}",
@@ -472,7 +400,7 @@ fn each_change_writes_one_checkout_entry_with_the_old_and_new_values() {
 fn two_tasks_may_hold_the_same_checkout() {
     let checkouts = Checkouts::new();
     let folder = checkouts.folder("a/shared");
-    let other = checkouts.open("task", "a");
+    let other = checkouts.open("task");
     for task in [checkouts.task.as_str(), &other] {
         checkouts
             .caller
@@ -494,12 +422,7 @@ fn show_reports_the_checkout_or_null() {
     let shown = checkouts.show(task);
     assert!(shown.as_object().unwrap().contains_key("checkout"));
     assert_eq!(shown["checkout"], Value::Null);
-    let human = |checkouts: &Checkouts| {
-        checkouts
-            .caller
-            .run(&["record", "show", task, "--workspace", "a"])
-            .ok()
-    };
+    let human = |checkouts: &Checkouts| checkouts.caller.run(&["record", "show", task]).ok();
     assert!(!human(&checkouts).contains("Checkout"));
 
     checkouts
@@ -514,26 +437,9 @@ fn show_reports_the_checkout_or_null() {
         "{}",
         human(&checkouts)
     );
-    let listed = checkouts
-        .caller
-        .json(&["record", "list", "--workspace", "a"]);
+    let listed = checkouts.caller.json(&["record", "list"]);
     assert_eq!(
         listed["records"][0]["checkout"],
         json!({"machine": "m", "path": folder})
     );
-}
-
-#[test]
-fn checkout_takes_no_workspace() {
-    let checkouts = Checkouts::new();
-    let task = checkouts.task.as_str();
-    let folder = checkouts.world.root().join("a");
-    for args in [
-        vec!["checkout", "set", task, arg(&folder), "--workspace", "a"],
-        vec!["checkout", "clear", task, "--workspace", "a"],
-    ] {
-        let message = checkouts.caller.run(&args).refused(2, "usage");
-        assert!(message.contains("--workspace"), "{message}");
-    }
-    assert_eq!(checkouts.show(task)["checkout"], Value::Null);
 }

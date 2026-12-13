@@ -1,7 +1,8 @@
-//! Opening a database of an older schema, with made-up schemas: forge-records' first has nothing
-//! to migrate from.
+//! The machinery that opens a database of an older schema, tested with made-up schemas.
 use crate::database::{
-    DAMAGED, MIGRATION_FAILED, needs_operator,
+    DAMAGED, MIGRATION_FAILED,
+    migration::Step,
+    needs_operator,
     open::{Schema, open_as},
 };
 use forge_records_app::RegistrationError;
@@ -24,14 +25,24 @@ const TABLES: &[&str] = &["
 "];
 
 /// Rebuilds a table that another refers to, as `SQLite` needs for most changes.
-const ADD_AGES: &str = "
+const ADD_AGES: Step = step(
+    "
     CREATE TABLE new_people (name TEXT PRIMARY KEY NOT NULL, age INTEGER NOT NULL) STRICT;
     INSERT INTO new_people SELECT name, 7 FROM people;
     DROP TABLE people;
     ALTER TABLE new_people RENAME TO people;
-";
+",
+);
 
-const fn schema(migrations: &'static [&'static str]) -> Schema {
+/// A step that takes every database.
+const fn step(sql: &'static str) -> Step {
+    Step {
+        check: |_| Ok(()),
+        sql,
+    }
+}
+
+const fn schema(migrations: &'static [Step]) -> Schema {
     Schema {
         tables: TABLES,
         migrations,
@@ -135,7 +146,8 @@ fn an_older_schema_is_backed_up_and_migrated() {
 
 #[test]
 fn only_the_steps_that_are_missing_run_and_every_backup_is_kept() {
-    const ADD_PLACES: &str = "ALTER TABLE people ADD COLUMN place TEXT NOT NULL DEFAULT 'home'";
+    const ADD_PLACES: Step =
+        step("ALTER TABLE people ADD COLUMN place TEXT NOT NULL DEFAULT 'home'");
     let directory = Directory::new();
     directory.open(&schema(&[ADD_AGES])).unwrap();
     let first = directory.backups();
@@ -165,7 +177,9 @@ fn only_the_steps_that_are_missing_run_and_every_backup_is_kept() {
 #[test]
 fn a_failing_step_leaves_the_database_unchanged_and_the_backup_in_place() {
     let directory = Directory::new();
-    let failure = directory.failed(&schema(&[ADD_AGES, "INSERT INTO nowhere VALUES (1)"]));
+    let failure = directory.failed(&schema(
+        const { &[ADD_AGES, step("INSERT INTO nowhere VALUES (1)")] },
+    ));
     assert!(failure.contains("from schema 1 to schema 3"), "{failure}");
     assert!(failure.contains("no such table"), "{failure}");
     let [backup] = &directory.backups()[..] else {
@@ -179,9 +193,29 @@ fn a_failing_step_leaves_the_database_unchanged_and_the_backup_in_place() {
 }
 
 #[test]
+fn a_step_that_cannot_take_the_database_says_why_and_leaves_it_unchanged() {
+    const NOT_FOR_AGES: Step = Step {
+        // Sees what the steps before it made.
+        check: |connection| {
+            let age: u32 = connection.query_row("SELECT age FROM people", [], |row| row.get(0))?;
+            Err(format!("no step for someone of {age}").into())
+        },
+        sql: "INSERT INTO nowhere VALUES (1)",
+    };
+    let directory = Directory::new();
+    let failure = directory.failed(&schema(&[ADD_AGES, NOT_FOR_AGES]));
+    assert!(
+        failure.contains("from schema 1 to schema 3 (no step for someone of 7). It was left"),
+        "{failure}"
+    );
+    assert_eq!(directory.backups().len(), 1);
+    directory.open(&FIRST).unwrap();
+}
+
+#[test]
 fn a_migration_that_breaks_references_is_undone() {
     let directory = Directory::new();
-    let failure = directory.failed(&schema(&["DELETE FROM people"]));
+    let failure = directory.failed(&schema(const { &[step("DELETE FROM people")] }));
     assert!(failure.contains("references"), "{failure}");
     assert_eq!(directory.backups().len(), 1);
 }
@@ -190,12 +224,18 @@ fn a_migration_that_breaks_references_is_undone() {
 fn a_migration_that_breaks_the_database_is_undone() {
     let directory = Directory::new();
     // A column that says it has no gaps, over one that has.
-    let failure = directory.failed(&schema(&["
+    let failure = directory.failed(&schema(
+        const {
+            &[step(
+                "
         ALTER TABLE people ADD COLUMN age INTEGER;
         PRAGMA writable_schema = ON;
         UPDATE sqlite_schema SET sql = replace(sql, 'age INTEGER', 'age INTEGER NOT NULL');
         PRAGMA writable_schema = RESET;
-    "]));
+    ",
+            )]
+        },
+    ));
     assert!(failure.contains("integrity"), "{failure}");
     assert_eq!(directory.backups().len(), 1);
 }
@@ -318,7 +358,9 @@ fn a_migration_is_logged_with_its_backup_and_result() {
     }
 
     let directory = Directory::new();
-    let log = logged(|| drop(directory.failed(&schema(&["INSERT INTO nowhere VALUES (1)"]))));
+    let log = logged(|| {
+        drop(directory.failed(&schema(const { &[step("INSERT INTO nowhere VALUES (1)")] })));
+    });
     assert!(log.contains("migration failed from=1 to=2"), "{log}");
     assert!(!log.contains("migrated"), "{log}");
 

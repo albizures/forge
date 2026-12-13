@@ -8,8 +8,8 @@ use super::{
 };
 use crate::{
     failure::{Failure, Word},
-    ids::{Id, Kind, ProjectReference},
-    layout,
+    ids::{Id, Kind},
+    layout::{self, WorktreeKey},
     linked::{self, Sides},
     paths::printable,
     store::{Begun, Stored},
@@ -28,10 +28,9 @@ pub(super) fn recover(
     let project = select::project(shared, &request.scope, &request.project)?;
     let repository = repository(&project)?;
     let _lane = shared.mutation_lane();
-    let reference = project.reference();
     let key = project.worktree(id.clone());
     if let Some(state) = shared.store.worktree(&key)? {
-        return Err(exists(reference, &id, state));
+        return Err(exists(&key, state));
     }
     let path = layout::check(&key)?;
     if let Err(error) = std::fs::symlink_metadata(&path) {
@@ -41,9 +40,7 @@ pub(super) fn recover(
                 Word::PathMissing,
                 format!("nothing is at {shown}, so there is no worktree to adopt."),
             )
-            .hint(format!(
-                "forge-workspaces worktree create {reference} {id} --branch <branch>"
-            ))
+            .hint(key.command("create", &["--branch", "<branch>"]))
         } else {
             Failure::new(
                 Word::PlacementInvalid,
@@ -66,7 +63,7 @@ pub(super) fn recover(
         ));
     }
     // Rewrites the `.gitignore` if it went missing.
-    layout::prepare(key.root(), &key.slug)?;
+    layout::prepare(key.root(), &key.project)?;
     let state = if request.run_hook && project.setup_hook.is_some() {
         State::HookPending
     } else {
@@ -74,9 +71,9 @@ pub(super) fn recover(
     };
     match shared.store.adopt_worktree(&project, &id, state)? {
         Begun::New => {}
-        Begun::Existing(state) => return Err(exists(reference, &id, state)),
+        Begun::Existing(state) => return Err(exists(&key, state)),
     }
-    tracing::info!(workspace = %key.workspace.id, project = %key.slug, worktree = %id, state = state.text(), "worktree recovered");
+    tracing::info!(workspace = %key.workspace.id, project = %key.project, worktree = %id, state = state.text(), "worktree recovered");
     let stored = Stored { key, state };
     let worktree = shown(shared, &stored, Some(&repository));
     let setup_hook = match state {
@@ -100,13 +97,15 @@ pub(super) fn recover(
 
 /// The Project already has the Managed Worktree, so there is nothing to adopt. An earlier
 /// recover of it whose answer was lost took effect.
-fn exists(reference: ProjectReference<'_>, id: &Id, state: State) -> Failure {
+fn exists(key: &WorktreeKey, state: State) -> Failure {
     Failure::new(
         Word::WorktreeExists,
         format!(
-            "the Project {reference} already has the Managed Worktree {id}, {}, so it is not recovered again.",
+            "the Project {} already has the Managed Worktree {}, {}, so it is not recovered again.",
+            key.project,
+            key.id,
             state.text()
         ),
     )
-    .hint(format!("forge-workspaces worktree info {reference} {id}"))
+    .hint(key.command("info", &[]))
 }

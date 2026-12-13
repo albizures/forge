@@ -54,7 +54,7 @@ fn the_old_prerequisite_kinds_are_refused_with_a_pointer_to_waits_for() {
         for method in ["record_relate", "record_unrelate"] {
             let error = world.rpc(
                 method,
-                json!({"workspace": "test", "from_id": waiting.parse::<u64>().unwrap(),
+                json!({"from_id": waiting.parse::<u64>().unwrap(),
                         "to_id": prerequisite.parse::<u64>().unwrap(), "kind": kind}),
             );
             assert!(error.to_string().contains("waits-for"), "{kind}: {error}");
@@ -290,5 +290,26 @@ fn stacks_are_gone_from_the_cli_and_the_rpc() {
     assert!(method_not_found(&error), "{error}");
     let shown = world.show(&task);
     assert!(shown.get("activity").is_none(), "{shown}");
+    world.stop();
+}
+
+/// A link as the CLI shows it to people and in JSON.
+#[test]
+fn a_link_is_shown_by_relate_show_ready_and_updates() {
+    let world = Board::new();
+    let (from, to) = (world.task("Waits"), world.task("Prerequisite"));
+    let related = world.relate(&from, &to);
+    assert_eq!(world.show(&from)["relationships"], related["relationships"]);
+    let blocked = world.ready(&["--blocked"]);
+    assert!(blocked.iter().any(|entry| {
+        entry["record"]["id"] == json!(from.parse::<u64>().unwrap())
+            && entry["blocked_by"] == json!([to.parse::<u64>().unwrap()])
+    }));
+    let human = |args: &[&str]| String::from_utf8(world.human(args).stdout).unwrap();
+    assert!(
+        human(&["record", "show", &from])
+            .contains(&format!("Relationship waits-for {from} -> {to}"))
+    );
+    assert!(human(&["record", "updates", &from]).contains("relationship-added"));
     world.stop();
 }

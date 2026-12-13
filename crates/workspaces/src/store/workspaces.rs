@@ -5,7 +5,7 @@ use crate::{
     ids::Id,
     paths::printable,
     roots::{self, Overlap},
-    store::Registration,
+    store::ProjectLink,
     wire::workspace::Workspace,
 };
 use rusqlite::{OptionalExtension, Transaction};
@@ -68,16 +68,16 @@ impl Store {
     pub(crate) fn move_workspace(
         &self,
         workspace: &Workspace,
-        checked: &[Registration],
+        checked: &[ProjectLink],
         root: &str,
     ) -> Result<Workspace, Failure> {
         self.write(|transaction| {
             projects::current(transaction, workspace)?;
             let now = projects::all(transaction, workspace)?;
-            let paths = |projects: &[Registration]| {
+            let paths = |projects: &[ProjectLink]| {
                 projects
                     .iter()
-                    .map(|project| (project.slug.clone(), project.repository.clone()))
+                    .map(|project| (project.id.clone(), project.repository.clone()))
                     .collect::<Vec<_>>()
             };
             if paths(&now) != paths(checked) {
@@ -148,7 +148,7 @@ fn apart(transaction: &Transaction<'_>, id: Option<&Id>, root: &str) -> Result<(
     Ok(())
 }
 
-fn all(transaction: &Transaction<'_>) -> Result<Vec<Workspace>, Abort> {
+pub(super) fn all(transaction: &Transaction<'_>) -> Result<Vec<Workspace>, Abort> {
     let mut statement = transaction.prepare("SELECT id, root FROM workspaces ORDER BY id")?;
     let rows = statement.query_map([], row)?;
     Ok(rows.collect::<Result<_, _>>()?)

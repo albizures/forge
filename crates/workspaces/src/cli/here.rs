@@ -19,7 +19,7 @@ pub(super) fn run(caller: &mut Caller<'_>) -> Result<(), Stopped> {
             let _ = write!(
                 shown,
                 "project          {}\nrepository path  {}\n",
-                project.reference,
+                project.id,
                 printable(&project.repository_path)
             );
         }

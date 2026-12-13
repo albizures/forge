@@ -10,7 +10,11 @@ use super::{Caller, Stopped};
 use crate::{
     failure::{Failure, Word},
     paths::{Env, printable},
-    wire::worktree::{HookSucceeded, SetupHook, Worktree},
+    suggest,
+    wire::{
+        scope::Scope,
+        worktree::{HookSucceeded, SetupHook, Worktree},
+    },
 };
 use std::{
     io::{self, Read, Write},
@@ -43,8 +47,12 @@ pub(super) fn run(
         return Err(failed(worktree, &ended).into());
     }
     Ok(caller.client()?.call(&HookSucceeded {
-        scope: caller.scope()?,
-        project: worktree.project.clone(),
+        // The worktree's own Workspace: another may have linked the Project while the hook ran.
+        scope: Scope {
+            workspace: Some(worktree.workspace.to_string()),
+            ..caller.scope()?
+        },
+        project: worktree.project.to_string(),
         id: worktree.id.to_string(),
     })?)
 }
@@ -58,11 +66,16 @@ fn failed(worktree: &Worktree, ended: &str) -> Failure {
         ),
     );
     match &worktree.branch {
-        Some(branch) => failure.hint(format!(
-            "forge-workspaces worktree create {} {} --branch {}",
-            worktree.project,
-            worktree.id,
-            printable(branch)
+        Some(branch) => failure.hint(suggest::in_workspace(
+            &worktree.workspace,
+            &[
+                "worktree",
+                "create",
+                worktree.project.as_str(),
+                worktree.id.as_str(),
+                "--branch",
+                &printable(branch),
+            ],
         )),
         None => failure,
     }

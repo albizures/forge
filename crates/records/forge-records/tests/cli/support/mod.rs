@@ -1,4 +1,4 @@
-//! A daemon in a temporary directory, a temporary Workspace with a Project, and callers who run
+//! A daemon in a temporary directory, a board with a Project, and callers who run
 //! the real CLI against them with a chosen working directory and environment.
 #![allow(dead_code)] // Each test module uses the parts it needs.
 
@@ -303,8 +303,7 @@ pub fn arg(path: &Path) -> &str {
     path.to_str().unwrap()
 }
 
-/// A Workspace `test` with one Project `test/api`, served by a daemon and driven by the real CLI
-/// with `--workspace test --json`.
+/// A board with one Project `api`, served by a daemon and driven by the real CLI.
 pub struct Board {
     pub world: World,
     caller: Caller,
@@ -315,11 +314,10 @@ impl Board {
         Self::on(World::new())
     }
 
-    /// Registers the Workspace and the Project on a running daemon.
+    /// Registers the Project on a running daemon.
     pub fn on(world: World) -> Self {
         let caller = world.person();
-        caller.json(&["workspace", "add", "test"]);
-        caller.json(&["project", "add", "api", "--workspace", "test"]);
+        caller.json(&["project", "add", "api"]);
         Self { world, caller }
     }
 
@@ -327,22 +325,14 @@ impl Board {
         &self.caller
     }
 
-    /// Runs a command with `--workspace test --json`.
+    /// Runs a command with `--json`.
     pub fn forge(&self, args: &[&str]) -> Output {
-        self.caller
-            .command(args)
-            .args(["--workspace", "test", "--json"])
-            .output()
-            .unwrap()
+        self.caller.command(args).arg("--json").output().unwrap()
     }
 
-    /// Runs a command with `--workspace test`, for its output for people.
+    /// Runs a command for its output for people.
     pub fn human(&self, args: &[&str]) -> Output {
-        self.caller
-            .command(args)
-            .args(["--workspace", "test"])
-            .output()
-            .unwrap()
+        self.caller.command(args).output().unwrap()
     }
 
     #[track_caller]
@@ -369,11 +359,11 @@ impl Board {
     }
 
     pub fn task(&self, body: &str) -> String {
-        self.open(&["task", "open", "--body", body, "--project", "test/api"])
+        self.open(&["task", "open", "--body", body, "--project", "api"])
     }
 
     pub fn spec(&self, body: &str) -> String {
-        self.open(&["spec", "open", "--body", body, "--project", "test/api"])
+        self.open(&["spec", "open", "--body", body, "--project", "api"])
     }
 
     pub fn under_spec(&self, spec: &str, body: &str) -> String {

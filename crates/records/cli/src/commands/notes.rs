@@ -92,7 +92,7 @@ pub(super) async fn run_check(
     command: CheckCommand,
     caller: &mut Caller<'_>,
 ) -> Result<(), Failure> {
-    let endpoint = caller.endpoint()?;
+    let client = caller.client()?;
     match command {
         CheckCommand::Add(args) => {
             let check = NewCheck {
@@ -104,15 +104,15 @@ pub(super) async fn run_check(
                 message: args.message,
                 author: args.author,
             };
-            let check = request_check_add(&endpoint, args.record, check).await?;
+            let check = request_check_add(&client, args.record, check).await?;
             caller.show(&check, || format!("Added Check {}", check.id))
         }
         CheckCommand::Delete(args) => {
-            let check = request_check_delete(&endpoint, args.id).await?;
+            let check = request_check_delete(&client, args.id).await?;
             caller.show(&check, || format!("Deleted Check {}", check.id))
         }
         CheckCommand::List(args) => {
-            let checks = request_check_list(&endpoint, args.record).await?;
+            let checks = request_check_list(&client, args.record).await?;
             caller.show(&checks, || render_checks(&checks))
         }
     }
@@ -122,18 +122,18 @@ pub(super) async fn run_finding(
     command: FindingCommand,
     caller: &mut Caller<'_>,
 ) -> Result<(), Failure> {
-    let endpoint = caller.endpoint()?;
+    let client = caller.client()?;
     let (args, to, done) = match command {
         FindingCommand::Raise(args) => {
             let note = FindingNote {
                 message: args.message,
                 author: args.author,
             };
-            let finding = request_finding_raise(&endpoint, args.record, note).await?;
+            let finding = request_finding_raise(&client, args.record, note).await?;
             return caller.show(&finding, || format!("Raised Finding {}", finding.id));
         }
         FindingCommand::List(args) => {
-            let findings = request_finding_list(&endpoint, args.record, args.open).await?;
+            let findings = request_finding_list(&client, args.record, args.open).await?;
             return caller.show(&findings, || render_findings(&findings));
         }
         FindingCommand::Resolve(args) => (args, FindingState::Resolved, "Resolved"),
@@ -143,6 +143,6 @@ pub(super) async fn run_finding(
         message: args.message,
         author: args.author,
     };
-    let finding = request_finding_change(&endpoint, args.id, to, note).await?;
+    let finding = request_finding_change(&client, args.id, to, note).await?;
     caller.show(&finding, || format!("{done} Finding {}", finding.id))
 }

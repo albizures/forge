@@ -1,10 +1,11 @@
 //! Where Managed Worktrees live: the Worktree Root `<workspace-root>/.forge-workspaces/`, holding
-//! `<slug>/<worktree-id>`. Paths are derived here and nowhere else, and nothing is created or
+//! `<project-id>/<worktree-id>`. Paths are derived here and nowhere else, and nothing is created or
 //! removed in the layout before it is checked here.
 use crate::{
     failure::{Failure, Word},
-    ids::{Id, ProjectReference},
+    ids::Id,
     paths::printable,
+    suggest,
     wire::workspace::Workspace,
 };
 use std::{
@@ -33,12 +34,12 @@ pub(crate) fn worktree_root(root: &Path) -> PathBuf {
     root.join(WORKTREE_ROOT)
 }
 
-/// Which Managed Worktree: its Workspace, and its Project's Slug and its Worktree Id, each named,
-/// so that a Slug and a Worktree Id are never swapped.
+/// Which Managed Worktree: its Project Link, by Workspace and Project Id, and its Worktree Id, each
+/// named, so that a Project Id and a Worktree Id are never swapped.
 #[derive(Clone, Debug)]
 pub(crate) struct WorktreeKey {
     pub(crate) workspace: Workspace,
-    pub(crate) slug: Id,
+    pub(crate) project: Id,
     pub(crate) id: Id,
 }
 
@@ -48,16 +49,17 @@ impl WorktreeKey {
         Path::new(&self.workspace.root)
     }
 
-    /// Its Project's Project Reference.
-    pub(crate) fn project(&self) -> ProjectReference<'_> {
-        ProjectReference::new(&self.workspace.id, &self.slug)
-    }
-
     /// Its fixed path, unchecked: [`check`] checks it.
     pub(crate) fn path(&self) -> PathBuf {
         worktree_root(self.root())
-            .join(self.slug.as_str())
+            .join(self.project.as_str())
             .join(self.id.as_str())
+    }
+
+    /// The `worktree` command to suggest for it, such as `info`, with these flags.
+    pub(crate) fn command(&self, name: &str, flags: &[&str]) -> String {
+        let words = ["worktree", name, self.project.as_str(), self.id.as_str()];
+        suggest::in_workspace(&self.workspace.id, &[&words, flags].concat())
     }
 }
 
@@ -76,7 +78,7 @@ pub(crate) fn locate(workspace: &Workspace, path: &Path) -> Option<WorktreeKey> 
     };
     Some(WorktreeKey {
         workspace: workspace.clone(),
-        slug: id()?,
+        project: id()?,
         id: id()?,
     })
 }
@@ -102,7 +104,7 @@ pub(crate) fn check(key: &WorktreeKey) -> Result<PathBuf, Failure> {
     let path = key.path();
     for step in [
         worktree_root(root),
-        worktree_root(root).join(key.slug.as_str()),
+        worktree_root(root).join(key.project.as_str()),
         path.clone(),
     ] {
         let metadata = match fs::symlink_metadata(&step) {
@@ -138,11 +140,11 @@ pub(crate) fn check(key: &WorktreeKey) -> Result<PathBuf, Failure> {
     Ok(path)
 }
 
-/// Makes the Worktree Root and a Slug folder in a checked layout, and the Worktree Root's
+/// Makes the Worktree Root and a Project's folder in a checked layout, and the Worktree Root's
 /// `.gitignore` whenever it is missing.
-pub(crate) fn prepare(root: &Path, slug: &Id) -> Result<(), Failure> {
+pub(crate) fn prepare(root: &Path, project: &Id) -> Result<(), Failure> {
     let worktree_root = worktree_root(root);
-    for directory in [worktree_root.clone(), worktree_root.join(slug.as_str())] {
+    for directory in [worktree_root.clone(), worktree_root.join(project.as_str())] {
         match fs::create_dir(&directory) {
             Err(error) if error.kind() != ErrorKind::AlreadyExists => {
                 return Err(cannot_make(&directory, &error));
@@ -223,7 +225,7 @@ mod tests {
             root: "/w".to_owned(),
         };
         let at = |path: &str| {
-            locate(&workspace, Path::new(path)).map(|key| format!("{} {}", key.slug, key.id))
+            locate(&workspace, Path::new(path)).map(|key| format!("{} {}", key.project, key.id))
         };
         assert_eq!(
             at("/w/.forge-workspaces/forge/t1").as_deref(),

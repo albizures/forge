@@ -1,6 +1,6 @@
 ---
 name: forge-records
-description: Track work in forge-records through its CLI - Workspace and Project scope, Records and their lifecycle, claiming and finishing Tasks, ready work, Checks and Findings - and work a Task in a Managed Worktree together with forge-workspaces. Use when asked to plan, claim, start, finish or review tracked work, to find ready work, or to work a Task in its own worktree.
+description: Track work in forge-records through its CLI - finding and registering Projects, Records and their lifecycle, claiming and finishing Tasks, ready work, Checks and Findings - and work a Task in a Managed Worktree together with forge-workspaces. Use when asked to plan, claim, start, finish or review tracked work, to find ready work, to register a Project in forge-records, or to work a Task in its own worktree.
 ---
 
 # forge-records
@@ -19,32 +19,64 @@ If `forge-records` or a command you need is missing, stop and ask for it to be i
 
 Every command takes `--json` and then prints one JSON object on standard output. Read it by key.
 
-## Select the scope before writing
+## Find the Project before writing
+
+forge-records is one board, the same from every folder. A Record's id is enough: `forge-records record show 44` finds it from anywhere. A Project is named by its Project Id, such as `forge`, and forge-records never works one out from the current folder. Find the id in this order:
+
+1. The user, your Instructions or the Record you work from names it.
+2. Where forge-workspaces is in use, `forge-workspaces here --json` gives it as `.project.id` inside a Repository or a Managed Worktree. Elsewhere in a Workspace, such as at its root, there is no `project`: run `forge-workspaces project list --json` and take the Project whose Repository the work is about.
+3. Else ask. A folder name or a git remote is no Project Id.
+
+Then check that forge-records has it:
 
 ```sh
-forge-records here --json
+forge-records project list --json
 ```
 
-Its `projects` lists the selected Workspace's Project References, such as `factory/forge`. Every command chooses its Workspace before it runs:
+If it is missing from `projects`, [register it](#register-a-project).
 
-1. `--workspace <id>`;
-2. else the Workspace of a Project Reference given as `--project`, such as `--project factory/forge`;
-3. else the nearest `.forge-records` Workspace Marker at or above the current folder.
+**State the scope every time.** `task open`, `wayfinder open`, `initiative open` and `record open` take either `--project` or `--no-projects`, since a Project Scope never changes. Use `--no-projects` only for work deliberately outside every Project:
 
-- A Record Identifier alone never selects a Workspace. Outside every linked folder, add `--workspace`, as in `forge-records record show 44 --workspace factory`.
-- `workspace-selection-required`: nothing selects a Workspace. Ask which one is meant; linking folders is the Operator's.
-- forge-records never finds a Project from the current folder, not even inside a Repository or a Managed Worktree. Pass `--project` wherever Project Scope matters, and confirm the Project first. If it isn't among `projects`, ask; don't register it.
+```sh
+forge-records task open --project forge --body -
+forge-records initiative open --no-projects --body -
+```
 
-Creation commands take their Project or parent explicitly; `here` supplies neither. Use a Projectless Task or a generic Record with `--no-projects` only for work deliberately outside every Project. The kinds:
+**Filter by Project when reading** the board, or you see every Project's work:
+
+```sh
+forge-records record list --project forge --status open --json
+forge-records ready --project forge --json
+```
+
+`--project` keeps the Records whose Project Scope includes that Project, and `--no-projects` only the Projectless ones. Leave both out only when the whole board is meant.
+
+## Kinds of Record
 
 - Spec: exactly one Project; may parent Tasks. While Open it is a draft and its Tasks cannot start. Tasks can be added while it is Open or In Progress, not once Done.
-- Initiative: coordinates work in a Workspace, with zero or more Projects; Specs and Wayfinders attach to it without becoming children.
+- Initiative: coordinates work, with zero or more Projects; Specs and Wayfinders attach to it without becoming children.
 - Wayfinder: zero or more Projects; may parent Tasks and Grillings.
 - Task: leaf work, standalone or under a Spec or Wayfinder, with at most one Project. A Spec's Task takes its Project; a Wayfinder's Task selects one of its Projects, or stays Projectless under a Projectless Wayfinder.
 - Grilling: human-in-the-loop leaf under a Wayfinder; takes its Project Scope or a nonempty part of it.
 - Generic Record: an explicit Project Scope, possibly deliberately empty.
 
-The Record Body holds the Markdown work content, including research, prototype and review deliverables; its heading is the title. Creation takes `--body -` to read it from standard input. Workspace, Project Scope and parent never change once opened.
+The Record Body holds the Markdown work content, including research, prototype and review deliverables; its heading is the title. Creation takes `--body -` to read it from standard input. Project Scope and parent never change once opened.
+
+## Register a Project
+
+You may register a Project whose id the user confirmed. An id that forge-workspaces already links is confirmed.
+
+1. Read `forge-records project list --json`. If the same body of work may be there under another id, ask which id is meant.
+2. Without a confirmed id, propose a short one, such as `forge`, and wait for the user to confirm it. It can never be renamed, and every Tool the user names this Project in uses the same id.
+3. Register it. Leave out `--remote-url`, an optional label, unless the user gave one:
+
+   ```sh
+   forge-records project add forge --json
+   ```
+
+Repeating the same add is safe (`added: false`). `project-exists` means the id is registered with another Remote URL: if it is the same Project, use it as it is; else ask for another id. `invalid-id` states the id rule; `factory/forge` breaks it.
+
+This registers it in forge-records alone. To link its Repository in forge-workspaces too, follow the `forge-workspaces` skill.
 
 ## Records and their lifecycle
 
@@ -90,11 +122,11 @@ When whoever gave you the work wants to review it first, leave the Task In Progr
 `ready` lists exactly the Open Records that `start` would accept: every direct prerequisite is Done and the parent Spec is not Open. It does not follow chains, and it starts nothing.
 
 ```sh
-forge-records ready --json
-forge-records ready --blocked --json
+forge-records ready --project forge --json
+forge-records ready --project forge --blocked --json
 ```
 
-Add `--planning` for Specs, Wayfinders and Initiatives, `--include-hitl` for Grillings, and `--blocked` for what can't start yet. `record list --status open` is an inventory, not a readiness guarantee.
+Add `--planning` for Specs, Wayfinders and Initiatives, `--include-hitl` for Grillings, and `--blocked` for what can't start yet. `record list --project forge --status open` is an inventory, not a readiness guarantee.
 
 ## Checks and Findings
 
@@ -119,11 +151,11 @@ forge-records record finding list 44 --open
 The Task's Record Identifier is the Worktree Id. Run these steps in order:
 
 1. Claim the Task with `forge-records record start <id>`, as above. If it is refused, stop and report; build nothing.
-2. Find the Project. `.project_scope.project_slugs` in `forge-records record show <id> --json` holds the Task's one Project Reference, such as `factory/forge`. If it is empty, ask which Project is meant; never guess.
-3. Create the worktree with that Project Reference, the id, and the branch from [Where a Task's code starts](#where-a-tasks-code-starts). A new branch needs `--base`:
+2. Find the Project. `.project_scope` in `forge-records record show <id> --json` is a plain list of Project Ids, for a Task at most one: `["forge"]`. If it is empty, ask which Project is meant; never guess.
+3. Create the worktree with that Project Id, the Task's id, and the branch from [Where a Task's code starts](#where-a-tasks-code-starts). A new branch needs `--base`:
 
    ```sh
-   forge-workspaces worktree create factory/forge 44 --branch task/44 --base main --json
+   forge-workspaces worktree create forge 44 --branch task/44 --base main --json
    ```
 
 4. Record it as the Task's Checkout, with the path from `.worktree.path` in step 3's answer:
@@ -137,12 +169,11 @@ Then work in that path, only once `.worktree.state` is `ready`.
 - Steps 3 and 4 never change. If one fails, fix the cause and run it again; both are safe to repeat. Rerun `create` **without `--base`**: with it, a `ready` worktree is refused with `branch-exists`.
 
   ```sh
-  forge-workspaces worktree create factory/forge 44 --branch task/44 --json
+  forge-workspaces worktree create forge 44 --branch task/44 --json
   ```
 
 - Never undo step 1: don't reopen the Task because step 3 or 4 failed.
 - A `hook-pending` worktree is retried by rerunning `create` as above. A Setup Hook you can't fix goes to the Operator, as the `forge-workspaces` skill says.
-- `checkout-unlinked`: no Workspace Marker covers the worktree. Managed Worktrees live under `<workspace-root>/.forge-workspaces/`, so a marker covers them only when it is at the Workspace Root or committed in the Repository, which checks it out into every worktree. Ask the Operator to run `forge-records workspace link factory /home/me/work/factory`.
 - `checkout-exists`: the Task already records another folder. Ask before replacing it with `--replace`.
 
 Starting inside an existing worktree, `forge-workspaces here --json` gives `.worktree.id`, the Worktree Id, which is the Task's Record Identifier: read the Task with `forge-records record show <id>`.
@@ -150,7 +181,7 @@ Starting inside an existing worktree, `forge-workspaces here --json` gives `.wor
 When the Task is Done and its branch is pushed, remove the worktree. The Task keeps its Checkout as the record of where its work was done:
 
 ```sh
-forge-workspaces worktree remove factory/forge 44 --json
+forge-workspaces worktree remove forge 44 --json
 ```
 
 Clear the Checkout only when you drop the worktree before the Task is Done, so an open Task never points at a folder that's gone:
@@ -183,8 +214,7 @@ A failure prints `forge-records: <word>: <message>` on standard error, maybe wit
 
 Ask the Operator, naming the command, rather than running any of these:
 
-- registering or removing Workspaces and Projects, and changing a Project's Remote URL. Repeating an add of a Workspace or Project with the same facts is a no-op (`added: false`); removing an unknown id is still refused;
-- linking and unlinking folders with Workspace Markers, such as `forge-records workspace link factory /home/me/work/factory`;
+- removing a Project, `forge-records project remove <project-id>`, or changing its Remote URL, `forge-records project edit <project-id> --remote-url <url>` or `--clear-remote-url`;
 - the worktree actions the `forge-workspaces` skill leaves to them: Setup Hook edits, forced removal and `recover`;
 - starting, stopping and upgrading either daemon, through forgeup.
 

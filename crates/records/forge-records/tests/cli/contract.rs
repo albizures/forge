@@ -105,7 +105,7 @@ pub fn exchange(socket: &Path, head: &str, headers: &str, body: &str) -> String 
 #[test]
 fn every_other_request_without_the_protocol_header_is_refused() {
     let world = World::new();
-    let call = r#"{"jsonrpc":"2.0","id":1,"method":"workspace_list"}"#;
+    let call = r#"{"jsonrpc":"2.0","id":1,"method":"project_list"}"#;
     for head in [
         "GET /contract/nonsense",
         "GET /status",
@@ -115,18 +115,18 @@ fn every_other_request_without_the_protocol_header_is_refused() {
     ] {
         let answer = exchange(&world.socket(), head, "", call);
         assert!(answer.starts_with("HTTP/1.1 426 "), "{head}: {answer}");
-        assert!(answer.contains("x-records-protocol: 1\r\n"), "{answer}");
+        assert!(answer.contains("x-records-protocol: 2\r\n"), "{answer}");
     }
     // With the header, the same call is answered.
     let answer = exchange(
         &world.socket(),
         "POST /rpc",
-        "x-records-protocol: 1\r\n",
+        "x-records-protocol: 2\r\n",
         call,
     );
     assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
     assert!(
-        answer.ends_with(r#"{"jsonrpc":"2.0","id":1,"result":{"workspaces":[]}}"#),
+        answer.ends_with(r#"{"jsonrpc":"2.0","id":1,"result":{"projects":[]}}"#),
         "{answer}"
     );
 }

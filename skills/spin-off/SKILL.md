@@ -38,20 +38,20 @@ Run `forge-broker inbox`; its first line names you. If it says `not registered`,
 
 ## 4. Start the agent
 
-Pick `<label>`: a short lowercase slug of the goal, such as `broker-spec`. It is the tab's label and the agent's broker Name. `--cwd` is the folder where the work lives, which may differ from this session's.
+Pick `<label>`: a short lowercase slug of the goal, such as `broker-spec` in the example below; put your own in its place. It is the tab's label and the agent's broker Name. `--cwd` is the folder where the work lives, which may differ from this session's.
 
 ```sh
-forge-crew start claude --label <label> --cwd /path/to/work --prompt-file - <<'EOF'
-Run `forge-broker register --name <label>`. If that Name is taken, run `forge-broker register` and use the Name it gives you.
+forge-crew start claude --label broker-spec --cwd /path/to/work --prompt-file - <<'EOF'
+Run `forge-broker register --name broker-spec`. If that Name is taken, run `forge-broker register` and use the Name it gives you.
 Then send <you> a new Message, not a Request:
   forge-broker send <you> <<'X'
-  hello: label <label>
+  hello: label broker-spec
   X
 Then wait for your brief: `forge-broker wait --timeout 30m`, read it, and do the work it describes. Ask your user, in this tab, anything it leaves open.
 EOF
 ```
 
-- Write `<label>` and `<you>` into the prompt yourself, and every command in it in full: no `$VAR`, `$(…)` or unquoted heredoc. The new agent's permission check asks a person about those, and nobody may be watching its tab yet.
+- Write your `<label>`, in all three places, and `<you>` into the command yourself, and every command in it in full: no `$VAR`, `$(…)` or unquoted heredoc. The new agent's permission check asks a person about those, and nobody may be watching its tab yet.
 - Give it no wider a permission mode than yours unless your user said so. Without a flag it uses its account's default.
 - Leave crew's Place at its defaults unless your user named another.
 - `started`: go on, with its Start id (`s12`). `failed` (exit 1): nothing runs; tell your user the reason. `uncertain` (exit 7): run `forge-crew show s12` and tell your user; never start it again blind.

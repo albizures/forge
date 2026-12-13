@@ -3,13 +3,12 @@ use super::{Operation, scope::Scope};
 use crate::ids::Id;
 use serde::{Deserialize, Serialize};
 
-/// A Project as the caller sees it.
+/// A Project as the caller sees it, through its Project Link in one Workspace.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct Project {
-    /// `<workspace-id>/<slug>`.
-    pub(crate) reference: String,
+    /// The Project Id.
+    pub(crate) id: Id,
     pub(crate) workspace: Id,
-    pub(crate) slug: Id,
     /// Relative to the Workspace Root; `.` for the root itself.
     pub(crate) repository: String,
     /// Absolute, under the Workspace Root.
@@ -34,11 +33,11 @@ impl Fact {
     }
 }
 
-/// Registers a Project. The daemon checks the selector, the Slug and the Repository.
+/// Registers a Project. The daemon checks the Project Id and the Repository.
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct AddProject {
     pub(crate) scope: Scope,
-    /// The new Project's selector: a Slug or a Project Reference.
+    /// The new Project's id, as the caller gave it.
     pub(crate) project: String,
     /// Absolute, as the CLI was given it.
     pub(crate) path: String,
@@ -50,6 +49,8 @@ pub(crate) struct ProjectAdded {
     pub(crate) project: Project,
     /// False when it was already registered exactly so.
     pub(crate) new: bool,
+    /// The other Workspaces that link it, by Workspace Id.
+    pub(crate) other_workspaces: Vec<Id>,
 }
 
 impl Operation for AddProject {
@@ -74,6 +75,16 @@ impl Operation for ListProjects {
     type Answer = ProjectList;
 }
 
+/// Lists every Project Link on the machine, wherever the caller is.
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct ListProjectLinks {}
+
+impl Operation for ListProjectLinks {
+    const PATH: &'static str = "/project/list-all";
+    /// By Project Id, then by Workspace Id.
+    type Answer = Vec<Project>;
+}
+
 /// Shows one Project.
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct ShowProject {
@@ -85,6 +96,8 @@ pub(crate) struct ShowProject {
 pub(crate) struct ProjectInfo {
     pub(crate) project: Project,
     pub(crate) managed_worktrees: u64,
+    /// The other Workspaces that link it, by Workspace Id.
+    pub(crate) other_workspaces: Vec<Id>,
 }
 
 impl Operation for ShowProject {
@@ -127,7 +140,7 @@ impl Operation for MoveProject {
     type Answer = ProjectMoved;
 }
 
-/// Removes a Project's registration. Its Repository is left as it is.
+/// Removes a Project from its Workspace. Its Repository is left as it is.
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct RemoveProject {
     pub(crate) scope: Scope,
@@ -136,8 +149,13 @@ pub(crate) struct RemoveProject {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct ProjectRemoved {
-    /// `<workspace-id>/<slug>`.
-    pub(crate) reference: String,
+    /// The Project Id.
+    pub(crate) project: Id,
+    /// The Workspace that no longer links it.
+    pub(crate) workspace: Id,
+    /// The Workspaces that still link it, by Workspace Id; none when that was its last
+    /// Project Link.
+    pub(crate) other_workspaces: Vec<Id>,
 }
 
 impl Operation for RemoveProject {
