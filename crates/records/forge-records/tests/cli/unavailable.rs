@@ -9,7 +9,7 @@ use std::{
 
 /// Commands that need the daemon.
 const COMMANDS: [&[&str]; 5] = [
-    &["record", "show", "1", "--workspace", "test"],
+    &["record", "show", "1"],
     &[
         "task",
         "open",

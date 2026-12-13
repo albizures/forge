@@ -88,13 +88,10 @@ fn a_refusal_names_its_word_on_standard_error_and_in_the_json_error() {
     let world = World::new();
     let person = world.person();
     let message = person
-        .run(&["record", "show", "1", "--workspace", "nowhere", "--json"])
-        .refused_json(1, "unknown-workspace");
-    assert_eq!(
-        message,
-        "Workspace 'nowhere' is not registered; use forge-records workspace list"
-    );
+        .run(&["record", "show", "1", "--json"])
+        .refused_json(1, "record-not-found");
+    assert_eq!(message, "Record 1 does not exist");
     person
-        .run(&["record", "show", "1", "--workspace", "nowhere"])
-        .refused(1, "unknown-workspace");
+        .run(&["record", "show", "1"])
+        .refused(1, "record-not-found");
 }

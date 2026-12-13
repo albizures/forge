@@ -25,13 +25,14 @@ Every command takes `--json` and then prints one JSON object on standard output.
 forge-records here --json
 ```
 
-Its `projects` lists the selected Workspace's Project References, such as `factory/forge`. Every command chooses its Workspace before it runs:
+A Record's id is enough from any folder: every command that names a Record, Check, Finding or parent by id, such as `forge-records record show 44` or `task under-spec`, needs no Workspace and refuses `--workspace`.
+
+`here` shows the selected Workspace; its `projects` lists that Workspace's Project References, such as `factory/forge`. The commands that open a Record by scope, `record list`, `ready` and the `project` commands choose their Workspace before they run:
 
 1. `--workspace <id>`;
 2. else the Workspace of a Project Reference given as `--project`, such as `--project factory/forge`;
 3. else the nearest `.forge-records` Workspace Marker at or above the current folder.
 
-- A Record Identifier alone never selects a Workspace. Outside every linked folder, add `--workspace`, as in `forge-records record show 44 --workspace factory`.
 - `workspace-selection-required`: nothing selects a Workspace. Ask which one is meant; linking folders is the Operator's.
 - forge-records never finds a Project from the current folder, not even inside a Repository or a Managed Worktree. Pass `--project` wherever Project Scope matters, and confirm the Project first. If it isn't among `projects`, ask; don't register it.
 
@@ -142,7 +143,6 @@ Then work in that path, only once `.worktree.state` is `ready`.
 
 - Never undo step 1: don't reopen the Task because step 3 or 4 failed.
 - A `hook-pending` worktree is retried by rerunning `create` as above. A Setup Hook you can't fix goes to the Operator, as the `forge-workspaces` skill says.
-- `checkout-unlinked`: no Workspace Marker covers the worktree. Managed Worktrees live under `<workspace-root>/.forge-workspaces/`, so a marker covers them only when it is at the Workspace Root or committed in the Repository, which checks it out into every worktree. Ask the Operator to run `forge-records workspace link factory /home/me/work/factory`.
 - `checkout-exists`: the Task already records another folder. Ask before replacing it with `--replace`.
 
 Starting inside an existing worktree, `forge-workspaces here --json` gives `.worktree.id`, the Worktree Id, which is the Task's Record Identifier: read the Task with `forge-records record show <id>`.

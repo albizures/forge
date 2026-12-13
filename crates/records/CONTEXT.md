@@ -20,10 +20,11 @@ every Tool that names Workspaces. It has no display name and is never renamed.
 _Avoid_: Workspace name, Workspace slug, Workspace label
 
 **Workspace Marker**:
-The `.forge-records` file naming the **Workspace Id** for the folder tree beneath it. The CLI selects
-the Workspace from the nearest marker above the cwd, unless the caller names one. It holds only the
-id, so it may be committed and serves every machine. The verb is link: `workspace link` writes a
-marker and `workspace unlink` removes it.
+The `.forge-records` file naming the **Workspace Id** for the folder tree beneath it. For
+commands that open Records by scope, list them or manage Projects, the CLI selects the Workspace
+from the nearest marker above the cwd, unless the caller names one. It holds only the id, so it may
+be committed and serves every machine. The verb is link: `workspace link` writes a marker and
+`workspace unlink` removes it.
 _Avoid_: workspace file, link file, root marker
 
 **Project**:
@@ -71,8 +72,8 @@ _Avoid_: subtask, to-do
 **Checkout**:
 A **Task**'s record of where its work happens: a **Machine** plus the canonical absolute path of a
 folder on it, however that folder was created. Records stores and reports it but never creates,
-checks or removes the folder; the CLI only sets it under a **Workspace Marker** naming the Task's
-Workspace. A Task has at most one, kept after it's Done; past Checkouts live in the **Update Log**.
+checks or removes the folder, which may be any that exists when it is set. A Task has at most one,
+kept after it's Done; past Checkouts live in the **Update Log**.
 _Avoid_: worktree, Managed Worktree, workdir, claim
 
 **Machine**:

@@ -31,13 +31,14 @@ use std::io::Read;
 #[command(
     name = "forge-records",
     about = "Records the work of Workspaces: Specs, Tasks and the other Records, through the forge-records daemon.",
-    after_long_help = "Every command that works in a Workspace chooses it on this side, before calling the daemon: --workspace, else the Workspace of a qualified Project Reference <workspace>/<slug>, else the nearest .forge-records Workspace Marker at or above the current directory (see forge-records workspace link). --workspace and a Project Reference that disagree are refused; a marker always gives way. Selection is routing, not authentication."
+    after_long_help = "A Record, Check or Finding is found by its id from any folder; commands that name one take no --workspace, and a Record opened under a parent takes its Workspace. Commands that open a Record by scope, list Records or manage Projects choose a Workspace on this side, before calling the daemon: --workspace, else the Workspace of a qualified Project Reference <workspace>/<slug>, else the nearest .forge-records Workspace Marker at or above the current directory (see forge-records workspace link). --workspace and a Project Reference that disagree are refused; a marker always gives way. Selection is routing, not authentication."
 )]
 pub(crate) struct Cli {
     /// Print the result, or the failure, as one JSON object on standard output
     #[arg(long, global = true)]
     pub(crate) json: bool,
-    /// The Workspace Id to work in; overrides a Project Reference's and the Workspace Marker's.
+    /// The Workspace Id to open Records by scope, list them or manage Projects in; overrides the
+    /// Workspace Marker's. Refused by commands that name a Record by id.
     #[arg(long, global = true)]
     pub(crate) workspace: Option<String>,
     #[command(subcommand)]
@@ -399,7 +400,7 @@ pub(crate) async fn run(command: Command, caller: &mut Caller<'_>) -> Result<(),
         } => {
             let body = read_body(args.body)?;
             let record = request_open_grilling_under_wayfinder(
-                &caller.endpoint_for(args.project.as_deref().unwrap_or_default())?,
+                &caller.by_id()?,
                 &body,
                 args.wayfinder,
                 args.project,
@@ -426,13 +427,13 @@ async fn open_task(command: TaskCommand, caller: &mut Caller<'_>) -> Result<(), 
         }
         TaskCommand::UnderSpec(args) => {
             let body = read_body(args.body)?;
-            let endpoint = caller.endpoint()?;
-            request_open_task_under_spec(&endpoint, &body, args.spec, args.generated_by_ids).await?
+            request_open_task_under_spec(&caller.by_id()?, &body, args.spec, args.generated_by_ids)
+                .await?
         }
         TaskCommand::UnderWayfinder(args) => {
             let body = read_body(args.body)?;
             request_open_task_under_wayfinder(
-                &caller.endpoint_for(args.project.as_slice())?,
+                &caller.by_id()?,
                 &body,
                 args.wayfinder,
                 args.project,
@@ -471,19 +472,19 @@ async fn run_record(command: RecordCommand, caller: &mut Caller<'_>) -> Result<(
             caller.show(&records, || render_record_list(&records))
         }
         RecordCommand::Show(args) => {
-            let record = request_show_record(&caller.endpoint()?, args.id).await?;
+            let record = request_show_record(&caller.by_id()?, args.id).await?;
             shown(&record, caller)
         }
         RecordCommand::Edit(args) => {
-            let record = request_edit_record(&caller.endpoint()?, args.id, &args.body).await?;
+            let record = request_edit_record(&caller.by_id()?, args.id, &args.body).await?;
             shown(&record, caller)
         }
         RecordCommand::Start(args) => {
-            let record = request_start_record(&caller.endpoint()?, args.id).await?;
+            let record = request_start_record(&caller.by_id()?, args.id).await?;
             shown(&record, caller)
         }
         RecordCommand::Done(args) => {
-            let record = request_done_record(&caller.endpoint()?, args.id, args.message).await?;
+            let record = request_done_record(&caller.by_id()?, args.id, args.message).await?;
             shown(&record, caller)?;
             // One line about open Findings or failing Checks; stderr keeps JSON parseable.
             if let Some(line) = completion_notice(&record) {
@@ -492,33 +493,29 @@ async fn run_record(command: RecordCommand, caller: &mut Caller<'_>) -> Result<(
             Ok(())
         }
         RecordCommand::Reopen(args) => {
-            let record = request_reopen_record(&caller.endpoint()?, args.id, args.message).await?;
+            let record = request_reopen_record(&caller.by_id()?, args.id, args.message).await?;
             shown(&record, caller)
         }
         RecordCommand::Relate(args) => {
             let record =
-                request_relate_record(&caller.endpoint()?, args.from_id, args.to_id, args.kind)
+                request_relate_record(&caller.by_id()?, args.from_id, args.to_id, args.kind)
                     .await?;
             shown(&record, caller)
         }
         RecordCommand::Unrelate(args) => {
             let record =
-                request_unrelate_record(&caller.endpoint()?, args.from_id, args.to_id, args.kind)
+                request_unrelate_record(&caller.by_id()?, args.from_id, args.to_id, args.kind)
                     .await?;
             shown(&record, caller)
         }
         RecordCommand::Comment(args) => {
-            let comment = request_add_record_comment(
-                &caller.endpoint()?,
-                args.id,
-                &args.message,
-                args.author,
-            )
-            .await?;
+            let comment =
+                request_add_record_comment(&caller.by_id()?, args.id, &args.message, args.author)
+                    .await?;
             caller.show(&comment, || format!("Added Comment {}", comment.id))
         }
         RecordCommand::CommentDelete(args) => {
-            request_delete_record_comment(&caller.endpoint()?, args.record_id, args.comment_id)
+            request_delete_record_comment(&caller.by_id()?, args.record_id, args.comment_id)
                 .await?;
             caller.show(
                 &json!({"record_id": args.record_id, "comment_id": args.comment_id, "deleted": true}),
@@ -526,11 +523,11 @@ async fn run_record(command: RecordCommand, caller: &mut Caller<'_>) -> Result<(
             )
         }
         RecordCommand::Comments(args) => {
-            let comments = request_record_comments(&caller.endpoint()?, args.id).await?;
+            let comments = request_record_comments(&caller.by_id()?, args.id).await?;
             caller.show(&comments, || render_record_comments(&comments))
         }
         RecordCommand::Updates(args) => {
-            let updates = request_record_updates(&caller.endpoint()?, args.id).await?;
+            let updates = request_record_updates(&caller.by_id()?, args.id).await?;
             caller.show(&updates, || render_record_updates(&updates))
         }
     }

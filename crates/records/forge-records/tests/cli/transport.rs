@@ -126,13 +126,7 @@ fn a_stopped_daemon_leaves_no_socket_and_keeps_its_records() {
     world.stop();
     assert!(!world.socket().exists());
     world.start();
-    let shown = person.json(&[
-        "record",
-        "show",
-        &task["id"].to_string(),
-        "--workspace",
-        "factory",
-    ]);
+    let shown = person.json(&["record", "show", &task["id"].to_string()]);
     assert_eq!(shown["body"], "Kept");
 }
 

@@ -78,6 +78,17 @@ impl Caller<'_> {
         Client::new(self.env, self.limits, self.build)
     }
 
+    /// The client for a command that names a Record, a Check or a Finding by id, which is enough:
+    /// it takes no `--workspace` and reads no marker.
+    fn by_id(&self) -> Result<Client, Failure> {
+        if self.workspace.is_some() {
+            return Err(Failure::usage(
+                "this command takes no --workspace: it names a Record, Check or Finding by its id, which is enough from any folder.",
+            ));
+        }
+        self.client()
+    }
+
     /// Chooses the Workspace for a command naming `projects`, each a Project Reference or a
     /// bare Slug.
     fn select(&self, projects: &[&str]) -> Result<selection::Selected, Failure> {

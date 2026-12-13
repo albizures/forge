@@ -876,18 +876,16 @@ impl Application {
         })
     }
 
-    /// Sets a Task's Checkout, or replaces it with `replace`. `marker_workspace` is the
-    /// Workspace of the Workspace Marker above the path, which must be the Task's.
+    /// Sets a Task's Checkout, or replaces it with `replace`.
     ///
     /// # Errors
     ///
     /// Returns `invalid-machine`, `invalid-path`, `record-not-found`, `checkout-not-task`,
-    /// `checkout-other-workspace`, `record-done`, `checkout-exists` or a storage failure.
+    /// `record-done`, `checkout-exists` or a storage failure.
     pub fn set_checkout(
         &self,
         task: u64,
         to: checkout::Checkout,
-        marker_workspace: &str,
         replace: bool,
     ) -> Result<checkout::CheckoutChanged, RegistrationError> {
         checkout::check(&to)?;
@@ -896,7 +894,6 @@ impl Application {
             &checkout::CheckoutChange {
                 to: Some(to),
                 replace,
-                marker_workspace: Some(marker_workspace.to_owned()),
             },
         )
     }
@@ -915,7 +912,6 @@ impl Application {
             &checkout::CheckoutChange {
                 to: None,
                 replace: true,
-                marker_workspace: None,
             },
         )
     }

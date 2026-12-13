@@ -105,15 +105,7 @@ fn removal_takes_the_projects_and_is_refused_while_a_record_belongs_to_the_works
     person.json(&["project", "add", "api", "--workspace", "busy"]);
     let task =
         person.json(&["task", "open", "--body", "Kept", "--project", "busy/api"])["id"].to_string();
-    person.json(&[
-        "record",
-        "done",
-        &task,
-        "--message",
-        "Kept anyway",
-        "--workspace",
-        "busy",
-    ]);
+    person.json(&["record", "done", &task, "--message", "Kept anyway"]);
     let message = person
         .run(&["workspace", "remove", "busy"])
         .refused(1, "workspace-in-use");
@@ -123,7 +115,7 @@ fn removal_takes_the_projects_and_is_refused_while_a_record_belongs_to_the_works
         .refused(2, "usage");
     // Nothing was removed.
     assert_eq!(
-        person.json(&["record", "show", &task, "--workspace", "busy"])["project_scope"]["project_slugs"],
+        person.json(&["record", "show", &task])["project_scope"]["project_slugs"],
         json!(["busy/api"])
     );
 }

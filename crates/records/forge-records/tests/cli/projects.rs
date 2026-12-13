@@ -227,22 +227,14 @@ fn remove_is_refused_while_a_record_has_the_project_in_its_scope() {
         "one",
     ]);
     let id = task["id"].to_string();
-    caller.json(&[
-        "record",
-        "done",
-        &id,
-        "--message",
-        "Done",
-        "--workspace",
-        "one",
-    ]);
+    caller.json(&["record", "done", &id, "--message", "Done"]);
     let message = caller
         .run(&["project", "remove", "api", "--workspace", "one"])
         .refused(1, "project-in-use");
     assert!(message.contains(&format!("Record {id}")), "{message}");
     // Nothing was removed, and the Record keeps its Project.
     assert_eq!(
-        caller.json(&["record", "show", &id, "--workspace", "one"])["project_scope"]["project_slugs"],
+        caller.json(&["record", "show", &id])["project_scope"]["project_slugs"],
         json!(["one/api"])
     );
     caller.json(&["project", "edit", "one/api", "--clear-remote-url"]);
