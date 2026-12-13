@@ -1,6 +1,7 @@
 //! The database. Only the holder of the daemon's lock opens it, on one connection, and holds it
 //! for the daemon's whole run.
 mod checks;
+mod memories;
 mod migration;
 mod open;
 mod projects;

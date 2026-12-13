@@ -6,6 +6,7 @@
 //! standard output.
 mod contract;
 mod daemon;
+mod memory;
 mod project;
 
 use crate::{
@@ -21,7 +22,7 @@ use serde_json::json;
 use std::{
     collections::BTreeMap,
     ffi::OsString,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -36,6 +37,8 @@ pub struct Invocation {
     pub env: BTreeMap<OsString, OsString>,
     /// The working directory, if there is one.
     pub directory: Option<PathBuf>,
+    /// Standard input, read only for `--body -`.
+    pub stdin: Box<dyn Read>,
     /// Time limits. The binary always uses the defaults.
     pub limits: Limits,
     /// Which build to be. The binary is always its own build.
@@ -58,6 +61,14 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Add a Memory, with the Projects it applies to
+    Add(memory::AddArgs),
+    /// Show whole Memories, with their Bodies
+    Show(memory::ShowArgs),
+    /// Search all Memories, Stale ones included. The filters combine
+    List(memory::ListArgs),
+    /// Say that a later session relied on a Memory and it held
+    Confirm(memory::ConfirmArgs),
     /// Register, list and remove Projects
     Project(project::Args),
     /// Run the daemon, or show which one runs
@@ -89,6 +100,7 @@ impl From<io::Error> for Stopped {
 struct Caller<'a> {
     env: &'a Env,
     directory: Option<PathBuf>,
+    stdin: Box<dyn Read>,
     limits: Limits,
     build: &'a Build,
     json: bool,
@@ -132,6 +144,7 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
         args,
         env,
         directory,
+        stdin,
         limits,
         build,
     } = invocation;
@@ -141,12 +154,17 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
             let mut caller = Caller {
                 env: &env,
                 directory,
+                stdin,
                 limits,
                 build: &build,
                 json: cli.json,
                 stdout: &mut *stdout,
             };
             let done = match cli.command {
+                Command::Add(args) => memory::add(args, &mut caller),
+                Command::Show(args) => memory::show(args, &mut caller),
+                Command::List(args) => memory::list(args, &mut caller),
+                Command::Confirm(args) => memory::confirm(args, &mut caller),
                 Command::Project(args) => project::run(args, &mut caller),
                 Command::Daemon(args) => daemon::run(args, &mut caller),
                 Command::Contract(args) => contract::run(args, &mut caller),

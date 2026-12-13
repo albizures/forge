@@ -1,8 +1,10 @@
 //! A daemon in a temporary directory, and callers who run the real CLI
 //! against them with a chosen working directory and environment.
 
+mod clock;
 mod process;
 
+pub use clock::{NOW, TestClock};
 pub use process::DaemonProcess;
 
 use forge_memory::{Build, Clock, Daemon, DaemonConfig, Invocation, Limits};
@@ -10,6 +12,7 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     ffi::OsString,
+    io::{Cursor, Write},
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     time::Duration,
@@ -136,6 +139,20 @@ impl Caller {
         Ran::from(self.command(args).output().unwrap())
     }
 
+    /// Runs the real binary with this on standard input.
+    pub fn run_input(&self, args: &[&str], input: impl AsRef<[u8]>) -> Ran {
+        let mut child = self
+            .command(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // A command that refuses its arguments does not read it.
+        let _ = child.stdin.take().unwrap().write_all(input.as_ref());
+        Ran::from(child.wait_with_output().unwrap())
+    }
+
     /// Runs the real binary with `--json` and returns what it printed on success.
     #[track_caller]
     pub fn json(&self, args: &[&str]) -> Value {
@@ -158,6 +175,7 @@ impl Caller {
                     .collect(),
                 env: self.env.clone(),
                 directory: Some(self.directory.clone()),
+                stdin: Box::new(Cursor::new(Vec::new())),
                 limits,
                 build,
             },

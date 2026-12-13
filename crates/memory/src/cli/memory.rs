@@ -1,0 +1,213 @@
+//! Adding Memories, and showing, listing and confirming them.
+use super::{Caller, Stopped};
+use crate::{
+    clock,
+    failure::Failure,
+    ids::ProjectId,
+    memory::{Body, State},
+    paths::printable,
+    wire::memory::{
+        AddMemory, ConfirmMemory, ListMemories, ListedMemory, Memory, ScopeFilter, ShowMemories,
+    },
+};
+use serde_json::json;
+use std::{ffi::OsString, fmt::Write as _, os::unix::ffi::OsStringExt};
+
+#[derive(clap::Args)]
+#[command(group(clap::ArgGroup::new("scope").required(true).args(["project", "no_projects"])))]
+pub(super) struct AddArgs {
+    /// The fact, on one line of at most 200 characters
+    #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+    summary: String,
+    /// Detail in Markdown, at most 4,096 bytes; `-` reads it from standard input
+    #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+    body: Option<OsString>,
+    /// A Project it applies to. Repeat it for several
+    #[arg(long, value_name = "ID")]
+    project: Vec<String>,
+    /// It applies everywhere
+    #[arg(long)]
+    no_projects: bool,
+    /// Who writes it, at most 100 characters
+    #[arg(long, value_name = "TEXT")]
+    author: Option<String>,
+}
+
+#[derive(clap::Args)]
+pub(super) struct ShowArgs {
+    /// The Memory Identifiers
+    #[arg(required = true, value_name = "ID")]
+    ids: Vec<i64>,
+}
+
+#[derive(clap::Args)]
+pub(super) struct ListArgs {
+    /// Only those whose Project Scope names this Project, not those that apply everywhere
+    #[arg(long, value_name = "ID")]
+    project: Option<String>,
+    /// Only those that apply everywhere
+    #[arg(long, conflicts_with = "project")]
+    no_projects: bool,
+    /// Only those in this state
+    #[arg(long)]
+    state: Option<State>,
+    /// Only those whose Summary or Body holds this text, in any case
+    #[arg(long, allow_hyphen_values = true)]
+    text: Option<String>,
+}
+
+#[derive(clap::Args)]
+pub(super) struct ConfirmArgs {
+    /// The Memory Identifier
+    id: i64,
+    /// Who confirms it, at most 100 characters
+    #[arg(long, value_name = "TEXT")]
+    author: Option<String>,
+}
+
+pub(super) fn add(args: AddArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    let body = body(args.body, caller)?;
+    let memory = caller.client()?.call(&AddMemory {
+        summary: args.summary,
+        body: body.map(Body::into_string),
+        project_scope: args.project,
+        author: args.author,
+    })?;
+    caller.show(&json!({"memory": memory}), || {
+        format!(
+            "added Memory {}: {}\n",
+            memory.described.id, memory.described.summary
+        )
+    })
+}
+
+/// A Body as it was given, or standard input for `-`. It is checked here as well as in the daemon,
+/// because only text can be sent, and no more of it than the daemon takes.
+fn body(given: Option<OsString>, caller: &mut Caller<'_>) -> Result<Option<Body>, Failure> {
+    let bytes = match given {
+        None => return Ok(None),
+        Some(text) if text == "-" => {
+            let mut bytes = Vec::new();
+            caller.stdin.read_to_end(&mut bytes).map_err(|error| {
+                Failure::refused(format!("standard input cannot be read ({error})."))
+            })?;
+            bytes
+        }
+        Some(text) => text.into_vec(),
+    };
+    Body::parse(bytes)
+}
+
+pub(super) fn show(args: ShowArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    let memories = caller.client()?.call(&ShowMemories { ids: args.ids })?;
+    caller.show(&json!({"memories": memories}), || {
+        memories.iter().map(whole).collect()
+    })
+}
+
+pub(super) fn list(args: ListArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    let scope = match args.project {
+        Some(id) => Some(ScopeFilter::Project(id)),
+        None => args.no_projects.then_some(ScopeFilter::Everywhere),
+    };
+    let request = ListMemories {
+        scope,
+        state: args.state,
+        text: args.text,
+    };
+    let filtered = request.scope.is_some() || request.state.is_some() || request.text.is_some();
+    let memories = caller.client()?.call(&request)?;
+    caller.show(&json!({"memories": memories}), || {
+        if !memories.is_empty() {
+            table(&memories)
+        } else if filtered {
+            "no Memories match.\n".to_owned()
+        } else {
+            "no Memories are kept. Add one with forge-memory add.\n".to_owned()
+        }
+    })
+}
+
+/// Lines up Memories in columns under their headings. Summaries, the longest, come last.
+fn table(memories: &[ListedMemory]) -> String {
+    let headings = ["ID", "STATE", "BODY", "PROJECTS", "SUMMARY"].map(str::to_owned);
+    let mut rows = vec![headings];
+    rows.extend(memories.iter().map(|memory| {
+        let described = &memory.described;
+        [
+            described.id.to_string(),
+            described.state.text().to_owned(),
+            if memory.has_body { "yes" } else { "no" }.to_owned(),
+            scope(&described.project_scope),
+            described.summary.clone(),
+        ]
+    }));
+    // Every cell but the Summary is ASCII.
+    let [id, state, body, projects] =
+        [0, 1, 2, 3].map(|column| rows.iter().map(|row| row[column].len()).max().unwrap_or(0));
+    let mut shown = String::new();
+    for row in &rows {
+        let _ = writeln!(
+            shown,
+            "{:id$}  {:state$}  {:body$}  {:projects$}  {}",
+            row[0], row[1], row[2], row[3], row[4]
+        );
+    }
+    shown
+}
+
+pub(super) fn confirm(args: ConfirmArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    let memory = caller.client()?.call(&ConfirmMemory {
+        id: args.id,
+        author: args.author,
+    })?;
+    caller.show(&json!({"memory": memory}), || {
+        format!(
+            "confirmed Memory {}: {}\n",
+            memory.described.id, memory.described.summary
+        )
+    })
+}
+
+/// A complete Memory as text. Every line of its Body is indented, so that none can imitate
+/// another Memory.
+fn whole(memory: &Memory) -> String {
+    let Memory { described, body } = memory;
+    let mut text = format!(
+        "--- Memory {}  {}\nsummary: {}\nprojects: {}\n",
+        described.id,
+        described.state.text(),
+        described.summary,
+        scope(&described.project_scope)
+    );
+    if let Some(author) = &described.author {
+        let _ = writeln!(text, "author: {author}");
+    }
+    let _ = writeln!(text, "created: {}", clock::shown(described.created));
+    let _ = writeln!(text, "written: {}", clock::shown(described.written));
+    for confirmation in &described.confirmations {
+        let _ = write!(text, "confirmed: {}", clock::shown(confirmation.at));
+        if let Some(author) = &confirmation.author {
+            let _ = write!(text, " by {author}");
+        }
+        text.push('\n');
+    }
+    if let Some(body) = body {
+        text.push_str("body:\n");
+        for line in body.lines() {
+            // Escapes what could move back over the indentation.
+            let parts: Vec<String> = line.split('\t').map(printable).collect();
+            let _ = writeln!(text, "  {}", parts.join("\t"));
+        }
+    }
+    text
+}
+
+/// A Project Scope as text. No Project Id has parentheses.
+fn scope(projects: &[ProjectId]) -> String {
+    if projects.is_empty() {
+        return "(everywhere)".to_owned();
+    }
+    let ids: Vec<&str> = projects.iter().map(ProjectId::as_str).collect();
+    ids.join(", ")
+}

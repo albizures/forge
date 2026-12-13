@@ -1,9 +1,10 @@
 //! Registered Projects.
-use super::Store;
+use super::{Abort, Store};
 use crate::{
     failure::{Failure, Word},
     ids::ProjectId,
 };
+use rusqlite::Transaction;
 
 impl Store {
     /// Registers a Project, and says whether it is new. One already registered is left as it is.
@@ -26,6 +27,11 @@ impl Store {
         })
     }
 
+    /// Refuses a Project that is not registered, with the command that registers it.
+    pub(crate) fn check_project(&self, id: &ProjectId) -> Result<(), Failure> {
+        self.read(|transaction| check_registered(transaction, id))
+    }
+
     /// Removes a Project, refused with `unknown-project` when it is not registered.
     pub(crate) fn remove_project(&self, id: &ProjectId) -> Result<(), Failure> {
         self.write(|transaction| {
@@ -40,10 +46,24 @@ impl Store {
 }
 
 /// Reads a Project Id from a column.
-fn id(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<ProjectId> {
+pub(super) fn id(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<ProjectId> {
     ProjectId::try_from(row.get::<_, String>(column)?).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(column, rusqlite::types::Type::Text, error.into())
     })
+}
+
+/// Refuses a Project that is not registered, with the command that registers it.
+pub(super) fn check_registered(transaction: &Transaction<'_>, id: &ProjectId) -> Result<(), Abort> {
+    let registered = transaction
+        .prepare_cached("SELECT 1 FROM projects WHERE id = ?1")?
+        .exists([id.as_str()])?;
+    if registered {
+        Ok(())
+    } else {
+        Err(unknown(id)
+            .hint(format!("forge-memory project add {id}"))
+            .into())
+    }
 }
 
 fn unknown(id: &ProjectId) -> Failure {

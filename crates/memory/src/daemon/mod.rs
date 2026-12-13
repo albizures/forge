@@ -3,6 +3,7 @@
 mod directory;
 mod listener;
 pub(crate) mod log;
+mod memories;
 mod peer;
 mod projects;
 mod router;
@@ -56,6 +57,7 @@ struct Running {
 /// What operations act on.
 struct Shared {
     store: Store,
+    clock: Clock,
 }
 
 impl Daemon {
@@ -108,7 +110,7 @@ impl Daemon {
         let server = runtime.spawn(
             axum::serve(
                 listener::OwnerOnly::new(listener),
-                router::router(status, Shared { store }),
+                router::router(status, Shared { store, clock }),
             )
             .with_graceful_shutdown(async {
                 // A dropped sender also means stop.

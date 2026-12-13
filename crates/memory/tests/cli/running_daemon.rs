@@ -51,6 +51,49 @@ fn it_logs_ids_and_results_and_no_path_or_environment_value() {
     assert!(!log.contains(arg(&directory)), "{log}");
 }
 
+/// At the most talkative level, and for what is refused too.
+#[test]
+fn it_logs_no_summary_body_or_author() {
+    let world = World::without_daemon();
+    let directory = world.daemon_directory();
+    let person = world.person().env("FORGE_MEMORY_LOG", "trace");
+    let daemon = DaemonProcess::start(&person, &["--dir", arg(&directory)]);
+    let add = |summary: &str, author: &str| {
+        person.run(&[
+            "add",
+            "--no-projects",
+            "--summary",
+            summary,
+            "--body",
+            "private-body",
+            "--author",
+            author,
+        ])
+    };
+    add("private-summary", "private-author").ok();
+    add("private-summary", "private-author").refused(1, "memory-exists");
+    add(&"private-summary".repeat(20), "private-author").refused(1, "invalid-summary");
+    add("another", "private-author\n").refused(1, "invalid-author");
+    person
+        .run(&["confirm", "1", "--author", "private-author"])
+        .ok();
+    person.run(&["confirm", "7"]).refused(1, "unknown-memory");
+    person.run(&["list", "--text", "private-text"]).ok();
+    person.run(&["show", "1"]).ok();
+    let log = daemon.terminate().failed(0);
+    for expected in [
+        "memory added memory=1",
+        "memory confirmed memory=1",
+        "memory-exists",
+        "invalid-summary",
+        "invalid-author",
+        "unknown-memory",
+    ] {
+        assert!(log.contains(expected), "no {expected} in: {log}");
+    }
+    assert!(!log.contains("private"), "{log}");
+}
+
 #[test]
 fn the_level_is_set_by_forge_memory_log() {
     let world = World::without_daemon();

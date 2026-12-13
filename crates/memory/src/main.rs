@@ -7,6 +7,7 @@ fn main() -> ExitCode {
         args: std::env::args_os().collect(),
         env: std::env::vars_os().collect(),
         directory: std::env::current_dir().ok(),
+        stdin: Box::new(std::io::stdin()),
         limits: forge_memory::Limits::default(),
         build: forge_memory::Build::current(),
     };

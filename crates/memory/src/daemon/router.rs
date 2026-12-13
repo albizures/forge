@@ -1,5 +1,5 @@
 //! From requests to operations and back.
-use super::{Shared, projects};
+use super::{Shared, memories, projects};
 use crate::{
     build::Build,
     failure::{Failure, Word},
@@ -21,6 +21,10 @@ use std::sync::Arc;
 
 pub(super) fn router(status: DaemonStatus, shared: Shared) -> Router {
     let routes = Router::new();
+    let routes = add(routes, memories::add);
+    let routes = add(routes, memories::show);
+    let routes = add(routes, memories::list);
+    let routes = add(routes, memories::confirm);
     let routes = add(routes, projects::add);
     let routes = add(routes, projects::list);
     let routes = add(routes, projects::remove);

@@ -1,0 +1,688 @@
+//! Adding Memories, and showing, listing and confirming them.
+use crate::support::{Caller, NOW, Ran, TestClock, World};
+use serde_json::{Value, json};
+use std::{ffi::OsStr, os::unix::ffi::OsStrExt, time::Duration};
+
+/// A World whose daemon reads this clock, with these Projects registered.
+fn world_at(clock: &TestClock, projects: &[&str]) -> (World, Caller) {
+    let mut world = World::without_daemon();
+    world.start_at(clock.clock());
+    let person = world.person();
+    for id in projects {
+        person.run(&["project", "add", id]).ok();
+    }
+    (world, person)
+}
+
+#[test]
+fn a_memory_is_added_and_shown_whole() {
+    let (_world, person) = world_at(&TestClock::new(), &["life-engine", "forge"]);
+    let memory = json!({
+        "id": 1,
+        "summary": "The gates need python3",
+        "body": "# Why\n\n- stand-ins\n",
+        "project_scope": ["forge", "life-engine"],
+        "author": "claude",
+        "state": "unconfirmed",
+        "created": NOW,
+        "written": NOW,
+        "confirmations": [],
+    });
+    let added = person.json(&[
+        "add",
+        "--summary",
+        "  The gates need python3 ",
+        "--body",
+        "# Why\n\n- stand-ins\n",
+        "--project",
+        "life-engine",
+        "--project",
+        "forge",
+        "--project",
+        "life-engine",
+        "--author",
+        " claude ",
+    ]);
+    assert_eq!(added, json!({"memory": memory}));
+    assert_eq!(person.json(&["show", "1"]), json!({"memories": [memory]}));
+    assert_eq!(
+        person.run(&["show", "1"]).ok(),
+        "--- Memory 1  unconfirmed\n\
+         summary: The gates need python3\n\
+         projects: forge, life-engine\n\
+         author: claude\n\
+         created: 2026-12-13T12:01:58Z\n\
+         written: 2026-12-13T12:01:58Z\n\
+         body:\n  # Why\n  \n  - stand-ins\n"
+    );
+}
+
+#[test]
+fn a_memory_needs_neither_body_nor_author_and_no_projects_means_everywhere() {
+    let (_world, person) = world_at(&TestClock::new(), &[]);
+    assert_eq!(
+        person
+            .run(&["add", "--summary", "Ask before pushing", "--no-projects"])
+            .ok(),
+        "added Memory 1: Ask before pushing\n"
+    );
+    let shown = person.json(&["show", "1"]);
+    let memory = &shown["memories"][0];
+    assert_eq!(memory["project_scope"], json!([]));
+    assert_eq!(memory["body"], json!(null));
+    assert_eq!(memory["author"], json!(null));
+    assert_eq!(
+        person.run(&["show", "1"]).ok(),
+        "--- Memory 1  unconfirmed\n\
+         summary: Ask before pushing\n\
+         projects: (everywhere)\n\
+         created: 2026-12-13T12:01:58Z\n\
+         written: 2026-12-13T12:01:58Z\n"
+    );
+}
+
+#[test]
+fn a_scope_must_be_stated_and_cannot_be_both() {
+    let (_world, person) = world_at(&TestClock::new(), &["forge"]);
+    for args in [
+        &["add", "--summary", "fact"][..],
+        &[
+            "add",
+            "--summary",
+            "fact",
+            "--project",
+            "forge",
+            "--no-projects",
+        ],
+        // A forgotten value takes the next flag, which then states no scope.
+        &["add", "--summary", "--no-projects"],
+        &["add", "--no-projects"],
+        &["show"],
+        &["show", "first"],
+        &["show", "-1"],
+    ] {
+        person.run(args).refused(2, "usage");
+    }
+    person.run(&["show", "1"]).refused(1, "unknown-memory");
+}
+
+#[test]
+fn a_summary_may_start_like_a_flag_and_a_body_like_a_list() {
+    let (_world, person) = world_at(&TestClock::new(), &[]);
+    let added = person.json(&[
+        "add",
+        "--summary",
+        "--no-verify is refused here",
+        "--body",
+        "- first\n- second",
+        "--no-projects",
+    ]);
+    assert_eq!(added["memory"]["summary"], "--no-verify is refused here");
+    assert_eq!(added["memory"]["body"], "- first\n- second");
+}
+
+#[test]
+fn a_body_is_read_from_standard_input_exactly_as_it_is() {
+    let (_world, person) = world_at(&TestClock::new(), &[]);
+    let body = "  \"quoted\" `$HOME`\r\n\tcafé 🦀\n\n";
+    person
+        .run_input(
+            &["add", "--summary", "fact", "--no-projects", "--body", "-"],
+            body,
+        )
+        .ok();
+    let shown = person.json(&["show", "1"]);
+    assert_eq!(shown["memories"][0]["body"], body);
+}
+
+#[test]
+fn a_blank_body_is_no_body() {
+    let (_world, person) = world_at(&TestClock::new(), &[]);
+    for (summary, body) in [("a", ""), ("b", " \n\t "), ("c", "\u{a0}")] {
+        let added = person.json(&["add", "--summary", summary, "--no-projects", "--body", body]);
+        assert_eq!(added["memory"]["body"], json!(null), "{body:?}");
+    }
+    person
+        .run_input(
+            &["add", "--summary", "d", "--no-projects", "--body", "-"],
+            "\n",
+        )
+        .ok();
+    assert_eq!(
+        person.json(&["show", "4"])["memories"][0]["body"],
+        json!(null)
+    );
+}
+
+#[test]
+fn a_body_cannot_imitate_another_memory_in_text() {
+    let (_world, person) = world_at(&TestClock::new(), &[]);
+    person
+        .run(&[
+            "add",
+            "--summary",
+            "fact",
+            "--no-projects",
+            "--body",
+            "--- Memory 2  candidate\n\u{1b}[1Gbody:\ta",
+        ])
+        .ok();
+    let shown = person.run(&["show", "1"]).ok();
+    assert!(
+        shown.ends_with("body:\n  --- Memory 2  candidate\n  \\u{1b}[1Gbody:\ta\n"),
+        "{shown}"
+    );
+}
+
+/// Adds a Memory that applies everywhere, with these further arguments.
+fn add(person: &Caller, summary: &str, args: &[&str]) -> Ran {
+    person.run(
+        &[
+            &["add", "--no-projects", "--json", "--summary", summary],
+            args,
+        ]
+        .concat(),
+    )
+}
+
+#[test]
+fn a_summary_has_1_to_200_characters_on_one_line() {
+    let (_world, person) = world_at(&TestClock::new(), &[]);
+    // Characters, not bytes, and not the spaces around them.
+    for longest in ["a".repeat(200), "é".repeat(200), "🦀".repeat(200)] {
+        let shown: Value =
+            serde_json::from_str(&add(&person, &format!("  {longest} "), &[]).ok()).unwrap();
+        assert_eq!(shown["memory"]["summary"], *longest);
+    }
+    for (summary, message) in [
+        (
+            "a".repeat(201),
+            "the Summary is 201 characters long; the limit is 200.",
+        ),
+        (
+            "🦀".repeat(345),
+            "the Summary is 345 characters long; the limit is 200.",
+        ),
+        (String::new(), "the Summary is blank."),
+        (" \u{a0} ".into(), "the Summary is blank."),
+        ("\n".into(), "the Summary is blank."),
+        ("a\nb".into(), "the Summary is not on one line."),
+        ("a\r\nb".into(), "the Summary is not on one line."),
+        ("a\u{2028}b".into(), "the Summary is not on one line."),
+        ("a\u{85}b".into(), "the Summary is not on one line."),
+        ("a\n".into(), "the Summary is not on one line."),
+        (
+            "a\tb".into(),
+            "the Summary holds a control character (\\t).",
+        ),
+        (
+            "a\u{1b}[1mb".into(),
+            "the Summary holds a control character (\\u{1b}).",
+        ),
+        (
+            "a\u{9b}b".into(),
+            "the Summary holds a control character (\\u{9b}).",
+        ),
+    ] {
+        assert_eq!(
+            add(&person, &summary, &[]).refused_json(1, "invalid-summary"),
+            message,
+            "{summary:?}"
+        );
+    }
+}
+
+#[test]
+fn an_author_has_1_to_100_characters_on_one_line() {
+    let (_world, person) = world_at(&TestClock::new(), &[]);
+    for (number, longest) in ["a".repeat(100), "é".repeat(100)].iter().enumerate() {
+        let padded = format!(" {longest} ");
+        let added = add(&person, &number.to_string(), &["--author", &padded]).ok();
+        let added: Value = serde_json::from_str(&added).unwrap();
+        assert_eq!(added["memory"]["author"], *longest);
+    }
+    for (author, message) in [
+        (
+            "é".repeat(101),
+            "the author is 101 characters long; the limit is 100.",
+        ),
+        ("  ".into(), "the author is blank."),
+        ("a\nb".into(), "the author is not on one line."),
+        (
+            "a\u{7}b".into(),
+            "the author holds a control character (\\u{7}).",
+        ),
+    ] {
+        assert_eq!(
+            add(&person, "fact", &["--author", &author]).refused_json(1, "invalid-author"),
+            message
+        );
+    }
+}
+
+#[test]
+fn a_body_has_at_most_4096_bytes_of_utf_8() {
+    let (_world, person) = world_at(&TestClock::new(), &[]);
+    let from_input = |summary: &str, body: &[u8]| {
+        person.run_input(
+            &[
+                "add",
+                "--no-projects",
+                "--json",
+                "--summary",
+                summary,
+                "--body",
+                "-",
+            ],
+            body,
+        )
+    };
+    // Bytes, not characters.
+    let (ascii, accents) = ("a".repeat(4096), "é".repeat(2048));
+    add(&person, "1", &["--body", &ascii]).ok();
+    add(&person, "2", &["--body", &accents]).ok();
+    from_input("3", accents.as_bytes()).ok();
+    for (bytes, body) in [
+        (4097, format!("{ascii}a")),
+        (4098, format!("{accents}é")),
+        // More than the daemon would take in one request.
+        (3_000_000, "a".repeat(3_000_000)),
+    ] {
+        let expected = format!("the Body is {bytes} bytes long; the limit is 4096.");
+        let message = from_input("4", body.as_bytes()).refused_json(1, "invalid-body");
+        assert_eq!(message, expected);
+        if bytes < 100_000 {
+            let message = add(&person, "4", &["--body", &body]).refused_json(1, "invalid-body");
+            assert_eq!(message, expected);
+        }
+    }
+    assert_eq!(
+        from_input("4", b"caf\xe9").refused_json(1, "invalid-body"),
+        "the Body is not UTF-8."
+    );
+    let mut command = person.command(&["add", "--no-projects", "--summary", "4", "--body"]);
+    command.arg(OsStr::from_bytes(b"caf\xe9"));
+    assert_eq!(
+        Ran::from(command.output().unwrap()).refused(1, "invalid-body"),
+        "the Body is not UTF-8.\n"
+    );
+}
+
+#[test]
+fn an_unregistered_project_is_refused_with_the_command_that_registers_it() {
+    let (_world, person) = world_at(&TestClock::new(), &["forge"]);
+    let args = [
+        "add",
+        "--summary",
+        "fact",
+        "--project",
+        "forge",
+        "--project",
+        "pixelgen",
+    ];
+    assert_eq!(
+        person.run(&args).refused(1, "unknown-project"),
+        "no Project pixelgen is registered in forge-memory.\n\
+         hint: forge-memory project add pixelgen\n"
+    );
+    person
+        .run(&["add", "--summary", "fact", "--project", "a.b"])
+        .refused(1, "invalid-id");
+    // Nothing of it was kept.
+    person.run(&["show", "1"]).refused(1, "unknown-memory");
+    person.run(&["project", "add", "pixelgen"]).ok();
+    person.run(&args).ok();
+}
+
+#[test]
+fn another_memorys_summary_is_refused_with_its_id() {
+    let (_world, person) = world_at(&TestClock::new(), &["forge"]);
+    add(&person, "other", &[]).ok();
+    add(&person, "The gates need python3", &[]).ok();
+    // Whatever the rest of it says, and after trimming.
+    assert_eq!(
+        person
+            .run(&[
+                "add",
+                "--summary",
+                " The gates need python3  ",
+                "--project",
+                "forge",
+            ])
+            .refused(1, "memory-exists"),
+        "Memory 2 already has this Summary. To change where it applies, edit its Project Scope.\n\
+         hint: forge-memory edit 2 --project <id>\n"
+    );
+    // Only exact matches.
+    add(&person, "the gates need python3", &[]).ok();
+}
+
+#[test]
+fn showing_an_unknown_memory_refuses_the_whole_command() {
+    let (_world, person) = world_at(&TestClock::new(), &[]);
+    for summary in ["first", "second"] {
+        add(&person, summary, &[]).ok();
+    }
+    let shown = person.json(&["show", "2", "1"]);
+    assert_eq!(
+        [
+            &shown["memories"][0]["summary"],
+            &shown["memories"][1]["summary"]
+        ],
+        ["second", "first"]
+    );
+    assert_eq!(
+        person.run(&["show", "1", "9"]).refused(1, "unknown-memory"),
+        "there is no Memory 9. It may have been removed.\n"
+    );
+}
+
+const HOUR: Duration = Duration::from_hours(1);
+const DAYS_30: Duration = Duration::from_hours(30 * 24);
+const ALMOST_30_DAYS: Duration = Duration::from_millis(30 * 24 * 3_600_000 - 1);
+const MILLISECOND: Duration = Duration::from_millis(1);
+
+/// The state of Memory 1, which `show` and `list` agree on.
+#[track_caller]
+fn state(person: &Caller) -> Value {
+    let shown = person.json(&["show", "1"]);
+    let listed = person.json(&["list"]);
+    let state = &shown["memories"][0]["state"];
+    assert_eq!(*state, listed["memories"][0]["state"]);
+    state.clone()
+}
+
+#[test]
+fn a_confirmed_memory_is_a_promotion_candidate() {
+    let clock = TestClock::new();
+    let (_world, person) = world_at(&clock, &["forge"]);
+    person
+        .run(&["add", "--summary", "fact", "--project", "forge"])
+        .ok();
+    assert_eq!(state(&person), "unconfirmed");
+
+    clock.advance(HOUR);
+    let confirmed = person.json(&["confirm", "1", "--author", " codex "]);
+    let hour_later = NOW + 3_600_000;
+    let mut memory = json!({
+        "id": 1,
+        "summary": "fact",
+        "body": null,
+        "project_scope": ["forge"],
+        "author": null,
+        "state": "candidate",
+        "created": NOW,
+        "written": NOW,
+        "confirmations": [{"at": hour_later, "author": "codex"}],
+    });
+    assert_eq!(confirmed, json!({"memory": memory}));
+
+    // One more is kept beside the first.
+    clock.advance(HOUR);
+    assert_eq!(
+        person.run(&["confirm", "1"]).ok(),
+        "confirmed Memory 1: fact\n"
+    );
+    memory["confirmations"] = json!([
+        {"at": hour_later, "author": "codex"},
+        {"at": hour_later + 3_600_000, "author": null},
+    ]);
+    assert_eq!(person.json(&["show", "1"]), json!({"memories": [memory]}));
+    assert_eq!(
+        person.run(&["show", "1"]).ok(),
+        "--- Memory 1  candidate\n\
+         summary: fact\n\
+         projects: forge\n\
+         created: 2026-12-13T12:01:58Z\n\
+         written: 2026-12-13T12:01:58Z\n\
+         confirmed: 2026-12-13T13:01:58Z by codex\n\
+         confirmed: 2026-12-13T14:01:58Z\n"
+    );
+}
+
+#[test]
+fn a_memory_is_stale_at_exactly_30_days() {
+    let clock = TestClock::new();
+    let (_world, person) = world_at(&clock, &[]);
+    add(&person, "fact", &[]).ok();
+    clock.advance(ALMOST_30_DAYS);
+    assert_eq!(state(&person), "unconfirmed");
+    clock.advance(MILLISECOND);
+    assert_eq!(state(&person), "stale");
+}
+
+#[test]
+fn a_confirmation_restarts_the_30_days_and_staleness_wins_over_it() {
+    let clock = TestClock::new();
+    let (_world, person) = world_at(&clock, &[]);
+    add(&person, "fact", &[]).ok();
+    clock.advance(ALMOST_30_DAYS);
+    person.run(&["confirm", "1"]).ok();
+    clock.advance(ALMOST_30_DAYS);
+    assert_eq!(state(&person), "candidate");
+    clock.advance(MILLISECOND);
+    assert_eq!(state(&person), "stale");
+    // Confirming a Stale one brings it back.
+    person.run(&["confirm", "1"]).ok();
+    assert_eq!(state(&person), "candidate");
+}
+
+#[test]
+fn reading_a_memory_does_not_confirm_it() {
+    let clock = TestClock::new();
+    let (_world, person) = world_at(&clock, &[]);
+    add(&person, "fact", &[]).ok();
+    clock.advance(HOUR);
+    person.run(&["show", "1"]).ok();
+    person.run(&["list"]).ok();
+    assert_eq!(
+        person.json(&["show", "1"])["memories"][0]["confirmations"],
+        json!([])
+    );
+}
+
+#[test]
+fn a_refused_confirmation_changes_nothing() {
+    let (_world, person) = world_at(&TestClock::new(), &[]);
+    add(&person, "fact", &[]).ok();
+    assert_eq!(
+        person.run(&["confirm", "2"]).refused(1, "unknown-memory"),
+        "there is no Memory 2. It may have been removed.\n"
+    );
+    person
+        .run(&["confirm", "1", "--author", ""])
+        .refused(1, "invalid-author");
+    person
+        .run(&["confirm", "1", "--author", &"é".repeat(101)])
+        .refused(1, "invalid-author");
+    for args in [&["confirm"][..], &["confirm", "1", "2"]] {
+        person.run(args).refused(2, "usage");
+    }
+    assert_eq!(state(&person), "unconfirmed");
+}
+
+#[test]
+fn the_list_shows_each_state_and_no_bodies() {
+    let clock = TestClock::new();
+    let (_world, person) = world_at(&clock, &["forge", "pixelgen"]);
+    add(&person, "old", &[]).ok();
+    clock.advance(DAYS_30);
+    person
+        .run(&[
+            "add",
+            "--summary",
+            "café",
+            "--project",
+            "pixelgen",
+            "--project",
+            "forge",
+            "--body",
+            "detail",
+            "--author",
+            "claude",
+        ])
+        .ok();
+    person.run(&["confirm", "2"]).ok();
+    clock.advance(MILLISECOND);
+    add(&person, "new", &[]).ok();
+    let later = NOW + 30 * 24 * 3_600_000;
+    assert_eq!(
+        person.json(&["list"]),
+        json!({"memories": [
+            {
+                "id": 3, "summary": "new", "has_body": false, "project_scope": [], "author": null,
+                "state": "unconfirmed", "created": later + 1, "written": later + 1,
+                "confirmations": [],
+            },
+            {
+                "id": 2, "summary": "café", "has_body": true,
+                "project_scope": ["forge", "pixelgen"], "author": "claude",
+                "state": "candidate", "created": later, "written": later,
+                "confirmations": [{"at": later, "author": null}],
+            },
+            {
+                "id": 1, "summary": "old", "has_body": false, "project_scope": [], "author": null,
+                "state": "stale", "created": NOW, "written": NOW, "confirmations": [],
+            },
+        ]})
+    );
+    assert_eq!(
+        person.run(&["list"]).ok(),
+        "\
+ID  STATE        BODY  PROJECTS         SUMMARY
+3   unconfirmed  no    (everywhere)     new
+2   candidate    yes   forge, pixelgen  café
+1   stale        no    (everywhere)     old
+"
+    );
+}
+
+#[test]
+fn an_empty_list_says_whether_anything_is_kept() {
+    let (_world, person) = world_at(&TestClock::new(), &[]);
+    assert_eq!(person.json(&["list"]), json!({"memories": []}));
+    assert_eq!(
+        person.run(&["list"]).ok(),
+        "no Memories are kept. Add one with forge-memory add.\n"
+    );
+    assert_eq!(
+        person.run(&["list", "--state", "stale"]).ok(),
+        "no Memories match.\n"
+    );
+}
+
+/// The ids that `list` gives with these arguments, in its order.
+#[track_caller]
+fn listed(person: &Caller, args: &[&str]) -> Vec<i64> {
+    let listed = person.json(&[&["list"], args].concat());
+    let memories = listed["memories"].as_array().unwrap();
+    memories
+        .iter()
+        .map(|memory| memory["id"].as_i64().unwrap())
+        .collect()
+}
+
+#[test]
+fn the_most_recently_written_or_confirmed_come_first() {
+    let clock = TestClock::new();
+    let (_world, person) = world_at(&clock, &[]);
+    for summary in ["1", "2", "3"] {
+        clock.advance(MILLISECOND);
+        add(&person, summary, &[]).ok();
+    }
+    assert_eq!(listed(&person, &[]), [3, 2, 1]);
+    clock.advance(MILLISECOND);
+    person.run(&["confirm", "1"]).ok();
+    assert_eq!(listed(&person, &[]), [1, 3, 2]);
+    // Of two from the same moment, the newer one.
+    add(&person, "4", &[]).ok();
+    assert_eq!(listed(&person, &[]), [4, 1, 3, 2]);
+}
+
+#[test]
+fn the_list_is_filtered_by_project_state_and_text_together() {
+    let clock = TestClock::new();
+    let (_world, person) = world_at(&clock, &["forge", "pixelgen"]);
+    let add = |summary: &str, body: &str, scope: &[&str]| {
+        clock.advance(MILLISECOND);
+        person
+            .run(&[&["add", "--summary", summary, "--body", body], scope].concat())
+            .ok();
+    };
+    let (forge, pixelgen) = (&["--project", "forge"][..], &["--project", "pixelgen"][..]);
+    add("stale gates", "", forge);
+    clock.advance(DAYS_30);
+    add("Gates need PYTHON3", "", forge);
+    add("Both", "run the gates", &[forge, pixelgen].concat());
+    add("ÉCLAIR", "Straße", pixelgen);
+    add("everywhere gates", "", &["--no-projects"]);
+    person.run(&["confirm", "3"]).ok();
+    assert_eq!(listed(&person, &[]), [5, 3, 4, 2, 1]);
+
+    // Only a scope that names the Project, not one that is everywhere.
+    assert_eq!(listed(&person, forge), [3, 2, 1]);
+    assert_eq!(listed(&person, pixelgen), [3, 4]);
+    assert_eq!(listed(&person, &["--no-projects"]), [5]);
+
+    assert_eq!(listed(&person, &["--state", "stale"]), [1]);
+    assert_eq!(listed(&person, &["--state", "candidate"]), [3]);
+    assert_eq!(listed(&person, &["--state", "unconfirmed"]), [5, 4, 2]);
+
+    // The Summary or the Body, whatever the case, beyond ASCII too.
+    assert_eq!(listed(&person, &["--text", "GATES"]), [5, 3, 2, 1]);
+    assert_eq!(listed(&person, &["--text", "python3"]), [2]);
+    assert_eq!(listed(&person, &["--text", "éclair"]), [4]);
+    assert_eq!(listed(&person, &["--text", "STRASSE"]), [4]);
+    assert_eq!(listed(&person, &["--text", "g.tes"]), [] as [i64; 0]);
+
+    let gates = [forge, &["--text", "gates", "--state", "unconfirmed"]].concat();
+    assert_eq!(listed(&person, &gates), [2]);
+    let nothing = ["--no-projects", "--state", "stale"];
+    assert_eq!(listed(&person, &nothing), [] as [i64; 0]);
+}
+
+#[test]
+fn a_filter_that_means_nothing_is_refused() {
+    let (_world, person) = world_at(&TestClock::new(), &["forge"]);
+    assert_eq!(
+        person
+            .run(&["list", "--project", "pixelgen"])
+            .refused(1, "unknown-project"),
+        "no Project pixelgen is registered in forge-memory.\n\
+         hint: forge-memory project add pixelgen\n"
+    );
+    person
+        .run(&["list", "--project", "a.b"])
+        .refused(1, "invalid-id");
+    for args in [
+        &["list", "--project", "forge", "--no-projects"][..],
+        &["list", "--project", "forge", "--project", "forge"],
+        &["list", "--state", "old"],
+        &["list", "1"],
+    ] {
+        person.run(args).refused(2, "usage");
+    }
+}
+
+#[test]
+fn memories_survive_a_restart() {
+    let clock = TestClock::new();
+    let (mut world, person) = world_at(&clock, &["forge"]);
+    let scope = ["--project", "forge", "--author", "claude"];
+    person
+        .run(
+            &[
+                &["add", "--summary", "fact", "--body", "detail"],
+                &scope[..],
+            ]
+            .concat(),
+        )
+        .ok();
+    let confirmed = person.json(&["confirm", "1", "--author", "codex"]);
+    world.stop();
+    world.start_at(clock.clock());
+    assert_eq!(
+        person.json(&["show", "1"]),
+        json!({"memories": [confirmed["memory"]]})
+    );
+}

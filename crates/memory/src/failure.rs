@@ -20,6 +20,16 @@ pub enum Word {
     InvalidId,
     /// No Project is registered with this id.
     UnknownProject,
+    /// No Memory has this id.
+    UnknownMemory,
+    /// Another Memory has this Summary.
+    MemoryExists,
+    /// A Summary breaks its rules.
+    InvalidSummary,
+    /// A Body breaks its rules.
+    InvalidBody,
+    /// An author breaks its rules.
+    InvalidAuthor,
     /// No daemon can be reached, or it closed the connection before answering.
     DaemonUnavailable,
     /// The CLI and the daemon speak different protocols.
@@ -40,7 +50,14 @@ impl Word {
     #[must_use]
     pub const fn exit_code(self) -> u8 {
         match self {
-            Self::Refused | Self::InvalidId | Self::UnknownProject => 1,
+            Self::Refused
+            | Self::InvalidId
+            | Self::UnknownProject
+            | Self::UnknownMemory
+            | Self::MemoryExists
+            | Self::InvalidSummary
+            | Self::InvalidBody
+            | Self::InvalidAuthor => 1,
             Self::Usage => 2,
             Self::DaemonUnavailable | Self::VersionMismatch | Self::StorageError => 6,
             Self::Unknown => 7,
@@ -57,6 +74,11 @@ impl Word {
             Self::Usage => "usage",
             Self::InvalidId => "invalid-id",
             Self::UnknownProject => "unknown-project",
+            Self::UnknownMemory => "unknown-memory",
+            Self::MemoryExists => "memory-exists",
+            Self::InvalidSummary => "invalid-summary",
+            Self::InvalidBody => "invalid-body",
+            Self::InvalidAuthor => "invalid-author",
             Self::DaemonUnavailable => "daemon-unavailable",
             Self::VersionMismatch => "version-mismatch",
             Self::StorageError => "storage-error",
@@ -114,11 +136,16 @@ impl std::error::Error for Failure {}
 mod tests {
     use super::Word;
 
-    const EVERY_WORD: [Word; 10] = [
+    const EVERY_WORD: [Word; 15] = [
         Word::Refused,
         Word::Usage,
         Word::InvalidId,
         Word::UnknownProject,
+        Word::UnknownMemory,
+        Word::MemoryExists,
+        Word::InvalidSummary,
+        Word::InvalidBody,
+        Word::InvalidAuthor,
         Word::DaemonUnavailable,
         Word::VersionMismatch,
         Word::StorageError,

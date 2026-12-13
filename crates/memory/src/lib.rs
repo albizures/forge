@@ -12,6 +12,7 @@ mod daemon;
 mod failure;
 mod ids;
 mod limits;
+mod memory;
 mod paths;
 mod store;
 mod wire;
