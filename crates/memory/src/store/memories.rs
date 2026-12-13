@@ -48,7 +48,7 @@ impl Store {
     pub(crate) fn memories(&self) -> Result<Vec<Memory>, Failure> {
         self.read(|transaction| {
             let mut memories = transaction
-                .prepare("SELECT id, summary, body, author, created, written FROM memories")?
+                .prepare(ROWS)?
                 .query_map([], memory)?
                 .map(|memory| complete(transaction, memory?))
                 .collect::<Result<Vec<_>, _>>()?;
@@ -220,9 +220,7 @@ fn exists(memory: &Memory, wanted: &BTreeSet<ProjectId>) -> Failure {
 /// The Memory with this id, refused with `unknown-memory` when there is none.
 fn find(transaction: &Transaction<'_>, id: i64) -> Result<Memory, Abort> {
     let memory = transaction
-        .prepare_cached(
-            "SELECT id, summary, body, author, created, written FROM memories WHERE id = ?1",
-        )?
+        .prepare_cached(&format!("{ROWS} WHERE id = ?1"))?
         .query_row([id], memory)
         .optional()?
         .ok_or_else(|| {
@@ -233,6 +231,9 @@ fn find(transaction: &Transaction<'_>, id: i64) -> Result<Memory, Abort> {
         })?;
     Ok(complete(transaction, memory)?)
 }
+
+/// The rows that [`memory`] reads, with their columns in its order.
+const ROWS: &str = "SELECT id, summary, body, author, created, written FROM memories";
 
 /// Reads a Memory from its own row, which holds neither its Project Scope nor its Confirmations.
 fn memory(row: &Row<'_>) -> rusqlite::Result<Memory> {
