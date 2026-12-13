@@ -92,7 +92,7 @@ pub(super) async fn run_check(
     command: CheckCommand,
     caller: &mut Caller<'_>,
 ) -> Result<(), Failure> {
-    let client = caller.by_id()?;
+    let client = caller.client()?;
     match command {
         CheckCommand::Add(args) => {
             let check = NewCheck {
@@ -122,7 +122,7 @@ pub(super) async fn run_finding(
     command: FindingCommand,
     caller: &mut Caller<'_>,
 ) -> Result<(), Failure> {
-    let client = caller.by_id()?;
+    let client = caller.client()?;
     let (args, to, done) = match command {
         FindingCommand::Raise(args) => {
             let note = FindingNote {

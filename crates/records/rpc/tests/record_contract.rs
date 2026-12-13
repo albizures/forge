@@ -1,7 +1,7 @@
 use forge_records_rpc::{
     ListRecordsRequest, OpenTaskRequest, OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest,
-    WorkspaceRequest,
 };
+use forge_records_rpc::{ProjectAddRequest, ReadyRecordsRequest};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -27,26 +27,29 @@ fn check_and_finding_payloads_use_record_ownership_without_aliases() {
         "activities":[activity]}));
 }
 
+/// Requests of protocol 1 named a Workspace or a working directory.
 #[test]
-fn selected_requests_need_one_workspace_and_carry_no_cwd() {
-    for input in [
-        r#"{"workspace":"one","workspace":"two","record":7}"#,
-        r#"{"workspace":"one","record":7,"record":8}"#,
-        r#"{"record":7}"#,
-        r#"{"workspace":null,"record":7}"#,
-        r#"{"workspace":"one","cwd":"/one","record":7}"#,
-        r#"{"cwd":"/one","record":7}"#,
-    ] {
+fn requests_name_no_workspace_and_no_cwd() {
+    fn refuses_old_selectors<T: DeserializeOwned>(valid: &Value) {
         assert!(
-            serde_json::from_str::<WorkspaceRequest<forge_records_rpc::CheckListRequest>>(input)
-                .is_err()
+            serde_json::from_value::<T>(valid.clone()).is_ok(),
+            "{valid}"
         );
+        for old in ["workspace", "cwd"] {
+            let mut invalid = valid.clone();
+            invalid[old] = "/one".into();
+            assert!(serde_json::from_value::<T>(invalid).is_err(), "{old}");
+        }
     }
+    refuses_old_selectors::<ListRecordsRequest>(&json!({}));
+    refuses_old_selectors::<ReadyRecordsRequest>(&json!({}));
+    refuses_old_selectors::<ProjectAddRequest>(&json!({"id": "forge"}));
+    refuses_old_selectors::<OpenTaskRequest>(&json!({"body": "Work", "generated_by_ids": []}));
+    refuses_old_selectors::<forge_records_rpc::CheckListRequest>(&json!({"record": 7}));
 }
 
 fn rejects_obsolete_classification<T: DeserializeOwned + Serialize>(valid: &Value) {
-    // The supported envelope must still round-trip with explicit Workspace routing.
-    let request: WorkspaceRequest<T> = serde_json::from_value(valid.clone()).unwrap();
+    let request: T = serde_json::from_value(valid.clone()).unwrap();
     assert!(
         serde_json::to_value(request)
             .unwrap()
@@ -58,7 +61,7 @@ fn rejects_obsolete_classification<T: DeserializeOwned + Serialize>(valid: &Valu
             let mut invalid = valid.clone();
             invalid[obsolete] = value;
             assert!(
-                serde_json::from_value::<WorkspaceRequest<T>>(invalid).is_err(),
+                serde_json::from_value::<T>(invalid).is_err(),
                 "obsolete {obsolete} must be rejected, not ignored"
             );
         }
@@ -66,16 +69,15 @@ fn rejects_obsolete_classification<T: DeserializeOwned + Serialize>(valid: &Valu
 }
 
 fn rejects_obsolete_owner_selector<T: DeserializeOwned + Serialize>(mut valid: Value) {
-    valid["workspace"] = "test".into();
     valid["record"] = 7.into();
-    let request: WorkspaceRequest<T> = serde_json::from_value(valid.clone()).unwrap();
+    let request: T = serde_json::from_value(valid.clone()).unwrap();
     assert_eq!(serde_json::to_value(request).unwrap()["record"], 7);
     for obsolete in ["task", "task_id"] {
         let mut with_alias = valid.clone();
         with_alias[obsolete] = 7.into();
-        assert!(serde_json::from_value::<WorkspaceRequest<T>>(with_alias.clone()).is_err());
+        assert!(serde_json::from_value::<T>(with_alias.clone()).is_err());
         with_alias.as_object_mut().unwrap().remove("record");
-        assert!(serde_json::from_value::<WorkspaceRequest<T>>(with_alias).is_err());
+        assert!(serde_json::from_value::<T>(with_alias).is_err());
     }
 }
 
@@ -93,13 +95,13 @@ fn record_check_and_finding_selectors_have_no_task_aliases() {
 #[test]
 fn record_creation_and_discovery_reject_removed_classification_inputs() {
     rejects_obsolete_classification::<OpenTaskRequest>(&json!({
-        "workspace":"test", "body":"Describe any deliverable", "generated_by_ids":[]
+        "body":"Describe any deliverable", "generated_by_ids":[]
     }));
     rejects_obsolete_classification::<OpenTaskUnderSpecRequest>(&json!({
-        "workspace":"test", "body":"Describe any deliverable", "spec_id":1, "generated_by_ids":[]
+        "body":"Describe any deliverable", "spec_id":1, "generated_by_ids":[]
     }));
     rejects_obsolete_classification::<OpenTaskUnderWayfinderRequest>(&json!({
-        "workspace":"test", "body":"Describe any deliverable", "wayfinder_id":1, "generated_by_ids":[]
+        "body":"Describe any deliverable", "wayfinder_id":1, "generated_by_ids":[]
     }));
-    rejects_obsolete_classification::<ListRecordsRequest>(&json!({"workspace":"test"}));
+    rejects_obsolete_classification::<ListRecordsRequest>(&json!({}));
 }

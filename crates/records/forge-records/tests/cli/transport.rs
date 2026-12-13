@@ -52,7 +52,7 @@ fn a_second_daemon_is_refused_and_the_first_goes_on() {
         ran.refused(1, "refused"),
         "a daemon already runs in this directory.\n"
     );
-    world.person().run(&["workspace", "list"]).ok();
+    world.person().run(&["project", "list"]).ok();
 }
 
 /// A daemon directory, in the World's root, whose socket path is this many bytes long.
@@ -106,23 +106,15 @@ fn a_stale_socket_is_replaced() {
             .is_socket()
     );
     world.start();
-    world.person().run(&["workspace", "list"]).ok();
+    world.person().run(&["project", "list"]).ok();
 }
 
 #[test]
 fn a_stopped_daemon_leaves_no_socket_and_keeps_its_records() {
     let mut world = World::new();
     let person = world.person();
-    person.json(&["workspace", "add", "factory"]);
-    let task = person.json(&[
-        "task",
-        "open",
-        "--body",
-        "Kept",
-        "--no-projects",
-        "--workspace",
-        "factory",
-    ]);
+    person.json(&["project", "add", "factory"]);
+    let task = person.json(&["task", "open", "--body", "Kept", "--no-projects"]);
     world.stop();
     assert!(!world.socket().exists());
     world.start();
@@ -151,14 +143,14 @@ fn the_default_directory_is_in_the_home_directory_whatever_the_environment() {
         assert!(!world.root().join("xdg").exists());
         // A client finds it the same way.
         if unset.is_none() {
-            person.json(&["workspace", "add", "factory"]);
+            person.json(&["project", "add", "factory"]);
         }
-        let listed = person.json(&["workspace", "list"]);
-        assert_eq!(listed["workspaces"][0]["id"], "factory");
+        let listed = person.json(&["project", "list"]);
+        assert_eq!(listed["projects"][0]["id"], "factory");
         daemon.terminate().failed(0);
     }
-    let elsewhere = elsewhere.person().json(&["workspace", "list"]);
-    assert_eq!(elsewhere, json!({"workspaces": []}));
+    let elsewhere = elsewhere.person().json(&["project", "list"]);
+    assert_eq!(elsewhere, json!({"projects": []}));
 }
 
 #[test]
@@ -170,13 +162,13 @@ fn forge_records_dir_chooses_the_directory_of_every_command_and_the_daemon() {
     assert_eq!(mode(&chosen), 0o700);
     assert!(chosen.join("records.sock").exists());
     assert!(!world.root().join(".local/share/forge-records").exists());
-    person.json(&["workspace", "add", "factory"]);
+    person.json(&["project", "add", "factory"]);
     // A relative one is taken from the current directory, as any path is.
     let relative = world
         .person()
         .env("FORGE_RECORDS_DIR", "../chosen")
-        .json(&["workspace", "list"]);
-    assert_eq!(relative["workspaces"][0]["id"], "factory");
+        .json(&["project", "list"]);
+    assert_eq!(relative["projects"][0]["id"], "factory");
 }
 
 #[test]
@@ -191,7 +183,7 @@ fn without_forge_records_dir_or_home_nothing_says_where_the_daemon_is() {
             nobody = nobody.env("FORGE_RECORDS_DIR", empty);
         }
         let failed = nobody
-            .run(&["workspace", "list"])
+            .run(&["project", "list"])
             .refused(6, "daemon-unavailable");
         assert!(failed.contains("FORGE_RECORDS_DIR"), "{failed}");
         let refused = nobody.run(&["daemon", "run"]).refused(1, "refused");
@@ -259,7 +251,7 @@ fn former_dashboard_and_subscription_paths_answer_like_any_unknown_path() {
         let answer = exchange(
             &world.socket(),
             &format!("GET {path}"),
-            "x-records-protocol: 1\r\n",
+            "x-records-protocol: 2\r\n",
             "",
         );
         answer.lines().next().unwrap().to_owned()

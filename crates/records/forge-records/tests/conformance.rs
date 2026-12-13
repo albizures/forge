@@ -62,10 +62,8 @@ impl Scenarios for RecordsStore {
         .unwrap();
     }
 
-    // `failing_migration` keeps the default, which skips its check: schema 1 is the only schema
-    // and has no migration steps, so no store's migration can fail yet. The first migration step
-    // adds this scenario; until then the store's own migration tests and the binary's exit-code
-    // test cover exit 8 for a failed migration.
+    // `failing_migration` keeps the default, which skips its check. The binary's own migration test
+    // covers exit 8 for a failed migration.
 }
 
 #[test]

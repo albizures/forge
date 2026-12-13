@@ -4,13 +4,11 @@ pub mod checkout;
 pub mod checks;
 pub mod completion;
 pub mod findings;
-pub mod prerequisites;
-mod workspaces;
-pub use workspaces::{Added, Workspace, WorkspaceRepository};
 mod ids;
-pub use ids::{check_slug, check_workspace_id, is_valid_id};
+pub mod prerequisites;
+pub use ids::check_project_id;
 mod projects;
-pub use projects::{Project, ProjectReference, ProjectRepository};
+pub use projects::{Added, Project, ProjectRepository};
 mod record_planning;
 pub use record_planning::{Readiness, RecordReadiness};
 use serde::{Deserialize, Serialize};
@@ -104,8 +102,6 @@ impl RecordType {
 /// A unit of work whose immutable type governs its scope and hierarchy.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Record {
-    /// Immutable owning Forge Workspace.
-    pub workspace_id: String,
     /// Opaque, positive identity assigned by persistence.
     pub id: u64,
     /// Immutable type selected at opening.
@@ -113,7 +109,7 @@ pub struct Record {
     /// Required Markdown content, separate from its structured metadata.
     pub body: String,
     /// Immutable, lexically ordered Project Scope selected at opening.
-    pub project_slugs: Vec<String>,
+    pub project_scope: Vec<String>,
     /// The Record's lifecycle status.
     pub status: RecordStatus,
     /// Optional explanation recorded when the Record was completed; cleared on reopen.
@@ -128,7 +124,7 @@ pub struct Record {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NewRecord {
     pub body: String,
-    pub project_slugs: Vec<String>,
+    pub project_scope: Vec<String>,
     /// Records which caused this Record to be opened.
     pub generated_by_ids: Vec<u64>,
 }
@@ -138,7 +134,7 @@ pub struct NewRecord {
 pub struct NewTypedRecord {
     pub record_type: RecordType,
     pub body: String,
-    pub project_slugs: Vec<String>,
+    pub project_scope: Vec<String>,
     /// Records which caused this Record to be opened.
     pub generated_by_ids: Vec<u64>,
 }
@@ -339,19 +335,6 @@ pub trait RecordRepository: ProjectRepository {
             "Findings are not supported",
         ))
     }
-    /// Returns a request-local repository confined to an existing Workspace.
-    /// # Errors
-    /// Returns an error when Workspace selection is unsupported or invalid.
-    fn records_in_workspace(
-        &self,
-        workspace: &str,
-    ) -> Result<Box<dyn RecordRepository>, RegistrationError> {
-        let _ = workspace;
-        Err(RegistrationError::new(
-            "workspace-records-unavailable",
-            "Workspace-confined Records are unavailable",
-        ))
-    }
 
     /// Opens a Record after validating that all selected Projects exist.
     ///
@@ -385,7 +368,7 @@ pub trait RecordRepository: ProjectRepository {
         &self,
         body: &str,
         wayfinder_id: u64,
-        project_slug: Option<String>,
+        project: Option<String>,
         generated_by_ids: Vec<u64>,
     ) -> Result<Record, RegistrationError>;
     /// Opens a Grilling beneath a Wayfinder, inheriting or selecting its Project Scope.
@@ -397,7 +380,7 @@ pub trait RecordRepository: ProjectRepository {
         &self,
         body: &str,
         wayfinder_id: u64,
-        project_slugs: Option<Vec<String>>,
+        project_scope: Option<Vec<String>>,
         generated_by_ids: Vec<u64>,
     ) -> Result<Record, RegistrationError>;
     /// Lists Records matching Project Scope membership and lifecycle status.
@@ -483,8 +466,7 @@ pub trait RecordRepository: ProjectRepository {
         kind: RecordRelationshipKind,
     ) -> Result<Record, RegistrationError>;
     /// Reads the Task, decides by [`checkout::CheckoutChange::applies_to`], and writes the
-    /// change with its `checkout` Update in one transaction. Unconfined: the Task decides its
-    /// Workspace.
+    /// change with its `checkout` Update in one transaction.
     ///
     /// # Errors
     ///
@@ -538,7 +520,6 @@ pub trait RecordRepository: ProjectRepository {
 
 /// The application boundary for operations shared by all transports.
 pub struct Application {
-    workspaces: Option<Box<dyn WorkspaceRepository>>,
     records: Box<dyn RecordRepository>,
 }
 
@@ -546,23 +527,7 @@ impl Application {
     /// Creates an application from its infrastructure boundaries.
     #[must_use]
     pub fn new(records: Box<dyn RecordRepository>) -> Self {
-        Self {
-            records,
-            workspaces: None,
-        }
-    }
-
-    /// Creates a request-local application for Record operations in one Workspace.
-    /// Dispatch and provider configuration are deliberately unavailable
-    /// by this record-only composition; it never changes the daemon's default selection.
-    ///
-    /// # Errors
-    /// Returns a user-facing error for missing or unsupported Workspace selection.
-    pub fn records_in_workspace(&self, workspace: &str) -> Result<Self, RegistrationError> {
-        Ok(Self {
-            records: self.records.records_in_workspace(workspace)?,
-            workspaces: None,
-        })
+        Self { records }
     }
 
     /// Opens a generic Record with a required body and explicit Project Scope.
@@ -573,9 +538,9 @@ impl Application {
     pub fn open_record(
         &self,
         body: &str,
-        project_slugs: Vec<String>,
+        project_scope: Vec<String>,
     ) -> Result<Record, RegistrationError> {
-        self.open_record_with_generators(body, project_slugs, vec![])
+        self.open_record_with_generators(body, project_scope, vec![])
     }
 
     /// Opens a generic Record and atomically records its provenance.
@@ -586,7 +551,7 @@ impl Application {
     pub fn open_record_with_generators(
         &self,
         body: &str,
-        project_slugs: Vec<String>,
+        project_scope: Vec<String>,
         generated_by_ids: Vec<u64>,
     ) -> Result<Record, RegistrationError> {
         if body.trim().is_empty() {
@@ -595,17 +560,9 @@ impl Application {
                 "record body must not be blank",
             ));
         }
-        let mut project_slugs = project_slugs;
-        project_slugs.sort();
-        if project_slugs.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(RegistrationError::new(
-                "duplicate-project",
-                "record Project Scope must not contain duplicate Project slugs",
-            ));
-        }
         self.records.open_record(&NewRecord {
             body: body.to_owned(),
-            project_slugs,
+            project_scope: Self::checked_scope(project_scope)?,
             generated_by_ids,
         })
     }
@@ -615,11 +572,11 @@ impl Application {
     /// # Errors
     ///
     /// Returns a user-facing error for a blank body or storage failure.
-    pub fn open_spec(&self, body: &str, project_slug: String) -> Result<Record, RegistrationError> {
-        self.open_typed_record(RecordType::Spec, body, vec![project_slug])
+    pub fn open_spec(&self, body: &str, project: String) -> Result<Record, RegistrationError> {
+        self.open_typed_record(RecordType::Spec, body, vec![project])
     }
 
-    /// Opens a Wayfinder with immutable Project Scope, possibly Projectless within a selected Workspace.
+    /// Opens a Wayfinder with immutable Project Scope, possibly Projectless.
     ///
     /// # Errors
     ///
@@ -627,16 +584,9 @@ impl Application {
     pub fn open_wayfinder(
         &self,
         body: &str,
-        mut project_slugs: Vec<String>,
+        project_scope: Vec<String>,
     ) -> Result<Record, RegistrationError> {
-        project_slugs.sort();
-        if project_slugs.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(RegistrationError::new(
-                "duplicate-project",
-                "Wayfinder Project Scope must not contain duplicate Project slugs",
-            ));
-        }
-        self.open_typed_record(RecordType::Wayfinder, body, project_slugs)
+        self.open_typed_record(RecordType::Wayfinder, body, project_scope)
     }
 
     /// Opens a standalone Task with zero or one Project Scope.
@@ -647,9 +597,9 @@ impl Application {
     pub fn open_task(
         &self,
         body: &str,
-        project_slug: Option<String>,
+        project: Option<String>,
     ) -> Result<Record, RegistrationError> {
-        self.open_typed_record(RecordType::Task, body, project_slug.into_iter().collect())
+        self.open_typed_record(RecordType::Task, body, project.into_iter().collect())
     }
 
     /// Opens a Task under `spec_id`, inheriting its scope and membership atomically.
@@ -677,12 +627,13 @@ impl Application {
         &self,
         body: &str,
         wayfinder_id: u64,
-        project_slug: Option<String>,
+        project: Option<String>,
         generated_by_ids: Vec<u64>,
     ) -> Result<Record, RegistrationError> {
         Self::require_body(body)?;
+        project.as_deref().map_or(Ok(()), check_project_id)?;
         self.records
-            .open_task_under_wayfinder(body, wayfinder_id, project_slug, generated_by_ids)
+            .open_task_under_wayfinder(body, wayfinder_id, project, generated_by_ids)
     }
 
     /// Opens a Grilling beneath a Wayfinder, inheriting or selecting its Project Scope.
@@ -694,14 +645,14 @@ impl Application {
         &self,
         body: &str,
         wayfinder_id: u64,
-        project_slugs: Option<Vec<String>>,
+        project_scope: Option<Vec<String>>,
         generated_by_ids: Vec<u64>,
     ) -> Result<Record, RegistrationError> {
         Self::require_body(body)?;
         self.records.open_grilling_under_wayfinder(
             body,
             wayfinder_id,
-            project_slugs,
+            project_scope.map(Self::checked_scope).transpose()?,
             generated_by_ids,
         )
     }
@@ -717,6 +668,9 @@ impl Application {
         status: Option<RecordStatus>,
         record_type: Option<RecordType>,
     ) -> Result<Vec<Record>, RegistrationError> {
+        if let Some(ScopeFilter::Project(project)) = &scope {
+            check_project_id(project)?;
+        }
         self.records.list_records(&RecordListFilter {
             scope,
             status,
@@ -844,13 +798,28 @@ impl Application {
         Ok(())
     }
 
+    /// A Project Scope in order: distinct Projects, each named by an id that follows the rule.
+    fn checked_scope(mut projects: Vec<String>) -> Result<Vec<String>, RegistrationError> {
+        for project in &projects {
+            check_project_id(project)?;
+        }
+        projects.sort();
+        if projects.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(RegistrationError::new(
+                "duplicate-project",
+                "a Project Scope must not name a Project twice",
+            ));
+        }
+        Ok(projects)
+    }
+
     fn open_typed_record(
         &self,
         record_type: RecordType,
         body: &str,
-        project_slugs: Vec<String>,
+        project_scope: Vec<String>,
     ) -> Result<Record, RegistrationError> {
-        self.open_typed_record_with_generators(record_type, body, project_slugs, vec![])
+        self.open_typed_record_with_generators(record_type, body, project_scope, vec![])
     }
 
     /// Opens a typed Record and atomically records its provenance.
@@ -864,14 +833,14 @@ impl Application {
         &self,
         record_type: RecordType,
         body: &str,
-        project_slugs: Vec<String>,
+        project_scope: Vec<String>,
         generated_by_ids: Vec<u64>,
     ) -> Result<Record, RegistrationError> {
         Self::require_body(body)?;
         self.records.open_typed_record(&NewTypedRecord {
             record_type,
             body: body.to_owned(),
-            project_slugs,
+            project_scope: Self::checked_scope(project_scope)?,
             generated_by_ids,
         })
     }
@@ -980,24 +949,15 @@ mod tests {
         records: Mutex<Vec<Record>>,
         comments: Mutex<Vec<RecordComment>>,
     }
-    impl ProjectRepository for Repository {
-        fn project(&self, reference: &ProjectReference) -> Result<Project, RegistrationError> {
-            Ok(Project {
-                workspace_id: reference.workspace_id.clone(),
-                slug: reference.slug.clone(),
-                remote_url: None,
-            })
-        }
-    }
+    impl ProjectRepository for Repository {}
     impl RecordRepository for Repository {
         fn open_record(&self, record: &NewRecord) -> Result<Record, RegistrationError> {
             let mut records = self.records.lock().unwrap();
             let record = Record {
-                workspace_id: "test".into(),
                 id: (records.len() + 1) as u64,
                 record_type: RecordType::Generic,
                 body: record.body.clone(),
-                project_slugs: record.project_slugs.clone(),
+                project_scope: record.project_scope.clone(),
                 status: RecordStatus::Open,
                 completion_resolution: None,
                 relationships: vec![],
@@ -1009,11 +969,10 @@ mod tests {
         fn open_typed_record(&self, record: &NewTypedRecord) -> Result<Record, RegistrationError> {
             let mut records = self.records.lock().unwrap();
             let record = Record {
-                workspace_id: "test".into(),
                 id: (records.len() + 1) as u64,
                 record_type: record.record_type,
                 body: record.body.clone(),
-                project_slugs: record.project_slugs.clone(),
+                project_scope: record.project_scope.clone(),
                 status: RecordStatus::Open,
                 completion_resolution: None,
                 relationships: vec![],
@@ -1048,8 +1007,7 @@ mod tests {
                 id: task_id,
                 record_type: RecordType::Task,
                 body: body.to_owned(),
-                project_slugs: spec.project_slugs,
-                workspace_id: spec.workspace_id,
+                project_scope: spec.project_scope,
                 status: RecordStatus::Open,
                 completion_resolution: None,
                 relationships: vec![relationship.clone()],
@@ -1067,7 +1025,7 @@ mod tests {
             &self,
             body: &str,
             wayfinder_id: u64,
-            project_slug: Option<String>,
+            project: Option<String>,
 
             _generated_by_ids: Vec<u64>,
         ) -> Result<Record, RegistrationError> {
@@ -1078,15 +1036,15 @@ mod tests {
                     "a Task may be opened under a Wayfinder only",
                 ));
             }
-            let project_slug = match (project_slug, wayfinder.project_slugs.as_slice()) {
-                (Some(project_slug), scope) if scope.contains(&project_slug) => project_slug,
+            let project = match (project, wayfinder.project_scope.as_slice()) {
+                (Some(project), scope) if scope.contains(&project) => project,
                 (Some(_), _) => {
                     return Err(RegistrationError::new(
                         "scope-mismatch",
                         "Task Project must belong to the Wayfinder scope",
                     ));
                 }
-                (None, [project_slug]) => project_slug.clone(),
+                (None, [project]) => project.clone(),
                 (None, _) => {
                     return Err(RegistrationError::new(
                         "missing-project",
@@ -1107,8 +1065,7 @@ mod tests {
                 id: task_id,
                 record_type: RecordType::Task,
                 body: body.to_owned(),
-                project_slugs: vec![project_slug],
-                workspace_id: wayfinder.workspace_id,
+                project_scope: vec![project],
                 status: RecordStatus::Open,
                 completion_resolution: None,
                 relationships: vec![relationship.clone()],
@@ -1126,7 +1083,7 @@ mod tests {
             &self,
             body: &str,
             wayfinder_id: u64,
-            project_slugs: Option<Vec<String>>,
+            project_scope: Option<Vec<String>>,
             _generated_by_ids: Vec<u64>,
         ) -> Result<Record, RegistrationError> {
             let wayfinder = self.show_record(wayfinder_id)?;
@@ -1136,23 +1093,23 @@ mod tests {
                     "a Grilling may be opened under a Wayfinder only",
                 ));
             }
-            let mut project_slugs = project_slugs.unwrap_or(wayfinder.project_slugs.clone());
-            project_slugs.sort();
-            if project_slugs.is_empty() {
+            let mut project_scope = project_scope.unwrap_or(wayfinder.project_scope.clone());
+            project_scope.sort();
+            if project_scope.is_empty() {
                 return Err(RegistrationError::new(
                     "empty-project-scope",
                     "a Grilling must have at least one Project in its scope",
                 ));
             }
-            if project_slugs.windows(2).any(|pair| pair[0] == pair[1]) {
+            if project_scope.windows(2).any(|pair| pair[0] == pair[1]) {
                 return Err(RegistrationError::new(
                     "duplicate-project",
-                    "Grilling Project Scope must not contain duplicate Project slugs",
+                    "Grilling Project Scope must not contain duplicate Projects",
                 ));
             }
-            if project_slugs
+            if project_scope
                 .iter()
-                .any(|slug| !wayfinder.project_slugs.contains(slug))
+                .any(|project| !wayfinder.project_scope.contains(project))
             {
                 return Err(RegistrationError::new(
                     "scope-mismatch",
@@ -1169,11 +1126,10 @@ mod tests {
                 child_id: grilling_id,
             };
             let grilling = Record {
-                workspace_id: wayfinder.workspace_id,
                 id: grilling_id,
                 record_type: RecordType::Grilling,
                 body: body.to_owned(),
-                project_slugs,
+                project_scope,
                 status: RecordStatus::Open,
                 completion_resolution: None,
                 relationships: vec![relationship.clone()],
@@ -1199,8 +1155,8 @@ mod tests {
                 .iter()
                 .filter(|record| {
                     filter.scope.as_ref().is_none_or(|scope| match scope {
-                        ScopeFilter::Project(slug) => record.project_slugs.contains(slug),
-                        ScopeFilter::NoProjects => record.project_slugs.is_empty(),
+                        ScopeFilter::Project(project) => record.project_scope.contains(project),
+                        ScopeFilter::NoProjects => record.project_scope.is_empty(),
                     }) && filter.status.is_none_or(|status| record.status == status)
                         && filter
                             .record_type
@@ -1383,7 +1339,7 @@ mod tests {
                     "only a Generic Record may be attached to a Generic or Task parent after opening",
                 ));
             }
-            if records[child].project_slugs != records[parent].project_slugs {
+            if records[child].project_scope != records[parent].project_scope {
                 return Err(RegistrationError::new(
                     "scope-mismatch",
                     "parent and child Records must have identical Project Scopes",
@@ -1553,7 +1509,7 @@ mod tests {
         let app = application();
         let spec = app.open_spec("spec", "alpha".into()).unwrap();
         assert_eq!(spec.record_type, RecordType::Spec);
-        assert_eq!(spec.project_slugs, ["alpha"]);
+        assert_eq!(spec.project_scope, ["alpha"]);
 
         let wayfinder = app
             .open_wayfinder("wayfinder", vec!["alpha".into()])
@@ -1561,11 +1517,11 @@ mod tests {
         let wayfinder_task = app
             .open_task_under_wayfinder("wayfinder child", wayfinder.id, None, vec![])
             .unwrap();
-        assert_eq!(wayfinder_task.project_slugs, ["alpha"]);
+        assert_eq!(wayfinder_task.project_scope, ["alpha"]);
         let multi_wayfinder = app
             .open_wayfinder("multi", vec!["beta".into(), "alpha".into()])
             .unwrap();
-        assert_eq!(multi_wayfinder.project_slugs, ["alpha", "beta"]);
+        assert_eq!(multi_wayfinder.project_scope, ["alpha", "beta"]);
         assert_eq!(
             app.open_task_under_wayfinder("missing", multi_wayfinder.id, None, vec![])
                 .unwrap_err()
@@ -1586,10 +1542,10 @@ mod tests {
 
         let standalone = app.open_task("standalone", None).unwrap();
         assert_eq!(standalone.record_type, RecordType::Task);
-        assert!(standalone.project_slugs.is_empty());
+        assert!(standalone.project_scope.is_empty());
         let task = app.open_task_under_spec("child", spec.id, vec![]).unwrap();
         assert_eq!(task.record_type, RecordType::Task);
-        assert_eq!(task.project_slugs, ["alpha"]);
+        assert_eq!(task.project_scope, ["alpha"]);
         assert_eq!(task.relationships[0].parent_id, spec.id);
         assert_eq!(
             app.open_task_under_spec("invalid", standalone.id, vec![])
@@ -1783,11 +1739,10 @@ mod tests {
                 .open_record("body", vec!["zeta".into(), "alpha".into()])
                 .unwrap(),
             Record {
-                workspace_id: "test".into(),
                 id: 1,
                 record_type: RecordType::Generic,
                 body: "body".into(),
-                project_slugs: vec!["alpha".into(), "zeta".into()],
+                project_scope: vec!["alpha".into(), "zeta".into()],
                 status: RecordStatus::Open,
                 completion_resolution: None,
                 relationships: vec![],

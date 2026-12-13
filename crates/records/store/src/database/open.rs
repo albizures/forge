@@ -16,21 +16,17 @@ use std::{
 /// The schema this forge-records uses, stored as the database's `user_version`.
 pub const SCHEMA: u32 = CURRENT.number();
 
-// Schema 1 is not released until the cutover to forge-records. Until then, the tickets that
-// reshape Projects, Workspaces and Checkouts change these files in place and add no migration;
-// from the cutover on, every change is a new migration step.
 /// The whole schema, one file per capability, in dependency order.
 const TABLES: &[&str] = &[
-    include_str!("../schema/workspaces.sql"),
     include_str!("../schema/projects.sql"),
     include_str!("../schema/records.sql"),
     include_str!("../schema/notes.sql"),
     include_str!("../schema/forced_completions.sql"),
 ];
 
-const CURRENT: Schema = Schema {
+pub(super) const CURRENT: Schema = Schema {
     tables: TABLES,
-    migrations: &[],
+    migrations: &[include_str!("migration/to-schema-2.sql")],
 };
 
 /// How long a write waits for another connection to finish its own.

@@ -3,7 +3,7 @@ use crate::support::{Caller, World, arg};
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::symlink, path::PathBuf};
 
-/// A Workspace `a` with a Task, a folder `a` and a caller, with no Workspace Marker anywhere.
+/// A board with a Task, a folder `a` and a caller.
 struct Checkouts {
     world: World,
     caller: Caller,
@@ -14,7 +14,6 @@ impl Checkouts {
     fn new() -> Self {
         let world = World::new();
         let caller = world.person().in_directory(world.root());
-        caller.json(&["workspace", "add", "a"]);
         fs::create_dir(world.root().join("a")).unwrap();
         let mut checkouts = Self {
             world,
@@ -43,13 +42,9 @@ impl Checkouts {
             _ => unreachable!(),
         };
         if record_type == "spec" {
-            self.caller
-                .json(&["project", "add", "x", "--workspace", "a"]);
+            self.caller.json(&["project", "add", "x"]);
         }
-        self.caller.json(&[args, &["--workspace", "a"]].concat())["id"]
-            .as_u64()
-            .unwrap()
-            .to_string()
+        self.caller.json(args)["id"].as_u64().unwrap().to_string()
     }
 
     fn show(&self, record: &str) -> Value {
@@ -80,7 +75,6 @@ fn set_records_the_canonical_path_defaulting_to_the_cwd() {
         inside.json(&["checkout", "set", task, "--machine", "laptop"]),
         json!({
             "task": task.parse::<u64>().unwrap(),
-            "workspace": "a",
             "checkout": {"machine": "laptop", "path": folder},
             "changed": true,
         })
@@ -178,22 +172,16 @@ fn machine_overrides_the_default_which_is_the_lowercased_short_host_name() {
 }
 
 #[test]
-fn no_marker_changes_what_a_checkout_may_be() {
+fn a_leftover_marker_changes_nothing_about_a_checkout() {
     let checkouts = Checkouts::new();
     let task = checkouts.task.as_str();
-    checkouts.caller.json(&["workspace", "add", "b"]);
-    let linked = checkouts.folder("linked");
-    checkouts
-        .caller
-        .json(&["workspace", "link", "b", arg(&linked)]);
-    let broken = checkouts.folder("broken");
-    fs::write(broken.join(".forge-records"), "nonsense").unwrap();
-    for folder in [linked, broken] {
+    for (name, marker) in [("linked", "workspace = \"b\"\n"), ("broken", "nonsense")] {
+        let folder = checkouts.folder(name);
+        fs::write(folder.join(".forge-records"), marker).unwrap();
         let set = checkouts
             .caller
             .json(&["checkout", "set", task, arg(&folder), "--replace"]);
         assert_eq!(set["checkout"]["path"], json!(folder));
-        assert_eq!(set["workspace"], "a");
     }
 }
 
@@ -449,9 +437,7 @@ fn show_reports_the_checkout_or_null() {
         "{}",
         human(&checkouts)
     );
-    let listed = checkouts
-        .caller
-        .json(&["record", "list", "--workspace", "a"]);
+    let listed = checkouts.caller.json(&["record", "list"]);
     assert_eq!(
         listed["records"][0]["checkout"],
         json!({"machine": "m", "path": folder})

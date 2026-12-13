@@ -25,14 +25,15 @@ fn full_recursive_help_contains_leaf_details_and_inherited_flags_offline() {
     let output = help(&["help", "--all"]);
     assert!(output.starts_with("=== forge-records ==="));
     assert!(output.contains("=== forge-records record list ==="));
-    assert!(output.contains("=== forge-records workspace"));
+    assert!(!output.contains("=== forge-records workspace"));
+    assert!(!output.contains("=== forge-records here"));
     assert!(!output.contains("=== forge-records help"));
     assert!(!output.contains("=== forge-records worktree"));
     assert!(output.contains("=== forge-records project edit ==="));
     assert!(!output.contains("=== forge-records project setup-hook"));
     let leaf = help(&["help", "record", "list", "--all"]);
     assert!(leaf.contains("Usage: forge-records record list"));
-    assert!(leaf.contains("--workspace"));
+    assert!(leaf.contains("--json"));
     assert!(leaf.contains("--status"));
     assert!(output.contains(&leaf));
     assert_eq!(output, help(&["help", "--all"]));
@@ -40,9 +41,9 @@ fn full_recursive_help_contains_leaf_details_and_inherited_flags_offline() {
 
 #[test]
 fn subtree_nested_and_leaf_paths_are_bounded() {
-    let output = help(&["help", "workspace", "--all"]);
-    assert!(output.starts_with("=== forge-records workspace ==="));
-    assert!(output.contains("=== forge-records workspace list ==="));
+    let output = help(&["help", "project", "--all"]);
+    assert!(output.starts_with("=== forge-records project ==="));
+    assert!(output.contains("=== forge-records project list ==="));
     assert!(!output.contains("=== forge-records record"));
     let nested = help(&["help", "record", "check", "--all"]);
     assert!(nested.starts_with("=== forge-records record check ==="));
@@ -54,21 +55,21 @@ fn subtree_nested_and_leaf_paths_are_bounded() {
 
 #[test]
 fn ordinary_help_remains_equivalent() {
-    for path in [vec![], vec!["workspace"], vec!["record", "check", "add"]] {
+    for path in [vec![], vec!["project"], vec!["record", "check", "add"]] {
         let mut ordinary = path.clone();
         ordinary.push("--help");
         let mut command = vec!["help"];
         command.extend(path);
         assert_eq!(help(&ordinary), help(&command));
     }
-    help(&["workspace", "help", "list"]);
+    help(&["project", "help", "list"]);
 }
 
 #[test]
 fn invalid_requests_fail_without_partial_output() {
     for args in [
         vec!["help", "missing-command", "--all"],
-        vec!["help", "workspace", "missing-command", "--all"],
+        vec!["help", "project", "missing-command", "--all"],
         vec!["help", "record", "list", "--all", "--status", "open"],
         vec!["help", "record", "list", "extra", "--all"],
     ] {
@@ -79,17 +80,6 @@ fn invalid_requests_fail_without_partial_output() {
             String::from_utf8_lossy(&output.stderr).starts_with("forge-records: usage: "),
             "{output:?}"
         );
-    }
-}
-
-#[test]
-fn workspace_selectors_are_parsed_but_never_resolved() {
-    let expected = help(&["help", "workspace", "--all"]);
-    for args in [
-        vec!["--workspace", "nonexistent", "help", "workspace", "--all"],
-        vec!["help", "workspace", "--all", "--workspace", "nonexistent"],
-    ] {
-        assert_eq!(help(&args), expected);
     }
 }
 

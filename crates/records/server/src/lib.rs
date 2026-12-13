@@ -5,7 +5,6 @@
 
 mod checkout;
 mod daemon;
-mod workspaces;
 
 pub use daemon::{Daemon, DaemonConfig, restore, run_until_signalled, start_log};
 pub use forge_records_app::RegistrationError;
@@ -20,15 +19,13 @@ use forge_records_rpc::{
     ListRecordsRequest, ListRecordsResponse, OpenGrillingUnderWayfinderRequest, OpenRecordRequest,
     OpenSpecRequest, OpenTaskRequest, OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest,
     OpenWayfinderRequest, ProjectAddRequest, ProjectAddedResponse, ProjectApiServer,
-    ProjectEditRequest, ProjectListRequest, ProjectListResponse, ProjectRemoveRequest,
-    ProjectRemoved, ProjectResponse, RecordApiServer, RecordIdRequest, RecordResponse,
-    RelateRecordRequest, ScopeFilter, WorkspaceRequest,
+    ProjectEditRequest, ProjectListResponse, ProjectRemoveRequest, ProjectRemoved, ProjectResponse,
+    RecordApiServer, RecordIdRequest, RecordResponse, RelateRecordRequest,
 };
 use forge_records_store::SqliteStore;
 use jsonrpsee::core::{RpcResult, async_trait};
 
-/// Adapts the typed RPC contract to the application. A request names its Workspace, or a Record
-/// whose id is enough; the daemon never selects one and never sees a working directory.
+/// Adapts the typed RPC contract to the application. The daemon never sees a working directory.
 #[derive(Clone)]
 pub(crate) struct Service {
     application: Arc<Application>,
@@ -48,7 +45,7 @@ impl Service {
 /// needed, before anything else happens.
 pub(crate) fn application(path: &Path) -> Result<Application, RegistrationError> {
     let store = SqliteStore::open(path)?;
-    Ok(Application::new(Box::new(store.clone())).with_workspace_repository(Box::new(store)))
+    Ok(Application::new(Box::new(store)))
 }
 
 #[async_trait]
@@ -122,21 +119,12 @@ impl RecordApiServer for Service {
             .list_findings(request.record, request.open)
             .map_err(rpc_error)
     }
-    async fn open_initiative(
-        &self,
-        request: forge_records_rpc::WorkspaceRequest<OpenRecordRequest>,
-    ) -> RpcResult<RecordResponse> {
-        let forge_records_rpc::WorkspaceRequest {
-            workspace,
-            payload: mut request,
-        } = request;
-        let application =
-            self.record_application(&workspace, &mut request.project_scope.project_slugs)?;
-        application
+    async fn open_initiative(&self, request: OpenRecordRequest) -> RpcResult<RecordResponse> {
+        self.application
             .open_typed_record_with_generators(
                 forge_records_app::RecordType::Initiative,
                 &request.body,
-                request.project_scope.project_slugs,
+                request.project_scope,
                 request.generated_by_ids,
             )
             .map(Into::into)
@@ -145,13 +133,9 @@ impl RecordApiServer for Service {
 
     async fn ready(
         &self,
-        request: forge_records_rpc::WorkspaceRequest<forge_records_rpc::ReadyRecordsRequest>,
+        request: forge_records_rpc::ReadyRecordsRequest,
     ) -> RpcResult<forge_records_rpc::ReadyRecordsResponse> {
-        let forge_records_rpc::WorkspaceRequest {
-            workspace,
-            payload: mut request,
-        } = request;
-        self.record_application(&workspace, filtered_project(&mut request.scope))?
+        self.application
             .ready_records(
                 request.scope,
                 request.planning,
@@ -171,83 +155,47 @@ impl RecordApiServer for Service {
             .map_err(rpc_error)
     }
 
-    async fn open(
-        &self,
-        request: forge_records_rpc::WorkspaceRequest<OpenRecordRequest>,
-    ) -> RpcResult<RecordResponse> {
-        let forge_records_rpc::WorkspaceRequest {
-            workspace,
-            payload: mut request,
-        } = request;
-        let application =
-            self.record_application(&workspace, &mut request.project_scope.project_slugs)?;
-        application
+    async fn open(&self, request: OpenRecordRequest) -> RpcResult<RecordResponse> {
+        self.application
             .open_record_with_generators(
                 &request.body,
-                request.project_scope.project_slugs,
+                request.project_scope,
                 request.generated_by_ids,
             )
             .map(Into::into)
             .map_err(rpc_error)
     }
 
-    async fn open_spec(
-        &self,
-        request: forge_records_rpc::WorkspaceRequest<OpenSpecRequest>,
-    ) -> RpcResult<RecordResponse> {
-        let forge_records_rpc::WorkspaceRequest {
-            workspace,
-            payload: mut request,
-        } = request;
-        let application =
-            self.record_application(&workspace, std::slice::from_mut(&mut request.project_slug))?;
-        application
+    async fn open_spec(&self, request: OpenSpecRequest) -> RpcResult<RecordResponse> {
+        self.application
             .open_typed_record_with_generators(
                 forge_records_app::RecordType::Spec,
                 &request.body,
-                vec![request.project_slug],
+                vec![request.project],
                 request.generated_by_ids,
             )
             .map(Into::into)
             .map_err(rpc_error)
     }
 
-    async fn open_task(
-        &self,
-        request: forge_records_rpc::WorkspaceRequest<OpenTaskRequest>,
-    ) -> RpcResult<RecordResponse> {
-        let forge_records_rpc::WorkspaceRequest {
-            workspace,
-            payload: mut request,
-        } = request;
-        let application =
-            self.record_application(&workspace, request.project_slug.as_mut_slice())?;
-        application
+    async fn open_task(&self, request: OpenTaskRequest) -> RpcResult<RecordResponse> {
+        self.application
             .open_typed_record_with_generators(
                 forge_records_app::RecordType::Task,
                 &request.body,
-                request.project_slug.into_iter().collect(),
+                request.project.into_iter().collect(),
                 request.generated_by_ids,
             )
             .map(Into::into)
             .map_err(rpc_error)
     }
 
-    async fn open_wayfinder(
-        &self,
-        request: forge_records_rpc::WorkspaceRequest<OpenWayfinderRequest>,
-    ) -> RpcResult<RecordResponse> {
-        let forge_records_rpc::WorkspaceRequest {
-            workspace,
-            payload: mut request,
-        } = request;
-        let application =
-            self.record_application(&workspace, &mut request.project_scope.project_slugs)?;
-        application
+    async fn open_wayfinder(&self, request: OpenWayfinderRequest) -> RpcResult<RecordResponse> {
+        self.application
             .open_typed_record_with_generators(
                 forge_records_app::RecordType::Wayfinder,
                 &request.body,
-                request.project_scope.project_slugs,
+                request.project_scope,
                 request.generated_by_ids,
             )
             .map(Into::into)
@@ -266,14 +214,13 @@ impl RecordApiServer for Service {
 
     async fn open_task_under_wayfinder(
         &self,
-        mut request: OpenTaskUnderWayfinderRequest,
+        request: OpenTaskUnderWayfinderRequest,
     ) -> RpcResult<RecordResponse> {
-        self.select_under_parent(request.wayfinder_id, request.project_slug.as_mut_slice())?;
         self.application
             .open_task_under_wayfinder(
                 &request.body,
                 request.wayfinder_id,
-                request.project_slug,
+                request.project,
                 request.generated_by_ids,
             )
             .map(Into::into)
@@ -282,18 +229,13 @@ impl RecordApiServer for Service {
 
     async fn open_grilling_under_wayfinder(
         &self,
-        mut request: OpenGrillingUnderWayfinderRequest,
+        request: OpenGrillingUnderWayfinderRequest,
     ) -> RpcResult<RecordResponse> {
-        let projects = request
-            .project_scope
-            .as_mut()
-            .map_or(&mut [][..], |scope| scope.project_slugs.as_mut_slice());
-        self.select_under_parent(request.wayfinder_id, projects)?;
         self.application
             .open_grilling_under_wayfinder(
                 &request.body,
                 request.wayfinder_id,
-                request.project_scope.map(|scope| scope.project_slugs),
+                request.project_scope,
                 request.generated_by_ids,
             )
             .map(Into::into)
@@ -313,30 +255,23 @@ impl RecordApiServer for Service {
         with_notes(&self.application, response)
     }
 
-    async fn list(
-        &self,
-        request: forge_records_rpc::WorkspaceRequest<ListRecordsRequest>,
-    ) -> RpcResult<ListRecordsResponse> {
-        let forge_records_rpc::WorkspaceRequest {
-            workspace,
-            payload: mut request,
-        } = request;
-        let application =
-            self.record_application(&workspace, filtered_project(&mut request.scope))?;
+    async fn list(&self, request: ListRecordsRequest) -> RpcResult<ListRecordsResponse> {
         let status = request.status.as_deref().map(record_status).transpose()?;
         let record_type = request
             .record_type
             .as_deref()
             .map(record_type)
             .transpose()?;
-        let records = application
+        let records = self
+            .application
             .list_records(request.scope, status, record_type)
             .map_err(rpc_error)?;
         let records = records
             .into_iter()
             .map(|record| {
                 let mut response = RecordResponse::from(record);
-                response.forced_completion = application
+                response.forced_completion = self
+                    .application
                     .forced_completion(response.id)
                     .map_err(rpc_error)?;
                 Ok(response)
@@ -429,49 +364,6 @@ impl RecordApiServer for Service {
     }
 }
 
-impl Service {
-    /// The application confined to `workspace`, the one the request names, with each Project of
-    /// the request turned into a Project Reference in it. The daemon never selects a Workspace.
-    fn record_application(
-        &self,
-        workspace: &str,
-        projects: &mut [String],
-    ) -> RpcResult<forge_records_app::Application> {
-        let application = self
-            .application
-            .records_in_workspace(workspace)
-            .map_err(rpc_error)?;
-        self.select_projects(workspace, projects)?;
-        Ok(application)
-    }
-
-    /// Turns each Project named for a Record under `parent` into a Project Reference in the
-    /// parent's Workspace, which never changes.
-    fn select_under_parent(&self, parent: u64, projects: &mut [String]) -> RpcResult<()> {
-        let parent = self.application.show_record(parent).map_err(rpc_error)?;
-        self.select_projects(&parent.workspace_id, projects)
-    }
-
-    fn select_projects(&self, workspace: &str, projects: &mut [String]) -> RpcResult<()> {
-        for project in projects {
-            *project = self
-                .application
-                .select_record_project(workspace, project)
-                .map_err(rpc_error)?
-                .reference();
-        }
-        Ok(())
-    }
-}
-
-/// The Project a filter names, if it names one.
-fn filtered_project(scope: &mut Option<ScopeFilter>) -> &mut [String] {
-    match scope {
-        Some(ScopeFilter::Project(project)) => std::slice::from_mut(project),
-        Some(ScopeFilter::NoProjects) | None => &mut [],
-    }
-}
-
 fn record_status(status: &str) -> RpcResult<RecordStatus> {
     match status {
         "open" => Ok(RecordStatus::Open),
@@ -514,52 +406,37 @@ fn relationship_kind(kind: &str) -> RpcResult<forge_records_app::RecordRelations
 
 #[async_trait]
 impl ProjectApiServer for Service {
-    async fn add(
-        &self,
-        request: WorkspaceRequest<ProjectAddRequest>,
-    ) -> RpcResult<ProjectAddedResponse> {
-        let WorkspaceRequest { workspace, payload } = request;
+    async fn add(&self, request: ProjectAddRequest) -> RpcResult<ProjectAddedResponse> {
         self.application
-            .add_project(&workspace, &payload.slug, payload.remote_url.as_deref())
+            .add_project(&request.id, request.remote_url.as_deref())
             .map(Into::into)
             .map_err(rpc_error)
     }
 
-    async fn list(
-        &self,
-        request: WorkspaceRequest<ProjectListRequest>,
-    ) -> RpcResult<ProjectListResponse> {
+    async fn list(&self) -> RpcResult<ProjectListResponse> {
         self.application
-            .projects(&request.workspace)
+            .projects()
             .map(|projects| ProjectListResponse {
                 projects: projects.into_iter().map(Into::into).collect(),
             })
             .map_err(rpc_error)
     }
 
-    async fn edit(
-        &self,
-        request: WorkspaceRequest<ProjectEditRequest>,
-    ) -> RpcResult<ProjectResponse> {
-        let WorkspaceRequest { workspace, payload } = request;
+    async fn edit(&self, request: ProjectEditRequest) -> RpcResult<ProjectResponse> {
         self.application
-            .edit_project(&workspace, &payload.project, payload.remote_url.as_deref())
+            .edit_project(&request.id, request.remote_url.as_deref())
             .map(Into::into)
             .map_err(rpc_error)
     }
 
-    async fn remove(
-        &self,
-        request: WorkspaceRequest<ProjectRemoveRequest>,
-    ) -> RpcResult<ProjectRemoved> {
-        let WorkspaceRequest { workspace, payload } = request;
+    async fn remove(&self, request: ProjectRemoveRequest) -> RpcResult<ProjectRemoved> {
         self.application
-            .remove_project(&workspace, &payload.project)
-            .map(|reference| ProjectRemoved {
-                reference: reference.qualified(),
-                removed: true,
-            })
-            .map_err(rpc_error)
+            .remove_project(&request.id)
+            .map_err(rpc_error)?;
+        Ok(ProjectRemoved {
+            project: request.id,
+            removed: true,
+        })
     }
 }
 

@@ -12,11 +12,8 @@ mod commands;
 mod daemon;
 mod failure;
 mod limits;
-mod marker;
 mod paths;
-mod record_selection;
 mod requests;
-mod selection;
 
 pub use client::Client;
 pub use daemon::{Restored, Server};
@@ -30,7 +27,6 @@ use clap::{
 };
 use commands::{Cli, Command};
 use paths::Env;
-use record_selection::RecordEndpoint;
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
@@ -67,8 +63,6 @@ pub(crate) struct Caller<'a> {
     build: &'a Build,
     server: &'a dyn Server,
     json: bool,
-    /// `--workspace`, as given.
-    workspace: Option<String>,
     stdout: &'a mut dyn Write,
     stderr: &'a mut dyn Write,
 }
@@ -76,42 +70,6 @@ pub(crate) struct Caller<'a> {
 impl Caller<'_> {
     fn client(&self) -> Result<Client, Failure> {
         Client::new(self.env, self.limits, self.build)
-    }
-
-    /// The client for a command that names a Record, a Check or a Finding by id, which is enough:
-    /// it takes no `--workspace` and reads no marker.
-    fn by_id(&self) -> Result<Client, Failure> {
-        if self.workspace.is_some() {
-            return Err(Failure::usage(
-                "this command takes no --workspace: it names a Record, Check or Finding by its id, which is enough from any folder.",
-            ));
-        }
-        self.client()
-    }
-
-    /// Chooses the Workspace for a command naming `projects`, each a Project Reference or a
-    /// bare Slug.
-    fn select(&self, projects: &[&str]) -> Result<selection::Selected, Failure> {
-        selection::select(
-            self.workspace.as_deref(),
-            projects,
-            self.directory.as_deref(),
-        )
-    }
-
-    /// Where calls in the chosen Workspace go, for a command naming no Project.
-    fn endpoint(&self) -> Result<RecordEndpoint, Failure> {
-        self.endpoint_for::<&str>(&[])
-    }
-
-    /// Where calls in the chosen Workspace go, for a command naming `projects`.
-    fn endpoint_for<S: AsRef<str>>(&self, projects: &[S]) -> Result<RecordEndpoint, Failure> {
-        let projects: Vec<&str> = projects.iter().map(AsRef::as_ref).collect();
-        let workspace = self.select(&projects)?.workspace;
-        Ok(RecordEndpoint {
-            client: self.client()?,
-            workspace,
-        })
     }
 
     /// A path given on the command line: a relative one is inside the working directory.
@@ -198,7 +156,6 @@ pub fn run(invocation: Invocation<'_>, stdout: &mut dyn Write, stderr: &mut dyn 
                 build: &build,
                 server,
                 json: cli.json,
-                workspace: cli.workspace,
                 stdout: &mut *stdout,
                 stderr: &mut *stderr,
             };

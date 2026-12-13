@@ -1,12 +1,9 @@
--- One row per Project: a Slug in one Workspace, and an optional Remote URL, a label stored as
--- typed and never checked. The Workspace and Slug are the Project's identity, which Project
--- Scope refers to, and never change.
+-- One row per Project: a Project Id and an optional Remote URL, a label stored as typed and never
+-- checked. Project Scope refers to the id, which never changes.
 CREATE TABLE projects (
-    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE RESTRICT,
-    slug TEXT NOT NULL CHECK (length(slug) BETWEEN 1 AND 64),
-    remote_url TEXT,
-    PRIMARY KEY (workspace_id, slug)
+    id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 64),
+    remote_url TEXT
 );
 CREATE TRIGGER project_identity_immutable
-BEFORE UPDATE OF workspace_id, slug ON projects
-BEGIN SELECT RAISE(ABORT, 'Project Workspace and Slug are immutable'); END;
+BEFORE UPDATE OF id ON projects
+BEGIN SELECT RAISE(ABORT, 'Project Id is immutable'); END;

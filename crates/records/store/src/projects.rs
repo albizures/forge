@@ -1,67 +1,58 @@
-//! Projects, and Project Scope's references to them. A Project's identity is its Workspace and
-//! Slug, which Project Scope rows carry; Project References cross the boundary as text.
+//! Projects, and Project Scope's references to them, by Project Id.
 use super::{SqliteStore, storage_error};
-use forge_records_app::{Added, Project, ProjectReference, ProjectRepository, RegistrationError};
-use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
+use forge_records_app::{Added, Project, ProjectRepository, RegistrationError};
+use rusqlite::{Connection, OptionalExtension, params};
 
 fn row_project(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
     Ok(Project {
-        workspace_id: row.get(0)?,
-        slug: row.get(1)?,
-        remote_url: row.get(2)?,
+        id: row.get(0)?,
+        remote_url: row.get(1)?,
     })
 }
 
-fn not_found(reference: &ProjectReference) -> RegistrationError {
-    RegistrationError::new(
-        "project-not-found",
-        format!(
-            "Project `{}` is not registered; use forge-records project list",
-            reference.qualified()
-        ),
-    )
-}
-
-pub(super) fn get(
-    connection: &Connection,
-    reference: &ProjectReference,
-) -> Result<Project, RegistrationError> {
+fn find(connection: &Connection, id: &str) -> Result<Option<Project>, RegistrationError> {
     connection
         .query_row(
-            "SELECT workspace_id, slug, remote_url FROM projects WHERE workspace_id = ?1 AND slug = ?2",
-            params![reference.workspace_id, reference.slug],
+            "SELECT id, remote_url FROM projects WHERE id = ?1",
+            [id],
             row_project,
         )
         .optional()
-        .map_err(storage_error)?
-        .ok_or_else(|| not_found(reference))
+        .map_err(storage_error)
 }
 
-/// Puts the Project that `reference` names into a Record's Project Scope.
+/// The Project with this id, or `project-not-found`.
+pub(super) fn get(connection: &Connection, id: &str) -> Result<Project, RegistrationError> {
+    find(connection, id)?.ok_or_else(|| {
+        RegistrationError::new(
+            "project-not-found",
+            format!("Project `{id}` is not registered; use forge-records project list"),
+        )
+    })
+}
+
+/// Puts a Project into a Record's Project Scope.
 pub(super) fn add_to_scope(
     connection: &Connection,
     record: u64,
-    reference: &str,
+    project: &str,
 ) -> Result<(), RegistrationError> {
-    let reference = ProjectReference::parse(reference)?;
     connection
         .execute(
-            "INSERT INTO record_projects (record_id, workspace_id, project_slug) VALUES (?1, ?2, ?3)",
-            params![record.cast_signed(), reference.workspace_id, reference.slug],
+            "INSERT INTO record_projects (record_id, project_id) VALUES (?1, ?2)",
+            params![record.cast_signed(), project],
         )
         .map_err(storage_error)?;
     Ok(())
 }
 
-/// The Project References in a Record's Project Scope, in order.
+/// The Project Ids in a Record's Project Scope, in order.
 pub(super) fn scope(
     connection: &Connection,
     record: u64,
 ) -> Result<Vec<String>, RegistrationError> {
     connection
-        .prepare(
-            "SELECT workspace_id || '/' || project_slug AS reference FROM record_projects WHERE record_id = ?1 ORDER BY reference",
-        )
+        .prepare("SELECT project_id FROM record_projects WHERE record_id = ?1 ORDER BY project_id")
         .map_err(storage_error)?
         .query_map([record.cast_signed()], |row| row.get(0))
         .map_err(storage_error)?
@@ -70,74 +61,44 @@ pub(super) fn scope(
 }
 
 impl ProjectRepository for SqliteStore {
-    fn project(&self, reference: &ProjectReference) -> Result<Project, RegistrationError> {
-        let connection = self.lock()?;
-        get(&connection, reference)
-    }
-
     fn add_project(&self, project: &Project) -> Result<Added<Project>, RegistrationError> {
-        forge_records_app::check_slug(&project.slug)?;
+        forge_records_app::check_project_id(&project.id)?;
+        // The transaction holds the writer, so the id cannot be taken between the two.
         self.immediate_writer(|transaction| {
-            super::workspaces::get(transaction, &project.workspace_id)?;
-            let existing = get(
-                transaction,
-                &ProjectReference {
-                    workspace_id: project.workspace_id.clone(),
-                    slug: project.slug.clone(),
-                },
-            );
-            match existing {
-                Ok(existing) if existing == *project => {
-                    return Ok(Added {
-                        item: existing,
-                        added: false,
-                    });
-                }
-                Ok(_) => {
+            let added = match find(transaction, &project.id)? {
+                Some(existing) if existing == *project => false,
+                Some(_) => {
                     return Err(RegistrationError::new(
                         "project-exists",
                         format!(
-                            "Project `{}` is already registered with a different Remote URL (or none); Slugs are unique in a Workspace",
-                            project.reference()
+                            "Project `{}` is already registered with a different Remote URL (or none)",
+                            project.id
                         ),
                     ));
                 }
-                Err(error) if error.code == "project-not-found" => {}
-                Err(error) => return Err(error),
-            }
-            transaction
-                .execute(
-                    "INSERT INTO projects (workspace_id, slug, remote_url) VALUES (?1, ?2, ?3)",
-                    params![project.workspace_id, project.slug, project.remote_url],
-                )
-                .map_err(|error| {
-                    if error.sqlite_error_code() == Some(ErrorCode::ConstraintViolation) {
-                        RegistrationError::new(
-                            "project-exists",
-                            format!(
-                                "Project `{}` is already registered; Slugs are unique in a Workspace",
-                                project.reference()
-                            ),
+                None => {
+                    transaction
+                        .execute(
+                            "INSERT INTO projects (id, remote_url) VALUES (?1, ?2)",
+                            params![project.id, project.remote_url],
                         )
-                    } else {
-                        storage_error(error)
-                    }
-                })?;
+                        .map_err(storage_error)?;
+                    true
+                }
+            };
             Ok(Added {
                 item: project.clone(),
-                added: true,
+                added,
             })
         })
     }
 
-    fn projects(&self, workspace: &str) -> Result<Vec<Project>, RegistrationError> {
+    fn projects(&self) -> Result<Vec<Project>, RegistrationError> {
         let connection = self.lock()?;
         connection
-            .prepare(
-                "SELECT workspace_id, slug, remote_url FROM projects WHERE workspace_id = ?1 ORDER BY slug",
-            )
+            .prepare("SELECT id, remote_url FROM projects ORDER BY id")
             .map_err(storage_error)?
-            .query_map([workspace], row_project)
+            .query_map([], row_project)
             .map_err(storage_error)?
             .collect::<Result<_, _>>()
             .map_err(storage_error)
@@ -145,15 +106,15 @@ impl ProjectRepository for SqliteStore {
 
     fn set_remote_url(
         &self,
-        reference: &ProjectReference,
+        id: &str,
         remote_url: Option<&str>,
     ) -> Result<Project, RegistrationError> {
         self.immediate_writer(|transaction| {
-            let mut project = get(transaction, reference)?;
+            let mut project = get(transaction, id)?;
             transaction
                 .execute(
-                    "UPDATE projects SET remote_url = ?3 WHERE workspace_id = ?1 AND slug = ?2",
-                    params![reference.workspace_id, reference.slug, remote_url],
+                    "UPDATE projects SET remote_url = ?2 WHERE id = ?1",
+                    params![id, remote_url],
                 )
                 .map_err(storage_error)?;
             project.remote_url = remote_url.map(Into::into);
@@ -161,15 +122,15 @@ impl ProjectRepository for SqliteStore {
         })
     }
 
-    fn remove_project(&self, reference: &ProjectReference) -> Result<(), RegistrationError> {
+    fn remove_project(&self, id: &str) -> Result<(), RegistrationError> {
         // The guard and the removal share one transaction (TX-1), so no Record can take the
         // Project into its scope between them.
         self.immediate_writer(|transaction| {
-            get(transaction, reference)?;
+            get(transaction, id)?;
             let user: Option<i64> = transaction
                 .query_row(
-                    "SELECT min(record_id) FROM record_projects WHERE workspace_id = ?1 AND project_slug = ?2",
-                    params![reference.workspace_id, reference.slug],
+                    "SELECT min(record_id) FROM record_projects WHERE project_id = ?1",
+                    [id],
                     |row| row.get(0),
                 )
                 .map_err(storage_error)?;
@@ -177,16 +138,12 @@ impl ProjectRepository for SqliteStore {
                 return Err(RegistrationError::new(
                     "project-in-use",
                     format!(
-                        "Project `{}` is in the Project Scope of Record {record}, and a Record's Project Scope never changes; Projects in use stay registered",
-                        reference.qualified()
+                        "Project `{id}` is in the Project Scope of Record {record}, and a Record's Project Scope never changes; Projects in use stay registered"
                     ),
                 ));
             }
             transaction
-                .execute(
-                    "DELETE FROM projects WHERE workspace_id = ?1 AND slug = ?2",
-                    params![reference.workspace_id, reference.slug],
-                )
+                .execute("DELETE FROM projects WHERE id = ?1", [id])
                 .map_err(storage_error)?;
             Ok(())
         })

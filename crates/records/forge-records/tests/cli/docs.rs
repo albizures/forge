@@ -40,9 +40,9 @@ fn commands() -> Vec<Vec<String>> {
 #[test]
 fn the_readme_shows_commands() {
     let commands = commands();
-    assert!(commands.len() > 50, "{commands:#?}");
+    assert!(commands.len() > 40, "{commands:#?}");
     for shown in [
-        "workspace link factory",
+        "project add life-engine",
         "checkout set 44",
         "daemon run --dir /tmp/records-scratch",
     ] {
@@ -82,7 +82,9 @@ fn the_readme_names_the_glossary_and_adrs_that_exist() {
         "CONTEXT.md",
         "docs/adr/0015-one-local-daemon-over-an-owner-only-unix-socket.md",
         "docs/adr/0016-workspaces-are-ids-and-projects-have-no-folders.md",
-        "../../docs/adr/0005-workspace-ids-and-project-references-match-by-convention.md",
+        "docs/adr/0017-one-board-per-profile.md",
+        "../../docs/adr/0007-what-tools-may-share.md",
+        "../../docs/adr/0008-project-ids-are-matched-across-tools-by-convention.md",
         "../../docs/tool-contract.md",
     ] {
         assert!(README.contains(&format!("]({link})")), "{link}");
@@ -195,7 +197,7 @@ fn words_in_the_code() -> BTreeSet<String> {
 fn the_readme_lists_every_failure_word_and_no_other() {
     let listed: BTreeSet<String> = table().into_keys().collect();
     let used = words_in_the_code();
-    assert!(used.len() > 60, "{used:#?}");
+    assert!(used.len() > 50, "{used:#?}");
     let missing: Vec<_> = used.difference(&listed).collect();
     let stale: Vec<_> = listed.difference(&used).collect();
     assert!(missing.is_empty(), "not in the README: {missing:#?}");

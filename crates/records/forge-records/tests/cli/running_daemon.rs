@@ -7,7 +7,7 @@ fn sigterm_and_sigint_stop_it_cleanly_with_exit_0() {
     let directory = world.daemon_directory();
     for stop in [DaemonProcess::terminate, DaemonProcess::interrupt] {
         let daemon = DaemonProcess::start(&world.person(), &["--dir", arg(&directory)]);
-        world.person().run(&["workspace", "list"]).ok();
+        world.person().run(&["project", "list"]).ok();
         let log = stop(daemon).failed(0);
         assert!(log.contains("stopped"), "{log}");
         assert!(!world.socket().exists());
@@ -53,7 +53,7 @@ fn it_needs_no_environment() {
         .command(&["daemon", "run", "--dir", arg(&directory)]);
     command.env_clear();
     let daemon = DaemonProcess::spawn(command);
-    world.person().run(&["workspace", "list"]).ok();
+    world.person().run(&["project", "list"]).ok();
     daemon.terminate().failed(0);
 }
 
@@ -69,7 +69,7 @@ fn it_logs_no_environment_value() {
     world
         .person()
         .env("SECRET", "client-environment-value")
-        .run(&["workspace", "list"])
+        .run(&["project", "list"])
         .ok();
     let log = daemon.terminate().failed(0);
     for expected in [" started ", "stopped"] {
@@ -99,7 +99,7 @@ fn the_level_is_set_by_forge_records_log() {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    let listed = world.person().run(&["workspace", "list"]);
+    let listed = world.person().run(&["project", "list"]);
     quiet.kill().unwrap();
     let log = quiet.wait_with_output().unwrap().stderr;
     listed.ok();
@@ -155,7 +155,7 @@ fn what_it_creates_is_owner_only_whatever_the_umask_it_inherits() {
         .envs(plain.get_envs().filter_map(|(k, v)| v.map(|v| (k, v))))
         .current_dir(plain.get_current_dir().unwrap());
     let daemon = DaemonProcess::spawn(command);
-    world.person().run(&["workspace", "list"]).ok();
+    world.person().run(&["project", "list"]).ok();
     let mut found = 0;
     for entry in std::fs::read_dir(&directory).unwrap() {
         let path = entry.unwrap().path();

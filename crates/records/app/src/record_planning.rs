@@ -25,7 +25,7 @@ pub struct RecordReadiness {
 }
 
 impl Application {
-    /// Lists the selected Workspace's Open Records that may start, optionally only those in
+    /// Lists the Open Records that may start, optionally only those in
     /// `scope`, including planning and human-in-the-loop Records, or those that may not start yet.
     /// Generic Records are never listed.
     ///

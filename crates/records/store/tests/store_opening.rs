@@ -1,7 +1,7 @@
-//! Opening a store: a fresh one is a records database at schema 1, and every other kind of file
+//! Opening a store: a fresh one is a records database at the current schema, and every other kind of file
 //! is refused, untouched, with its own error code.
-use forge_records_app::{NewTypedRecord, RecordRepository, RecordType, WorkspaceRepository};
-use forge_records_store::{SqliteStore, needs_operator};
+use forge_records_app::{NewTypedRecord, RecordRepository, RecordType};
+use forge_records_store::{SCHEMA, SqliteStore, needs_operator};
 use rusqlite::Connection;
 use std::{fs, path::PathBuf};
 
@@ -79,10 +79,10 @@ impl Directory {
 }
 
 #[test]
-fn a_fresh_store_is_a_records_database_at_schema_1() {
+fn a_fresh_store_is_a_records_database_at_the_current_schema() {
     let directory = Directory::with_store();
     assert_eq!(directory.pragma("application_id"), RECORDS);
-    assert_eq!(directory.pragma("user_version"), 1);
+    assert_eq!(directory.pragma("user_version"), i64::from(SCHEMA));
     // Nothing else is left beside it.
     let names: Vec<_> = directory
         .listing()
@@ -118,22 +118,17 @@ fn opening_a_fresh_store_seeds_nothing() {
 fn a_reopened_store_keeps_its_record_history() {
     let directory = Directory::new();
     let store = SqliteStore::open(&directory.database()).unwrap();
-    store.create_workspace("kept").unwrap();
-    let store = store.in_record_workspace("kept").unwrap();
     let record = store
         .open_typed_record(&NewTypedRecord {
             record_type: RecordType::Task,
             body: "Durable record history".into(),
-            project_slugs: vec![],
+            project_scope: vec![],
             generated_by_ids: vec![],
         })
         .unwrap();
     drop(store);
 
-    let reopened = SqliteStore::open(&directory.database())
-        .unwrap()
-        .in_record_workspace("kept")
-        .unwrap();
+    let reopened = SqliteStore::open(&directory.database()).unwrap();
     assert_eq!(reopened.show_record(record.id).unwrap(), record);
     assert_eq!(reopened.list_record_updates(record.id).unwrap().len(), 1);
 }
@@ -183,13 +178,13 @@ fn a_store_with_a_write_ahead_log_is_refused() {
 
 #[test]
 fn a_store_of_an_unknown_or_newer_schema_is_refused() {
-    for schema in [0, 2, 21, 2_000_000_000] {
+    for schema in [0, SCHEMA + 1, 21, 2_000_000_000] {
         let directory = Directory::with_store();
         directory.set(&format!("PRAGMA user_version = {schema};"));
         let message = directory.refused("store-unknown-schema");
         assert!(
             message.contains(&format!(
-                "has schema {schema}, and this forge-records uses schema 1"
+                "has schema {schema}, and this forge-records uses schema {SCHEMA}"
             )),
             "{message}"
         );
@@ -234,7 +229,7 @@ fn an_empty_backups_folder_does_not_stop_a_fresh_store() {
     let directory = Directory::new();
     fs::create_dir(directory.0.path().join("backups")).unwrap();
     drop(SqliteStore::open(&directory.database()).unwrap());
-    assert_eq!(directory.pragma("user_version"), 1);
+    assert_eq!(directory.pragma("user_version"), i64::from(SCHEMA));
 }
 
 #[test]

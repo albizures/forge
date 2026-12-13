@@ -292,3 +292,24 @@ fn stacks_are_gone_from_the_cli_and_the_rpc() {
     assert!(shown.get("activity").is_none(), "{shown}");
     world.stop();
 }
+
+/// A link as the CLI shows it to people and in JSON.
+#[test]
+fn a_link_is_shown_by_relate_show_ready_and_updates() {
+    let world = Board::new();
+    let (from, to) = (world.task("Waits"), world.task("Prerequisite"));
+    let related = world.relate(&from, &to);
+    assert_eq!(world.show(&from)["relationships"], related["relationships"]);
+    let blocked = world.ready(&["--blocked"]);
+    assert!(blocked.iter().any(|entry| {
+        entry["record"]["id"] == json!(from.parse::<u64>().unwrap())
+            && entry["blocked_by"] == json!([to.parse::<u64>().unwrap()])
+    }));
+    let human = |args: &[&str]| String::from_utf8(world.human(args).stdout).unwrap();
+    assert!(
+        human(&["record", "show", &from])
+            .contains(&format!("Relationship waits-for {from} -> {to}"))
+    );
+    assert!(human(&["record", "updates", &from]).contains("relationship-added"));
+    world.stop();
+}

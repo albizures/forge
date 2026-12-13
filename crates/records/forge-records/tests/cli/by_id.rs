@@ -1,19 +1,18 @@
-//! A Record's id is enough: every command that names Records by id runs from any folder, with no
-//! `--workspace` and no Workspace Marker, and reads none.
-use crate::support::{Caller, World, arg};
+//! A Record's id is enough: every command that names Records by id runs from any folder, whatever
+//! that folder holds.
+use crate::support::{Caller, World};
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf};
 
-/// Workspaces `a` and `b`, each with Projects `api` and `web`, and three callers: one in a folder
-/// with no marker above it, one in a folder linked to `b`, and one below a broken marker.
-struct Boards {
-    world: World,
+/// Projects `api`, `web` and `cli`, and two callers: one in an ordinary folder and one below a
+/// leftover marker that was never valid.
+struct Board {
+    _world: World,
     anywhere: Caller,
-    in_b: Caller,
     broken: Caller,
 }
 
-impl Boards {
+impl Board {
     fn new() -> Self {
         let world = World::new();
         let folder = |name: &str| -> PathBuf {
@@ -22,40 +21,28 @@ impl Boards {
             folder
         };
         let anywhere = world.person().in_directory(folder("anywhere"));
-        for workspace in ["a", "b"] {
-            anywhere.json(&["workspace", "add", workspace]);
-            for project in ["api", "web"] {
-                anywhere.json(&["project", "add", project, "--workspace", workspace]);
-            }
+        for project in ["api", "web", "cli"] {
+            anywhere.json(&["project", "add", project]);
         }
-        let linked = folder("linked-to-b");
-        anywhere.json(&["workspace", "link", "b", arg(&linked)]);
         let broken = folder("broken");
         fs::write(broken.join(".forge-records"), "nonsense").unwrap();
         Self {
-            in_b: world.person().in_directory(linked),
             broken: world.person().in_directory(broken),
             anywhere,
-            world,
+            _world: world,
         }
     }
 
-    fn callers(&self) -> [&Caller; 3] {
-        [&self.anywhere, &self.in_b, &self.broken]
+    fn callers(&self) -> [&Caller; 2] {
+        [&self.anywhere, &self.broken]
     }
 
-    /// Opens a Record in `workspace`.
-    fn open(&self, workspace: &str, args: &[&str]) -> String {
-        id(&self
-            .anywhere
-            .json(&[args, &["--workspace", workspace]].concat()))
+    fn open(&self, args: &[&str]) -> String {
+        id(&self.anywhere.json(args))
     }
 
-    fn task(&self, workspace: &str) -> String {
-        self.open(
-            workspace,
-            &["task", "open", "--body", "Work", "--project", "api"],
-        )
+    fn task(&self) -> String {
+        self.open(&["task", "open", "--body", "Work", "--project", "api"])
     }
 }
 
@@ -65,11 +52,11 @@ fn id(answer: &Value) -> String {
 
 #[test]
 fn every_command_on_a_record_runs_from_any_folder() {
-    let boards = Boards::new();
-    for caller in boards.callers() {
-        let task = boards.task("a");
-        let other = boards.task("a");
-        assert_eq!(caller.json(&["record", "show", &task])["workspace_id"], "a");
+    let board = Board::new();
+    for caller in board.callers() {
+        let task = board.task();
+        let other = board.task();
+        assert_eq!(id(&caller.json(&["record", "show", &task])), task);
         caller.json(&["record", "edit", &task, "--body", "Edited"]);
 
         let link = |verb: &str| {
@@ -124,32 +111,25 @@ fn every_command_on_a_record_runs_from_any_folder() {
 }
 
 #[test]
-fn opening_under_a_parent_takes_the_parents_workspace() {
-    let boards = Boards::new();
+fn opening_under_a_parent_inherits_or_selects_its_projects() {
+    let board = Board::new();
     let plan = ["spec", "open", "--body", "Plan", "--project", "api"];
-    let spec = boards.open("a", &plan);
-    let map = boards.open(
-        "a",
-        &[
-            "wayfinder",
-            "open",
-            "--body",
-            "Map",
-            "--project",
-            "api",
-            "--project",
-            "web",
-        ],
-    );
-    for caller in boards.callers() {
-        let scope = |args: &[&str]| {
-            let opened = caller.json(args);
-            assert_eq!(opened["workspace_id"], "a", "{args:?}");
-            opened["project_scope"]["project_slugs"].clone()
-        };
+    let spec = board.open(&plan);
+    let map = board.open(&[
+        "wayfinder",
+        "open",
+        "--body",
+        "Map",
+        "--project",
+        "api",
+        "--project",
+        "web",
+    ]);
+    for caller in board.callers() {
+        let scope = |args: &[&str]| caller.json(args)["project_scope"].clone();
         assert_eq!(
             scope(&["task", "under-spec", "--spec", &spec, "--body", "Step"]),
-            json!(["a/api"])
+            json!(["api"])
         );
         let task = [
             "task",
@@ -160,18 +140,15 @@ fn opening_under_a_parent_takes_the_parents_workspace() {
             "x",
         ];
         let ask = ["grilling", "open", "--wayfinder", &map, "--body", "x"];
-        assert_eq!(scope(&ask), json!(["a/api", "a/web"]));
-        // A bare Slug is in the parent's Workspace, whatever folder names it.
-        for project in ["web", "a/web"] {
-            for open in [&task, &ask] {
-                let open = [&open[..], &["--project", project]].concat();
-                assert_eq!(scope(&open), json!(["a/web"]));
-            }
+        assert_eq!(scope(&ask), json!(["api", "web"]));
+        for open in [&task, &ask] {
+            let open = [&open[..], &["--project", "web"]].concat();
+            assert_eq!(scope(&open), json!(["web"]));
         }
         for open in [&task, &ask] {
             caller
-                .run(&[&open[..], &["--project", "b/web"]].concat())
-                .refused(1, "cross-workspace-record");
+                .run(&[&open[..], &["--project", "cli"]].concat())
+                .refused(1, "scope-mismatch");
             caller
                 .run(&[&open[..], &["--project", "nowhere"]].concat())
                 .refused(1, "project-not-found");
@@ -198,58 +175,6 @@ fn opening_under_a_parent_takes_the_parents_workspace() {
             "web",
         ],
     ] {
-        boards.in_b.run(open).refused(1, "record-not-found");
+        board.broken.run(open).refused(1, "record-not-found");
     }
-}
-
-#[test]
-fn a_relationship_across_two_workspaces_is_refused_and_leaves_no_trace() {
-    let boards = Boards::new();
-    let (here, there) = (boards.task("a"), boards.task("b"));
-    let spec = boards.open("a", &["spec", "open", "--body", "Plan", "--project", "api"]);
-    let aim = ["initiative", "open", "--body", "Aim", "--no-projects"];
-    let aim = boards.open("b", &aim);
-    for (from, kind, to) in [
-        (&here, "waits-for", &there),
-        (&there, "generated-by", &here),
-        (&spec, "initiative", &aim),
-    ] {
-        for caller in boards.callers() {
-            caller
-                .run(&["record", "relate", from, "--kind", kind, "--to", to])
-                .refused(1, "cross-workspace-record");
-        }
-        let shown = boards.anywhere.json(&["record", "show", from]);
-        assert_eq!(shown["relationships"], json!([]));
-    }
-}
-
-#[test]
-fn a_command_on_a_record_refuses_a_workspace() {
-    let boards = Boards::new();
-    let task = boards.task("a");
-    let spec = boards.open("a", &["spec", "open", "--body", "Plan", "--project", "api"]);
-    for command in [
-        &["record", "show", &task][..],
-        &["record", "start", &task],
-        &["record", "finding", "list", &task],
-        &["task", "under-spec", "--spec", &spec, "--body", "Step"],
-        &["checkout", "set", &task],
-        &["checkout", "clear", &task],
-    ] {
-        let message = boards
-            .anywhere
-            .run(&[command, &["--workspace", "a", "--json"]].concat())
-            .refused_json(2, "usage");
-        assert!(message.contains("--workspace"), "{message}");
-    }
-    let shown = boards.anywhere.json(&["record", "show", &task]);
-    assert_eq!(shown["status"], "open");
-    assert_eq!(
-        boards.world.person().json(&["record", "updates", &task])["updates"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
 }

@@ -1,6 +1,6 @@
 ---
 name: forge-workspaces
-description: Make, inspect and remove Managed Worktrees of a Workspace's Projects through the forge-workspaces CLI. Use when asked to create a worktree for some work, to find which Workspace, Project or worktree the current folder is in, to check whether a worktree can be removed and remove it, or to check that forge-workspaces and forge-records agree on this machine's Workspaces and Projects.
+description: Make, inspect and remove Managed Worktrees of a Workspace's Projects through the forge-workspaces CLI. Use when asked to create a worktree for some work, to find which Workspace, Project or worktree the current folder is in, to check whether a worktree can be removed and remove it, or to check that forge-workspaces and forge-records agree on this machine's Projects.
 ---
 
 # forge-workspaces
@@ -119,7 +119,7 @@ A failure prints `forge-workspaces: <word>: <message>` on standard error, maybe 
 
 ## Drift check
 
-forge-workspaces and forge-records name the same Workspaces and Projects by convention only, and neither reads the other. When the Operator asks, and after a Workspace or Project was registered or moved, check that they agree by following [DRIFT-CHECK.md](DRIFT-CHECK.md). Never run it at session start. It only reports: every fix is the Operator's.
+forge-workspaces and forge-records name the same Projects by convention only, and neither reads the other. When the Operator asks, and after a Project was registered or moved, check that they agree by following [DRIFT-CHECK.md](DRIFT-CHECK.md). Never run it at session start. It only reports: every fix is the Operator's.
 
 ## Left to the Operator
 

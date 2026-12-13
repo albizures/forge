@@ -11,7 +11,7 @@ use axum::{
 };
 use forge_records_rpc::{
     Build, COMMIT_HEADER, CheckoutApiServer, DaemonApiServer, PROTOCOL_HEADER, ProjectApiServer,
-    RPC_PATH, RecordApiServer, WorkspaceApiServer,
+    RPC_PATH, RecordApiServer,
 };
 use forge_tool_contract::STATUS_PATH;
 use jsonrpsee::RpcModule;
@@ -29,7 +29,6 @@ pub(super) fn methods(service: &Service) -> RpcModule<()> {
     let mut methods = RpcModule::new(());
     for module in [
         DaemonApiServer::into_rpc(service.clone()).remove_context(),
-        WorkspaceApiServer::into_rpc(service.clone()).remove_context(),
         ProjectApiServer::into_rpc(service.clone()).remove_context(),
         RecordApiServer::into_rpc(service.clone()).remove_context(),
         CheckoutApiServer::into_rpc(service.clone()).remove_context(),

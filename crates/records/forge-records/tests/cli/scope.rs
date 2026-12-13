@@ -22,7 +22,7 @@ impl Board {
     }
 
     fn scope_of(&self, record: &str) -> Value {
-        self.show(record)["project_scope"]["project_slugs"].clone()
+        self.show(record)["project_scope"].clone()
     }
 }
 
@@ -50,7 +50,7 @@ fn opening_by_scope_requires_a_project_or_no_projects_and_never_both() {
         Ran::from(board.forge(&both)).refused_json(2, "usage");
 
         let scoped = board.open(&[&open[..], &["--project", "api"]].concat());
-        assert_eq!(board.scope_of(&scoped), json!(["test/api"]), "{kind}");
+        assert_eq!(board.scope_of(&scoped), json!(["api"]), "{kind}");
         let projectless = board.open(&[&open[..], &["--no-projects"]].concat());
         assert_eq!(board.scope_of(&projectless), json!([]), "{kind}");
     }

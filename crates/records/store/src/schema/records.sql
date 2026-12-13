@@ -1,7 +1,6 @@
 CREATE TABLE records (
     id INTEGER PRIMARY KEY NOT NULL,
     record_type TEXT NOT NULL CHECK (record_type IN ('generic', 'spec', 'task', 'wayfinder', 'grilling', 'initiative')),
-    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE RESTRICT,
     body TEXT NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('open', 'in_progress', 'done')),
     completion_resolution TEXT,
@@ -11,14 +10,11 @@ CREATE TABLE records (
     CHECK ((checkout_machine IS NULL) = (checkout_path IS NULL)),
     CHECK (checkout_machine IS NULL OR record_type = 'task')
 );
-CREATE INDEX workspace_records ON records(workspace_id, id);
 -- Project Scope. A Project in any Record's scope cannot be removed.
 CREATE TABLE record_projects (
     record_id INTEGER NOT NULL REFERENCES records(id),
-    workspace_id TEXT NOT NULL,
-    project_slug TEXT NOT NULL,
-    PRIMARY KEY (record_id, workspace_id, project_slug),
-    FOREIGN KEY (workspace_id, project_slug) REFERENCES projects(workspace_id, slug)
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    PRIMARY KEY (record_id, project_id)
 );
 CREATE TABLE record_relationships (
     from_id INTEGER NOT NULL REFERENCES records(id),
@@ -61,23 +57,7 @@ CREATE TABLE record_comments (
     body TEXT NOT NULL
 );
 
--- The Workspace partition: every Record belongs to one Workspace for good, and nothing links
--- Records or Projects of different Workspaces.
-CREATE TRIGGER record_ownership_required
-BEFORE INSERT ON records WHEN NEW.workspace_id IS NULL
-BEGIN SELECT RAISE(ABORT, 'Record requires Workspace ownership'); END;
-CREATE TRIGGER record_workspace_immutable
-BEFORE UPDATE OF workspace_id ON records
-BEGIN SELECT RAISE(ABORT, 'Record Workspace is immutable'); END;
-CREATE TRIGGER record_project_workspace
-BEFORE INSERT ON record_projects
-WHEN (SELECT workspace_id FROM records WHERE id = NEW.record_id) != NEW.workspace_id
-BEGIN SELECT RAISE(ABORT, 'cross-Workspace Record Project scope'); END;
-CREATE TRIGGER record_relationship_workspace
-BEFORE INSERT ON record_relationships
-WHEN (SELECT workspace_id FROM records WHERE id = NEW.from_id) !=
-     (SELECT workspace_id FROM records WHERE id = NEW.to_id)
-BEGIN SELECT RAISE(ABORT, 'cross-Workspace Record relationship'); END;
+-- What a Record's scope and links name never changes.
 CREATE TRIGGER record_project_scope_immutable
 BEFORE UPDATE ON record_projects
 BEGIN SELECT RAISE(ABORT, 'Record Project scope is immutable'); END;

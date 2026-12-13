@@ -2,16 +2,14 @@
 use crate::{
     client::Client,
     failure::{Failure, from_call},
-    record_selection::{RecordEndpoint, record_client},
 };
 
 use forge_records_rpc::{
     AddRecordCommentRequest, DeleteRecordCommentRequest, DoneRecordRequest, EditRecordRequest,
     ListRecordCommentsResponse, ListRecordUpdatesResponse, ListRecordsRequest, ListRecordsResponse,
     OpenGrillingUnderWayfinderRequest, OpenRecordRequest, OpenSpecRequest, OpenTaskRequest,
-    OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest, OpenWayfinderRequest,
-    ProjectScopeRequest, RecordApiClient, RecordIdRequest, RecordResponse, RelateRecordRequest,
-    ScopeFilter,
+    OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest, OpenWayfinderRequest, RecordApiClient,
+    RecordIdRequest, RecordResponse, RelateRecordRequest, ScopeFilter,
 };
 
 /// Opens a generic Record through the daemon.
@@ -20,15 +18,15 @@ use forge_records_rpc::{
 ///
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_open_record(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     body: &str,
-    project_slugs: Vec<String>,
+    project_scope: Vec<String>,
     generated_by_ids: Vec<u64>,
 ) -> Result<RecordResponse, Failure> {
-    record_client(endpoint)
+    client
         .open(OpenRecordRequest {
             body: body.into(),
-            project_scope: ProjectScopeRequest { project_slugs },
+            project_scope,
             generated_by_ids,
         })
         .await
@@ -42,19 +40,19 @@ pub(crate) fn render_record_opened(record: &RecordResponse) -> String {
     )
 }
 
-/// Opens a Workspace-owned Initiative through the daemon.
+/// Opens an Initiative through the daemon.
 /// # Errors
-/// Returns selection, endpoint or validation errors.
+/// Returns endpoint or validation errors.
 pub(crate) async fn request_open_initiative(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     body: &str,
-    project_slugs: Vec<String>,
+    project_scope: Vec<String>,
     generated_by_ids: Vec<u64>,
 ) -> Result<RecordResponse, Failure> {
-    record_client(endpoint)
+    client
         .open_initiative(OpenRecordRequest {
             body: body.into(),
-            project_scope: ProjectScopeRequest { project_slugs },
+            project_scope,
             generated_by_ids,
         })
         .await
@@ -63,15 +61,15 @@ pub(crate) async fn request_open_initiative(
 
 /// Lists workflow readiness without requiring provider configuration.
 /// # Errors
-/// Returns selection, endpoint or validation errors.
+/// Returns endpoint or validation errors.
 pub(crate) async fn request_ready_records(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     scope: Option<ScopeFilter>,
     planning: bool,
     include_hitl: bool,
     blocked: bool,
 ) -> Result<forge_records_rpc::ReadyRecordsResponse, Failure> {
-    record_client(endpoint)
+    client
         .ready(forge_records_rpc::ReadyRecordsRequest {
             scope,
             planning,
@@ -88,15 +86,15 @@ pub(crate) async fn request_ready_records(
 ///
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_open_spec(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     body: &str,
-    project_slug: String,
+    project: String,
     generated_by_ids: Vec<u64>,
 ) -> Result<RecordResponse, Failure> {
-    record_client(endpoint)
+    client
         .open_spec(OpenSpecRequest {
             body: body.into(),
-            project_slug,
+            project,
             generated_by_ids,
         })
         .await
@@ -109,15 +107,15 @@ pub(crate) async fn request_open_spec(
 ///
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_open_wayfinder(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     body: &str,
-    project_slugs: Vec<String>,
+    project_scope: Vec<String>,
     generated_by_ids: Vec<u64>,
 ) -> Result<RecordResponse, Failure> {
-    record_client(endpoint)
+    client
         .open_wayfinder(OpenWayfinderRequest {
             body: body.into(),
-            project_scope: ProjectScopeRequest { project_slugs },
+            project_scope,
             generated_by_ids,
         })
         .await
@@ -130,15 +128,15 @@ pub(crate) async fn request_open_wayfinder(
 ///
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_open_task(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     body: &str,
-    project_slug: Option<String>,
+    project: Option<String>,
     generated_by_ids: Vec<u64>,
 ) -> Result<RecordResponse, Failure> {
-    record_client(endpoint)
+    client
         .open_task(OpenTaskRequest {
             body: body.into(),
-            project_slug,
+            project,
             generated_by_ids,
         })
         .await
@@ -175,14 +173,14 @@ pub(crate) async fn request_open_task_under_wayfinder(
     client: &Client,
     body: &str,
     wayfinder_id: u64,
-    project_slug: Option<String>,
+    project: Option<String>,
     generated_by_ids: Vec<u64>,
 ) -> Result<RecordResponse, Failure> {
     client
         .open_task_under_wayfinder(OpenTaskUnderWayfinderRequest {
             body: body.into(),
             wayfinder_id,
-            project_slug,
+            project,
             generated_by_ids,
         })
         .await
@@ -198,14 +196,14 @@ pub(crate) async fn request_open_grilling_under_wayfinder(
     client: &Client,
     body: &str,
     wayfinder_id: u64,
-    project_slugs: Option<Vec<String>>,
+    project_scope: Option<Vec<String>>,
     generated_by_ids: Vec<u64>,
 ) -> Result<RecordResponse, Failure> {
     client
         .open_grilling_under_wayfinder(OpenGrillingUnderWayfinderRequest {
             body: body.into(),
             wayfinder_id,
-            project_scope: project_slugs.map(|project_slugs| ProjectScopeRequest { project_slugs }),
+            project_scope,
             generated_by_ids,
         })
         .await
@@ -218,12 +216,12 @@ pub(crate) async fn request_open_grilling_under_wayfinder(
 ///
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_list_records(
-    endpoint: &RecordEndpoint,
+    client: &Client,
     scope: Option<ScopeFilter>,
     status: Option<String>,
     record_type: Option<String>,
 ) -> Result<ListRecordsResponse, Failure> {
-    record_client(endpoint)
+    client
         .list(ListRecordsRequest {
             scope,
             status,
@@ -724,13 +722,10 @@ mod tests {
                 forced_completion: None,
                 checks: None,
                 open_findings: None,
-                workspace_id: "test".into(),
                 id: 4,
                 record_type: "generic".into(),
                 body: "body".into(),
-                project_scope: ProjectScopeRequest {
-                    project_slugs: vec![],
-                },
+                project_scope: vec![],
                 status: "open".into(),
                 completion_resolution: None,
                 relationships: vec![],
@@ -771,13 +766,10 @@ mod tests {
                 forced_completion: None,
                 checks: None,
                 open_findings: None,
-                workspace_id: "test".into(),
                 id: 4,
                 record_type: "generic".into(),
                 body: "body".into(),
-                project_scope: ProjectScopeRequest {
-                    project_slugs: vec![]
-                },
+                project_scope: vec![],
                 status: "open".into(),
                 completion_resolution: None,
                 relationships: vec![],

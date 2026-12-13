@@ -57,7 +57,6 @@ pub struct CheckoutClearRequest {
 #[serde(deny_unknown_fields)]
 pub struct CheckoutChangedResponse {
     pub task: u64,
-    pub workspace: String,
     pub checkout: Option<CheckoutResponse>,
     pub changed: bool,
 }
@@ -65,7 +64,6 @@ impl From<CheckoutChanged> for CheckoutChangedResponse {
     fn from(changed: CheckoutChanged) -> Self {
         Self {
             task: changed.record.id,
-            workspace: changed.record.workspace_id,
             checkout: changed.record.checkout.map(Into::into),
             changed: changed.changed,
         }

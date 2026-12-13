@@ -2,6 +2,8 @@
 //! checked backup. Backups are never deleted.
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod to_schema_2;
 
 use super::{
     BACKUPS, Location,

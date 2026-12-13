@@ -1,7 +1,7 @@
 //! Shared prerequisite endpoint policy; adapters do not reinterpret intent.
 use crate::{Record, RecordType, RegistrationError};
 
-/// Validate completion-prerequisite endpoints within an already authorized Workspace.
+/// Validate completion-prerequisite endpoints.
 ///
 /// # Errors
 /// Rejects incompatible Record Types or Task-to-Grilling Project Scope.
@@ -13,11 +13,11 @@ pub fn validate_endpoints(
         && matches!(blocked.record_type, RecordType::Task | RecordType::Spec)
         || blocked.record_type == RecordType::Task
             && prerequisite.record_type == RecordType::Grilling
-            && (blocked.project_slugs.is_empty() && prerequisite.project_slugs.is_empty()
-                || blocked.project_slugs.len() == 1
+            && (blocked.project_scope.is_empty() && prerequisite.project_scope.is_empty()
+                || blocked.project_scope.len() == 1
                     && prerequisite
-                        .project_slugs
-                        .contains(&blocked.project_slugs[0]));
+                        .project_scope
+                        .contains(&blocked.project_scope[0]));
     if eligible {
         Ok(())
     } else {

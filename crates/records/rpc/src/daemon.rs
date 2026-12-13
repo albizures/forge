@@ -8,7 +8,7 @@ use std::fmt;
 pub const NAME: &str = "records";
 
 /// Raised on every incompatible change to what the CLI and the daemon say to each other.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// Headers on every request to the daemon and every answer from it. They keep their meaning in
 /// every protocol, so that a CLI and a daemon of different builds can tell which is older.

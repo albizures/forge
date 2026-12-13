@@ -23,12 +23,12 @@ The heading supplies the Spec's title within its Markdown Record Body; forge-rec
 
 ## 3. Publish and report
 
-Select the scope as the `forge-records` skill says: a Workspace Marker or `--workspace`, and the Project always explicit. Confirm the intended Workspace and its single Project with `forge-records here --json`; if scope cannot be determined, or the Project isn't among its `projects`, ask the human to select or register it before writing.
+Select the scope as the `forge-records` skill says, with the Project always explicit. Confirm the single Project against `forge-records project list --json`; if it cannot be determined, or isn't among the `projects`, ask the human to select or register it before writing.
 
-The following is a command-shape example, not a script. Substitute the inspected Project Reference and supply the rendered Markdown on stdin:
+The following is a command-shape example, not a script. Substitute the inspected Project Id and supply the rendered Markdown on stdin:
 
 ```sh
-forge-records spec open --project factory/forge --body -
+forge-records spec open --project forge --body -
 ```
 
 Use repeatable `--generated-by` for actual source Records when applicable; a conversation alone has no Record Identifier. Provenance is not parentage or an execution dependency. If an Initiative attachment is warranted by the existing context, use the documented relationship command after creation; do not invent creation flags.

@@ -24,10 +24,6 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 serde = { version = "1", features = ["derive"] }
 # The CLI's `--json` output; `raw_value` carries a call's parameters as jsonrpsee made them.
 serde_json = { version = "1.0.145", features = ["raw_value"] }
-# Parses the Workspace Marker, which is TOML. Already in the lock through jsonrpsee's macros
-# (`proc-macro-crate`), with the same `parse` feature, so it adds no crate; std has no TOML
-# parser, and a hand-written one would get quoting and escapes wrong.
-toml_edit = { version = "0.25.17", default-features = false, features = ["parse"] }
 # The host name, the default Machine of a Checkout, from uname(2); std has no call for it. Already
 # in the lock for the server and the binary's tests; `system` is a feature of the same crate.
 rustix = { version = "1", features = ["system"] }

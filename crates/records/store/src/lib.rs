@@ -19,8 +19,6 @@ mod completion;
 mod database;
 mod lifecycle;
 mod projects;
-mod record_workspaces;
-mod workspaces;
 
 pub use database::{
     BACKUPS, DAMAGED, MIGRATION_FAILED, MISSING, NOT_A_DATABASE, NOT_RECORDS, REFUSED, SCHEMA,
@@ -33,7 +31,6 @@ pub use database::{Restored, SET_ASIDE, restore};
 #[derive(Clone)]
 pub struct SqliteStore {
     connection: Arc<Mutex<Connection>>,
-    record_workspace: Option<String>,
 }
 
 impl SqliteStore {
@@ -63,7 +60,6 @@ impl SqliteStore {
     fn from_connection(connection: Connection) -> Self {
         Self {
             connection: Arc::new(Mutex::new(connection)),
-            record_workspace: None,
         }
     }
 
@@ -94,7 +90,6 @@ impl SqliteStore {
 
 impl RecordRepository for SqliteStore {
     fn readiness(&self, record: u64) -> Result<forge_records_app::Readiness, RegistrationError> {
-        self.record_workspace(record)?;
         let connection = self
             .connection
             .lock()
@@ -142,12 +137,6 @@ impl RecordRepository for SqliteStore {
     ) -> Result<Vec<forge_records_app::findings::Finding>, RegistrationError> {
         SqliteStore::list_findings(self, record)
     }
-    fn records_in_workspace(
-        &self,
-        workspace: &str,
-    ) -> Result<Box<dyn RecordRepository>, RegistrationError> {
-        Ok(Box::new(self.in_record_workspace(workspace)?))
-    }
 
     fn open_record(&self, record: &NewRecord) -> Result<Record, RegistrationError> {
         let mut connection = self
@@ -155,21 +144,17 @@ impl RecordRepository for SqliteStore {
             .lock()
             .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
         let transaction = connection.transaction().map_err(storage_error)?;
-        let workspace = record_workspaces::creation_workspace(
-            &transaction,
-            self.record_workspace.as_deref(),
-            &record.project_slugs,
-        )?;
+        validate_projects(&transaction, &record.project_scope)?;
         transaction
             .execute(
-                "INSERT INTO records (record_type, body, status, workspace_id) VALUES ('generic', ?1, 'open', ?2)",
-                params![record.body, workspace],
+                "INSERT INTO records (record_type, body, status) VALUES ('generic', ?1, 'open')",
+                [&record.body],
             )
             .map_err(storage_error)?;
         let sqlite_id = transaction.last_insert_rowid();
         let id = sqlite_id.cast_unsigned();
-        for slug in &record.project_slugs {
-            projects::add_to_scope(&transaction, id, slug)?;
+        for project in &record.project_scope {
+            projects::add_to_scope(&transaction, id, project)?;
         }
         insert_update(&transaction, id, RecordUpdateKind::Created)?;
         add_generated_by_relationships(&transaction, id, &record.generated_by_ids)?;
@@ -187,20 +172,16 @@ impl RecordRepository for SqliteStore {
         let transaction = connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(storage_error)?;
-        let workspace = record_workspaces::creation_workspace(
-            &transaction,
-            self.record_workspace.as_deref(),
-            &record.project_slugs,
-        )?;
+        validate_projects(&transaction, &record.project_scope)?;
         transaction
             .execute(
-                "INSERT INTO records (record_type, body, status, workspace_id) VALUES (?1, ?2, 'open', ?3)",
-                params![record.record_type.as_str(), record.body, workspace],
+                "INSERT INTO records (record_type, body, status) VALUES (?1, ?2, 'open')",
+                params![record.record_type.as_str(), record.body],
             )
             .map_err(storage_error)?;
         let id = transaction.last_insert_rowid().cast_unsigned();
-        for slug in &record.project_slugs {
-            projects::add_to_scope(&transaction, id, slug)?;
+        for project in &record.project_scope {
+            projects::add_to_scope(&transaction, id, project)?;
         }
         insert_update(&transaction, id, RecordUpdateKind::Created)?;
         add_generated_by_relationships(&transaction, id, &record.generated_by_ids)?;
@@ -222,8 +203,6 @@ impl RecordRepository for SqliteStore {
         let transaction = connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(storage_error)?;
-        self.ensure_record_workspace(&transaction, spec_id)?;
-        let workspace = record_workspaces::owner(&transaction, spec_id)?;
         let spec = load_record(&transaction, spec_id)?;
         if spec.record_type != RecordType::Spec {
             return Err(RegistrationError::new(
@@ -239,14 +218,14 @@ impl RecordRepository for SqliteStore {
         }
         transaction
             .execute(
-                "INSERT INTO records (record_type, body, status, workspace_id) VALUES ('task', ?1, 'open', ?2)",
-                params![body, workspace],
+                "INSERT INTO records (record_type, body, status) VALUES ('task', ?1, 'open')",
+                [body],
             )
             .map_err(storage_error)?;
         let task_id = transaction.last_insert_rowid().cast_unsigned();
         transaction
             .execute(
-                "INSERT INTO record_projects (record_id, workspace_id, project_slug) SELECT ?1, workspace_id, project_slug FROM record_projects WHERE record_id = ?2",
+                "INSERT INTO record_projects (record_id, project_id) SELECT ?1, project_id FROM record_projects WHERE record_id = ?2",
                 params![task_id.cast_signed(), spec_id.cast_signed()],
             )
             .map_err(storage_error)?;
@@ -283,7 +262,7 @@ impl RecordRepository for SqliteStore {
         &self,
         body: &str,
         wayfinder_id: u64,
-        project_slug: Option<String>,
+        project: Option<String>,
         generated_by_ids: Vec<u64>,
     ) -> Result<Record, RegistrationError> {
         let mut connection = self
@@ -293,8 +272,6 @@ impl RecordRepository for SqliteStore {
         let transaction = connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(storage_error)?;
-        self.ensure_record_workspace(&transaction, wayfinder_id)?;
-        let workspace = record_workspaces::owner(&transaction, wayfinder_id)?;
         let wayfinder = load_record(&transaction, wayfinder_id)?;
         if wayfinder.record_type != RecordType::Wayfinder {
             return Err(RegistrationError::new(
@@ -302,16 +279,17 @@ impl RecordRepository for SqliteStore {
                 "a Task may be opened under a Wayfinder only",
             ));
         }
-        let project_slugs = match (project_slug, wayfinder.project_slugs.as_slice()) {
+        validate_projects(&transaction, project.as_slice())?;
+        let project_scope = match (project, wayfinder.project_scope.as_slice()) {
             (None, []) => vec![],
-            (Some(project_slug), scope) if scope.contains(&project_slug) => vec![project_slug],
+            (Some(project), scope) if scope.contains(&project) => vec![project],
             (Some(_), _) => {
                 return Err(RegistrationError::new(
                     "scope-mismatch",
                     "Task Project must belong to the Wayfinder scope",
                 ));
             }
-            (None, [project_slug]) => vec![project_slug.clone()],
+            (None, [project]) => vec![project.clone()],
             (None, _) => {
                 return Err(RegistrationError::new(
                     "missing-project",
@@ -321,13 +299,13 @@ impl RecordRepository for SqliteStore {
         };
         transaction
             .execute(
-                "INSERT INTO records (record_type, body, status, workspace_id) VALUES ('task', ?1, 'open', ?2)",
-                params![body, workspace],
+                "INSERT INTO records (record_type, body, status) VALUES ('task', ?1, 'open')",
+                [body],
             )
             .map_err(storage_error)?;
         let task_id = transaction.last_insert_rowid().cast_unsigned();
-        for project_slug in project_slugs {
-            projects::add_to_scope(&transaction, task_id, &project_slug)?;
+        for project in project_scope {
+            projects::add_to_scope(&transaction, task_id, &project)?;
         }
         transaction
             .execute(
@@ -362,7 +340,7 @@ impl RecordRepository for SqliteStore {
         &self,
         body: &str,
         wayfinder_id: u64,
-        project_slugs: Option<Vec<String>>,
+        project_scope: Option<Vec<String>>,
         generated_by_ids: Vec<u64>,
     ) -> Result<Record, RegistrationError> {
         let mut connection = self
@@ -370,8 +348,6 @@ impl RecordRepository for SqliteStore {
             .lock()
             .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
         let transaction = connection.transaction().map_err(storage_error)?;
-        self.ensure_record_workspace(&transaction, wayfinder_id)?;
-        let workspace = record_workspaces::owner(&transaction, wayfinder_id)?;
         let wayfinder = load_record(&transaction, wayfinder_id)?;
         if wayfinder.record_type != RecordType::Wayfinder {
             return Err(RegistrationError::new(
@@ -379,23 +355,26 @@ impl RecordRepository for SqliteStore {
                 "a Grilling may be opened under a Wayfinder only",
             ));
         }
-        let mut project_slugs = project_slugs.unwrap_or(wayfinder.project_slugs.clone());
-        project_slugs.sort();
-        if project_slugs.is_empty() && !wayfinder.project_slugs.is_empty() {
+        if let Some(projects) = &project_scope {
+            validate_projects(&transaction, projects)?;
+        }
+        let mut project_scope = project_scope.unwrap_or(wayfinder.project_scope.clone());
+        project_scope.sort();
+        if project_scope.is_empty() && !wayfinder.project_scope.is_empty() {
             return Err(RegistrationError::new(
                 "empty-project-scope",
                 "a Project-scoped Wayfinder's Grilling must select at least one Project",
             ));
         }
-        if project_slugs.windows(2).any(|pair| pair[0] == pair[1]) {
+        if project_scope.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(RegistrationError::new(
                 "duplicate-project",
-                "Grilling Project Scope must not contain duplicate Project slugs",
+                "Grilling Project Scope must not contain duplicate Projects",
             ));
         }
-        if project_slugs
+        if project_scope
             .iter()
-            .any(|slug| !wayfinder.project_slugs.contains(slug))
+            .any(|project| !wayfinder.project_scope.contains(project))
         {
             return Err(RegistrationError::new(
                 "scope-mismatch",
@@ -404,13 +383,13 @@ impl RecordRepository for SqliteStore {
         }
         transaction
             .execute(
-                "INSERT INTO records (record_type, body, status, workspace_id) VALUES ('grilling', ?1, 'open', ?2)",
-                params![body, workspace],
+                "INSERT INTO records (record_type, body, status) VALUES ('grilling', ?1, 'open')",
+                [body],
             )
             .map_err(storage_error)?;
         let grilling_id = transaction.last_insert_rowid().cast_unsigned();
-        for project_slug in &project_slugs {
-            projects::add_to_scope(&transaction, grilling_id, project_slug)?;
+        for project in &project_scope {
+            projects::add_to_scope(&transaction, grilling_id, project)?;
         }
         transaction
             .execute(
@@ -452,20 +431,15 @@ impl RecordRepository for SqliteStore {
             Some(ScopeFilter::NoProjects) => (None, true),
         };
         if let Some(project) = project {
-            record_workspaces::creation_workspace(
-                &connection,
-                self.record_workspace.as_deref(),
-                std::slice::from_ref(project),
-            )?;
+            projects::get(&connection, project)?;
         }
         let ids = connection.prepare(
             "SELECT record.id FROM records record
-             WHERE (?1 IS NULL OR record.workspace_id = ?1)
-               AND (?2 IS NULL OR EXISTS(SELECT 1 FROM record_projects scope WHERE scope.record_id = record.id AND scope.workspace_id || '/' || scope.project_slug = ?2))
-               AND (NOT ?3 OR NOT EXISTS(SELECT 1 FROM record_projects scope WHERE scope.record_id = record.id))
-               AND (?4 IS NULL OR record.status = ?4)
+             WHERE (?1 IS NULL OR EXISTS(SELECT 1 FROM record_projects scope WHERE scope.record_id = record.id AND scope.project_id = ?1))
+               AND (NOT ?2 OR NOT EXISTS(SELECT 1 FROM record_projects scope WHERE scope.record_id = record.id))
+               AND (?3 IS NULL OR record.status = ?3)
              ORDER BY record.id DESC"
-        ).map_err(storage_error)?.query_map(params![self.record_workspace, project, projectless, filter.status.map(status_name)], |row| row.get::<_, i64>(0))
+        ).map_err(storage_error)?.query_map(params![project, projectless, filter.status.map(status_name)], |row| row.get::<_, i64>(0))
             .map_err(storage_error)?.collect::<Result<Vec<_>, _>>().map_err(storage_error)?;
         let records = ids
             .into_iter()
@@ -486,12 +460,10 @@ impl RecordRepository for SqliteStore {
             .connection
             .lock()
             .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        self.ensure_record_workspace(&connection, id)?;
         load_record(&connection, id)
     }
 
     fn edit_record(&self, id: u64, body: &str) -> Result<Record, RegistrationError> {
-        self.record_workspace(id)?;
         let mut connection = self
             .connection
             .lock()
@@ -524,7 +496,6 @@ impl RecordRepository for SqliteStore {
         &self,
         id: u64,
     ) -> Result<Option<forge_records_app::completion::ForcedCompletion>, RegistrationError> {
-        self.record_workspace(id)?;
         let c = self
             .connection
             .lock()
@@ -561,9 +532,6 @@ impl RecordRepository for SqliteStore {
             .map_err(storage_error)?;
         let child = load_record(&tx, child_id)?;
         let parent = load_record(&tx, parent_id)?;
-        self.ensure_record_workspace(&tx, child_id)?;
-        self.ensure_record_workspace(&tx, parent_id)?;
-        record_workspaces::same_workspace(&tx, child_id, parent_id)?;
         insert_relationship(&tx, &child, &parent, kind)?;
         for (id, other) in [(child_id, parent_id), (parent_id, child_id)] {
             insert_update(
@@ -586,8 +554,6 @@ impl RecordRepository for SqliteStore {
         parent_id: u64,
         kind: RecordRelationshipKind,
     ) -> Result<Record, RegistrationError> {
-        self.record_workspace(child_id)?;
-        self.record_workspace(parent_id)?;
         let mut connection = self
             .connection
             .lock()
@@ -661,7 +627,6 @@ impl RecordRepository for SqliteStore {
         body: &str,
         author: Option<&str>,
     ) -> Result<RecordComment, RegistrationError> {
-        self.record_workspace(id)?;
         let mut connection = self
             .connection
             .lock()
@@ -688,7 +653,6 @@ impl RecordRepository for SqliteStore {
     }
 
     fn list_record_comments(&self, id: u64) -> Result<Vec<RecordComment>, RegistrationError> {
-        self.record_workspace(id)?;
         let connection = self
             .connection
             .lock()
@@ -702,12 +666,12 @@ impl RecordRepository for SqliteStore {
         id: u64,
         comment_id: RecordCommentId,
     ) -> Result<(), RegistrationError> {
-        self.record_workspace(id)?;
         let mut connection = self
             .connection
             .lock()
             .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
         let transaction = connection.transaction().map_err(storage_error)?;
+        load_record(&transaction, id)?;
         let deleted = transaction
             .execute(
                 "DELETE FROM record_comments WHERE id = ?1 AND record_id = ?2",
@@ -734,7 +698,6 @@ impl RecordRepository for SqliteStore {
         change: &CheckoutChange,
     ) -> Result<CheckoutChanged, RegistrationError> {
         self.immediate_writer(|transaction| {
-            self.ensure_record_workspace(transaction, task)?;
             let record = load_record(transaction, task)?;
             if !change.applies_to(&record)? {
                 return Ok(CheckoutChanged {
@@ -765,7 +728,6 @@ impl RecordRepository for SqliteStore {
     }
 
     fn list_record_updates(&self, id: u64) -> Result<Vec<RecordUpdate>, RegistrationError> {
-        self.record_workspace(id)?;
         let connection = self
             .connection
             .lock()
@@ -830,7 +792,7 @@ fn insert_relationship(
                     "only a Generic Record may be attached to a Generic or Task parent after opening",
                 ));
             }
-            if child.project_slugs != parent.project_slugs {
+            if child.project_scope != parent.project_scope {
                 return Err(RegistrationError::new(
                     "scope-mismatch",
                     "parent and child Records must have identical Project Scopes",
@@ -866,7 +828,7 @@ fn insert_relationship(
             transaction.execute("INSERT INTO record_relationships (from_id, to_id, kind) VALUES (?1, ?2, 'waits-for')", params![child.id.cast_signed(), parent.id.cast_signed()]).map_err(|error| if matches!(error.sqlite_error_code(), Some(ErrorCode::ConstraintViolation)) { RegistrationError::new("duplicate-relationship", "Relationship already exists") } else { storage_error(error) })?;
         }
         RecordRelationshipKind::Initiative => {
-            record_workspaces::attach_initiative(transaction, child, parent)?;
+            attach_initiative(transaction, child, parent)?;
         }
         RecordRelationshipKind::GeneratedBy => {
             if child.status != RecordStatus::Open {
@@ -885,6 +847,40 @@ fn insert_relationship(
             transaction.execute("INSERT INTO record_relationships (from_id, to_id, kind) VALUES (?1, ?2, 'generated-by')", params![child.id.cast_signed(), parent.id.cast_signed()]).map_err(|error| if matches!(error.sqlite_error_code(), Some(ErrorCode::ConstraintViolation)) { RegistrationError::new("duplicate-relationship", "Relationship already exists") } else { storage_error(error) })?;
         }
     }
+    Ok(())
+}
+
+fn attach_initiative(
+    connection: &Connection,
+    member: &Record,
+    initiative: &Record,
+) -> Result<(), RegistrationError> {
+    if initiative.record_type != RecordType::Initiative
+        || !matches!(member.record_type, RecordType::Spec | RecordType::Wayfinder)
+    {
+        return Err(RegistrationError::new(
+            "invalid-relationship",
+            "Initiative membership attaches a Spec or Wayfinder to an Initiative",
+        ));
+    }
+    connection
+        .execute(
+            "INSERT INTO record_relationships (from_id, to_id, kind) VALUES (?1, ?2, 'initiative')",
+            params![member.id.cast_signed(), initiative.id.cast_signed()],
+        )
+        .map_err(|error| {
+            if matches!(
+                error.sqlite_error_code(),
+                Some(ErrorCode::ConstraintViolation)
+            ) {
+                RegistrationError::new(
+                    "initiative-already-attached",
+                    "Record already belongs to an Initiative; detach it before attaching another",
+                )
+            } else {
+                storage_error(error)
+            }
+        })?;
     Ok(())
 }
 
@@ -1169,22 +1165,10 @@ fn record_or_transition_error(
 
 fn validate_projects(
     connection: &Connection,
-    project_slugs: &[String],
+    project_scope: &[String],
 ) -> Result<(), RegistrationError> {
-    let mut workspace = None;
-    for reference in project_slugs {
-        let reference = forge_records_app::ProjectReference::parse(reference)?;
-        let owner = projects::get(connection, &reference)?.workspace_id;
-        if workspace
-            .as_ref()
-            .is_some_and(|workspace| workspace != &owner)
-        {
-            return Err(RegistrationError::new(
-                "cross-workspace-record",
-                "all Projects in a Record's scope must belong to one Workspace",
-            ));
-        }
-        workspace = Some(owner);
+    for project in project_scope {
+        projects::get(connection, project)?;
     }
     Ok(())
 }
@@ -1210,7 +1194,6 @@ fn add_generated_by_relationships(
             ));
         }
         load_record(connection, generator_id)?;
-        record_workspaces::same_workspace(connection, generated_id, generator_id)?;
         connection
             .execute(
                 "INSERT INTO record_relationships (from_id, to_id, kind) VALUES (?1, ?2, 'generated-by')",
@@ -1243,11 +1226,11 @@ fn validate_typed_record(record: &NewTypedRecord) -> Result<(), RegistrationErro
             "invalid-record-type",
             "typed Record opening requires a non-Generic type",
         )),
-        RecordType::Spec if record.project_slugs.len() != 1 => Err(RegistrationError::new(
+        RecordType::Spec if record.project_scope.len() != 1 => Err(RegistrationError::new(
             "invalid-project-scope",
             "a Spec must have exactly one Project in its scope",
         )),
-        RecordType::Task if record.project_slugs.len() > 1 => Err(RegistrationError::new(
+        RecordType::Task if record.project_scope.len() > 1 => Err(RegistrationError::new(
             "invalid-project-scope",
             "a standalone Task may have at most one Project in its scope",
         )),
@@ -1285,7 +1268,7 @@ fn load_record(connection: &Connection, id: u64) -> Result<Record, RegistrationE
             }
             error => storage_error(error),
         })?;
-    let project_slugs = projects::scope(connection, id)?;
+    let project_scope = projects::scope(connection, id)?;
     let status = match status.as_str() {
         "open" => RecordStatus::Open,
         "in_progress" => RecordStatus::InProgress,
@@ -1314,11 +1297,10 @@ fn load_record(connection: &Connection, id: u64) -> Result<Record, RegistrationE
         })
         .collect::<Result<Vec<_>, RegistrationError>>()?;
     Ok(Record {
-        workspace_id: record_workspaces::owner(connection, id)?,
         id,
         record_type: record_type(&stored_record_type)?,
         body,
-        project_slugs,
+        project_scope,
         status,
         completion_resolution,
         relationships,
@@ -1342,35 +1324,15 @@ fn storage_error(error: rusqlite::Error) -> RegistrationError {
 
 #[cfg(test)]
 mod tests {
-    use super::SqliteStore as Repository;
-    use forge_records_app::{RegistrationError, WorkspaceRepository};
-
-    // Fixture factories return the real repository, selected in Workspace `test`, which owns
-    // every test Project.
-    struct SqliteStore;
-    impl SqliteStore {
-        fn in_memory() -> Result<Repository, RegistrationError> {
-            Self::seed(&Repository::in_memory()?)
-        }
-        fn open(path: &std::path::Path) -> Result<Repository, RegistrationError> {
-            Self::seed(&Repository::open(path)?)
-        }
-        fn seed(repository: &Repository) -> Result<Repository, RegistrationError> {
-            if repository.workspace("test").is_err() {
-                repository.create_workspace("test")?;
-            }
-            repository.in_record_workspace("test")
-        }
-    }
+    use super::SqliteStore;
     use forge_records_app::{
         NewRecord, NewTypedRecord, Project, ProjectRepository, Record, RecordListFilter,
         RecordRelationshipKind, RecordRepository, RecordStatus, RecordType, RecordUpdateKind,
         ScopeFilter,
     };
-    fn project(slug: &str) -> Project {
+    fn project(id: &str) -> Project {
         Project {
-            workspace_id: "test".into(),
-            slug: slug.into(),
+            id: id.into(),
             remote_url: None,
         }
     }
@@ -1387,7 +1349,7 @@ mod tests {
             .open_typed_record(&NewTypedRecord {
                 record_type: RecordType::Task,
                 body: "bounded contention".into(),
-                project_slugs: vec!["test/alpha".into()],
+                project_scope: vec!["alpha".into()],
                 generated_by_ids: vec![],
             })
             .unwrap();
@@ -1428,14 +1390,14 @@ mod tests {
         let generator = store
             .open_record(&NewRecord {
                 body: "generator".into(),
-                project_slugs: vec![],
+                project_scope: vec![],
                 generated_by_ids: vec![],
             })
             .unwrap();
         let generated = store
             .open_record(&NewRecord {
                 body: "generated".into(),
-                project_slugs: vec![],
+                project_scope: vec![],
                 generated_by_ids: vec![generator.id],
             })
             .unwrap();
@@ -1485,7 +1447,7 @@ mod tests {
         let task = |body: &str| NewTypedRecord {
             record_type: RecordType::Task,
             body: body.into(),
-            project_slugs: vec!["test/alpha".into()],
+            project_scope: vec!["alpha".into()],
             generated_by_ids: vec![],
         };
         let blocked = store.open_typed_record(&task("blocked")).unwrap();
@@ -1562,7 +1524,7 @@ mod tests {
         let task = |body: &str| NewTypedRecord {
             record_type: RecordType::Task,
             body: body.into(),
-            project_slugs: vec![],
+            project_scope: vec![],
             generated_by_ids: vec![],
         };
         let blocked = store.open_typed_record(&task("blocked")).unwrap();
@@ -1599,7 +1561,7 @@ mod tests {
     }
 
     #[test]
-    fn slugs_are_unique_per_workspace_and_never_change() {
+    fn project_ids_are_unique_and_never_change() {
         let store = SqliteStore::in_memory().unwrap();
         store.add_project(&project("alpha")).unwrap();
         let mut other = project("alpha");
@@ -1610,7 +1572,7 @@ mod tests {
         );
         let connection = store.connection.lock().unwrap();
         let error = connection
-            .execute("UPDATE projects SET slug = 'beta' WHERE slug = 'alpha'", [])
+            .execute("UPDATE projects SET id = 'beta' WHERE id = 'alpha'", [])
             .unwrap_err();
         assert!(error.to_string().contains("immutable"), "{error}");
     }
@@ -1622,21 +1584,21 @@ mod tests {
         let alpha = store
             .open_record(&NewRecord {
                 body: "alpha".into(),
-                project_slugs: vec!["test/alpha".into()],
+                project_scope: vec!["alpha".into()],
                 generated_by_ids: vec![],
             })
             .unwrap();
         let both = store
             .open_record(&NewRecord {
                 body: "both".into(),
-                project_slugs: vec!["test/alpha".into(), "test/beta".into()],
+                project_scope: vec!["alpha".into(), "beta".into()],
                 generated_by_ids: vec![],
             })
             .unwrap();
         let unscoped = store
             .open_record(&NewRecord {
                 body: "unscoped".into(),
-                project_slugs: vec![],
+                project_scope: vec![],
                 generated_by_ids: vec![],
             })
             .unwrap();
@@ -1645,7 +1607,7 @@ mod tests {
         assert_eq!(
             store
                 .list_records(&RecordListFilter {
-                    scope: Some(ScopeFilter::Project("test/alpha".into())),
+                    scope: Some(ScopeFilter::Project("alpha".into())),
                     status: None,
                     record_type: None,
                 })
@@ -1676,7 +1638,7 @@ mod tests {
         let record = store
             .open_record(&NewRecord {
                 body: "original".into(),
-                project_slugs: vec![],
+                project_scope: vec![],
                 generated_by_ids: vec![],
             })
             .unwrap();
@@ -1707,21 +1669,21 @@ mod tests {
         let parent = store
             .open_record(&NewRecord {
                 body: "parent".into(),
-                project_slugs: vec![],
+                project_scope: vec![],
                 generated_by_ids: vec![],
             })
             .unwrap();
         let child = store
             .open_record(&NewRecord {
                 body: "child".into(),
-                project_slugs: vec![],
+                project_scope: vec![],
                 generated_by_ids: vec![],
             })
             .unwrap();
         let grandchild = store
             .open_record(&NewRecord {
                 body: "grandchild".into(),
-                project_slugs: vec![],
+                project_scope: vec![],
                 generated_by_ids: vec![],
             })
             .unwrap();
@@ -1776,14 +1738,14 @@ mod tests {
         let parent = store
             .open_record(&NewRecord {
                 body: "parent".into(),
-                project_slugs: vec![],
+                project_scope: vec![],
                 generated_by_ids: vec![],
             })
             .unwrap();
         let child = store
             .open_record(&NewRecord {
                 body: "child".into(),
-                project_slugs: vec![],
+                project_scope: vec![],
                 generated_by_ids: vec![],
             })
             .unwrap();
@@ -1842,7 +1804,7 @@ mod tests {
         let record = store
             .open_record(&NewRecord {
                 body: "record".into(),
-                project_slugs: vec![],
+                project_scope: vec![],
                 generated_by_ids: vec![],
             })
             .unwrap();
@@ -1892,7 +1854,7 @@ mod tests {
             store
                 .open_record(&NewRecord {
                     body: "unscoped".into(),
-                    project_slugs: vec![],
+                    project_scope: vec![],
                     generated_by_ids: vec![],
                 })
                 .unwrap()
@@ -1902,16 +1864,16 @@ mod tests {
         let record = store
             .open_record(&NewRecord {
                 body: "scoped".into(),
-                project_slugs: vec!["test/alpha".into()],
+                project_scope: vec!["alpha".into()],
                 generated_by_ids: vec![],
             })
             .unwrap();
-        assert_eq!(record.project_slugs, ["test/alpha"]);
+        assert_eq!(record.project_scope, ["alpha"]);
         assert_eq!(
             store
                 .open_record(&NewRecord {
                     body: "bad".into(),
-                    project_slugs: vec!["test/missing".into()],
+                    project_scope: vec!["missing".into()],
                     generated_by_ids: vec![],
                 })
                 .unwrap_err()
@@ -1928,13 +1890,13 @@ mod tests {
             .open_typed_record(&NewTypedRecord {
                 record_type: RecordType::Spec,
                 body: "spec".into(),
-                project_slugs: vec!["test/alpha".into()],
+                project_scope: vec!["alpha".into()],
                 generated_by_ids: vec![],
             })
             .unwrap();
         let task = store.open_task_under_spec("task", spec.id, vec![]).unwrap();
         assert_eq!(task.record_type, RecordType::Task);
-        assert_eq!(task.project_slugs, ["test/alpha"]);
+        assert_eq!(task.project_scope, ["alpha"]);
         assert_eq!(task.relationships[0].parent_id, spec.id);
         assert_eq!(
             store
@@ -1985,12 +1947,7 @@ mod tests {
         let store = SqliteStore::in_memory().unwrap();
         let (wayfinder, full_scope) = opens_scoped_grillings(&store);
         let alpha_task = store
-            .open_task_under_wayfinder(
-                "alpha task",
-                wayfinder.id,
-                Some("test/alpha".into()),
-                vec![],
-            )
+            .open_task_under_wayfinder("alpha task", wayfinder.id, Some("alpha".into()), vec![])
             .unwrap();
         store
             .relate_records(
@@ -2007,7 +1964,7 @@ mod tests {
             .open_typed_record(&NewTypedRecord {
                 record_type: RecordType::Task,
                 body: "gamma task".into(),
-                project_slugs: vec!["test/gamma".into()],
+                project_scope: vec!["gamma".into()],
                 generated_by_ids: vec![],
             })
             .unwrap();
@@ -2035,7 +1992,7 @@ mod tests {
         );
     }
 
-    fn opens_scoped_grillings(store: &Repository) -> (Record, Record) {
+    fn opens_scoped_grillings(store: &SqliteStore) -> (Record, Record) {
         store.add_project(&project("alpha")).unwrap();
         store.add_project(&project("beta")).unwrap();
         store.add_project(&project("gamma")).unwrap();
@@ -2043,7 +2000,7 @@ mod tests {
             .open_typed_record(&NewTypedRecord {
                 record_type: RecordType::Wayfinder,
                 body: "wayfinder".into(),
-                project_slugs: vec!["test/alpha".into(), "test/beta".into()],
+                project_scope: vec!["alpha".into(), "beta".into()],
                 generated_by_ids: vec![],
             })
             .unwrap();
@@ -2051,18 +2008,18 @@ mod tests {
             .open_grilling_under_wayfinder("full", wayfinder.id, None, vec![])
             .unwrap();
         assert_eq!(full_scope.record_type, RecordType::Grilling);
-        assert_eq!(full_scope.project_slugs, ["test/alpha", "test/beta"]);
+        assert_eq!(full_scope.project_scope, ["alpha", "beta"]);
         assert_eq!(
             store
                 .open_grilling_under_wayfinder(
                     "subset",
                     wayfinder.id,
-                    Some(vec!["test/beta".into()]),
+                    Some(vec!["beta".into()]),
                     vec![]
                 )
                 .unwrap()
-                .project_slugs,
-            ["test/beta"]
+                .project_scope,
+            ["beta"]
         );
         assert_eq!(
             store
@@ -2076,7 +2033,7 @@ mod tests {
                 .open_grilling_under_wayfinder(
                     "outside",
                     wayfinder.id,
-                    Some(vec!["test/gamma".into()]),
+                    Some(vec!["gamma".into()]),
                     vec![]
                 )
                 .unwrap_err()

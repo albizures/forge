@@ -10,17 +10,9 @@ use std::{
 /// Commands that need the daemon.
 const COMMANDS: [&[&str]; 5] = [
     &["record", "show", "1"],
-    &[
-        "task",
-        "open",
-        "--body",
-        "Work",
-        "--no-projects",
-        "--workspace",
-        "test",
-    ],
-    &["workspace", "list"],
-    &["project", "list", "--workspace", "test"],
+    &["task", "open", "--body", "Work", "--no-projects"],
+    &["project", "list"],
+    &["ready"],
     &["daemon", "status"],
 ];
 
@@ -78,7 +70,7 @@ fn the_retry_is_bounded_and_5_seconds_by_default() {
     let started = Instant::now();
     world
         .person()
-        .run_with(short(), &["workspace", "list"])
+        .run_with(short(), &["project", "list"])
         .refused(6, "daemon-unavailable");
     let waited = started.elapsed();
     assert!(waited >= short().unavailable, "{waited:?}");
@@ -89,7 +81,7 @@ fn the_retry_is_bounded_and_5_seconds_by_default() {
 fn a_daemon_that_starts_in_time_is_found() {
     let mut world = World::without_daemon();
     let caller = world.person();
-    let command = std::thread::spawn(move || caller.run(&["workspace", "list"]));
+    let command = std::thread::spawn(move || caller.run(&["project", "list"]));
     world.start();
     command.join().unwrap().ok();
 }
@@ -115,16 +107,7 @@ fn a_connection_closed_before_the_answer_says_the_operation_may_have_completed()
         .person()
         .run_with(
             short(),
-            &[
-                "task",
-                "open",
-                "--body",
-                "Once",
-                "--no-projects",
-                "--workspace",
-                "test",
-                "--json",
-            ],
+            &["task", "open", "--body", "Once", "--no-projects", "--json"],
         )
         .refused_json(6, "daemon-unavailable");
     assert_eq!(

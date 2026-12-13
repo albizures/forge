@@ -3,16 +3,19 @@
 For the Operator: the person who runs forge-records on a machine, and for whoever writes the agents'
 instructions for it. Terms are in its [glossary](CONTEXT.md); why it is one local daemon behind an
 owner-only socket is in [ADR-0015](docs/adr/0015-one-local-daemon-over-an-owner-only-unix-socket.md),
-and why Workspaces are ids and Projects have no folders is in
+why a Profile has one board is in [ADR-0017](docs/adr/0017-one-board-per-profile.md), and why
+Projects have no folders is in
 [ADR-0016](docs/adr/0016-workspaces-are-ids-and-projects-have-no-folders.md).
 
-forge-records tracks work from planning to completion. Each Workspace holds Records: Specs, Tasks,
-Wayfinders, Grillings, Initiatives and generic Records, with their Relationships, Comments, Checks,
-Findings and Update Log, and the Projects they are scoped to. It is a Tool of the Forge family,
-named `records`, and its program is `forge-records`. It depends on no other Tool and on no part of
-Forge but the [Tool Contract](../../docs/tool-contract.md). Workspace Ids and Project References
-mean the same in forge-workspaces only because you register them alike
-([ADR-0005](../../docs/adr/0005-workspace-ids-and-project-references-match-by-convention.md)).
+forge-records tracks work from planning to completion, on one board per Profile. The board holds
+Records: Specs, Tasks, Wayfinders, Grillings, Initiatives and generic Records, with their
+Relationships, Comments, Checks, Findings and Update Log, and the Projects they are scoped to. For
+separate boards, use separate Profiles. It is a Tool of the Forge family, named `records`, and its
+program is `forge-records`. It depends on no other Tool and on no part of Forge but the
+[Tool Contract](../../docs/tool-contract.md), under the rules of
+[ADR-0007](../../docs/adr/0007-what-tools-may-share.md). A Project Id means the same in another Tool
+only because you register it alike
+([ADR-0008](../../docs/adr/0008-project-ids-are-matched-across-tools-by-convention.md)).
 
 The daemon is `forge-records daemon run`, kept running by forgeup or by a supervisor of your own.
 No other command starts it. It alone opens the database; the CLI is its client. It never starts
@@ -71,128 +74,45 @@ systemctl --user daemon-reload
 forgeup restart records
 ```
 
-## Workspaces
-
-A Workspace is a Workspace Id and nothing else. It partitions Records: nothing links Records or
-Projects of two Workspaces.
-
-```sh
-forge-records workspace add factory
-forge-records workspace list
-forge-records workspace remove factory
-```
-
-- Workspace Ids and Slugs follow one rule: 1 to 64 ASCII letters, digits, `-` and `_`, starting
-  with a letter or digit. An id never changes, and a Workspace has no other name.
-- Adding an id that is registered already changes nothing and answers `added: false`, so a resend
-  is safe. A Workspace is its id alone, so there are no other facts to differ. Removing an unknown
-  id is still refused with `unknown-workspace`: a remove cannot tell a resend from a typo.
-- `workspace remove` removes the Workspace's Projects with it, and is refused with
-  `workspace-in-use` while any Record belongs to it. Records are never deleted, so a Workspace that
-  ever held one stays. Removing touches no file and no marker.
-
-With `--json`, `workspace add` answers `{"id":"factory","added":true}` (`false` on a repeat), `workspace list`
-`{"workspaces":[{"id":"factory"}]}` and `workspace remove` `{"id":"factory","removed":true}`.
-
-### The Workspace Marker
-
-A folder is linked to a Workspace by a Workspace Marker: a file named `.forge-records` that holds
-only `workspace = "factory"`. Commands run in that folder, or below it, work in that Workspace.
-
-```sh
-cd /home/me/work/factory
-forge-records workspace link factory
-forge-records workspace link factory /home/me/work/factory-notes
-forge-records workspace unlink /home/me/work/factory-notes
-forge-records here
-```
-
-- `workspace link <id> [<dir>]` writes the marker into the directory, the current one by default.
-  The Workspace must be registered. Linking a folder to the Workspace it already names changes
-  nothing and succeeds (`"written":false`). A marker for another Workspace there is refused with
-  `marker-exists`, and one in a folder above with `marker-above`: markers never nest.
-- `workspace unlink [<dir>]` deletes the marker in that directory, and only there, or fails with
-  `no-marker`.
-- The marker holds no path and no machine's facts, so it may be committed and serves every clone
-  and machine. It is found where it lies, so moving the folder carries it along.
-- A marker that is not exactly `workspace = "<id>"`, or any other entry named `.forge-records`, is
-  `marker-invalid`: replace it with `workspace unlink` and `workspace link`.
-
-With `--json`, `link` answers
-`{"marker":"/home/me/work/factory/.forge-records","workspace":"factory","written":true}` and
-`unlink` `{"marker":"/home/me/work/factory/.forge-records","removed":true}`.
-
-### Choosing the Workspace
-
-The commands that open a Record by scope, `record list`, `ready`, `here` and the `project` commands
-work in one Workspace. They choose it in the CLI, before calling the daemon:
-
-1. `--workspace <id>`, given before or after the command's own arguments;
-2. else the Workspace of a Project Reference, `factory/forge`, given as a `--project`;
-3. else the nearest Workspace Marker at or above the current directory, with links resolved.
-
-A `--workspace` and a Project Reference that name different Workspaces are refused with
-`workspace-conflict`. A marker always gives way to either. With none of the three, the command is
-refused with `workspace-selection-required` and a hint to run `workspace link`. Choosing a
-Workspace is routing, not authentication: any caller can name any one.
-
-A Record's id is enough by itself, from any folder. Every command that names a Record, a Check or a
-Finding by id reads no marker, and refuses `--workspace` with `usage`. A Task or Grilling opened
-under a parent takes the parent's Workspace, in which a bare `--project` Slug is looked up.
-
-```sh
-cd /tmp
-forge-records record show 42
-forge-records record list --workspace factory
-forge-records record list --project factory/forge
-```
-
-`here` shows the selected Workspace, where it was chosen from, and its Projects. With `--json`:
-
-```json
-{"projects":[{"reference":"factory/forge","workspace":"factory","slug":"forge","remote_url":"git@github.com:albizures/forge.git"}],"source":{"kind":"marker","path":"/home/me/work/factory/.forge-records"},"workspace":"factory"}
-```
-
-`source.kind` is `marker`, with the marker's path, `--workspace` or `project-reference`.
-
 ## Projects
 
-A Project is a Slug in one Workspace, with an optional Remote URL. It has no folder, and Records
-never finds a Project from the current directory: a command names it, by its Slug in the selected
-Workspace or by its Project Reference `<workspace>/<slug>`.
+A Project is a Project Id, such as `forge`, with an optional Remote URL. It belongs to the whole
+board and has no folder, and Records never finds one from the current directory: a command names it.
 
 ```sh
 forge-records project add forge --remote-url git@github.com:albizures/forge.git
 forge-records project add life-engine
 forge-records project list
 forge-records project edit forge --remote-url https://github.com/albizures/forge.git
-forge-records project edit factory/life-engine --clear-remote-url
+forge-records project edit life-engine --clear-remote-url
 forge-records project remove life-engine
 ```
 
-- Slugs are unique in a Workspace and never change. Adding a Slug that is registered already with
-  the same Remote URL (compared exactly, as typed; none equals none) changes nothing and answers
-  `added: false`, so a resend is safe. Adding it with another Remote URL is refused with
-  `project-exists`; use `project edit` to change one. Removing an unknown Project is still refused
-  with `project-not-found`.
+- A Project Id has 1 to 64 ASCII letters, digits, `-` and `_`, and starts with a letter or digit.
+  Ids are compared exactly and never change. Anything else, such as `factory/forge`, is refused with
+  `invalid-id`.
+- Adding an id that is registered already with the same Remote URL (compared exactly, as typed; none
+  equals none) changes nothing and answers `added: false`, so a resend is safe. Adding it with
+  another Remote URL is refused with `project-exists`; use `project edit` to change one. Removing an
+  unknown Project is still refused with `project-not-found`: a remove cannot tell a resend from a
+  typo.
 - The Remote URL is a label for the repository, stored as typed. Records never checks it against
   git, and two Projects may share one.
 - `project remove` is refused with `project-in-use` while any Record has the Project in its Project
   Scope, which never changes.
 
 With `--json`, `project add` answers with the Project and `added` (`false` on a repeat),
-`project edit` with the Project alone, and `project list` with `{"projects":[…]}`:
+`project edit` with the Project alone, `project list` with `{"projects":[…]}`, and `project remove`
+with `{"project":"life-engine","removed":true}`:
 
 ```json
-{"reference":"factory/forge","workspace":"factory","slug":"forge","remote_url":"git@github.com:albizures/forge.git","added":true}
+{"id":"forge","remote_url":"git@github.com:albizures/forge.git","added":true}
 ```
-
-The same `factory/forge` names the Project in forge-workspaces when you register it there alike.
 
 ## Records
 
-A Record has a numeric id, unique in the database, a nonblank Markdown Body, and a Workspace, Record
-Type and Project Scope that never change. It is Open, In Progress or Done.
+A Record has a numeric id, a nonblank Markdown Body, and a Record Type and Project Scope that never
+change. It is Open, In Progress or Done. Its id is enough to find it, from any folder.
 
 ### Open work
 
@@ -206,7 +126,7 @@ forge-records task under-wayfinder --body 'Explore options' --wayfinder 43 --pro
 forge-records grilling open --body 'Choose the route' --wayfinder 43
 forge-records initiative open --body 'Coordinate delivery' --project forge --project life-engine
 forge-records record open --body 'Cross-project investigation' --project forge --project life-engine
-forge-records record open --body 'Workspace research' --no-projects
+forge-records record open --body 'Research outside every Project' --no-projects
 forge-records task open --body - --project forge --generated-by 41
 ```
 
@@ -227,7 +147,7 @@ forge-records task open --body - --project forge --generated-by 41
 With `--json`, opening, `record show` and the lifecycle commands answer with the Record:
 
 ```json
-{"workspace_id":"factory","id":44,"record_type":"task","body":"Standalone fix","project_scope":{"project_slugs":["factory/forge"]},"status":"open","completion_resolution":null,"relationships":[],"checkout":null}
+{"id":44,"record_type":"task","body":"Standalone fix","project_scope":["forge"],"status":"open","completion_resolution":null,"relationships":[],"checkout":null}
 ```
 
 `record show` adds the number of open Findings and the current verdict per Check name
@@ -245,9 +165,8 @@ forge-records record comments 44
 forge-records record updates 44
 ```
 
-- `record list` lists the selected Workspace's Records, newest first. `--project` keeps those
-  whose Project Scope includes one Project, and `--no-projects` the Projectless ones; with
-  neither, both are listed. An unregistered Project is refused with `project-not-found`, so that a
+- `record list` lists the whole board, newest first. `--project` keeps the Records whose Project
+  Scope includes one Project, and `--no-projects` the Projectless ones. An unregistered Project is refused with `project-not-found`, so that a
   typo never reads as no work. `--status` takes `open`,
   `in-progress` or `done`; `--type` takes `generic`, `spec`, `task`, `wayfinder`, `grilling` or
   `initiative`.
@@ -275,7 +194,7 @@ forge-records record unrelate 42 --kind initiative --to 40
 - `child-of` nests generic Records under a generic Record or a Task of the same scope. A child has
   one parent. A Task's or Grilling's parent is chosen when it is opened, and never changes.
 - `initiative` attaches a Spec or Wayfinder to one Initiative. It nests and orders nothing.
-- No Relationship crosses Workspaces (`cross-workspace-record`).
+- Any two Records may be linked whatever their Projects, unless a rule above says otherwise.
 
 ### Lifecycle
 
@@ -330,7 +249,7 @@ forge-records ready --project forge
 forge-records ready --no-projects --planning --include-hitl --blocked
 ```
 
-`ready` lists the Open Tasks that `record start` would accept, newest first: every Record they wait
+`ready` lists, from the whole board, the Open Tasks that `record start` would accept, newest first: every Record they wait
 for is Done and their parent Spec, if any, is not Open. `--planning` adds Specs, Wayfinders and
 Initiatives, `--include-hitl` adds Grillings, and `--blocked` adds what may not start yet.
 `--project` and `--no-projects` filter by Project Scope as in `record list`. With `--json` each
@@ -361,7 +280,7 @@ forge-records checkout clear 44
 With `--json`, `set` and `clear` answer
 
 ```json
-{"task":44,"workspace":"factory","checkout":{"machine":"al","path":"/home/me/work/factory/forge"},"changed":true}
+{"task":44,"checkout":{"machine":"al","path":"/home/me/work/factory/forge"},"changed":true}
 ```
 
 where `checkout` is `null` once cleared. The Record's own `checkout` field shows the same pair.
@@ -385,21 +304,11 @@ The failure words are stable, and skills may test for them:
 | --- | --- | --- |
 | `usage` | 2 | the arguments are not a command, or `FORGE_RECORDS_LOG` is no level |
 | `refused` | 1 | another rule refused it, such as a daemon running during `contract restore`, a second daemon on one directory, or a directory others may enter |
-| `invalid-id` | 1 | a Workspace Id or Slug breaks the id rule |
-| `unknown-workspace` | 1 | no Workspace has this id |
-| `workspace-in-use` | 1 | `workspace remove` of a Workspace that holds Records |
-| `workspace-selection-required` | 1 | no `--workspace`, Project Reference or Workspace Marker selects a Workspace |
-| `workspace-conflict` | 1 | `--workspace` and a Project Reference name different Workspaces |
-| `cross-workspace-record` | 1 | the Projects or Records named belong to different Workspaces |
-| `marker-exists` | 1 | `workspace link` where a marker names another Workspace |
-| `marker-above` | 1 | `workspace link` below a folder that has a marker |
-| `marker-invalid` | 1 | a `.forge-records` that is not exactly `workspace = "<id>"` |
-| `no-marker` | 1 | `workspace unlink` where there is no marker |
+| `invalid-id` | 1 | a Project Id breaks the id rule, such as `factory/forge` |
 | `invalid-folder` | 1 | the current directory, or a Checkout's folder, is missing, no directory, or can't be carried as text |
-| `project-exists` | 1 | the Slug is registered with another Remote URL |
-| `project-not-found` | 1 | the Workspace has no Project with this Slug |
+| `project-exists` | 1 | the Project Id is registered with another Remote URL |
+| `project-not-found` | 1 | no Project has this id |
 | `project-in-use` | 1 | `project remove` of a Project in some Record's Project Scope |
-| `invalid-project-reference` | 1 | a Project is neither a Slug nor `<workspace>/<slug>` |
 | `record-not-found` | 1 | no Record has this id |
 | `invalid-body` | 1 | the Body is blank |
 | `unreadable-body` | 1 | `--body -` could not read standard input |
@@ -446,8 +355,6 @@ The failure words are stable, and skills may test for them:
 | `storage` | 1 | the daemon could not use its database, such as on a full disk |
 | `no-openable-backup` | 1 | `contract restore` found a database it can't open and no backup it can |
 | `reopen-unavailable` | 1 | a part of the daemon is missing from this build; should never be seen |
-| `workspace-records-unavailable` | 1 | a part of the daemon is missing from this build; should never be seen |
-| `workspace-unavailable` | 1 | a part of the daemon is missing from this build; should never be seen |
 | `daemon-unavailable` | 6 | no daemon could be reached, or it closed the connection before answering |
 | `version-mismatch` | 6 | the CLI and the daemon speak different protocols |
 | `unsupported` | 6 | not on this platform |
@@ -490,6 +397,11 @@ forgeup restart records
   `version-mismatch` if the protocol numbers differ.
 - A newer daemon moves an older database to its schema at start, forward only, after a checked copy
   in `backups/`. forge-records never deletes a backup.
+- The move from schema 1 to 2 turns Workspaces into one board, and each Slug into the Project Id with
+  the same text. Record ids and everything the Records hold stay. If one Slug exists in two
+  Workspaces it fails with `migration-failed`, since two Projects are never made one.
+- `.forge-records` files, which linked folders to Workspaces, are ignored from then on. Keep them
+  while you may still roll back: the older build reads them.
 
 ## Stop and remove
 
@@ -511,7 +423,7 @@ forgeup remove records 0.1.0+3333333
 ```
 
 Then remove what you want of the rest: a `FORGE_RECORDS_LOG` line in
-`~/.config/environment.d/forge.conf`, the Workspace Markers, and the directory, which holds every
+`~/.config/environment.d/forge.conf`, and the directory, which holds every
 Record and its backups. A later `pin` picks that directory up again.
 
 ## Standalone
@@ -552,7 +464,7 @@ Then, in another shell, point the CLI at it:
 ```sh
 export FORGE_RECORDS_DIR=/tmp/records-scratch
 target/release/forge-records daemon status
-target/release/forge-records workspace add scratch
+target/release/forge-records project add scratch
 ```
 
 Stop the daemon with Ctrl-C. `cargo run -p forge-records -- daemon run --dir /tmp/records-scratch`
@@ -578,7 +490,7 @@ forgeup start records
 
 If that journal exists, a transaction was interrupted and the database alone is not whole. Start the
 daemon, which undoes that transaction, and begin again. A lost disk loses the backups on it, so copy
-them elsewhere too. Workspace Markers live in your folders, backed up with them.
+them elsewhere too.
 
 ## Restore a backup
 
@@ -655,7 +567,7 @@ forgeup start records
 
 `contract restore` refuses while the daemon runs, and prints one line: what it found, or which
 backup it used and where the database went. With `--json` it prints the same as an object, such as
-`{"found":"openable","restored":false,"schema":1}`. `forge-records contract identity` prints a
+`{"found":"openable","restored":false,"schema":2}`. `forge-records contract identity` prints a
 build's name, version, commit and Tool Contract as JSON, which forgeup reads on `install`.
 
 If a restore is interrupted after it set the database aside and before the backup was in place,
@@ -665,13 +577,15 @@ hand: delete any `records.sqlite3.new`, then copy the backup the restore chose, 
 
 ## Accepted limits
 
-- **Registrations are matched with forge-workspaces by convention only.** A Workspace or Project
-  registered in one Tool and not the other, or under another id, is noticed by neither.
-- **Choosing a Workspace is routing, not authentication.** Every process of the user who owns the
-  socket can read and change every Workspace's Records, and a stated author is only a claim.
+- **Project Ids are matched with other Tools by convention only.** A Project registered in one Tool
+  and not another, or under another id, is noticed by neither.
+- **Unrelated work in one Profile shares a board.** Projectless Records have no Project to filter by,
+  so they are only listed together.
+- **There is no access control within the board.** Every process of the user who owns the socket can
+  read and change every Record, and a stated author is only a claim.
 - **A Checkout is what the caller said.** Nothing checks that its folder has to do with the Task,
   later that it still exists, or that its Machine is named right.
-- **Records are never deleted.** A Workspace or Project that a Record names stays registered.
+- **Records are never deleted.** A Project that a Record names stays registered.
 - **A rollback across a migration loses every change since it. Losing the disk loses them all.**
 - Linux only. forgeup does not run elsewhere, and on other platforms the program reports
   `unsupported`.

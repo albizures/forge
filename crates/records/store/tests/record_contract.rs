@@ -35,6 +35,8 @@ fn fresh_schema_keeps_notes_on_records_and_none_of_the_old_check_tables() {
         "project_check_template_changes",
         "task_checks",
         "task_findings",
+        // One Profile has one board.
+        "workspaces",
         // Worktrees, Worktree Claims and Setup Hooks are not records' business.
         "project_managed_worktree_configuration",
         "worktree_claims",
@@ -109,9 +111,8 @@ fn the_database_keeps_a_checkout_whole_and_on_tasks_only() {
     let connection = Connection::open(&path).unwrap();
     connection
         .execute_batch(
-            "INSERT INTO workspaces (id) VALUES ('w');
-             INSERT INTO records (id, record_type, workspace_id, body, status)
-             VALUES (1, 'task', 'w', 'Task', 'open');",
+            "INSERT INTO records (id, record_type, body, status)
+             VALUES (1, 'task', 'Task', 'open');",
         )
         .unwrap();
     for (id, record_type) in [
@@ -123,8 +124,8 @@ fn the_database_keeps_a_checkout_whole_and_on_tasks_only() {
     ] {
         connection
             .execute(
-                "INSERT INTO records (id, record_type, workspace_id, body, status)
-                 VALUES (?1, ?2, 'w', 'Record', 'open')",
+                "INSERT INTO records (id, record_type, body, status)
+                 VALUES (?1, ?2, 'Record', 'open')",
                 rusqlite::params![id, record_type],
             )
             .unwrap();

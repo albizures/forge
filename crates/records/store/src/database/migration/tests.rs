@@ -1,5 +1,4 @@
-//! Opening a database of an older schema, with made-up schemas: forge-records' first has nothing
-//! to migrate from.
+//! The machinery that opens a database of an older schema, tested with made-up schemas.
 use crate::database::{
     DAMAGED, MIGRATION_FAILED, needs_operator,
     open::{Schema, open_as},

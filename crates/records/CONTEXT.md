@@ -1,6 +1,6 @@
 # Records
 
-The Records context is the domain of the `forge-records` **Tool**: it tracks specs, tasks and other Records for a Workspace.
+The Records context is the domain of the `forge-records` **Tool**: it tracks specs, tasks and other Records for one Profile.
 It keeps no folders and reads no git: the only facts it holds about a machine are Checkouts, kept as
 opaque data. Decisions are in its [ADRs](docs/adr/).
 
@@ -8,41 +8,16 @@ opaque data. Decisions are in its [ADRs](docs/adr/).
 
 ### Records
 
-**Workspace**:
-A **Workspace Id** that partitions Records and groups **Projects**. It has no root, no display name
-and no fact that only makes sense on one machine; a folder selects it through a **Workspace Marker**.
-Adding one that is registered already changes nothing, so a resend is safe.
-_Avoid_: Forge Workspace, workspace folder, task workspace
-
-**Workspace Id**:
-The one immutable identifier of a **Workspace**, chosen by the user and shared by convention with
-every Tool that names Workspaces. It has no display name and is never renamed.
-_Avoid_: Workspace name, Workspace slug, Workspace label
-
-**Workspace Marker**:
-The `.forge-records` file naming the **Workspace Id** for the folder tree beneath it. For
-commands that open Records by scope, list them or manage Projects, the CLI selects the Workspace
-from the nearest marker above the cwd, unless the caller names one. It holds only the id, so it may
-be committed and serves every machine. The verb is link: `workspace link` writes a marker and
-`workspace unlink` removes it.
-_Avoid_: workspace file, link file, root marker
-
 **Project**:
-A **Slug** within exactly one **Workspace**, with an optional **Remote URL**, to which Specs belong.
-It has no folder, and Records never resolves a Project from the cwd. The same word, and the same
-**Project Reference**, name a Project in other Tools. Adding a Project again with the same
-**Remote URL** changes nothing; another Remote URL is refused.
+What a body of work is about, named by a **Project Id** and optionally labelled with a
+**Remote URL**. It belongs to no Workspace and has no folder, and Records never resolves one from the
+cwd.
 _Avoid_: repo, project folder
 
-**Slug**:
-An immutable, human-referenceable identifier for a **Project**, unique within its **Workspace** and
-following the same rule as a **Workspace Id**.
-_Avoid_: project name
-
-**Project Reference**:
-`<workspace-id>/<slug>`: the **Workspace Id** and **Slug** that name one **Project** from anywhere,
-and the form agents pass between Tools. A bare Slug means the Project in the selected Workspace.
-_Avoid_: project path, qualified slug, project key
+**Project Id**:
+The one immutable identifier of a **Project**, chosen by the user and shared by convention with every
+Tool that names Projects.
+_Avoid_: Slug, Project Reference, project name
 
 **Remote URL**:
 An optional label a caller gives a **Project**, usually the address of its git remote. Records
@@ -50,7 +25,7 @@ stores it as given and never checks it against git or anything else; two Project
 _Avoid_: repository identity, origin
 
 **Record**:
-Forge’s generic primary entity for representing work across multiple workflows, belonging to exactly one Workspace. Its common capabilities form the foundation from which more specific Record types impose additional constraints.
+Forge’s generic primary entity for representing work across multiple workflows. Its common capabilities form the foundation from which more specific Record types impose additional constraints.
 _Avoid_: v1 entity
 
 **Record Type**:
@@ -90,11 +65,11 @@ An optional note on any Record describing one problem, Open or Resolved, with an
 _Avoid_: review comment, blocker
 
 **Initiative**:
-A Workspace-owned coordination Record with zero or more Projects in its Project Scope. Specs and Wayfinders may belong to one Initiative without becoming its children.
+A coordination Record with zero or more Projects in its Project Scope. Specs and Wayfinders may belong to one Initiative without becoming its children.
 _Avoid_: parent Spec, daemon-wide initiative
 
 **Initiative Membership**:
-A non-hierarchical Record Relationship attaching a Spec or Wayfinder to one Initiative in the same Workspace.
+A non-hierarchical Record Relationship attaching a Spec or Wayfinder to one Initiative.
 _Avoid_: parentage, dependency
 
 **Workflow Readiness**:
@@ -102,7 +77,7 @@ Whether an Open Record may start: every direct Prerequisite Record is Done and i
 _Avoid_: dispatchability
 
 **Wayfinder**:
-A planning-map Record type with zero or more Projects in its Project Scope within one Workspace. It may parent Tasks and Grillings.
+A planning-map Record type with zero or more Projects in its Project Scope. It may parent Tasks and Grillings.
 _Avoid_: plan, container
 
 **Grilling**:
@@ -150,7 +125,7 @@ The only prerequisite relationship: a directed link from a Blocked Record to a P
 _Avoid_: dependency, builds-on
 
 **Generated-By Relationship**:
-A directed, many-to-many provenance Record Relationship across Project Scopes within one Workspace, from a generated Record to the Record whose work or output caused its creation; any Record Types may participate. It does not imply parenthood, dependency, or lifecycle control.
+A directed, many-to-many provenance Record Relationship across Project Scopes, from a generated Record to the Record whose work or output caused its creation; any Record Types may participate. It does not imply parenthood, dependency, or lifecycle control.
 _Avoid_: generator link, derived from
 
 **Blocked Record**:
@@ -174,5 +149,5 @@ A Record that represents work forming part of a Parent Record’s work and may i
 _Avoid_: subtask
 
 **Project Scope**:
-The distinct zero or more Projects to which a Record’s work relates, explicitly selected and fixed when the Record is opened. An empty Project Scope identifies work outside any Project context but still within one Workspace; a non-empty scope tells agents which Projects may supply relevant context or receive changes; Spec children inherit their parent's scope, while Wayfinder children inherit or select an eligible subset.
+The distinct zero or more Projects to which a Record’s work relates, explicitly selected and fixed when the Record is opened. An empty Project Scope identifies work outside any Project context; a non-empty scope tells agents which Projects may supply relevant context or receive changes; Spec children inherit their parent's scope, while Wayfinder children inherit or select an eligible subset.
 _Avoid_: project ownership, project assignment
