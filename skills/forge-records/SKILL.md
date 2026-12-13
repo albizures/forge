@@ -1,6 +1,6 @@
 ---
 name: forge-records
-description: Track work in forge-records through its CLI - Project scope, Records and their lifecycle, claiming and finishing Tasks, ready work, Checks and Findings - and work a Task in a Managed Worktree together with forge-workspaces. Use when asked to plan, claim, start, finish or review tracked work, to find ready work, or to work a Task in its own worktree.
+description: Track work in forge-records through its CLI - finding and registering Projects, Records and their lifecycle, claiming and finishing Tasks, ready work, Checks and Findings - and work a Task in a Managed Worktree together with forge-workspaces. Use when asked to plan, claim, start, finish or review tracked work, to find ready work, to register a Project in forge-records, or to work a Task in its own worktree.
 ---
 
 # forge-records
@@ -19,18 +19,39 @@ If `forge-records` or a command you need is missing, stop and ask for it to be i
 
 Every command takes `--json` and then prints one JSON object on standard output. Read it by key.
 
-## Select the scope before writing
+## Find the Project before writing
 
-forge-records is one board, the same from every folder. A Record's id is enough: `forge-records record show 44` finds it from anywhere. A Project is named by its Project Id, such as `forge`:
+forge-records is one board, the same from every folder. A Record's id is enough: `forge-records record show 44` finds it from anywhere. A Project is named by its Project Id, such as `forge`, and forge-records never works one out from the current folder. Find the id in this order:
+
+1. The user, your Instructions or the Record you work from names it.
+2. Where forge-workspaces is in use, `forge-workspaces here --json` gives it as `.project.id` inside a Repository or a Managed Worktree. Elsewhere in a Workspace, such as at its root, there is no `project`: run `forge-workspaces project list --json` and take the Project whose Repository the work is about.
+3. Else ask. A folder name or a git remote is no Project Id.
+
+Then check that forge-records has it:
 
 ```sh
 forge-records project list --json
 ```
 
-- forge-records never finds a Project from the current folder, not even inside a Repository or a Managed Worktree. Where forge-workspaces is in use, `forge-workspaces here --json` gives the Project Id of the current folder's Project; else ask. If the Project isn't among `projects`, ask; don't register it.
-- `invalid-id`: the name breaks the Project Id rule, which the message states. `factory/forge` is no Project Id.
+If it is missing from `projects`, [register it](#register-a-project).
 
-Creation commands take their Project or parent explicitly. `task open`, `wayfinder open`, `initiative open` and `record open` require `--project` or `--no-projects`, since a Project Scope never changes. Use `--no-projects` only for work deliberately outside every Project. The kinds:
+**State the scope every time.** `task open`, `wayfinder open`, `initiative open` and `record open` take either `--project` or `--no-projects`, since a Project Scope never changes. Use `--no-projects` only for work deliberately outside every Project:
+
+```sh
+forge-records task open --project forge --body -
+forge-records initiative open --no-projects --body -
+```
+
+**Filter by Project when reading** the board, or you see every Project's work:
+
+```sh
+forge-records record list --project forge --status open --json
+forge-records ready --project forge --json
+```
+
+`--project` keeps the Records whose Project Scope includes that Project, and `--no-projects` only the Projectless ones. Leave both out only when the whole board is meant.
+
+## Kinds of Record
 
 - Spec: exactly one Project; may parent Tasks. While Open it is a draft and its Tasks cannot start. Tasks can be added while it is Open or In Progress, not once Done.
 - Initiative: coordinates work, with zero or more Projects; Specs and Wayfinders attach to it without becoming children.
@@ -40,6 +61,22 @@ Creation commands take their Project or parent explicitly. `task open`, `wayfind
 - Generic Record: an explicit Project Scope, possibly deliberately empty.
 
 The Record Body holds the Markdown work content, including research, prototype and review deliverables; its heading is the title. Creation takes `--body -` to read it from standard input. Project Scope and parent never change once opened.
+
+## Register a Project
+
+You may register a Project whose id the user confirmed. An id that forge-workspaces already links is confirmed.
+
+1. Read `forge-records project list --json`. If the same body of work may be there under another id, ask which id is meant.
+2. Without a confirmed id, propose a short one, such as `forge`, and wait for the user to confirm it. It can never be renamed, and every Tool the user names this Project in uses the same id.
+3. Register it. Leave out `--remote-url`, an optional label, unless the user gave one:
+
+   ```sh
+   forge-records project add forge --json
+   ```
+
+Repeating the same add is safe (`added: false`). `project-exists` means the id is registered with another Remote URL: if it is the same Project, use it as it is; else ask for another id. `invalid-id` states the id rule; `factory/forge` breaks it.
+
+This registers it in forge-records alone. To link its Repository in forge-workspaces too, follow the `forge-workspaces` skill.
 
 ## Records and their lifecycle
 
@@ -89,7 +126,7 @@ forge-records ready --project forge --json
 forge-records ready --project forge --blocked --json
 ```
 
-`--project` keeps the Records whose Project Scope includes that Project, and `--no-projects` the Projectless ones; `record list` takes the same two flags. With neither, the whole board is listed. Add `--planning` for Specs, Wayfinders and Initiatives, `--include-hitl` for Grillings, and `--blocked` for what can't start yet. `record list --project forge --status open` is an inventory, not a readiness guarantee.
+Add `--planning` for Specs, Wayfinders and Initiatives, `--include-hitl` for Grillings, and `--blocked` for what can't start yet. `record list --project forge --status open` is an inventory, not a readiness guarantee.
 
 ## Checks and Findings
 
@@ -114,7 +151,7 @@ forge-records record finding list 44 --open
 The Task's Record Identifier is the Worktree Id. Run these steps in order:
 
 1. Claim the Task with `forge-records record start <id>`, as above. If it is refused, stop and report; build nothing.
-2. Find the Project. `.project_scope` in `forge-records record show <id> --json` is a list holding the Task's one Project Id, such as `forge`. If it is empty, ask which Project is meant; never guess.
+2. Find the Project. `.project_scope` in `forge-records record show <id> --json` is a plain list of Project Ids, for a Task at most one: `["forge"]`. If it is empty, ask which Project is meant; never guess.
 3. Create the worktree with that Project Id, the Task's id, and the branch from [Where a Task's code starts](#where-a-tasks-code-starts). A new branch needs `--base`:
 
    ```sh
@@ -177,7 +214,7 @@ A failure prints `forge-records: <word>: <message>` on standard error, maybe wit
 
 Ask the Operator, naming the command, rather than running any of these:
 
-- registering or removing Projects, and changing a Project's Remote URL. Repeating an add of a Project with the same facts is a no-op (`added: false`); removing an unknown id is still refused;
+- removing a Project, `forge-records project remove <project-id>`, or changing its Remote URL, `forge-records project edit <project-id> --remote-url <url>` or `--clear-remote-url`;
 - the worktree actions the `forge-workspaces` skill leaves to them: Setup Hook edits, forced removal and `recover`;
 - starting, stopping and upgrading either daemon, through forgeup.
 
