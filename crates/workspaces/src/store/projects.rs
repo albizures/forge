@@ -96,6 +96,17 @@ impl Store {
         self.read(|transaction| all(transaction, workspace))
     }
 
+    /// The Projects with a Slug in every Workspace that has one, by Workspace Id.
+    pub(crate) fn projects_with(&self, slug: &Id) -> Result<Vec<Registration>, Failure> {
+        self.read(|transaction| {
+            let mut found = Vec::new();
+            for workspace in workspaces::all(transaction)? {
+                found.extend(find(transaction, &workspace, slug)?);
+            }
+            Ok(found)
+        })
+    }
+
     /// One Project of a Workspace.
     pub(crate) fn project(
         &self,

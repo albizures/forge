@@ -30,8 +30,12 @@ pub enum Word {
     RootOverlap,
     /// The root is inside a Worktree Root.
     RootInWorktreeRoot,
-    /// The working directory is inside no Workspace Root, and nothing names a Workspace.
+    /// The working directory is inside no Workspace Root, and nothing names the Workspace that the
+    /// command needs.
     NoWorkspace,
+    /// The working directory is inside no Workspace Root, nothing names a Workspace, and several
+    /// have the Project.
+    AmbiguousWorkspace,
     /// Inside a Workspace Root, a selector names another Workspace.
     OtherWorkspace,
     /// The working directory is inside no Workspace Root, where `here` has nothing to report.
@@ -40,7 +44,7 @@ pub enum Word {
     SelectorConflict,
     /// No Workspace is registered with this id.
     UnknownWorkspace,
-    /// The Workspace has no Project with this Slug.
+    /// The Workspace, or every Workspace when none is selected, has no Project with this Slug.
     UnknownProject,
     /// The Slug is registered in the Workspace with another Repository or Setup Hook.
     ProjectExists,
@@ -128,6 +132,7 @@ impl Word {
             | Self::RootOverlap
             | Self::RootInWorktreeRoot
             | Self::NoWorkspace
+            | Self::AmbiguousWorkspace
             | Self::OtherWorkspace
             | Self::NotInWorkspace
             | Self::SelectorConflict
@@ -185,6 +190,7 @@ impl Word {
             Self::RootOverlap => "root-overlap",
             Self::RootInWorktreeRoot => "root-in-worktree-root",
             Self::NoWorkspace => "no-workspace",
+            Self::AmbiguousWorkspace => "ambiguous-workspace",
             Self::OtherWorkspace => "other-workspace",
             Self::NotInWorkspace => "not-in-workspace",
             Self::SelectorConflict => "selector-conflict",
@@ -275,7 +281,7 @@ impl std::error::Error for Failure {}
 mod tests {
     use super::Word;
 
-    const EVERY_WORD: [Word; 49] = [
+    const EVERY_WORD: [Word; 50] = [
         Word::Refused,
         Word::Usage,
         Word::InvalidId,
@@ -286,6 +292,7 @@ mod tests {
         Word::RootOverlap,
         Word::RootInWorktreeRoot,
         Word::NoWorkspace,
+        Word::AmbiguousWorkspace,
         Word::OtherWorkspace,
         Word::NotInWorkspace,
         Word::SelectorConflict,

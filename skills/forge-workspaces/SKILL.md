@@ -24,12 +24,13 @@ forge-workspaces here --json
 Commands on a Project take a Slug (`forge`) or a Project Reference (`factory/forge`).
 
 - Inside a Workspace Root, a bare Slug is that Workspace's Project. A reference or `--workspace` naming another Workspace is refused with `other-workspace`: work on another Workspace from outside every root, or ask.
-- Outside every root, give a Project Reference or `--workspace`. A bare Slug is refused with `no-workspace`.
+- Outside every root, a bare Slug is enough when only one Workspace has the Project. `ambiguous-workspace`: several have it, and the message lists them. Choose with `--workspace` if your work says which one is meant, else ask.
+- `no-workspace`: outside every root, a command that names no Project, such as `project list`, needs `--workspace`.
 - `selector-conflict`: `--workspace` and the reference name different Workspaces.
 
 ```sh
 forge-workspaces project list --json
-forge-workspaces project info factory/forge --json
+forge-workspaces project info forge --json
 forge-workspaces worktree list --workspace factory --project forge --json
 ```
 

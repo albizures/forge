@@ -158,16 +158,22 @@ holds it:
 
 - Inside a root, a bare Slug means that Workspace's Project. A Project Reference or `--workspace`
   naming another Workspace is refused with `other-workspace`, so an agent in one Workspace can't
-  reach into another.
-- Outside every root, a Project Reference or `--workspace` is needed. A bare Slug, or nothing, is
-  refused with `no-workspace`.
+  reach into another. A Project it doesn't have is `unknown-project`, whatever other Workspaces
+  have.
+- Outside every root, a command that names a Project uses `--workspace` or the Project Reference if
+  given, else the only Workspace that has the Project. When several have it, it is refused with
+  `ambiguous-workspace`, which lists them: choose one with `--workspace`. When none has it, it is
+  refused with `unknown-project`.
+- Outside every root, `project add` and commands that name no Project, such as `project list`, need
+  the Workspace named, else they are refused with `no-workspace`.
 - `--workspace` and a Project Reference that name different Workspaces are refused with
   `selector-conflict`.
 - `workspace` and `daemon` commands, and `here`, ignore `--workspace`.
 
 ```sh
 cd /tmp
-forge-workspaces project info factory/forge
+forge-workspaces project info forge
+forge-workspaces project info forge --workspace factory
 forge-workspaces project list --workspace factory
 forge-workspaces worktree list --workspace factory --project forge
 ```
@@ -412,12 +418,13 @@ The failure words are stable, and skills may test for them:
 | `root-not-directory` | 1 | the root is no directory |
 | `root-overlap` | 1 | the root is inside another Workspace's root, or holds one |
 | `root-in-worktree-root` | 1 | the root is inside a Worktree Root |
-| `no-workspace` | 1 | outside every root, and no Project Reference or `--workspace` names a Workspace |
+| `no-workspace` | 1 | outside every root, and `project add` or a command that names no Project was given no Workspace |
+| `ambiguous-workspace` | 1 | outside every root, no Workspace was named, and several have the Project |
 | `other-workspace` | 1 | inside a root, a selector names another Workspace |
 | `not-in-workspace` | 1 | `here` outside every root |
 | `selector-conflict` | 1 | `--workspace` and a Project Reference disagree |
 | `unknown-workspace` | 1 | no Workspace has this id |
-| `unknown-project` | 1 | the Workspace has no Project with this Slug |
+| `unknown-project` | 1 | the Workspace has no Project with this Slug, or, outside every root with none named, no Workspace has |
 | `project-exists` | 1 | the Slug is registered with another Repository or Setup Hook |
 | `repository-registered` | 1 | the Repository is already another Project of the Workspace |
 | `path-missing` | 1 | the path does not exist |

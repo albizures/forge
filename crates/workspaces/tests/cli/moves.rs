@@ -343,11 +343,6 @@ fn a_project_without_managed_worktrees_is_removed() {
     person
         .run(&["project", "remove", "engine", "--json"])
         .refused_json(1, "unknown-project");
-    // The selector rules hold as for every Project command.
-    world
-        .person()
-        .run(&["project", "remove", "forge"])
-        .refused(1, "no-workspace");
     // The Slug and the Repository are free again.
     person
         .run(&["project", "add", "engine", "libs/engine"])
