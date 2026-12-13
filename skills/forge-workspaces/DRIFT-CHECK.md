@@ -26,7 +26,7 @@ forge-records project list --workspace factory --json
 forge-records here --json
 ```
 
-- forge-workspaces gives each Project's `reference`, `repository_path` and `facts`; forge-records gives each `reference` and its Remote URL, `remote_url`, null when unset.
+- forge-workspaces gives each Project's `id`, the Project Id, its `repository_path` and `facts`; forge-records gives each `reference` and its Remote URL, `remote_url`, null when unset.
 - `here` takes no folder: it reads the current one and gives the `workspace` its Workspace Marker selects, with the marker at `source.path`. Don't add `--workspace` to it, which would hide the marker.
 
 Then go to the `repository_path` of each Project forge-workspaces lists:
@@ -47,9 +47,9 @@ For each Workspace Id:
 1. **Workspace Ids in only one Tool.**
    - Only in forge-records: a note, not drift. forge-records serves every machine, and this one may hold no root for it.
    - Only in forge-workspaces: drift. Fix: `forge-records workspace add <id>` (a repeat changes nothing), then `forge-records workspace link <id> <root>`.
-2. **Project References in only one Tool**, for every Workspace both Tools know. Drift either way.
-   - Only in forge-workspaces. Fix: `forge-records project add <slug> --workspace <id>`, with the Slug, not the reference.
-   - Only in forge-records. Fix: `forge-workspaces project add <reference> <repository-path>`, with the Repository's path on this machine.
+2. **Projects in only one Tool**, for every Workspace both Tools know. `forge` in forge-workspaces is `factory/forge` in forge-records. Drift either way.
+   - Only in forge-workspaces. Fix: `forge-records project add <project-id> --workspace <id>`.
+   - Only in forge-records. Fix: `forge-workspaces project add <project-id> <repository-path> --workspace <id>`, with the Repository's path on this machine.
 3. **Markers.** `here` from the root and from each Repository must give that same Workspace Id. Where the marker sits isn't fixed: one at the root and committed ones inside Repositories both pass.
    - `workspace-selection-required`: no marker. Fix: `forge-records workspace link <id> <root>`.
    - Another Workspace Id: the marker at `source.path` links the wrong Workspace. Fix: `forge-records workspace unlink <folder>` for the folder holding it; if it is committed, removing it is a commit in that Repository.
@@ -57,4 +57,4 @@ For each Workspace Id:
 
 ## Report
 
-List each drift finding with its Workspace Id, its Project Reference where there is one, what each Tool or git said, and its fix command. List the notes apart. If nothing disagrees, say so. Leave every fix to the Operator, even one that looks safe.
+List each drift finding with its Workspace Id, its Project where there is one, what each Tool or git said, and its fix command. List the notes apart. If nothing disagrees, say so. Leave every fix to the Operator, even one that looks safe.

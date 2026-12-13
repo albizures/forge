@@ -104,9 +104,10 @@ fn the_readme_names_the_glossary_and_the_adrs_that_exist() {
     }
 }
 
-/// Names that went when a Project became one id.
+/// Names that went when a Project became one id. Only the upgrade instructions still give them.
 #[test]
 fn the_readme_names_nothing_that_is_gone() {
+    let guide = README.split("## Upgrade").next().unwrap();
     for gone in [
         "selector-conflict",
         "Project Reference",
@@ -115,6 +116,6 @@ fn the_readme_names_nothing_that_is_gone() {
         "\"slug\"",
         "\"reference\"",
     ] {
-        assert!(!README.contains(gone), "{gone}");
+        assert!(!guide.contains(gone), "{gone}");
     }
 }

@@ -121,10 +121,10 @@ The Task's Record Identifier is the Worktree Id. Run these steps in order:
 
 1. Claim the Task with `forge-records record start <id>`, as above. If it is refused, stop and report; build nothing.
 2. Find the Project. `.project_scope.project_slugs` in `forge-records record show <id> --json` holds the Task's one Project Reference, such as `factory/forge`. If it is empty, ask which Project is meant; never guess.
-3. Create the worktree with that Project Reference, the id, and the branch from [Where a Task's code starts](#where-a-tasks-code-starts). A new branch needs `--base`:
+3. Create the worktree with the Project Id, which is `forge` for `factory/forge`, the Task's id, and the branch from [Where a Task's code starts](#where-a-tasks-code-starts). A new branch needs `--base`:
 
    ```sh
-   forge-workspaces worktree create factory/forge 44 --branch task/44 --base main --json
+   forge-workspaces worktree create forge 44 --branch task/44 --base main --json
    ```
 
 4. Record it as the Task's Checkout, with the path from `.worktree.path` in step 3's answer:
@@ -138,7 +138,7 @@ Then work in that path, only once `.worktree.state` is `ready`.
 - Steps 3 and 4 never change. If one fails, fix the cause and run it again; both are safe to repeat. Rerun `create` **without `--base`**: with it, a `ready` worktree is refused with `branch-exists`.
 
   ```sh
-  forge-workspaces worktree create factory/forge 44 --branch task/44 --json
+  forge-workspaces worktree create forge 44 --branch task/44 --json
   ```
 
 - Never undo step 1: don't reopen the Task because step 3 or 4 failed.
@@ -150,7 +150,7 @@ Starting inside an existing worktree, `forge-workspaces here --json` gives `.wor
 When the Task is Done and its branch is pushed, remove the worktree. The Task keeps its Checkout as the record of where its work was done:
 
 ```sh
-forge-workspaces worktree remove factory/forge 44 --json
+forge-workspaces worktree remove forge 44 --json
 ```
 
 Clear the Checkout only when you drop the worktree before the Task is Done, so an open Task never points at a folder that's gone:
