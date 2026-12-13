@@ -6,6 +6,7 @@
 //! standard output.
 mod contract;
 mod daemon;
+mod index;
 mod memory;
 mod project;
 
@@ -69,6 +70,8 @@ enum Command {
     List(memory::ListArgs),
     /// Say that a later session relied on a Memory and it held
     Confirm(memory::ConfirmArgs),
+    /// Print the Index: the Summaries that a session starts with
+    Index(index::Args),
     /// Register, list and remove Projects
     Project(project::Args),
     /// Run the daemon, or show which one runs
@@ -165,6 +168,7 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
                 Command::Show(args) => memory::show(args, &mut caller),
                 Command::List(args) => memory::list(args, &mut caller),
                 Command::Confirm(args) => memory::confirm(args, &mut caller),
+                Command::Index(args) => index::run(args, &mut caller),
                 Command::Project(args) => project::run(args, &mut caller),
                 Command::Daemon(args) => daemon::run(args, &mut caller),
                 Command::Contract(args) => contract::run(args, &mut caller),

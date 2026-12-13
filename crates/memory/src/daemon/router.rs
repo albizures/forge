@@ -1,5 +1,5 @@
 //! From requests to operations and back.
-use super::{Shared, memories, projects};
+use super::{Shared, index, memories, projects};
 use crate::{
     build::Build,
     failure::{Failure, Word},
@@ -25,6 +25,7 @@ pub(super) fn router(status: DaemonStatus, shared: Shared) -> Router {
     let routes = add(routes, memories::show);
     let routes = add(routes, memories::list);
     let routes = add(routes, memories::confirm);
+    let routes = add(routes, index::index);
     let routes = add(routes, projects::add);
     let routes = add(routes, projects::list);
     let routes = add(routes, projects::remove);
