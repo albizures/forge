@@ -67,7 +67,7 @@ fn a_machine_without_project_links_says_how_to_add_one() {
     assert_eq!(
         outside.run(&list).ok(),
         "no Projects are linked on this machine. Add one with forge-workspaces project add \
-         <project-id> [<path>].\n"
+         <project-id> [<path>] --workspace <workspace-id>.\n"
     );
 }
 
@@ -172,7 +172,7 @@ fn info_names_the_other_workspaces_that_link_the_project() {
 }
 
 #[test]
-fn removing_a_project_names_the_workspaces_left_and_tells_the_last_link() {
+fn removing_a_project_names_the_workspaces_left_and_tells_the_last_project_link() {
     let (world, factory) = linked_in_lab_and_tools();
     let inside = world.person().in_directory(&factory);
     let outside = world.person();
@@ -192,7 +192,7 @@ fn removing_a_project_names_the_workspaces_left_and_tells_the_last_link() {
     assert_eq!(
         outside.run(&["project", "remove", "forge"]).ok(),
         "removed Project forge from Workspace tools\n\
-         That was its last link: no Workspace links it now\n"
+         That was its last Project Link: no Workspace links it now\n"
     );
     // It is known no more.
     assert_eq!(

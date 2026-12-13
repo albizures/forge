@@ -5,8 +5,8 @@ use crate::{
     ids::Id,
     paths::printable,
     wire::project::{
-        AddProject, EditProject, ListLinks, ListProjects, MoveProject, Project, RemoveProject,
-        ShowProject,
+        AddProject, EditProject, ListProjectLinks, ListProjects, MoveProject, Project,
+        RemoveProject, ShowProject,
     },
 };
 use serde_json::json;
@@ -32,7 +32,7 @@ enum Command {
     /// Re-point a Project at its Repository's new place in the same Workspace Root. Refused while
     /// the Project has Managed Worktrees
     Move(MoveArgs),
-    /// Remove a Project's registration. Refused while the Project has Managed Worktrees; its
+    /// Remove a Project from the Workspace. Refused while the Project has Managed Worktrees; its
     /// Repository is left as it is
     Remove(RemoveArgs),
 }
@@ -170,11 +170,11 @@ fn list_all(caller: &mut Caller<'_>) -> Result<(), Stopped> {
         )
         .into());
     }
-    let links = caller.client()?.call(&ListLinks {})?;
-    let json = json!({"projects": links});
+    let project_links = caller.client()?.call(&ListProjectLinks {})?;
+    let json = json!({"projects": project_links});
     caller.show(&json, || {
-        if links.is_empty() {
-            return "no Projects are linked on this machine. Add one with forge-workspaces project add <project-id> [<path>].\n"
+        if project_links.is_empty() {
+            return "no Projects are linked on this machine. Add one with forge-workspaces project add <project-id> [<path>] --workspace <workspace-id>.\n"
                 .to_owned();
         }
         table(
@@ -185,7 +185,7 @@ fn list_all(caller: &mut Caller<'_>) -> Result<(), Stopped> {
                 "SETUP HOOK",
                 "FACTS",
             ],
-            links.iter().map(|project| {
+            project_links.iter().map(|project| {
                 [
                     project.id.to_string(),
                     project.workspace.to_string(),
@@ -311,7 +311,7 @@ fn remove(args: RemoveArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     let json = json!({"project": removed.project, "removed": true, "workspace": removed.workspace, "other_workspaces": removed.other_workspaces});
     caller.show(&json, || {
         let left = if removed.other_workspaces.is_empty() {
-            "That was its last link: no Workspace links it now\n".to_owned()
+            "That was its last Project Link: no Workspace links it now\n".to_owned()
         } else {
             others(&removed.other_workspaces)
         };

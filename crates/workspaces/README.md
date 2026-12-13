@@ -27,9 +27,9 @@ database `workspaces.sqlite3`, `backups/` and `set-aside/`. Under forgeup it is 
 default `~/.local/share/forge/profiles/default/workspaces/`. The examples below use that one; for
 another Profile or Forge Home, use its `profiles/<profile>/workspaces/`.
 
-Agents learn it from the [`forge-workspaces` skill](../../skills/forge-workspaces/SKILL.md), which
-leaves registration, Setup Hooks, `--force` and `recover` to you, and from
-`forge-workspaces --help`.
+Agents learn it from the [`forge-workspaces` skill](../../skills/forge-workspaces/SKILL.md), and from
+`forge-workspaces --help`. The skill lets an agent register a Project whose id its user confirmed.
+Workspaces, Setup Hooks, `--force`, `recover`, and moving, editing and removing Projects stay yours.
 
 ## Install
 
@@ -110,7 +110,7 @@ forge-workspaces project info forge
   its path. Its Managed Worktrees can't be created or recovered, until `project move` points it at
   the Repository's new place or `project remove` drops it.
 
-Change or drop registrations:
+Change or remove Projects and Workspaces:
 
 ```sh
 forge-workspaces project edit forge --setup-hook 'cargo fetch'
@@ -157,7 +157,7 @@ where `id` is the Project Id, `repository` is relative to the root, `setup_hook`
 
 `other_workspaces` holds the ids of the other Workspaces that link the Project, such as `["lab"]`.
 
-### Links across Workspaces
+### Project Links across Workspaces
 
 ```sh
 forge-workspaces project list --all-workspaces
@@ -176,8 +176,8 @@ life-engine  factory    life-engine  yes
   With `--workspace` it is refused with `usage`.
 - `project add`, `project info` and `project remove` name the other Workspaces that link the Project,
   if there are any.
-- `project remove` says when it removed the last link. forge-workspaces then no longer knows the
-  Project.
+- `project remove` says when it removed the last Project Link. forge-workspaces then no longer
+  knows the Project.
 
 ### Choosing the Workspace and Project
 
@@ -185,9 +185,9 @@ Commands that work on a Project take its Project Id, such as `forge`, and only `
 names a Workspace. A Project Id written `factory/forge` is refused with `invalid-id`. The CLI sends
 the current directory, with links resolved, and the daemon finds the Workspace Root that holds it:
 
-- Inside a root, a Project Id means that Workspace's link. `--workspace` naming another Workspace is
-  refused with `other-workspace`, so an agent in one Workspace can't reach into another. A Project
-  it doesn't link is `unknown-project`, whatever other Workspaces link.
+- Inside a root, a Project Id means that Workspace's Project Link. `--workspace` naming another
+  Workspace is refused with `other-workspace`, so an agent in one Workspace can't reach into
+  another. A Project it doesn't link is `unknown-project`, whatever other Workspaces link.
 - Outside every root, a command that names a Project uses `--workspace` if given, else the only
   Workspace that links the Project. When several link it, it is refused with `ambiguous-workspace`,
   which lists them: choose one with `--workspace`. When none does, it is refused with
@@ -521,7 +521,7 @@ forgeup restart workspaces
 
 Up to protocol 1, a Project was a Slug in one Workspace, named `factory/forge` from outside. From
 protocol 2 it is a Project Id, the same in every Workspace. Each Slug becomes the Project Id with the
-same text, and nothing is migrated: registrations and Managed Worktrees carry on as they are, and
+same text, and nothing is migrated: Project Links and Managed Worktrees carry on as they are, and
 `forgeup rollback workspaces` loses nothing.
 
 So a Slug that two Workspaces have becomes one Project linked in both, without a warning. Look for

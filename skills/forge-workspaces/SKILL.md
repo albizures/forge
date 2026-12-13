@@ -24,10 +24,10 @@ forge-workspaces here --json
 
 A Project Id, such as `forge`, names the same Project in every Workspace. Each Workspace may link it to one Repository of its own, with its own Setup Hook and Managed Worktrees. Only `--workspace` names a Workspace: `factory/forge` is refused with `invalid-id`.
 
-- Inside a Workspace Root, a Project Id means that Workspace's link. `--workspace` naming another Workspace is refused with `other-workspace`: work on another Workspace from outside every root, or ask.
+- Inside a Workspace Root, a Project Id means that Workspace's Project Link. `--workspace` naming another Workspace is refused with `other-workspace`: work on another Workspace from outside every root, or ask.
 - Outside every root, a Project Id is enough when only one Workspace links the Project. `ambiguous-workspace`: several link it, and the message lists them. Choose with `--workspace` if your work says which one is meant, else ask.
 - `no-workspace`: outside every root, `project add` and a command that names no Project, such as `project list`, need `--workspace`.
-- `project list --all-workspaces` shows every link on this machine from any folder, and only reads.
+- `project list --all-workspaces` shows every Project Link on this machine from any folder, and only reads.
 
 ```sh
 forge-workspaces project list --json
@@ -151,7 +151,7 @@ A failure prints `forge-workspaces: <word>: <message>` on standard error, maybe 
 
 ## Drift check
 
-forge-workspaces and forge-records name the same Projects by convention only, and neither reads the other. Only when the user says they use both together, check that their Projects agree by following [DRIFT-CHECK.md](DRIFT-CHECK.md): when the Operator asks, or after a Project's registration changed. Never run it at session start.
+forge-workspaces and forge-records name the same Projects by convention only, and neither reads the other. Only when the user says they use both together (ask if you don't know), check that their Projects agree by following [DRIFT-CHECK.md](DRIFT-CHECK.md): when the Operator asks, or after a Project was added, changed or removed in either. Never run it at session start.
 
 ## Left to the Operator
 

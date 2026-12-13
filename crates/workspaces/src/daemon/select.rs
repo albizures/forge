@@ -38,7 +38,7 @@ pub(super) fn project(
     let id = selection::project_id(project)?;
     match pick(shared, scope)? {
         Some(workspace) => shared.store.project(&workspace, &id),
-        None => selection::only(cwd(scope)?, &id, shared.store.links(&id)?),
+        None => selection::only(cwd(scope)?, &id, shared.store.project_links(&id)?),
     }
 }
 

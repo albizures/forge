@@ -1,14 +1,15 @@
 //! Registering, listing, inspecting, editing, moving and removing Projects. The Repository is
 //! checked on the filesystem and with git before the store's transaction, which checks the
-//! registrations and the Managed Worktrees.
+//! Project Links and the Managed Worktrees.
 use super::{Shared, select};
 use crate::{
     failure::{Failure, Word},
     repositories,
     store::ProjectLink,
     wire::project::{
-        AddProject, EditProject, Fact, ListLinks, ListProjects, MoveProject, Project, ProjectAdded,
-        ProjectInfo, ProjectList, ProjectMoved, ProjectRemoved, RemoveProject, ShowProject,
+        AddProject, EditProject, Fact, ListProjectLinks, ListProjects, MoveProject, Project,
+        ProjectAdded, ProjectInfo, ProjectList, ProjectMoved, ProjectRemoved, RemoveProject,
+        ShowProject,
     },
 };
 use std::path::Path;
@@ -47,9 +48,12 @@ pub(super) fn list(shared: &Shared, request: &ListProjects) -> Result<ProjectLis
 }
 
 /// Every Project Link, read without the selector rules: it acts in no Workspace.
-pub(super) fn links(shared: &Shared, ListLinks {}: &ListLinks) -> Result<Vec<Project>, Failure> {
-    let links = shared.store.every_link()?;
-    Ok(links.into_iter().map(shown).collect())
+pub(super) fn list_all(
+    shared: &Shared,
+    ListProjectLinks {}: &ListProjectLinks,
+) -> Result<Vec<Project>, Failure> {
+    let project_links = shared.store.every_project_link()?;
+    Ok(project_links.into_iter().map(shown).collect())
 }
 
 pub(super) fn info(shared: &Shared, request: &ShowProject) -> Result<ProjectInfo, Failure> {
@@ -104,7 +108,7 @@ pub(super) fn r#move(shared: &Shared, request: &MoveProject) -> Result<ProjectMo
     })
 }
 
-/// Removes a Project's registration, leaving its Repository as it is. In the mutation lane, so
+/// Removes a Project from its Workspace, leaving its Repository as it is. In the mutation lane, so
 /// that no create runs in it meanwhile.
 pub(super) fn remove(shared: &Shared, request: &RemoveProject) -> Result<ProjectRemoved, Failure> {
     let _lane = shared.mutation_lane();

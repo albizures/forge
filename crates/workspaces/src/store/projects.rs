@@ -99,21 +99,21 @@ impl Store {
     }
 
     /// Every Project Link on the machine, by Project Id, then by Workspace Id.
-    pub(crate) fn every_link(&self) -> Result<Vec<ProjectLink>, Failure> {
+    pub(crate) fn every_project_link(&self) -> Result<Vec<ProjectLink>, Failure> {
         self.read(|transaction| {
             let mut found = Vec::new();
             for workspace in workspaces::all(transaction)? {
                 found.extend(all(transaction, &workspace)?);
             }
-            // Stable, so the links of one Project stay by Workspace Id.
+            // Stable, so the Project Links of one Project stay by Workspace Id.
             found.sort_by(|one, other| one.id.cmp(&other.id));
             Ok(found)
         })
     }
 
     /// Every Project Link of a Project, by Workspace Id.
-    pub(crate) fn links(&self, id: &Id) -> Result<Vec<ProjectLink>, Failure> {
-        self.read(|transaction| links(transaction, id))
+    pub(crate) fn project_links(&self, id: &Id) -> Result<Vec<ProjectLink>, Failure> {
+        self.read(|transaction| project_links(transaction, id))
     }
 
     /// The Workspaces besides this one that link a Project, by Workspace Id.
@@ -154,7 +154,7 @@ impl Store {
         })
     }
 
-    /// Removes a Project's registration, refused while it has a Managed Worktree, and refused with
+    /// Removes a Project from a Workspace, refused while it has a Managed Worktree, and refused with
     /// `unknown-project` when the Workspace has no such Project. Returns the Workspaces that
     /// still link it, by Workspace Id.
     pub(crate) fn remove_project(
@@ -217,7 +217,7 @@ pub(super) fn all(
     let mut statement = transaction.prepare(
         "SELECT slug, repository, setup_hook FROM projects WHERE workspace = ?1 ORDER BY slug",
     )?;
-    let rows = statement.query_map([workspace.id.as_str()], |row| registration(workspace, row))?;
+    let rows = statement.query_map([workspace.id.as_str()], |row| project_link(workspace, row))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
@@ -230,13 +230,13 @@ pub(super) fn find(
         .query_row(
             "SELECT slug, repository, setup_hook FROM projects WHERE workspace = ?1 AND slug = ?2",
             [workspace.id.as_str(), id.as_str()],
-            |row| registration(workspace, row),
+            |row| project_link(workspace, row),
         )
         .optional()?)
 }
 
 /// Every Project Link of a Project, by Workspace Id.
-fn links(transaction: &Transaction<'_>, id: &Id) -> Result<Vec<ProjectLink>, Abort> {
+fn project_links(transaction: &Transaction<'_>, id: &Id) -> Result<Vec<ProjectLink>, Abort> {
     let mut found = Vec::new();
     for workspace in workspaces::all(transaction)? {
         found.extend(find(transaction, &workspace, id)?);
@@ -246,9 +246,9 @@ fn links(transaction: &Transaction<'_>, id: &Id) -> Result<Vec<ProjectLink>, Abo
 
 /// The Workspaces besides this one that link a Project, by Workspace Id.
 fn others(transaction: &Transaction<'_>, workspace: &Workspace, id: &Id) -> Result<Vec<Id>, Abort> {
-    let others = links(transaction, id)?.into_iter();
+    let others = project_links(transaction, id)?.into_iter();
     Ok(others
-        .map(|link| link.workspace.id)
+        .map(|project| project.workspace.id)
         .filter(|other| *other != workspace.id)
         .collect())
 }
@@ -262,12 +262,12 @@ fn at(
         .query_row(
             "SELECT slug, repository, setup_hook FROM projects WHERE workspace = ?1 AND repository = ?2",
             [workspace.id.as_str(), repository],
-            |row| registration(workspace, row),
+            |row| project_link(workspace, row),
         )
         .optional()?)
 }
 
-fn registration(workspace: &Workspace, row: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectLink> {
+fn project_link(workspace: &Workspace, row: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectLink> {
     let id: String = row.get(0)?;
     let id = Id::try_from(id).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, error.into())

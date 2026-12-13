@@ -465,7 +465,7 @@ fn one_project_linked_in_two_workspaces_has_its_own_parts_in_each() {
         in_workspace(workspace, &["project", "info", "forge"])["project"]["setup_hook"].clone()
     };
     assert_eq!((hook("factory"), hook("lab")), (Value::Null, json!("true")));
-    // Removing one link, after its Managed Worktree, leaves the other.
+    // Removing one Project Link, after its Managed Worktree, leaves the other.
     in_workspace("factory", &["worktree", "remove", "forge", "t1", "--force"]);
     in_workspace("factory", &["project", "remove", "forge"]);
     let left = outside.json(&["worktree", "info", "forge", "t1"]);

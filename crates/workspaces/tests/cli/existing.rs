@@ -79,7 +79,7 @@ const PROJECT_WITHOUT_HOOK: &str = "INSERT INTO projects VALUES (?1, ?2, ?3, NUL
 const WORKTREE: &str = "INSERT INTO worktrees VALUES (?1, ?2, ?3, ?4)";
 
 #[test]
-fn registrations_and_managed_worktrees_carry_on() {
+fn project_links_and_managed_worktrees_carry_on() {
     let mut world = World::without_daemon();
     let root = world.new_root("factory");
     let forge = repository(&root.join("forge"));
@@ -186,7 +186,7 @@ fn one_slug_in_two_workspaces_is_one_project_linked_twice() {
     let message = ran.refused_json(1, "ambiguous-workspace");
     assert!(message.contains("factory, lab"), "{message}");
 
-    // Two different Projects are separated as the README says: one link goes, after its Managed
+    // Two different Projects are separated as the README says: one Project Link goes, after its Managed
     // Worktrees, and its Repository is added again under a new id.
     let in_lab = world.person().in_directory(&lab);
     in_lab

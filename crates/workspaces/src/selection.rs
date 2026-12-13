@@ -35,7 +35,7 @@ pub(crate) fn project_id(text: &str) -> Result<Id, Failure> {
 
 /// Picks the Workspace a request means, from the registered ones, the caller's canonical working
 /// directory and the Workspace it names. None outside every Workspace Root when it names none:
-/// then a Project's links may decide, else it is [`unnamed`].
+/// then a Project's Project Links may decide, else it is [`unnamed`].
 pub(crate) fn workspace(
     registered: &[Workspace],
     cwd: &Path,
@@ -68,14 +68,14 @@ pub(crate) fn workspace(
 }
 
 /// Picks the Project Link a Project Id means outside every Workspace Root when no Workspace is
-/// named, from every link of that Project on this machine: the only one there is.
+/// named, from all that Project has on this machine: the only one there is.
 pub(crate) fn only(
     cwd: &Path,
     id: &Id,
-    mut links: Vec<ProjectLink>,
+    mut project_links: Vec<ProjectLink>,
 ) -> Result<ProjectLink, Failure> {
-    if links.len() > 1 {
-        let candidates: Vec<&str> = links
+    if project_links.len() > 1 {
+        let candidates: Vec<&str> = project_links
             .iter()
             .map(|project| project.workspace.id.as_str())
             .collect();
@@ -89,7 +89,7 @@ pub(crate) fn only(
         )
         .hint("forge-workspaces project list --all-workspaces"));
     }
-    links.pop().ok_or_else(|| {
+    project_links.pop().ok_or_else(|| {
         Failure::new(
             Word::UnknownProject,
             format!("no Workspace on this machine has a Project {id}."),

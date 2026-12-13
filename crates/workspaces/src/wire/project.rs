@@ -77,10 +77,10 @@ impl Operation for ListProjects {
 
 /// Lists every Project Link on the machine, wherever the caller is.
 #[derive(Debug, Deserialize, Serialize)]
-pub(crate) struct ListLinks {}
+pub(crate) struct ListProjectLinks {}
 
-impl Operation for ListLinks {
-    const PATH: &'static str = "/project/links";
+impl Operation for ListProjectLinks {
+    const PATH: &'static str = "/project/list-all";
     /// By Project Id, then by Workspace Id.
     type Answer = Vec<Project>;
 }
@@ -140,7 +140,7 @@ impl Operation for MoveProject {
     type Answer = ProjectMoved;
 }
 
-/// Removes a Project's registration. Its Repository is left as it is.
+/// Removes a Project from its Workspace. Its Repository is left as it is.
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct RemoveProject {
     pub(crate) scope: Scope,
@@ -153,7 +153,8 @@ pub(crate) struct ProjectRemoved {
     pub(crate) project: Id,
     /// The Workspace that no longer links it.
     pub(crate) workspace: Id,
-    /// The Workspaces that still link it, by Workspace Id; none when that was its last link.
+    /// The Workspaces that still link it, by Workspace Id; none when that was its last
+    /// Project Link.
     pub(crate) other_workspaces: Vec<Id>,
 }
 

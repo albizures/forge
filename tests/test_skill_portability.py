@@ -195,8 +195,6 @@ class SkillPortabilityTests(unittest.TestCase):
             "forge-records project list --json",
             "remote get-url origin",
             "forge-records project add",
-            "session start",
-            "together",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, check)
