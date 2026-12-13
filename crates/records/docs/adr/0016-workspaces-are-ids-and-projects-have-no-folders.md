@@ -1,7 +1,8 @@
 # Workspaces are ids and Projects have no folders
 
-- **Status:** Accepted
+- **Status:** Accepted, superseded in part
 - **Date:** 2026-12-07
+- **Partially superseded by:** [ADR-017](0017-one-board-per-profile.md) for the Workspace, the Workspace Marker and the Checkout guard. "Projects have no folders" and "Records resolves no Project from the cwd" still stand; a Project is now named by a Project Id ([root ADR-0008](../../../../docs/adr/0008-project-ids-are-matched-across-tools-by-convention.md)).
 
 The old `forge` gave every Workspace a fixed filesystem root and every Project a registered folder inside it. The daemon resolved the caller's cwd against those paths, read git to check a Project's `origin`, and created Managed Worktrees for Tasks. Those facts only make sense on one machine, while a record system should work from any machine, and the worktree side now belongs to forge-workspaces, which shares only Workspace Ids and Project References with Records, by convention ([root ADR-0005](../../../../docs/adr/0005-workspace-ids-and-project-references-match-by-convention.md)). Records therefore drops Workspace roots and Project folders: a Workspace is only a Workspace Id, a Project is a Slug with an optional Remote URL that Records never checks, and the daemon never sees a cwd, reads git or touches the filesystem outside its own directory. Three decisions follow.
 
