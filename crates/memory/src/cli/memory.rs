@@ -7,8 +7,8 @@ use crate::{
     memory::{Body, State},
     paths::printable,
     wire::memory::{
-        AddMemory, ConfirmMemory, EditMemory, ListMemories, ListedMemory, Memory, RemoveMemory,
-        ScopeFilter, ShowMemories,
+        AddMemory, BodyEdit, ConfirmMemory, EditMemory, ListMemories, ListedMemory, Memory,
+        RemoveMemory, ScopeFilter, ShowMemories,
     },
 };
 use serde_json::json;
@@ -194,9 +194,12 @@ fn table(memories: &[ListedMemory]) -> String {
 
 pub(super) fn edit(args: EditArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     let body = if args.no_body || args.body.is_some() {
-        Some(body(args.body, caller)?.map_or_else(String::new, Body::into_string))
+        // A blank one is no Body either.
+        body(args.body, caller)?.map_or(BodyEdit::Remove, |body| {
+            BodyEdit::Replace(body.into_string())
+        })
     } else {
-        None
+        BodyEdit::Keep
     };
     let edited = caller.client()?.call(&EditMemory {
         id: args.id,

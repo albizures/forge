@@ -810,6 +810,21 @@ fn an_edit_of_text_and_scope_changes_both() {
     );
 }
 
+#[test]
+fn an_edit_to_a_blank_body_removes_it() {
+    let (_world, person) = world_at(&TestClock::new(), &[]);
+    let edit = ["edit", "1", "--json", "--body"];
+    let [by_flag, by_input] = [(" \n", ""), ("-", "\n\t\n")];
+    add(&person, "fact", &[]).ok();
+    for (body, input) in [by_flag, by_input] {
+        person.run(&["edit", "1", "--body", "detail"]).ok();
+        let edited = person.run_input(&[&edit[..], &[body]].concat(), input).ok();
+        let edited: Value = serde_json::from_str(&edited).unwrap();
+        assert_eq!(edited["previous"]["body"], "detail");
+        assert_eq!(edited["memory"]["body"], json!(null));
+    }
+}
+
 /// The text is whose it was, so the scope is all that such an edit changes.
 #[test]
 fn an_author_counts_only_when_the_text_changes() {

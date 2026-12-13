@@ -70,8 +70,10 @@ pub(super) fn edit(shared: &Shared, request: &EditMemory) -> Result<MemoryEdited
     let edit = Edit {
         summary: request.summary.as_deref().map(Summary::parse).transpose()?,
         body: match &request.body {
-            None => BodyEdit::Keep,
-            Some(body) => {
+            wire::BodyEdit::Keep => BodyEdit::Keep,
+            wire::BodyEdit::Remove => BodyEdit::Remove,
+            // A blank one is no Body, as when adding.
+            wire::BodyEdit::Replace(body) => {
                 Body::parse(body.clone().into_bytes())?.map_or(BodyEdit::Remove, BodyEdit::Replace)
             }
         },

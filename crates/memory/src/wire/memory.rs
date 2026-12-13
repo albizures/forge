@@ -89,12 +89,18 @@ impl Operation for ListMemories {
 pub(crate) struct EditMemory {
     pub(crate) id: i64,
     pub(crate) summary: Option<String>,
-    /// A blank one is no Body, as when adding, and so removes it.
-    pub(crate) body: Option<String>,
+    pub(crate) body: BodyEdit,
     /// The whole new Project Scope. Empty means everywhere.
     pub(crate) project_scope: Option<Vec<String>>,
     /// Who writes the new text. Without new text it says nothing.
     pub(crate) author: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub(crate) enum BodyEdit {
+    Keep,
+    Remove,
+    Replace(String),
 }
 
 /// Printed with `--json` as it is here.
