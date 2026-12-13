@@ -222,3 +222,19 @@ fn without_case(text: &str) -> String {
         .flat_map(char::to_lowercase)
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::State;
+    use clap::ValueEnum as _;
+
+    /// The printed state, the one in JSON and the one `list --state` takes are one word.
+    #[test]
+    fn every_state_is_printed_as_it_is_serialised_and_given() {
+        for state in State::value_variants() {
+            let text = state.text();
+            assert_eq!(serde_json::to_value(state).unwrap(), text);
+            assert_eq!(state.to_possible_value().unwrap().get_name(), text);
+        }
+    }
+}
