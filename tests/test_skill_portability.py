@@ -202,6 +202,36 @@ class SkillPortabilityTests(unittest.TestCase):
         pointer = section("forge-workspaces/SKILL.md", "## Drift check")
         self.assertIn("together", pointer)
         self.assertIn("session start", pointer)
+        self.assertIn("forge-memory", pointer)
+        self.assertIn("installed is not enough", " ".join(pointer.split()))
+
+    def test_drift_check_compares_each_other_tool_with_forge_workspaces_alone(self):
+        document = "forge-workspaces/DRIFT-CHECK.md"
+        self.assertIn("forge-memory project list --json", section(document, "## Gather"))
+        pairs = (SKILLS / document).read_text()
+        self.assertIn("Never compare forge-records with forge-memory", pairs)
+        rows = [
+            line for line in section(document, "## Compare").splitlines() if line.startswith("|")
+        ]
+        missing = [row for row in rows if "forge-memory project add <project-id>" in row]
+        self.assertEqual(len(missing), 1)
+        self.assertIn("| drift |", missing[0])
+        unlinked = [row for row in rows if "linked in no Workspace" in row]
+        self.assertEqual(len(unlinked), 1)
+        self.assertIn("forge-memory", unlinked[0])
+        self.assertIn("| note |", unlinked[0])
+        for row in rows:
+            if "remote_url" in row:
+                self.assertNotIn("forge-memory", row)
+        fix = section(document, "## Report and fix")
+        self.assertIn("forge-memory project add <project-id>", fix)
+        self.assertIn("Every other fix is the Operator's", fix)
+
+    def test_forge_workspaces_registers_in_each_tool_the_user_uses(self):
+        register = section("forge-workspaces/SKILL.md", "## Register a Project")
+        for tool in ("forge-workspaces", "forge-records", "forge-memory"):
+            with self.subTest(tool=tool):
+                self.assertIn(f"{tool} project add", register)
 
     def test_forge_memory_description_says_when_to_use_it_unasked(self):
         """An agent sees only the description until it opens the skill."""
