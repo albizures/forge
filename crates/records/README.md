@@ -124,7 +124,8 @@ With `--json`, `link` answers
 
 ### Choosing the Workspace
 
-Every command that works in a Workspace chooses it in the CLI, before it calls the daemon:
+The commands that open a Record by scope, `record list`, `ready`, `here` and the `project` commands
+work in one Workspace. They choose it in the CLI, before calling the daemon:
 
 1. `--workspace <id>`, given before or after the command's own arguments;
 2. else the Workspace of a Project Reference, `factory/forge`, given as a `--project`;
@@ -132,13 +133,17 @@ Every command that works in a Workspace chooses it in the CLI, before it calls t
 
 A `--workspace` and a Project Reference that name different Workspaces are refused with
 `workspace-conflict`. A marker always gives way to either. With none of the three, the command is
-refused with `workspace-selection-required` and a hint to run `workspace link`. A Record's id alone
-never selects a Workspace, so outside every linked folder `record show 42` needs `--workspace`.
-Choosing a Workspace is routing, not authentication: any caller can name any one.
+refused with `workspace-selection-required` and a hint to run `workspace link`. Choosing a
+Workspace is routing, not authentication: any caller can name any one.
+
+A Record's id is enough by itself, from any folder. Every command that names a Record, a Check or a
+Finding by id reads no marker, and refuses `--workspace` with `usage`. A Task or Grilling opened
+under a parent takes the parent's Workspace, in which a bare `--project` Slug is looked up.
 
 ```sh
 cd /tmp
-forge-records record show 42 --workspace factory
+forge-records record show 42
+forge-records record list --workspace factory
 forge-records record list --project factory/forge
 ```
 
@@ -195,7 +200,7 @@ Type and Project Scope that never change. It is Open, In Progress or Done.
 forge-records spec open --body 'Deliver the capability' --project forge
 forge-records task under-spec --body 'Implement the capability' --spec 42
 forge-records task open --body 'Standalone fix' --project forge
-forge-records task open --body 'Projectless research'
+forge-records task open --body 'Projectless research' --no-projects
 forge-records wayfinder open --body 'Discover the route' --project forge --project life-engine
 forge-records task under-wayfinder --body 'Explore options' --wayfinder 43 --project forge
 forge-records grilling open --body 'Choose the route' --wayfinder 43
@@ -206,12 +211,15 @@ forge-records task open --body - --project forge --generated-by 41
 ```
 
 - A Spec has exactly one Project. A Task under a Spec takes the Spec's.
-- A standalone Task has zero or one Project.
-- Wayfinders and Initiatives have any number of Projects, none included.
+- `task open`, `wayfinder open`, `initiative open` and `record open` need either `--project` or
+  `--no-projects`, never both, and fail with `usage` without: a Project Scope never changes, so a
+  forgotten flag would leave the Record Projectless for good. Where forge-workspaces is in use,
+  `forge-workspaces here` shows which Project the current folder belongs to.
+- A standalone Task has at most one Project. Wayfinders, Initiatives and generic Records take
+  `--project` as often as needed.
 - A Task under a Wayfinder selects one of its Projects, inferred when it has only one; a
   Projectless Wayfinder's Task is Projectless. A Grilling inherits its Wayfinder's whole scope, or
   selects a nonempty part of it with `--project`.
-- A generic Record needs `--project` at least once, or `--no-projects`.
 - `--body -` reads the Body from standard input. `--generated-by` records where the Record came
   from, and may be repeated.
 - Research, prototypes and reviews are Tasks too; say which in the Body.
@@ -230,13 +238,17 @@ With `--json`, opening, `record show` and the lifecycle commands answer with the
 ```sh
 forge-records record show 44
 forge-records record list --project forge --status open --type task
+forge-records record list --no-projects
 forge-records record edit 44 --body 'Standalone fix, with a test'
 forge-records record comment 44 --message 'Reproduced on main' --author operator
 forge-records record comments 44
 forge-records record updates 44
 ```
 
-- `record list` lists the selected Workspace's Records, newest first. `--status` takes `open`,
+- `record list` lists the selected Workspace's Records, newest first. `--project` keeps those
+  whose Project Scope includes one Project, and `--no-projects` the Projectless ones; with
+  neither, both are listed. An unregistered Project is refused with `project-not-found`, so that a
+  typo never reads as no work. `--status` takes `open`,
   `in-progress` or `done`; `--type` takes `generic`, `spec`, `task`, `wayfinder`, `grilling` or
   `initiative`.
 - A Body can be edited until the Record is Done, and again after it is reopened.
@@ -263,7 +275,7 @@ forge-records record unrelate 42 --kind initiative --to 40
 - `child-of` nests generic Records under a generic Record or a Task of the same scope. A child has
   one parent. A Task's or Grilling's parent is chosen when it is opened, and never changes.
 - `initiative` attaches a Spec or Wayfinder to one Initiative. It nests and orders nothing.
-- No Relationship crosses Workspaces.
+- No Relationship crosses Workspaces (`cross-workspace-record`).
 
 ### Lifecycle
 
@@ -314,14 +326,16 @@ forge-records record finding list 44 --open
 
 ```sh
 forge-records ready
-forge-records ready --planning --include-hitl --blocked
+forge-records ready --project forge
+forge-records ready --no-projects --planning --include-hitl --blocked
 ```
 
 `ready` lists the Open Tasks that `record start` would accept, newest first: every Record they wait
 for is Done and their parent Spec, if any, is not Open. `--planning` adds Specs, Wayfinders and
-Initiatives, `--include-hitl` adds Grillings, and `--blocked` adds what may not start yet. With
-`--json` each entry holds the Record, its unfinished prerequisites in `blocked_by` and its Open
-parent Spec, or `null`, in `open_parent_spec`. Nothing is ever started for you.
+Initiatives, `--include-hitl` adds Grillings, and `--blocked` adds what may not start yet.
+`--project` and `--no-projects` filter by Project Scope as in `record list`. With `--json` each
+entry holds the Record, its unfinished prerequisites in `blocked_by` and its Open parent Spec, or
+`null`, in `open_parent_spec`. Nothing is ever started for you.
 
 ## Checkout
 
@@ -337,10 +351,7 @@ forge-records checkout clear 44
 ```
 
 - `checkout set <task> [<path>]` takes the current directory when no path is given. The path must
-  be an existing directory (else `invalid-folder`) below a Workspace Marker naming the Task's
-  Workspace: below none it is `checkout-unlinked`, below another Workspace's
-  `checkout-other-workspace`. The Task's id decides the Workspace, so neither command takes
-  `--workspace`.
+  be an existing directory (else `invalid-folder`), and is stored with links resolved.
 - The Machine is this host's short name in lowercase unless `--machine` names another.
 - Setting the Checkout the Task already has changes nothing (`"changed":false`). Another one is
   refused with `checkout-exists`, unless `--replace` is given.
@@ -389,7 +400,7 @@ The failure words are stable, and skills may test for them:
 | `project-not-found` | 1 | the Workspace has no Project with this Slug |
 | `project-in-use` | 1 | `project remove` of a Project in some Record's Project Scope |
 | `invalid-project-reference` | 1 | a Project is neither a Slug nor `<workspace>/<slug>` |
-| `record-not-found` | 1 | the selected Workspace has no Record with this id |
+| `record-not-found` | 1 | no Record has this id |
 | `invalid-body` | 1 | the Body is blank |
 | `unreadable-body` | 1 | `--body -` could not read standard input |
 | `invalid-record-type` | 1 | the Record Type is none there is, or not one this command opens |
@@ -430,8 +441,6 @@ The failure words are stable, and skills may test for them:
 | `checkout-not-task` | 1 | a Checkout for a Record that is no Task |
 | `record-done` | 1 | a Checkout change on a Done Task |
 | `checkout-exists` | 1 | `checkout set` of another Checkout without `--replace` |
-| `checkout-unlinked` | 1 | the Checkout's folder is below no Workspace Marker |
-| `checkout-other-workspace` | 1 | the Checkout's folder is below a marker of another Workspace |
 | `invalid-machine` | 1 | the Machine is blank |
 | `invalid-path` | 1 | the Checkout's path is not absolute |
 | `storage` | 1 | the daemon could not use its database, such as on a full disk |
@@ -660,8 +669,8 @@ hand: delete any `records.sqlite3.new`, then copy the backup the restore chose, 
   registered in one Tool and not the other, or under another id, is noticed by neither.
 - **Choosing a Workspace is routing, not authentication.** Every process of the user who owns the
   socket can read and change every Workspace's Records, and a stated author is only a claim.
-- **A Checkout is what the caller said.** Nothing checks later that its folder still exists, or
-  that its Machine is named right.
+- **A Checkout is what the caller said.** Nothing checks that its folder has to do with the Task,
+  later that it still exists, or that its Machine is named right.
 - **Records are never deleted.** A Workspace or Project that a Record names stays registered.
 - **A rollback across a migration loses every change since it. Losing the disk loses them all.**
 - Linux only. forgeup does not run elsewhere, and on other platforms the program reports

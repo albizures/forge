@@ -54,7 +54,7 @@ fn the_old_prerequisite_kinds_are_refused_with_a_pointer_to_waits_for() {
         for method in ["record_relate", "record_unrelate"] {
             let error = world.rpc(
                 method,
-                json!({"workspace": "test", "from_id": waiting.parse::<u64>().unwrap(),
+                json!({"from_id": waiting.parse::<u64>().unwrap(),
                         "to_id": prerequisite.parse::<u64>().unwrap(), "kind": kind}),
             );
             assert!(error.to_string().contains("waits-for"), "{kind}: {error}");

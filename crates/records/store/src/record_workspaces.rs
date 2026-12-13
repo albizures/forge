@@ -98,7 +98,7 @@ pub(super) fn same_workspace(
 pub(super) fn cross_workspace() -> RegistrationError {
     RegistrationError::new(
         "cross-workspace-record",
-        "Record and relationship participants must belong to the selected Workspace",
+        "a Record, its Projects and the Records it relates to must all belong to one Workspace",
     )
 }
 

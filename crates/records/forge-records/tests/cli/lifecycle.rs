@@ -108,7 +108,13 @@ fn done_needs_a_resolution_from_open_and_is_refused_only_by_unfinished_children(
         world.spec("Spec"),
         grilling,
         wayfinder,
-        world.open(&["initiative", "open", "--body", "Initiative"]),
+        world.open(&[
+            "initiative",
+            "open",
+            "--body",
+            "Initiative",
+            "--no-projects",
+        ]),
     ] {
         let done = world.json(&["record", "done", &opened, "--message", "Not needed"]);
         assert_eq!(done["status"], "done", "{done}");
@@ -263,7 +269,7 @@ fn force_and_execution_mode_are_gone_from_the_cli_and_the_rpc() {
     let id: u64 = task.parse().unwrap();
     let error = world.rpc(
         "record_done",
-        json!({"workspace": "test", "id": id, "completion_resolution": "x", "force": true}),
+        json!({"id": id, "completion_resolution": "x", "force": true}),
     );
     let jsonrpsee::core::client::Error::Call(error) = error else {
         panic!("{error}");

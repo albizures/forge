@@ -2,6 +2,7 @@
 //! supervisor can observe.
 #![cfg(unix)]
 
+mod by_id;
 mod checkout;
 mod contract;
 mod daemon_never_starts_work;
@@ -16,6 +17,7 @@ mod record_notes;
 mod recursive_help;
 mod restore;
 mod running_daemon;
+mod scope;
 mod storage;
 mod support;
 mod transport;

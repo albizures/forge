@@ -16,6 +16,7 @@ pub use forge_records_app::findings::{
 pub use forge_records_app::is_valid_id;
 pub use workspace_request::*;
 
+pub use forge_records_app::ScopeFilter;
 use forge_records_app::{
     Added, Project, Record, RecordComment, RecordRelationshipKind, RecordStatus, RecordUpdate,
     RecordUpdateKind, RegistrationError,
@@ -49,6 +50,9 @@ pub trait ProjectApi {
         request: WorkspaceRequest<ProjectRemoveRequest>,
     ) -> RpcResult<ProjectRemoved>;
 }
+/// Records. A request that opens a Record by scope, or lists Records, names its Workspace. One that
+/// names a Record, a Check or a Finding by id names none: the id is enough, and a Record opened
+/// under a parent takes the parent's Workspace.
 #[rpc(client, server, namespace = "record")]
 pub trait RecordApi {
     #[method(name = "openInitiative")]
@@ -70,34 +74,19 @@ pub trait RecordApi {
         request: WorkspaceRequest<OpenSpecRequest>,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "checkAdd")]
-    async fn check_add(&self, request: WorkspaceRequest<CheckAddRequest>) -> RpcResult<Check>;
+    async fn check_add(&self, request: CheckAddRequest) -> RpcResult<Check>;
     #[method(name = "checkDelete")]
-    async fn check_delete(&self, request: WorkspaceRequest<NoteIdRequest>) -> RpcResult<Check>;
+    async fn check_delete(&self, request: NoteIdRequest) -> RpcResult<Check>;
     #[method(name = "checkList")]
-    async fn check_list(
-        &self,
-        request: WorkspaceRequest<CheckListRequest>,
-    ) -> RpcResult<Vec<Check>>;
+    async fn check_list(&self, request: CheckListRequest) -> RpcResult<Vec<Check>>;
     #[method(name = "findingRaise")]
-    async fn finding_raise(
-        &self,
-        request: WorkspaceRequest<FindingRaiseRequest>,
-    ) -> RpcResult<Finding>;
+    async fn finding_raise(&self, request: FindingRaiseRequest) -> RpcResult<Finding>;
     #[method(name = "findingResolve")]
-    async fn finding_resolve(
-        &self,
-        request: WorkspaceRequest<FindingChangeRequest>,
-    ) -> RpcResult<Finding>;
+    async fn finding_resolve(&self, request: FindingChangeRequest) -> RpcResult<Finding>;
     #[method(name = "findingReopen")]
-    async fn finding_reopen(
-        &self,
-        request: WorkspaceRequest<FindingChangeRequest>,
-    ) -> RpcResult<Finding>;
+    async fn finding_reopen(&self, request: FindingChangeRequest) -> RpcResult<Finding>;
     #[method(name = "findingList")]
-    async fn finding_list(
-        &self,
-        request: WorkspaceRequest<FindingListRequest>,
-    ) -> RpcResult<Vec<Finding>>;
+    async fn finding_list(&self, request: FindingListRequest) -> RpcResult<Vec<Finding>>;
     #[method(name = "openTask")]
     async fn open_task(
         &self,
@@ -111,68 +100,45 @@ pub trait RecordApi {
     #[method(name = "openTaskUnderSpec")]
     async fn open_task_under_spec(
         &self,
-        request: WorkspaceRequest<OpenTaskUnderSpecRequest>,
+        request: OpenTaskUnderSpecRequest,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "openTaskUnderWayfinder")]
     async fn open_task_under_wayfinder(
         &self,
-        request: WorkspaceRequest<OpenTaskUnderWayfinderRequest>,
+        request: OpenTaskUnderWayfinderRequest,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "openGrillingUnderWayfinder")]
     async fn open_grilling_under_wayfinder(
         &self,
-        request: WorkspaceRequest<OpenGrillingUnderWayfinderRequest>,
+        request: OpenGrillingUnderWayfinderRequest,
     ) -> RpcResult<RecordResponse>;
     #[method(name = "show")]
-    async fn show(&self, request: WorkspaceRequest<RecordIdRequest>) -> RpcResult<RecordResponse>;
+    async fn show(&self, request: RecordIdRequest) -> RpcResult<RecordResponse>;
     #[method(name = "list")]
     async fn list(
         &self,
         request: WorkspaceRequest<ListRecordsRequest>,
     ) -> RpcResult<ListRecordsResponse>;
     #[method(name = "edit")]
-    async fn edit(&self, request: WorkspaceRequest<EditRecordRequest>)
-    -> RpcResult<RecordResponse>;
+    async fn edit(&self, request: EditRecordRequest) -> RpcResult<RecordResponse>;
     #[method(name = "start")]
-    async fn start(&self, request: WorkspaceRequest<RecordIdRequest>) -> RpcResult<RecordResponse>;
+    async fn start(&self, request: RecordIdRequest) -> RpcResult<RecordResponse>;
     #[method(name = "done")]
-    async fn done(&self, request: WorkspaceRequest<DoneRecordRequest>)
-    -> RpcResult<RecordResponse>;
+    async fn done(&self, request: DoneRecordRequest) -> RpcResult<RecordResponse>;
     #[method(name = "reopen")]
-    async fn reopen(
-        &self,
-        request: WorkspaceRequest<ReopenRecordRequest>,
-    ) -> RpcResult<RecordResponse>;
+    async fn reopen(&self, request: ReopenRecordRequest) -> RpcResult<RecordResponse>;
     #[method(name = "relate")]
-    async fn relate(
-        &self,
-        request: WorkspaceRequest<RelateRecordRequest>,
-    ) -> RpcResult<RecordResponse>;
+    async fn relate(&self, request: RelateRecordRequest) -> RpcResult<RecordResponse>;
     #[method(name = "unrelate")]
-    async fn unrelate(
-        &self,
-        request: WorkspaceRequest<RelateRecordRequest>,
-    ) -> RpcResult<RecordResponse>;
+    async fn unrelate(&self, request: RelateRecordRequest) -> RpcResult<RecordResponse>;
     #[method(name = "updates")]
-    async fn updates(
-        &self,
-        request: WorkspaceRequest<RecordIdRequest>,
-    ) -> RpcResult<ListRecordUpdatesResponse>;
+    async fn updates(&self, request: RecordIdRequest) -> RpcResult<ListRecordUpdatesResponse>;
     #[method(name = "comment")]
-    async fn comment(
-        &self,
-        request: WorkspaceRequest<AddRecordCommentRequest>,
-    ) -> RpcResult<RecordCommentResponse>;
+    async fn comment(&self, request: AddRecordCommentRequest) -> RpcResult<RecordCommentResponse>;
     #[method(name = "comments")]
-    async fn comments(
-        &self,
-        request: WorkspaceRequest<RecordIdRequest>,
-    ) -> RpcResult<ListRecordCommentsResponse>;
+    async fn comments(&self, request: RecordIdRequest) -> RpcResult<ListRecordCommentsResponse>;
     #[method(name = "commentDelete")]
-    async fn comment_delete(
-        &self,
-        request: WorkspaceRequest<DeleteRecordCommentRequest>,
-    ) -> RpcResult<()>;
+    async fn comment_delete(&self, request: DeleteRecordCommentRequest) -> RpcResult<()>;
 }
 
 /// Adds a Check to any Record.
@@ -348,12 +314,14 @@ pub struct ProjectScopeRequest {
     pub project_slugs: Vec<String>,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct RecordIdRequest {
     pub id: u64,
 }
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 pub struct ReadyRecordsRequest {
+    pub scope: Option<ScopeFilter>,
     pub planning: bool,
     pub include_hitl: bool,
     pub blocked: bool,
@@ -371,11 +339,11 @@ pub struct ReadyRecordsResponse {
     pub records: Vec<ReadyRecordResponse>,
 }
 
-/// Optional Record discovery filters. Both filters combine with AND.
+/// Optional Record discovery filters, which combine with AND.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ListRecordsRequest {
-    pub project_slug: Option<String>,
+    pub scope: Option<ScopeFilter>,
     pub status: Option<String>,
     pub record_type: Option<String>,
 }
@@ -389,12 +357,14 @@ pub struct ListRecordUpdatesResponse {
     pub updates: Vec<RecordUpdateResponse>,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct AddRecordCommentRequest {
     pub record_id: u64,
     pub body: String,
     pub author: Option<String>,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct DeleteRecordCommentRequest {
     pub record_id: u64,
     pub comment_id: u64,
@@ -558,6 +528,7 @@ fn record_status_name(status: RecordStatus) -> String {
     .into()
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct EditRecordRequest {
     pub id: u64,
     pub body: String,
@@ -580,6 +551,7 @@ pub struct ReopenRecordRequest {
 /// `waits-for` is the only prerequisite kind; `builds-on`, `depends-on` and
 /// `ordering-only-depends-on` are refused with an error naming `waits-for`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct RelateRecordRequest {
     pub from_id: u64,
     pub to_id: u64,

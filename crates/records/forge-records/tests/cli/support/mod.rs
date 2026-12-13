@@ -303,8 +303,19 @@ pub fn arg(path: &Path) -> &str {
     path.to_str().unwrap()
 }
 
+/// The `--workspace test` a command needs when it opens Records by scope, lists them or manages
+/// Projects. Every other one names a Record by id, or a parent, and takes none.
+fn workspace_for(args: &[&str]) -> &'static [&'static str] {
+    match args {
+        ["ready" | "project", ..]
+        | ["record", "open" | "list", ..]
+        | ["task" | "spec" | "wayfinder" | "initiative", "open", ..] => &["--workspace", "test"],
+        _ => &[],
+    }
+}
+
 /// A Workspace `test` with one Project `test/api`, served by a daemon and driven by the real CLI
-/// with `--workspace test --json`.
+/// from a folder with no Workspace Marker.
 pub struct Board {
     pub world: World,
     caller: Caller,
@@ -327,20 +338,21 @@ impl Board {
         &self.caller
     }
 
-    /// Runs a command with `--workspace test --json`.
+    /// Runs a command in the Workspace with `--json`.
     pub fn forge(&self, args: &[&str]) -> Output {
         self.caller
             .command(args)
-            .args(["--workspace", "test", "--json"])
+            .args(workspace_for(args))
+            .arg("--json")
             .output()
             .unwrap()
     }
 
-    /// Runs a command with `--workspace test`, for its output for people.
+    /// Runs a command in the Workspace, for its output for people.
     pub fn human(&self, args: &[&str]) -> Output {
         self.caller
             .command(args)
-            .args(["--workspace", "test"])
+            .args(workspace_for(args))
             .output()
             .unwrap()
     }

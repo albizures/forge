@@ -113,7 +113,7 @@ impl Application {
     /// Add a Check to any Record, at any status.
     ///
     /// # Errors
-    /// Rejects invalid input, a Record outside the Workspace or storage failures.
+    /// Rejects invalid input, a missing Record or storage failures.
     pub fn add_check(&self, record: u64, input: &NewCheck) -> Result<Check, RegistrationError> {
         input.validate()?;
         self.records.add_check(record, input)
@@ -130,7 +130,7 @@ impl Application {
     /// A Record's Checks, newest first.
     ///
     /// # Errors
-    /// Rejects a Record outside the Workspace or storage failures.
+    /// Rejects a missing Record or storage failures.
     pub fn list_checks(&self, record: u64) -> Result<Vec<Check>, RegistrationError> {
         self.records.list_checks(record)
     }

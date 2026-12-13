@@ -24,7 +24,10 @@ pub use failure::{Failure, NEEDS_OPERATOR, REFUSED, UNAVAILABLE, UNKNOWN, USAGE}
 pub use forge_records_rpc::{Build, PROTOCOL};
 pub use limits::Limits;
 
-use clap::{CommandFactory, FromArgMatches, error::ErrorKind};
+use clap::{
+    CommandFactory, FromArgMatches,
+    error::{ContextKind, ContextValue, ErrorKind},
+};
 use commands::{Cli, Command};
 use paths::Env;
 use record_selection::RecordEndpoint;
@@ -73,6 +76,17 @@ pub(crate) struct Caller<'a> {
 impl Caller<'_> {
     fn client(&self) -> Result<Client, Failure> {
         Client::new(self.env, self.limits, self.build)
+    }
+
+    /// The client for a command that names a Record, a Check or a Finding by id, which is enough:
+    /// it takes no `--workspace` and reads no marker.
+    fn by_id(&self) -> Result<Client, Failure> {
+        if self.workspace.is_some() {
+            return Err(Failure::usage(
+                "this command takes no --workspace: it names a Record, Check or Finding by its id, which is enough from any folder.",
+            ));
+        }
+        self.client()
     }
 
     /// Chooses the Workspace for a command naming `projects`, each a Project Reference or a
@@ -250,8 +264,25 @@ fn parse(args: Vec<String>, build: &Build) -> Result<Parsed, Failure> {
         })
 }
 
+/// What to do about a command that opens a Record and was told no Project Scope.
+const SCOPE_ADVICE: &str = "Name the Project with --project: where forge-workspaces is in use, `forge-workspaces here` shows the one the current folder belongs to. Pass --no-projects only for work outside every Project; a Record's Project Scope never changes.";
+
+/// Whether the arguments lack the choice between `--project` and `--no-projects`.
+fn misses_scope(error: &clap::Error) -> bool {
+    let Some(ContextValue::Strings(missing)) = error.get(ContextKind::InvalidArg) else {
+        return false;
+    };
+    error.kind() == ErrorKind::MissingRequiredArgument
+        && missing
+            .iter()
+            .any(|argument| argument.contains("--no-projects"))
+}
+
 fn usage(error: &clap::Error) -> Failure {
     let text = error.to_string();
-    let text = text.strip_prefix("error: ").unwrap_or(&text);
-    Failure::usage(text.trim_end())
+    let text = text.strip_prefix("error: ").unwrap_or(&text).trim_end();
+    if misses_scope(error) {
+        return Failure::usage(format!("{text}\n\n{SCOPE_ADVICE}"));
+    }
+    Failure::usage(text)
 }

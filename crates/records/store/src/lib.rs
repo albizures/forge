@@ -9,7 +9,7 @@ use std::{
 use forge_records_app::{
     NewRecord, NewTypedRecord, Record, RecordComment, RecordCommentId, RecordListFilter,
     RecordRelationship, RecordRelationshipKind, RecordRepository, RecordStatus, RecordType,
-    RecordUpdate, RecordUpdateId, RecordUpdateKind, RegistrationError,
+    RecordUpdate, RecordUpdateId, RecordUpdateKind, RegistrationError, ScopeFilter,
     checkout::{Checkout, CheckoutChange, CheckoutChanged},
 };
 use rusqlite::{Connection, ErrorCode, params};
@@ -446,7 +446,12 @@ impl RecordRepository for SqliteStore {
             .connection
             .lock()
             .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        if let Some(project) = &filter.project_slug {
+        let (project, projectless) = match &filter.scope {
+            None => (None, false),
+            Some(ScopeFilter::Project(project)) => (Some(project), false),
+            Some(ScopeFilter::NoProjects) => (None, true),
+        };
+        if let Some(project) = project {
             record_workspaces::creation_workspace(
                 &connection,
                 self.record_workspace.as_deref(),
@@ -457,9 +462,10 @@ impl RecordRepository for SqliteStore {
             "SELECT record.id FROM records record
              WHERE (?1 IS NULL OR record.workspace_id = ?1)
                AND (?2 IS NULL OR EXISTS(SELECT 1 FROM record_projects scope WHERE scope.record_id = record.id AND scope.workspace_id || '/' || scope.project_slug = ?2))
-               AND (?3 IS NULL OR record.status = ?3)
+               AND (NOT ?3 OR NOT EXISTS(SELECT 1 FROM record_projects scope WHERE scope.record_id = record.id))
+               AND (?4 IS NULL OR record.status = ?4)
              ORDER BY record.id DESC"
-        ).map_err(storage_error)?.query_map(params![self.record_workspace, filter.project_slug, filter.status.map(status_name)], |row| row.get::<_, i64>(0))
+        ).map_err(storage_error)?.query_map(params![self.record_workspace, project, projectless, filter.status.map(status_name)], |row| row.get::<_, i64>(0))
             .map_err(storage_error)?.collect::<Result<Vec<_>, _>>().map_err(storage_error)?;
         let records = ids
             .into_iter()
@@ -1359,6 +1365,7 @@ mod tests {
     use forge_records_app::{
         NewRecord, NewTypedRecord, Project, ProjectRepository, Record, RecordListFilter,
         RecordRelationshipKind, RecordRepository, RecordStatus, RecordType, RecordUpdateKind,
+        ScopeFilter,
     };
     fn project(slug: &str) -> Project {
         Project {
@@ -1638,7 +1645,7 @@ mod tests {
         assert_eq!(
             store
                 .list_records(&RecordListFilter {
-                    project_slug: Some("test/alpha".into()),
+                    scope: Some(ScopeFilter::Project("test/alpha".into())),
                     status: None,
                     record_type: None,
                 })
@@ -1651,7 +1658,7 @@ mod tests {
         assert_eq!(
             store
                 .list_records(&RecordListFilter {
-                    project_slug: None,
+                    scope: None,
                     status: Some(RecordStatus::Open),
                     record_type: None,
                 })
@@ -1932,7 +1939,7 @@ mod tests {
         assert_eq!(
             store
                 .list_records(&RecordListFilter {
-                    project_slug: None,
+                    scope: None,
                     status: None,
                     record_type: Some(RecordType::Task),
                 })
@@ -1949,7 +1956,7 @@ mod tests {
         assert_eq!(
             store
                 .list_records(&RecordListFilter {
-                    project_slug: None,
+                    scope: None,
                     status: None,
                     record_type: None,
                 })
@@ -2079,7 +2086,7 @@ mod tests {
         assert_eq!(
             store
                 .list_records(&RecordListFilter {
-                    project_slug: None,
+                    scope: None,
                     status: None,
                     record_type: Some(RecordType::Grilling),
                 })

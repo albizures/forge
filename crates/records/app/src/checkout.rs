@@ -19,8 +19,6 @@ pub struct CheckoutChange {
     pub to: Option<Checkout>,
     /// Whether a different Checkout may be replaced.
     pub replace: bool,
-    /// For a set, the Workspace of the Workspace Marker above the path, which must be the Task's.
-    pub marker_workspace: Option<String>,
 }
 
 /// A Task after a Checkout change, and whether anything changed.
@@ -31,12 +29,12 @@ pub struct CheckoutChanged {
 }
 
 impl CheckoutChange {
-    /// Whether `record` should change, by the rules a Checkout keeps: Tasks only, in the
-    /// Workspace of the marker, while Open or In Progress; the same value again changes nothing;
+    /// Whether `record` should change, by the rules a Checkout keeps: Tasks only,
+    /// while Open or In Progress; the same value again changes nothing;
     /// a different value needs `replace`; clearing nothing changes nothing.
     ///
     /// # Errors
-    /// `checkout-not-task`, `checkout-other-workspace`, `record-done` or `checkout-exists`.
+    /// `checkout-not-task`, `record-done` or `checkout-exists`.
     pub fn applies_to(&self, record: &Record) -> Result<bool, RegistrationError> {
         let id = record.id;
         if record.record_type != RecordType::Task {
@@ -45,19 +43,6 @@ impl CheckoutChange {
                 format!(
                     "Record {id} is a {} Record; only a Task holds a Checkout",
                     record.record_type.as_str()
-                ),
-            ));
-        }
-        if let Some(marker) = self
-            .marker_workspace
-            .as_deref()
-            .filter(|marker| *marker != record.workspace_id)
-        {
-            return Err(RegistrationError::new(
-                "checkout-other-workspace",
-                format!(
-                    "the path is linked to Workspace {marker}, but Task {id} belongs to Workspace {}",
-                    record.workspace_id
                 ),
             ));
         }

@@ -35,7 +35,7 @@ fn a_mismatch_is_version_mismatch_and_names_both_builds_and_the_older_one() {
         world.start_build(named("bbbbbbbbbbbb", theirs));
         // Each would be refused for another reason if anything were checked before the protocol.
         for args in [
-            &["record", "show", "999", "--workspace", "missing"][..],
+            &["record", "show", "999"][..],
             &["workspace", "list"],
             &["daemon", "status"],
         ] {

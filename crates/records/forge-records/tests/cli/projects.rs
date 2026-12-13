@@ -227,22 +227,14 @@ fn remove_is_refused_while_a_record_has_the_project_in_its_scope() {
         "one",
     ]);
     let id = task["id"].to_string();
-    caller.json(&[
-        "record",
-        "done",
-        &id,
-        "--message",
-        "Done",
-        "--workspace",
-        "one",
-    ]);
+    caller.json(&["record", "done", &id, "--message", "Done"]);
     let message = caller
         .run(&["project", "remove", "api", "--workspace", "one"])
         .refused(1, "project-in-use");
     assert!(message.contains(&format!("Record {id}")), "{message}");
     // Nothing was removed, and the Record keeps its Project.
     assert_eq!(
-        caller.json(&["record", "show", &id, "--workspace", "one"])["project_scope"]["project_slugs"],
+        caller.json(&["record", "show", &id])["project_scope"]["project_slugs"],
         json!(["one/api"])
     );
     caller.json(&["project", "edit", "one/api", "--clear-remote-url"]);
@@ -264,7 +256,7 @@ fn a_bare_project_is_in_the_selected_workspace_and_never_found_from_the_cwd() {
         .run(&["record", "open", "--body", "No Project"])
         .refused(2, "usage");
     assert_eq!(
-        inside.json(&["task", "open", "--body", "No Project"])["project_scope"]["project_slugs"],
+        inside.json(&["task", "open", "--body", "No Project", "--no-projects"])["project_scope"]["project_slugs"],
         json!([])
     );
     let open = |caller: &Caller, args: &[&str]| -> Value {
