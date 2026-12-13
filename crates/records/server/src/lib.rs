@@ -22,7 +22,7 @@ use forge_records_rpc::{
     OpenWayfinderRequest, ProjectAddRequest, ProjectAddedResponse, ProjectApiServer,
     ProjectEditRequest, ProjectListRequest, ProjectListResponse, ProjectRemoveRequest,
     ProjectRemoved, ProjectResponse, RecordApiServer, RecordIdRequest, RecordResponse,
-    RelateRecordRequest, WorkspaceRequest,
+    RelateRecordRequest, ScopeFilter, WorkspaceRequest,
 };
 use forge_records_store::SqliteStore;
 use jsonrpsee::core::{RpcResult, async_trait};
@@ -151,10 +151,15 @@ impl RecordApiServer for Service {
     ) -> RpcResult<forge_records_rpc::ReadyRecordsResponse> {
         let forge_records_rpc::WorkspaceRequest {
             workspace,
-            payload: request,
+            payload: mut request,
         } = request;
-        self.record_application(&workspace, &mut [])?
-            .ready_records(request.planning, request.include_hitl, request.blocked)
+        self.record_application(&workspace, filtered_project(&mut request.scope))?
+            .ready_records(
+                request.scope,
+                request.planning,
+                request.include_hitl,
+                request.blocked,
+            )
             .map(|records| forge_records_rpc::ReadyRecordsResponse {
                 records: records
                     .into_iter()
@@ -337,7 +342,7 @@ impl RecordApiServer for Service {
             payload: mut request,
         } = request;
         let application =
-            self.record_application(&workspace, request.project_slug.as_mut_slice())?;
+            self.record_application(&workspace, filtered_project(&mut request.scope))?;
         let status = request.status.as_deref().map(record_status).transpose()?;
         let record_type = request
             .record_type
@@ -345,7 +350,7 @@ impl RecordApiServer for Service {
             .map(record_type)
             .transpose()?;
         let records = application
-            .list_records(request.project_slug, status, record_type)
+            .list_records(request.scope, status, record_type)
             .map_err(rpc_error)?;
         let records = records
             .into_iter()
@@ -529,6 +534,14 @@ impl Service {
                 .reference();
         }
         Ok(application)
+    }
+}
+
+/// The Project a filter names, if it names one.
+fn filtered_project(scope: &mut Option<ScopeFilter>) -> &mut [String] {
+    match scope {
+        Some(ScopeFilter::Project(project)) => std::slice::from_mut(project),
+        Some(ScopeFilter::NoProjects) | None => &mut [],
     }
 }
 

@@ -277,9 +277,9 @@ fn workspace_beats_the_marker_and_a_project_reference_names_its_own_workspace() 
     let workspace_of = |args: &[&str]| {
         inside.json(&[&["task", "open", "--body", "x"], args].concat())["workspace_id"].clone()
     };
-    assert_eq!(workspace_of(&[]), "a");
+    assert_eq!(workspace_of(&["--no-projects"]), "a");
     assert_eq!(workspace_of(&["--project", "x"]), "a");
-    assert_eq!(workspace_of(&["--workspace", "b"]), "b");
+    assert_eq!(workspace_of(&["--no-projects", "--workspace", "b"]), "b");
     assert_eq!(workspace_of(&["--project", "b/x"]), "b");
     assert_eq!(
         inside.json(&["project", "list", "--workspace", "b"])["projects"][0]["reference"],

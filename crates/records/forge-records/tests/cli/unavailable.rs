@@ -10,7 +10,15 @@ use std::{
 /// Commands that need the daemon.
 const COMMANDS: [&[&str]; 5] = [
     &["record", "show", "1", "--workspace", "test"],
-    &["task", "open", "--body", "Work", "--workspace", "test"],
+    &[
+        "task",
+        "open",
+        "--body",
+        "Work",
+        "--no-projects",
+        "--workspace",
+        "test",
+    ],
     &["workspace", "list"],
     &["project", "list", "--workspace", "test"],
     &["daemon", "status"],
@@ -112,6 +120,7 @@ fn a_connection_closed_before_the_answer_says_the_operation_may_have_completed()
                 "open",
                 "--body",
                 "Once",
+                "--no-projects",
                 "--workspace",
                 "test",
                 "--json",

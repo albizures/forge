@@ -195,7 +195,7 @@ Type and Project Scope that never change. It is Open, In Progress or Done.
 forge-records spec open --body 'Deliver the capability' --project forge
 forge-records task under-spec --body 'Implement the capability' --spec 42
 forge-records task open --body 'Standalone fix' --project forge
-forge-records task open --body 'Projectless research'
+forge-records task open --body 'Projectless research' --no-projects
 forge-records wayfinder open --body 'Discover the route' --project forge --project life-engine
 forge-records task under-wayfinder --body 'Explore options' --wayfinder 43 --project forge
 forge-records grilling open --body 'Choose the route' --wayfinder 43
@@ -206,12 +206,15 @@ forge-records task open --body - --project forge --generated-by 41
 ```
 
 - A Spec has exactly one Project. A Task under a Spec takes the Spec's.
-- A standalone Task has zero or one Project.
-- Wayfinders and Initiatives have any number of Projects, none included.
+- `task open`, `wayfinder open`, `initiative open` and `record open` need either `--project` or
+  `--no-projects`, never both, and fail with `usage` without: a Project Scope never changes, so a
+  forgotten flag would leave the Record Projectless for good. Where forge-workspaces is in use,
+  `forge-workspaces here` shows which Project the current folder belongs to.
+- A standalone Task has at most one Project. Wayfinders, Initiatives and generic Records take
+  `--project` as often as needed.
 - A Task under a Wayfinder selects one of its Projects, inferred when it has only one; a
   Projectless Wayfinder's Task is Projectless. A Grilling inherits its Wayfinder's whole scope, or
   selects a nonempty part of it with `--project`.
-- A generic Record needs `--project` at least once, or `--no-projects`.
 - `--body -` reads the Body from standard input. `--generated-by` records where the Record came
   from, and may be repeated.
 - Research, prototypes and reviews are Tasks too; say which in the Body.
@@ -230,13 +233,17 @@ With `--json`, opening, `record show` and the lifecycle commands answer with the
 ```sh
 forge-records record show 44
 forge-records record list --project forge --status open --type task
+forge-records record list --no-projects
 forge-records record edit 44 --body 'Standalone fix, with a test'
 forge-records record comment 44 --message 'Reproduced on main' --author operator
 forge-records record comments 44
 forge-records record updates 44
 ```
 
-- `record list` lists the selected Workspace's Records, newest first. `--status` takes `open`,
+- `record list` lists the selected Workspace's Records, newest first. `--project` keeps those
+  whose Project Scope includes one Project, and `--no-projects` the Projectless ones; with
+  neither, both are listed. An unregistered Project is refused with `project-not-found`, so that a
+  typo never reads as no work. `--status` takes `open`,
   `in-progress` or `done`; `--type` takes `generic`, `spec`, `task`, `wayfinder`, `grilling` or
   `initiative`.
 - A Body can be edited until the Record is Done, and again after it is reopened.
@@ -314,14 +321,16 @@ forge-records record finding list 44 --open
 
 ```sh
 forge-records ready
-forge-records ready --planning --include-hitl --blocked
+forge-records ready --project forge
+forge-records ready --no-projects --planning --include-hitl --blocked
 ```
 
 `ready` lists the Open Tasks that `record start` would accept, newest first: every Record they wait
 for is Done and their parent Spec, if any, is not Open. `--planning` adds Specs, Wayfinders and
-Initiatives, `--include-hitl` adds Grillings, and `--blocked` adds what may not start yet. With
-`--json` each entry holds the Record, its unfinished prerequisites in `blocked_by` and its Open
-parent Spec, or `null`, in `open_parent_spec`. Nothing is ever started for you.
+Initiatives, `--include-hitl` adds Grillings, and `--blocked` adds what may not start yet.
+`--project` and `--no-projects` filter by Project Scope as in `record list`. With `--json` each
+entry holds the Record, its unfinished prerequisites in `blocked_by` and its Open parent Spec, or
+`null`, in `open_parent_spec`. Nothing is ever started for you.
 
 ## Checkout
 

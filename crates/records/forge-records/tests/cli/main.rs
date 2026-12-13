@@ -16,6 +16,7 @@ mod record_notes;
 mod recursive_help;
 mod restore;
 mod running_daemon;
+mod scope;
 mod storage;
 mod support;
 mod transport;

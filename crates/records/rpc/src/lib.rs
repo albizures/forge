@@ -16,6 +16,7 @@ pub use forge_records_app::findings::{
 pub use forge_records_app::is_valid_id;
 pub use workspace_request::*;
 
+pub use forge_records_app::ScopeFilter;
 use forge_records_app::{
     Added, Project, Record, RecordComment, RecordRelationshipKind, RecordStatus, RecordUpdate,
     RecordUpdateKind, RegistrationError,
@@ -354,6 +355,7 @@ pub struct RecordIdRequest {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default)]
 pub struct ReadyRecordsRequest {
+    pub scope: Option<ScopeFilter>,
     pub planning: bool,
     pub include_hitl: bool,
     pub blocked: bool,
@@ -371,11 +373,11 @@ pub struct ReadyRecordsResponse {
     pub records: Vec<ReadyRecordResponse>,
 }
 
-/// Optional Record discovery filters. Both filters combine with AND.
+/// Optional Record discovery filters, which combine with AND.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ListRecordsRequest {
-    pub project_slug: Option<String>,
+    pub scope: Option<ScopeFilter>,
     pub status: Option<String>,
     pub record_type: Option<String>,
 }

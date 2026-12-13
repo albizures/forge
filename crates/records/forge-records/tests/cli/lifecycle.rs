@@ -108,7 +108,13 @@ fn done_needs_a_resolution_from_open_and_is_refused_only_by_unfinished_children(
         world.spec("Spec"),
         grilling,
         wayfinder,
-        world.open(&["initiative", "open", "--body", "Initiative"]),
+        world.open(&[
+            "initiative",
+            "open",
+            "--body",
+            "Initiative",
+            "--no-projects",
+        ]),
     ] {
         let done = world.json(&["record", "done", &opened, "--message", "Not needed"]);
         assert_eq!(done["status"], "done", "{done}");

@@ -13,6 +13,7 @@ mod projects;
 pub use projects::{Project, ProjectReference, ProjectRepository};
 mod record_planning;
 pub use record_planning::{Readiness, RecordReadiness};
+use serde::{Deserialize, Serialize};
 
 /// The initial lifecycle status of a Record.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -142,10 +143,20 @@ pub struct NewTypedRecord {
     pub generated_by_ids: Vec<u64>,
 }
 
+/// Which Records a listing keeps, by their Project Scope.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScopeFilter {
+    /// Only Records whose Project Scope includes this Project.
+    Project(String),
+    /// Only Projectless Records: those with an empty Project Scope.
+    NoProjects,
+}
+
 /// Optional discovery constraints for Records.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RecordListFilter {
-    pub project_slug: Option<String>,
+    pub scope: Option<ScopeFilter>,
     pub status: Option<RecordStatus>,
     pub record_type: Option<RecordType>,
 }
@@ -702,12 +713,12 @@ impl Application {
     /// Returns a user-facing error when storage fails.
     pub fn list_records(
         &self,
-        project_slug: Option<String>,
+        scope: Option<ScopeFilter>,
         status: Option<RecordStatus>,
         record_type: Option<RecordType>,
     ) -> Result<Vec<Record>, RegistrationError> {
         self.records.list_records(&RecordListFilter {
-            project_slug,
+            scope,
             status,
             record_type,
         })
@@ -1191,11 +1202,10 @@ mod tests {
                 .unwrap()
                 .iter()
                 .filter(|record| {
-                    filter
-                        .project_slug
-                        .as_ref()
-                        .is_none_or(|slug| record.project_slugs.contains(slug))
-                        && filter.status.is_none_or(|status| record.status == status)
+                    filter.scope.as_ref().is_none_or(|scope| match scope {
+                        ScopeFilter::Project(slug) => record.project_slugs.contains(slug),
+                        ScopeFilter::NoProjects => record.project_slugs.is_empty(),
+                    }) && filter.status.is_none_or(|status| record.status == status)
                         && filter
                             .record_type
                             .is_none_or(|record_type| record.record_type == record_type)
@@ -1646,7 +1656,7 @@ mod tests {
         app.start_record(beta.id).unwrap();
 
         assert_eq!(
-            app.list_records(Some("alpha".into()), None, None)
+            app.list_records(Some(ScopeFilter::Project("alpha".into())), None, None)
                 .unwrap()
                 .into_iter()
                 .map(|record| record.id)

@@ -35,7 +35,7 @@ Its `projects` lists the selected Workspace's Project References, such as `facto
 - `workspace-selection-required`: nothing selects a Workspace. Ask which one is meant; linking folders is the Operator's.
 - forge-records never finds a Project from the current folder, not even inside a Repository or a Managed Worktree. Pass `--project` wherever Project Scope matters, and confirm the Project first. If it isn't among `projects`, ask; don't register it.
 
-Creation commands take their Project or parent explicitly; `here` supplies neither. Use a Projectless Task or a generic Record with `--no-projects` only for work deliberately outside every Project. The kinds:
+Creation commands take their Project or parent explicitly; `here` supplies neither. `task open`, `wayfinder open`, `initiative open` and `record open` require `--project` or `--no-projects`, since a Project Scope never changes. Use `--no-projects` only for work deliberately outside every Project. The kinds:
 
 - Spec: exactly one Project; may parent Tasks. While Open it is a draft and its Tasks cannot start. Tasks can be added while it is Open or In Progress, not once Done.
 - Initiative: coordinates work in a Workspace, with zero or more Projects; Specs and Wayfinders attach to it without becoming children.
@@ -90,11 +90,11 @@ When whoever gave you the work wants to review it first, leave the Task In Progr
 `ready` lists exactly the Open Records that `start` would accept: every direct prerequisite is Done and the parent Spec is not Open. It does not follow chains, and it starts nothing.
 
 ```sh
-forge-records ready --json
-forge-records ready --blocked --json
+forge-records ready --project forge --json
+forge-records ready --project forge --blocked --json
 ```
 
-Add `--planning` for Specs, Wayfinders and Initiatives, `--include-hitl` for Grillings, and `--blocked` for what can't start yet. `record list --status open` is an inventory, not a readiness guarantee.
+`--project` keeps the Records whose Project Scope includes that Project, and `--no-projects` the Projectless ones; `record list` takes the same two flags. With neither, nothing is filtered out. Add `--planning` for Specs, Wayfinders and Initiatives, `--include-hitl` for Grillings, and `--blocked` for what can't start yet. `record list --project forge --status open` is an inventory, not a readiness guarantee.
 
 ## Checks and Findings
 

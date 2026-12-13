@@ -36,7 +36,14 @@ fn waits_for_round_trips_cli_rpc_and_human_inspection() {
     json(run(&["workspace", "add", "one", "--json"]));
     json(run(&["workspace", "link", "one", "--json"]));
     let open = || {
-        json(run(&["task", "open", "--body", "work", "--json"]))["id"]
+        json(run(&[
+            "task",
+            "open",
+            "--body",
+            "work",
+            "--no-projects",
+            "--json",
+        ]))["id"]
             .as_u64()
             .unwrap()
             .to_string()
@@ -133,6 +140,7 @@ fn record_commands_and_rpc_are_confined_by_explicit_or_marker_selection() {
             "open",
             "--body",
             "local map",
+            "--no-projects",
             "--workspace",
             "one",
             "--json",
@@ -143,7 +151,14 @@ fn record_commands_and_rpc_are_confined_by_explicit_or_marker_selection() {
     assert_eq!(map["project_scope"]["project_slugs"], serde_json::json!([]));
     let map_id = map["id"].to_string();
     let initiative = json(run(
-        &["initiative", "open", "--body", "local initiative", "--json"],
+        &[
+            "initiative",
+            "open",
+            "--body",
+            "local initiative",
+            "--no-projects",
+            "--json",
+        ],
         &one,
     ));
     let initiative_id = initiative["id"].to_string();
@@ -166,6 +181,7 @@ fn record_commands_and_rpc_are_confined_by_explicit_or_marker_selection() {
             "open",
             "--body",
             "foreign initiative",
+            "--no-projects",
             "--json",
         ],
         &two,
@@ -228,7 +244,14 @@ fn record_commands_and_rpc_are_confined_by_explicit_or_marker_selection() {
         &one,
     ));
     let foreign_task = json(run(
-        &["task", "open", "--body", "foreign task", "--json"],
+        &[
+            "task",
+            "open",
+            "--body",
+            "foreign task",
+            "--no-projects",
+            "--json",
+        ],
         &two,
     ));
     let foreign_task_id = foreign_task["id"].to_string();
@@ -383,7 +406,10 @@ fn record_commands_and_rpc_are_confined_by_explicit_or_marker_selection() {
     rejected(run(&["record", "show", &task_id], outside));
     rejected(run(&["record", "list"], outside));
     rejected(run(&["ready"], outside));
-    rejected(run(&["task", "open", "--body", "unselected"], outside));
+    rejected(run(
+        &["task", "open", "--body", "unselected", "--no-projects"],
+        outside,
+    ));
     let selected = json(run(
         &["record", "show", &task_id, "--workspace", "one", "--json"],
         &two,

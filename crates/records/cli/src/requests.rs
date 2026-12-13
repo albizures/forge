@@ -9,7 +9,7 @@ use forge_records_rpc::{
     ListRecordCommentsResponse, ListRecordUpdatesResponse, ListRecordsRequest, ListRecordsResponse,
     OpenGrillingUnderWayfinderRequest, OpenRecordRequest, OpenSpecRequest, OpenTaskRequest,
     OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest, OpenWayfinderRequest,
-    ProjectScopeRequest, RecordIdRequest, RecordResponse, RelateRecordRequest,
+    ProjectScopeRequest, RecordIdRequest, RecordResponse, RelateRecordRequest, ScopeFilter,
 };
 
 /// Opens a generic Record through the daemon.
@@ -64,12 +64,14 @@ pub(crate) async fn request_open_initiative(
 /// Returns selection, endpoint or validation errors.
 pub(crate) async fn request_ready_records(
     endpoint: &RecordEndpoint,
+    scope: Option<ScopeFilter>,
     planning: bool,
     include_hitl: bool,
     blocked: bool,
 ) -> Result<forge_records_rpc::ReadyRecordsResponse, Failure> {
     record_client(endpoint)
         .ready(forge_records_rpc::ReadyRecordsRequest {
+            scope,
             planning,
             include_hitl,
             blocked,
@@ -215,13 +217,13 @@ pub(crate) async fn request_open_grilling_under_wayfinder(
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_list_records(
     endpoint: &RecordEndpoint,
-    project_slug: Option<String>,
+    scope: Option<ScopeFilter>,
     status: Option<String>,
     record_type: Option<String>,
 ) -> Result<ListRecordsResponse, Failure> {
     record_client(endpoint)
         .list(ListRecordsRequest {
-            project_slug,
+            scope,
             status,
             record_type,
         })

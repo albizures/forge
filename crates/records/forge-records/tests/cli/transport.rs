@@ -114,7 +114,15 @@ fn a_stopped_daemon_leaves_no_socket_and_keeps_its_records() {
     let mut world = World::new();
     let person = world.person();
     person.json(&["workspace", "add", "factory"]);
-    let task = person.json(&["task", "open", "--body", "Kept", "--workspace", "factory"]);
+    let task = person.json(&[
+        "task",
+        "open",
+        "--body",
+        "Kept",
+        "--no-projects",
+        "--workspace",
+        "factory",
+    ]);
     world.stop();
     assert!(!world.socket().exists());
     world.start();

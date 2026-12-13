@@ -41,10 +41,10 @@ impl Checkouts {
     /// Opens a Record of this type in `workspace`, returning its id.
     fn open(&self, record_type: &str, workspace: &str) -> String {
         let args: &[&str] = match record_type {
-            "task" => &["task", "open", "--body", "Work"],
+            "task" => &["task", "open", "--body", "Work", "--no-projects"],
             "spec" => &["spec", "open", "--body", "Plan", "--project", "x"],
-            "wayfinder" => &["wayfinder", "open", "--body", "Map"],
-            "initiative" => &["initiative", "open", "--body", "Aim"],
+            "wayfinder" => &["wayfinder", "open", "--body", "Map", "--no-projects"],
+            "initiative" => &["initiative", "open", "--body", "Aim", "--no-projects"],
             "generic" => &["record", "open", "--body", "Note", "--no-projects"],
             _ => unreachable!(),
         };

@@ -42,7 +42,7 @@ impl Drop for Fixture {
 }
 fn all() -> RecordListFilter {
     RecordListFilter {
-        project_slug: None,
+        scope: None,
         status: None,
         record_type: None,
     }
@@ -487,11 +487,15 @@ fn readiness_and_planning_remain_local_without_dispatch_configuration() {
     let other = two.open_task("other Workspace", None).unwrap();
     one.relate_records(task.id, decision.id, RecordRelationshipKind::WaitsFor)
         .unwrap();
-    assert!(one.ready_records(false, false, false).unwrap().is_empty());
-    let blocked = one.ready_records(false, false, true).unwrap();
+    assert!(
+        one.ready_records(None, false, false, false)
+            .unwrap()
+            .is_empty()
+    );
+    let blocked = one.ready_records(None, false, false, true).unwrap();
     assert_eq!(blocked[0].record.id, task.id);
     assert_eq!(blocked[0].readiness.blocked_by, [decision.id]);
-    let planning = one.ready_records(true, true, false).unwrap();
+    let planning = one.ready_records(None, true, true, false).unwrap();
     assert_eq!(
         planning
             .iter()
@@ -503,11 +507,15 @@ fn readiness_and_planning_remain_local_without_dispatch_configuration() {
     one.start_record(decision.id).unwrap();
     one.done_record(decision.id, Some("decided")).unwrap();
     assert_eq!(
-        one.ready_records(false, false, false).unwrap()[0].record.id,
+        one.ready_records(None, false, false, false).unwrap()[0]
+            .record
+            .id,
         task.id
     );
     assert_eq!(
-        two.ready_records(false, false, false).unwrap()[0].record.id,
+        two.ready_records(None, false, false, false).unwrap()[0]
+            .record
+            .id,
         other.id
     );
 }

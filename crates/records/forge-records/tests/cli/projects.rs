@@ -264,7 +264,7 @@ fn a_bare_project_is_in_the_selected_workspace_and_never_found_from_the_cwd() {
         .run(&["record", "open", "--body", "No Project"])
         .refused(2, "usage");
     assert_eq!(
-        inside.json(&["task", "open", "--body", "No Project"])["project_scope"]["project_slugs"],
+        inside.json(&["task", "open", "--body", "No Project", "--no-projects"])["project_scope"]["project_slugs"],
         json!([])
     );
     let open = |caller: &Caller, args: &[&str]| -> Value {
