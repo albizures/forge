@@ -108,7 +108,7 @@ fn inside_a_root_another_workspace_is_refused() {
 }
 
 #[test]
-fn outside_every_root_a_reference_or_workspace_is_required() {
+fn outside_every_root_a_reference_or_workspace_names_the_workspace() {
     let two = Two::new();
     let outside = two.outside();
     assert_eq!(
@@ -127,26 +127,8 @@ fn outside_every_root_a_reference_or_workspace_is_required() {
         "factory"
     );
 
-    let work = two.world.root().join("work");
-    let ran = outside.run(&["project", "info", "forge"]);
-    assert_eq!(
-        ran.refused(1, "no-workspace"),
-        format!(
-            "{} is inside no Workspace Root, so the Slug forge needs its Workspace: give a \
-             Project Reference <workspace-id>/forge or --workspace <workspace-id>.\n\
-             hint: forge-workspaces workspace list\n",
-            arg(&work)
-        )
-    );
-    let message = outside
-        .run(&["project", "list", "--json"])
-        .refused_json(1, "no-workspace");
-    assert!(message.contains("--workspace <workspace-id>"), "{message}");
     // A Project is added from outside the same way.
     let repository = repository(&two.lab.join("new"));
-    outside
-        .run(&["project", "add", "new", arg(&repository), "--json"])
-        .refused_json(1, "no-workspace");
     outside
         .run(&["project", "add", "lab/new", arg(&repository)])
         .ok();
@@ -156,6 +138,222 @@ fn outside_every_root_a_reference_or_workspace_is_required() {
     outside
         .run(&["project", "list", "--workspace", "_bad", "--json"])
         .refused_json(1, "invalid-id");
+}
+
+/// Every command that names a Project, whether it reads or writes.
+const NAMING_FORGE: [&[&str]; 11] = [
+    &["project", "info", "forge"],
+    &["project", "edit", "forge", "--clear-setup-hook"],
+    &["project", "move", "forge", "forge"],
+    &["worktree", "create", "forge", "t9", "--branch", "t9"],
+    &["worktree", "recover", "forge", "t9"],
+    &["worktree", "info", "forge", "t9"],
+    &["worktree", "list", "--project", "forge"],
+    &["worktree", "remove", "forge", "t9"],
+    &["worktree", "remove", "forge", "t9", "--force"],
+    &["worktree", "doctor", "--project", "forge"],
+    &["project", "remove", "forge"],
+];
+
+#[test]
+fn outside_every_root_a_project_of_one_workspace_is_enough() {
+    let two = Two::new();
+    repository(&two.lab.join("engine"));
+    let in_lab = two.world.person().in_directory(&two.lab);
+    in_lab.run(&["project", "add", "engine", "engine"]).ok();
+    let outside = two.outside();
+
+    assert_eq!(
+        reference(&outside, &["project", "info", "engine"]),
+        "lab/engine"
+    );
+    let edited = ["project", "edit", "engine", "--setup-hook", "true"];
+    assert_eq!(reference(&outside, &edited), "lab/engine");
+    let created = outside
+        .run(&[
+            "worktree", "create", "engine", "t1", "--branch", "t1", "--base", "main", "--json",
+        ])
+        .ok();
+    let created: Value = serde_json::from_str(&created).unwrap();
+    // Its Setup Hook ran, and its success reached the same Project.
+    assert_eq!(created["worktree"]["state"], "ready", "{created}");
+    assert_eq!(
+        created["worktree"]["path"],
+        arg(&two.lab.join(".forge-workspaces/engine/t1"))
+    );
+    assert_eq!(
+        outside.json(&["worktree", "info", "engine", "t1"])["worktree"]["project"],
+        "lab/engine"
+    );
+    let listed = outside.json(&["worktree", "list", "--project", "engine"]);
+    assert_eq!(listed["workspace"], "lab");
+    assert_eq!(listed["worktrees"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        outside.json(&["worktree", "doctor", "--project", "engine"]),
+        json!({"workspace": "lab", "findings": []})
+    );
+    outside
+        .run(&["worktree", "recover", "engine", "t1", "--json"])
+        .refused_json(1, "worktree-exists");
+    outside
+        .run(&["worktree", "remove", "engine", "t1", "--force"])
+        .ok();
+    repository(&two.lab.join("tools/engine"));
+    let moved = outside.json(&[
+        "project",
+        "move",
+        "engine",
+        arg(&two.lab.join("tools/engine")),
+    ]);
+    assert_eq!(moved["project"]["repository"], "tools/engine");
+    outside.run(&["project", "remove", "engine"]).ok();
+    in_lab
+        .run(&["project", "info", "engine", "--json"])
+        .refused_json(1, "unknown-project");
+}
+
+#[test]
+fn outside_every_root_a_project_of_several_workspaces_needs_one_named() {
+    let two = Two::new();
+    // A Workspace without the Project is no candidate.
+    two.world.workspace("other");
+    let outside = two.outside();
+    let ran = outside.run(&["project", "info", "forge"]);
+    assert_eq!(
+        ran.refused(1, "ambiguous-workspace"),
+        format!(
+            "{} is inside no Workspace Root, and several Workspaces have the Project forge: \
+             factory, lab. Choose one with --workspace <workspace-id>.\n\
+             hint: forge-workspaces workspace list\n",
+            arg(&two.world.root().join("work"))
+        )
+    );
+    for args in NAMING_FORGE {
+        let message = outside
+            .run(&[args, &["--json"]].concat())
+            .refused_json(1, "ambiguous-workspace");
+        assert!(message.contains("factory, lab"), "{args:?}: {message}");
+    }
+    // Nothing was removed or chosen, and naming either one selects it.
+    for workspace in ["factory", "lab"] {
+        let listed = outside.json(&[
+            "worktree",
+            "list",
+            "--project",
+            "forge",
+            "--workspace",
+            workspace,
+        ]);
+        assert_eq!(listed, json!({"workspace": workspace, "worktrees": []}));
+        let checked = outside.json(&[
+            "worktree",
+            "doctor",
+            "--project",
+            "forge",
+            "--workspace",
+            workspace,
+        ]);
+        assert_eq!(checked, json!({"workspace": workspace, "findings": []}));
+    }
+    // With one of them gone, the other is the only one.
+    outside
+        .run(&["project", "remove", "forge", "--workspace", "factory"])
+        .ok();
+    assert_eq!(
+        reference(&outside, &["project", "info", "forge"]),
+        "lab/forge"
+    );
+}
+
+#[test]
+fn outside_every_root_a_project_of_no_workspace_is_unknown() {
+    let world = World::new();
+    let root = world.workspace("factory");
+    let outside = world.person();
+    assert_eq!(
+        outside
+            .run(&["project", "info", "forge"])
+            .refused(1, "unknown-project"),
+        "no Workspace on this machine has a Project forge.\n\
+         hint: forge-workspaces workspace list\n"
+    );
+    for args in NAMING_FORGE {
+        outside
+            .run(&[args, &["--json"]].concat())
+            .refused_json(1, "unknown-project");
+    }
+    // Nor does the Workspace named with --workspace have it, whatever others do.
+    let lab = world.workspace("lab");
+    repository(&lab.join("forge"));
+    outside
+        .run(&[
+            "project",
+            "add",
+            "forge",
+            arg(&lab.join("forge")),
+            "--workspace",
+            "lab",
+        ])
+        .ok();
+    for args in NAMING_FORGE {
+        let message = outside
+            .run(&[args, &["--workspace", "factory", "--json"]].concat())
+            .refused_json(1, "unknown-project");
+        assert_eq!(
+            message, "Workspace factory has no Project forge.",
+            "{args:?}"
+        );
+    }
+    // Inside a root, only its own Workspace's Projects count, and others are not named.
+    let inside = world.person().in_directory(&root);
+    for args in NAMING_FORGE {
+        let message = inside
+            .run(&[args, &["--json"]].concat())
+            .refused_json(1, "unknown-project");
+        assert_eq!(
+            message, "Workspace factory has no Project forge.",
+            "{args:?}"
+        );
+        inside
+            .run(&[args, &["--workspace", "lab", "--json"]].concat())
+            .refused_json(1, "other-workspace");
+    }
+    assert_eq!(
+        reference(&outside, &["project", "info", "forge"]),
+        "lab/forge"
+    );
+}
+
+#[test]
+fn outside_every_root_what_names_no_project_needs_its_workspace() {
+    // Even when one Workspace is all there is.
+    let world = World::new();
+    let root = world.workspace("factory");
+    let forge = repository(&root.join("forge"));
+    let outside = world.person();
+    let add = ["project", "add", "forge", arg(&forge)];
+    let expected = format!(
+        "{} is inside no Workspace Root, so the Workspace must be named: give --workspace \
+         <workspace-id>.\nhint: forge-workspaces workspace list\n",
+        arg(&world.root().join("work"))
+    );
+    for args in [
+        &add[..],
+        &["project", "list"],
+        &["worktree", "list"],
+        &["worktree", "doctor"],
+    ] {
+        assert_eq!(
+            outside.run(args).refused(1, "no-workspace"),
+            expected,
+            "{args:?}"
+        );
+        outside
+            .run(&[args, &["--workspace", "factory"]].concat())
+            .ok();
+    }
+    // Adding one that a Workspace has already is no exception.
+    assert_eq!(outside.run(&add).refused(1, "no-workspace"), expected);
 }
 
 #[test]

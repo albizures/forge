@@ -59,7 +59,8 @@ struct Cli {
     /// Print the result, or the failure, as one JSON object on standard output
     #[arg(long, global = true)]
     json: bool,
-    /// Select this Workspace. Inside a Workspace Root only its own Workspace can be named
+    /// Select this Workspace. Inside a Workspace Root only its own Workspace can be named. Outside
+    /// every root, a Project that only one Workspace has needs none
     #[arg(long, global = true, value_name = "WORKSPACE-ID")]
     workspace: Option<String>,
     #[command(subcommand)]

@@ -148,7 +148,7 @@ fn apart(transaction: &Transaction<'_>, id: Option<&Id>, root: &str) -> Result<(
     Ok(())
 }
 
-fn all(transaction: &Transaction<'_>) -> Result<Vec<Workspace>, Abort> {
+pub(super) fn all(transaction: &Transaction<'_>) -> Result<Vec<Workspace>, Abort> {
     let mut statement = transaction.prepare("SELECT id, root FROM workspaces ORDER BY id")?;
     let rows = statement.query_map([], row)?;
     Ok(rows.collect::<Result<_, _>>()?)
