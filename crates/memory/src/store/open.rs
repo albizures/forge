@@ -131,6 +131,8 @@ fn configure(connection: &Connection) -> rusqlite::Result<()> {
     connection.pragma_update(None, "synchronous", "FULL")?;
     // What is removed or replaced is overwritten in the file, not only forgotten.
     connection.pragma_update(None, "secure_delete", true)?;
+    // A rewrite of the database makes a copy first. It stays out of the directory for temporary files.
+    connection.pragma_update(None, "temp_store", "MEMORY")?;
     connection.pragma_update(None, "foreign_keys", true)
 }
 
@@ -158,6 +160,8 @@ mod tests {
         assert_eq!(setting("synchronous"), "2");
         assert_eq!(setting("foreign_keys"), "1");
         assert_eq!(setting("secure_delete"), "1");
+        // 2 is MEMORY.
+        assert_eq!(setting("temp_store"), "2");
         let busy: u32 = connection
             .query_row("SELECT timeout FROM pragma_busy_timeout", [], |row| {
                 row.get(0)

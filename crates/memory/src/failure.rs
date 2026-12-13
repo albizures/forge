@@ -20,6 +20,8 @@ pub enum Word {
     InvalidId,
     /// No Project is registered with this id.
     UnknownProject,
+    /// A Memory's Project Scope names the Project.
+    ProjectHasMemories,
     /// No Memory has this id.
     UnknownMemory,
     /// Another Memory has this Summary.
@@ -53,6 +55,7 @@ impl Word {
             Self::Refused
             | Self::InvalidId
             | Self::UnknownProject
+            | Self::ProjectHasMemories
             | Self::UnknownMemory
             | Self::MemoryExists
             | Self::InvalidSummary
@@ -74,6 +77,7 @@ impl Word {
             Self::Usage => "usage",
             Self::InvalidId => "invalid-id",
             Self::UnknownProject => "unknown-project",
+            Self::ProjectHasMemories => "project-has-memories",
             Self::UnknownMemory => "unknown-memory",
             Self::MemoryExists => "memory-exists",
             Self::InvalidSummary => "invalid-summary",
@@ -136,11 +140,12 @@ impl std::error::Error for Failure {}
 mod tests {
     use super::Word;
 
-    const EVERY_WORD: [Word; 15] = [
+    const EVERY_WORD: [Word; 16] = [
         Word::Refused,
         Word::Usage,
         Word::InvalidId,
         Word::UnknownProject,
+        Word::ProjectHasMemories,
         Word::UnknownMemory,
         Word::MemoryExists,
         Word::InvalidSummary,

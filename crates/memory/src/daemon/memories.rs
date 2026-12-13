@@ -1,4 +1,4 @@
-//! Adding Memories, and showing, listing, editing and confirming them.
+//! Adding Memories, and showing, listing, editing, confirming and removing them.
 use super::Shared;
 use crate::{
     failure::Failure,
@@ -6,7 +6,7 @@ use crate::{
     memory::{Author, Body, BodyEdit, Edit, Memory, NewMemory, Summary},
     wire::memory::{
         self as wire, AddMemory, ConfirmMemory, Described, EditMemory, ListMemories, ListedMemory,
-        MemoryEdited, ScopeFilter, ShowMemories,
+        MemoryEdited, RemoveMemory, ScopeFilter, ShowMemories,
     },
 };
 use std::collections::BTreeSet;
@@ -98,6 +98,13 @@ pub(super) fn confirm(shared: &Shared, request: &ConfirmMemory) -> Result<wire::
         .confirm_memory(request.id, author.as_ref(), now)?;
     tracing::info!(memory = confirmed.id, "memory confirmed");
     Ok(whole(confirmed, now))
+}
+
+pub(super) fn remove(shared: &Shared, request: &RemoveMemory) -> Result<wire::Memory, Failure> {
+    let now = shared.clock.now()?;
+    let removed = shared.store.remove_memory(request.id)?;
+    tracing::info!(memory = removed.id, "memory removed");
+    Ok(whole(removed, now))
 }
 
 /// A Project Scope as a caller gave it. Naming a Project twice counts once.

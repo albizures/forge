@@ -1,4 +1,4 @@
-//! Adding Memories, and showing, listing and confirming them.
+//! Adding Memories, and showing, listing, editing, confirming and removing them.
 use super::Operation;
 use crate::{
     ids::ProjectId,
@@ -119,5 +119,16 @@ pub(crate) struct ConfirmMemory {
 
 impl Operation for ConfirmMemory {
     const PATH: &'static str = "/confirm";
+    type Answer = Memory;
+}
+
+/// Deletes a Memory, and answers with what it was.
+#[derive(Deserialize, Serialize)]
+pub(crate) struct RemoveMemory {
+    pub(crate) id: i64,
+}
+
+impl Operation for RemoveMemory {
+    const PATH: &'static str = "/remove";
     type Answer = Memory;
 }

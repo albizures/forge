@@ -42,7 +42,8 @@ fn help_is_not_a_failure_and_names_forge_memory() {
         "{help}"
     );
     for command in [
-        "add", "show", "list", "edit", "confirm", "project", "daemon", "contract", "--json",
+        "add", "show", "list", "edit", "confirm", "remove", "project", "daemon", "contract",
+        "--json",
     ] {
         assert!(help.contains(command), "{command}: {help}");
     }
@@ -84,6 +85,7 @@ fn every_command_accepts_json_before_or_after_its_name() {
     person.json(&["list"]);
     person.json(&["edit", "1", "--no-body"]);
     person.json(&["confirm", "1"]);
+    person.json(&["remove", "1"]);
     person.json(&["project", "add", "factory"]);
     person.json(&["project", "remove", "factory"]);
     person.json(&["daemon", "status"]);

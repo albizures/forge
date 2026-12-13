@@ -1,4 +1,4 @@
-//! Adding Memories, and showing, listing and confirming them.
+//! Adding Memories, and showing, listing, editing, confirming and removing them.
 use crate::support::{Caller, NOW, Ran, TestClock, World};
 use serde_json::{Value, json};
 use std::{ffi::OsStr, os::unix::ffi::OsStrExt, time::Duration};
@@ -1049,4 +1049,113 @@ fn new_text_restarts_the_30_days_and_a_new_scope_does_not() {
     let edited = person.json(&["edit", "1", "--summary", "new"]);
     assert_eq!(edited["previous"]["state"], "stale");
     assert_eq!(edited["memory"]["state"], "unconfirmed");
+}
+
+#[test]
+fn a_removed_memory_is_printed_whole_and_its_id_is_not_used_again() {
+    let clock = TestClock::new();
+    let (mut world, person) = world_at(&clock, &["forge"]);
+    add(&person, "first", &[]).ok();
+    person
+        .run(&[
+            "add",
+            "--summary",
+            "second",
+            "--body",
+            "detail\n",
+            "--project",
+            "forge",
+            "--author",
+            "claude",
+        ])
+        .ok();
+    let second = person.json(&["confirm", "2", "--author", "codex"])["memory"].clone();
+    assert_eq!(person.json(&["remove", "2"]), json!({"removed": second}));
+    for command in ["show", "remove"] {
+        assert_eq!(
+            person.run(&[command, "2"]).refused(1, "unknown-memory"),
+            "there is no Memory 2. It may have been removed.\n"
+        );
+    }
+    let first = person.run(&["show", "1"]).ok();
+    assert_eq!(
+        person.run(&["remove", "1"]).ok(),
+        format!("removed Memory 1. It was:\n{first}")
+    );
+    assert_eq!(listed(&person, &[]), [] as [i64; 0]);
+    for args in [&["remove"][..], &["remove", "1", "2"]] {
+        person.run(args).refused(2, "usage");
+    }
+
+    // Not even by the same text, after a restart.
+    world.stop();
+    world.start_at(clock.clock());
+    let added: Value = serde_json::from_str(&add(&person, "second", &[]).ok()).unwrap();
+    assert_eq!(added["memory"]["id"], 3);
+    assert_eq!(added["memory"]["confirmations"], json!([]));
+}
+
+/// Every byte of every file in the daemon's directory, while the daemon runs.
+fn stored(world: &World) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut directories = vec![world.daemon_directory()];
+    while let Some(directory) = directories.pop() {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let entry = entry.unwrap();
+            let kind = entry.file_type().unwrap();
+            if kind.is_dir() {
+                directories.push(entry.path());
+            } else if kind.is_file() {
+                bytes.extend(std::fs::read(entry.path()).unwrap());
+            }
+        }
+    }
+    bytes
+}
+
+/// Which of these texts some file of the live store holds.
+fn kept<'a>(world: &World, texts: &'a [String]) -> Vec<&'a str> {
+    let stored = stored(world);
+    let held = |text: &&String| {
+        stored
+            .windows(text.len())
+            .any(|bytes| bytes == text.as_bytes())
+    };
+    texts.iter().filter(held).map(String::as_str).collect()
+}
+
+/// Among other Memories, of sizes that make the database move text between its pages: it then leaves
+/// copies behind that `secure_delete` alone does not overwrite.
+#[test]
+fn removed_and_replaced_text_is_in_no_file_of_the_live_store() {
+    let mark = |number: usize, field: &str| format!("<{field}{number:02}>");
+    let count = 20;
+    for (summaries, bodies, longest) in [(118, 3901, 1500), (40, 414, 1500), (59, 2603, 700)] {
+        let (world, person) = world_at(&TestClock::new(), &[]);
+        for number in 0..count {
+            let summary = mark(number, "s") + &"s".repeat(number * summaries % 190);
+            let body = mark(number, "b") + &"b".repeat(number * bodies % longest);
+            let author = mark(number, "a");
+            add(&person, &summary, &["--body", &body, "--author", &author]).ok();
+            let (id, author) = ((number + 1).to_string(), mark(number, "c"));
+            person.run(&["confirm", &id, "--author", &author]).ok();
+        }
+        let mut gone = Vec::new();
+        for step in 0..count {
+            // Every one of them, in an order unlike the one they were added in.
+            let number = step * 23 % count;
+            let marks = ["s", "b", "a", "c"].map(|field| mark(number, field));
+            assert_eq!(kept(&world, &marks), marks);
+            let id = (number + 1).to_string();
+            if step % 2 == 0 {
+                let (summary, body) = (format!("new {number}"), "new ".repeat(number * 6));
+                let text = ["--summary", &summary, "--body", &body];
+                person.run(&[&["edit", &id], &text[..]].concat()).ok();
+            } else {
+                person.run(&["remove", &id]).ok();
+            }
+            gone.extend(marks);
+            assert_eq!(kept(&world, &gone), [] as [&str; 0], "after step {step}");
+        }
+    }
 }

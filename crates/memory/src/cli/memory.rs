@@ -1,4 +1,4 @@
-//! Adding Memories, and showing, listing, editing and confirming them.
+//! Adding Memories, and showing, listing, editing, confirming and removing them.
 use super::{Caller, Stopped};
 use crate::{
     clock,
@@ -7,8 +7,8 @@ use crate::{
     memory::{Body, State},
     paths::printable,
     wire::memory::{
-        AddMemory, ConfirmMemory, EditMemory, ListMemories, ListedMemory, Memory, ScopeFilter,
-        ShowMemories,
+        AddMemory, ConfirmMemory, EditMemory, ListMemories, ListedMemory, Memory, RemoveMemory,
+        ScopeFilter, ShowMemories,
     },
 };
 use serde_json::json;
@@ -93,6 +93,12 @@ pub(super) struct ConfirmArgs {
     /// Who confirms it, at most 100 characters
     #[arg(long, value_name = "TEXT")]
     author: Option<String>,
+}
+
+#[derive(clap::Args)]
+pub(super) struct RemoveArgs {
+    /// The Memory Identifier
+    id: i64,
 }
 
 pub(super) fn add(args: AddArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
@@ -219,6 +225,13 @@ pub(super) fn confirm(args: ConfirmArgs, caller: &mut Caller<'_>) -> Result<(), 
             "confirmed Memory {}: {}\n",
             memory.described.id, memory.described.summary
         )
+    })
+}
+
+pub(super) fn remove(args: &RemoveArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    let removed = caller.client()?.call(&RemoveMemory { id: args.id })?;
+    caller.show(&json!({"removed": removed}), || {
+        format!("removed Memory {}. It was:\n{}", args.id, whole(&removed))
     })
 }
 

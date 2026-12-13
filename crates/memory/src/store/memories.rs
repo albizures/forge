@@ -60,7 +60,7 @@ impl Store {
     /// Edits a Memory in place. New text is written now, by this author or nobody named, and has no
     /// Confirmations.
     pub(crate) fn edit_memory(&self, id: i64, edit: &Edit, now: i64) -> Result<Edited, Failure> {
-        self.write(|transaction| {
+        let (edited, new_text) = self.write(|transaction| {
             let previous = find(transaction, id)?;
             let summary = edit
                 .summary
@@ -100,12 +100,17 @@ impl Store {
                 )?;
                 transaction.execute("DELETE FROM confirmations WHERE memory = ?1", [id])?;
             }
-            Ok(Edited {
+            let edited = Edited {
                 memory: find(transaction, id)?,
                 previous,
                 changed: new_text || new_scope,
-            })
-        })
+            };
+            Ok((edited, new_text))
+        })?;
+        if new_text {
+            self.erase_remains();
+        }
+        Ok(edited)
     }
 
     /// Adds a Confirmation, made now, to a Memory.
@@ -123,6 +128,17 @@ impl Store {
             )?;
             find(transaction, id)
         })
+    }
+
+    /// Deletes a Memory, with its Project Scope and Confirmations, and returns what it was.
+    pub(crate) fn remove_memory(&self, id: i64) -> Result<Memory, Failure> {
+        let removed = self.write(|transaction| {
+            let memory = find(transaction, id)?;
+            transaction.execute("DELETE FROM memories WHERE id = ?1", [id])?;
+            Ok(memory)
+        })?;
+        self.erase_remains();
+        Ok(removed)
     }
 }
 

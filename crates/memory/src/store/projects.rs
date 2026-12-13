@@ -32,9 +32,18 @@ impl Store {
         self.read(|transaction| check_registered(transaction, id))
     }
 
-    /// Removes a Project, refused with `unknown-project` when it is not registered.
+    /// Removes a Project, refused with `unknown-project` when it is not registered and with
+    /// `project-has-memories` while any Memory's Project Scope names it.
     pub(crate) fn remove_project(&self, id: &ProjectId) -> Result<(), Failure> {
         self.write(|transaction| {
+            let memories = transaction.query_row(
+                "SELECT count(*) FROM project_scopes WHERE project = ?1",
+                [id.as_str()],
+                |row| row.get(0),
+            )?;
+            if memories > 0 {
+                return Err(in_use(id, memories).into());
+            }
             let removed =
                 transaction.execute("DELETE FROM projects WHERE id = ?1", [id.as_str()])?;
             if removed == 0 {
@@ -64,6 +73,18 @@ pub(super) fn check_registered(transaction: &Transaction<'_>, id: &ProjectId) ->
             .hint(format!("forge-memory project add {id}"))
             .into())
     }
+}
+
+fn in_use(id: &ProjectId, memories: i64) -> Failure {
+    let message = if memories == 1 {
+        format!("1 Memory names Project {id} in its Project Scope. Edit or remove it first.")
+    } else {
+        format!(
+            "{memories} Memories name Project {id} in their Project Scope. Edit or remove them first."
+        )
+    };
+    Failure::new(Word::ProjectHasMemories, message)
+        .hint(format!("forge-memory list --project {id}"))
 }
 
 fn unknown(id: &ProjectId) -> Failure {

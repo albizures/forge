@@ -1,6 +1,7 @@
 //! Registering Projects, listing them and removing them.
-use crate::support::World;
+use crate::support::{TestClock, World};
 use serde_json::json;
+use std::time::Duration;
 
 #[test]
 fn a_project_is_added_and_listed() {
@@ -100,6 +101,45 @@ fn removing_a_project_that_is_not_registered_is_refused() {
         "no Project pixelgen is registered in forge-memory."
     );
     assert_eq!(person.run(&["project", "list"]).ok(), "forge\n");
+}
+
+#[test]
+fn a_project_that_a_memory_names_is_not_removed() {
+    let clock = TestClock::new();
+    let mut world = World::without_daemon();
+    world.start_at(clock.clock());
+    let person = world.person();
+    for id in ["forge", "pixelgen"] {
+        person.run(&["project", "add", id]).ok();
+    }
+    let add = |summary: &str, scope: &[&str]| {
+        person
+            .run(&[&["add", "--summary", summary], scope].concat())
+            .ok();
+    };
+    add("a", &["--project", "forge"]);
+    add("b", &["--project", "pixelgen", "--project", "forge"]);
+    add("c", &["--no-projects"]);
+    // Stale ones too.
+    clock.advance(Duration::from_hours(31 * 24));
+    assert_eq!(
+        person
+            .run(&["project", "remove", "forge"])
+            .refused(1, "project-has-memories"),
+        "2 Memories name Project forge in their Project Scope. Edit or remove them first.\n\
+         hint: forge-memory list --project forge\n"
+    );
+    person.run(&["list", "--project", "forge"]).ok();
+    person.run(&["remove", "1"]).ok();
+    assert_eq!(
+        person
+            .run(&["project", "remove", "forge", "--json"])
+            .refused_json(1, "project-has-memories"),
+        "1 Memory names Project forge in its Project Scope. Edit or remove it first."
+    );
+    person.run(&["edit", "2", "--no-projects"]).ok();
+    person.run(&["project", "remove", "forge"]).ok();
+    assert_eq!(person.run(&["project", "list"]).ok(), "pixelgen\n");
 }
 
 #[test]

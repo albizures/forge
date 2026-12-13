@@ -58,6 +58,22 @@ impl Store {
             .map_err(|abort| failure(abort, "read its database", ""))
     }
 
+    /// Rewrites the whole database, so that text a transaction removed or replaced is nowhere in its
+    /// file. `secure_delete` overwrites what is deleted, but not the copies that SQLite left when it
+    /// moved rows between pages before.
+    ///
+    /// The transaction is committed, so a failure here is logged and does not fail the command. The
+    /// next removal or edit of text rewrites the database again.
+    fn erase_remains(&self) {
+        let connection = self
+            .connection
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Err(error) = connection.execute_batch("VACUUM") {
+            tracing::error!(%error, "removed text may remain in the database file");
+        }
+    }
+
     fn transaction<T>(
         &self,
         behavior: TransactionBehavior,

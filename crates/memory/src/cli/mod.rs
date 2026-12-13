@@ -71,6 +71,8 @@ enum Command {
     Edit(memory::EditArgs),
     /// Say that a later session relied on a Memory and it held
     Confirm(memory::ConfirmArgs),
+    /// Delete a Memory, and print it
+    Remove(memory::RemoveArgs),
     /// Register, list and remove Projects
     Project(project::Args),
     /// Run the daemon, or show which one runs
@@ -168,6 +170,7 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
                 Command::List(args) => memory::list(args, &mut caller),
                 Command::Edit(args) => memory::edit(args, &mut caller),
                 Command::Confirm(args) => memory::confirm(args, &mut caller),
+                Command::Remove(args) => memory::remove(&args, &mut caller),
                 Command::Project(args) => project::run(args, &mut caller),
                 Command::Daemon(args) => daemon::run(args, &mut caller),
                 Command::Contract(args) => contract::run(args, &mut caller),
