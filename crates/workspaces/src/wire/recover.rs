@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct RecoverWorktree {
     pub(crate) scope: Scope,
-    /// The Project's selector: a Slug or a Project Reference.
+    /// The Project Id, as the caller gave it.
     pub(crate) project: String,
     pub(crate) id: String,
     pub(crate) run_hook: bool,

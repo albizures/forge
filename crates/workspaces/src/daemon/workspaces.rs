@@ -50,11 +50,11 @@ pub(super) fn r#move(shared: &Shared, request: &MoveWorkspace) -> Result<Workspa
     shared.store.check_apart(&id, text(&root)?)?;
     let projects = shared.store.projects(&workspace)?;
     for project in &projects {
-        let reference = project.reference();
+        let id = &project.id;
         let found = repositories::check(&shared.git, &root, &root.join(&project.repository))
             .map_err(|failure| Failure {
                 message: format!(
-                    "the Repository of the Project {reference} is not at {} under the new root: {}",
+                    "the Repository of the Project {id} is not at {} under the new root: {}",
                     printable(&project.repository),
                     failure.message
                 ),
@@ -62,7 +62,7 @@ pub(super) fn r#move(shared: &Shared, request: &MoveWorkspace) -> Result<Workspa
             })?;
         if found != project.repository {
             return Err(Failure::refused(format!(
-                "{} under the new root leads to {}, not to a Repository at its own path, so the Project {reference} would not keep its relative path.",
+                "{} under the new root leads to {}, not to a Repository at its own path, so the Project {id} would not keep its relative path.",
                 printable(&project.repository),
                 printable(&found)
             )));

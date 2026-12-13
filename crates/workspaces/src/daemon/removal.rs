@@ -47,7 +47,7 @@ pub(super) fn remove(
     shared.store.delete_worktree(key)?;
     tracing::info!(
         workspace = %key.workspace.id,
-        project = %key.slug,
+        project = %key.project,
         worktree = %key.id,
         forced = request.force,
         "worktree removed"
@@ -119,7 +119,7 @@ fn unsafe_removal(worktree: &Worktree) -> Failure {
         ),
     )
     .hint(format!(
-        "forge-workspaces worktree info {} {}",
-        worktree.project, worktree.id
+        "forge-workspaces worktree info {} {} --workspace {}",
+        worktree.project, worktree.id, worktree.workspace
     ))
 }

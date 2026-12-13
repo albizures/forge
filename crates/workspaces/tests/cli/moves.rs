@@ -38,13 +38,13 @@ fn a_workspace_moves_with_its_tree_and_its_projects_follow() {
         json!({
             "workspace": {"id": "factory", "root": arg(&new)},
             "project": {
-                "reference": "factory/engine",
+                "id": "engine",
                 "repository": "libs/engine",
                 "repository_path": arg(&new.join("libs/engine")),
             },
         })
     );
-    let info = world.person().json(&["project", "info", "factory/forge"]);
+    let info = world.person().json(&["project", "info", "forge"]);
     assert_eq!(info["project"]["repository_path"], arg(&new.join("forge")));
     assert_eq!(info["project"]["facts"], json!([]));
     // Sending it again, as a client does whose answer was lost, changes nothing.
@@ -69,12 +69,12 @@ fn a_workspace_move_is_refused_when_a_repository_is_missing_at_the_new_root() {
     let message = person
         .run(&["workspace", "move", "factory", arg(&new), "--json"])
         .refused_json(1, "not-a-repository");
-    assert!(message.contains("factory/engine"), "{message}");
+    assert!(message.contains("engine"), "{message}");
     fs::remove_dir(new.join("libs/engine")).unwrap();
     let message = person
         .run(&["workspace", "move", "factory", arg(&new)])
         .refused(1, "path-missing");
-    assert!(message.contains("factory/engine"), "{message}");
+    assert!(message.contains("engine"), "{message}");
     // Nothing moved.
     assert_eq!(
         person.json(&["workspace", "list"]),
@@ -133,7 +133,7 @@ fn a_workspace_with_a_managed_worktree_is_not_moved() {
         .person()
         .run(&["workspace", "move", "factory", arg(&new)]);
     let message = ran.refused(1, "managed-worktrees-exist");
-    assert!(message.contains("factory/forge t1"), "{message}");
+    assert!(message.contains("forge t1"), "{message}");
     assert!(
         message.ends_with("hint: forge-workspaces worktree list --workspace factory\n"),
         "{message}"
@@ -196,7 +196,7 @@ fn a_workspace_with_a_managed_worktree_is_not_removed() {
     let message = person
         .run(&["workspace", "remove", "factory", "--json"])
         .refused_json(1, "managed-worktrees-exist");
-    assert!(message.contains("factory/engine t1"), "{message}");
+    assert!(message.contains("engine t1"), "{message}");
     assert_eq!(
         person.json(&["project", "list"])["projects"]
             .as_array()
@@ -226,9 +226,8 @@ fn a_moved_repository_is_repaired_with_project_move() {
         moved,
         json!({
             "project": {
-                "reference": "factory/forge",
+                "id": "forge",
                 "workspace": "factory",
-                "slug": "forge",
                 "repository": "tools/forge",
                 "repository_path": arg(&root.join("tools/forge")),
                 "setup_hook": null,
@@ -241,22 +240,17 @@ fn a_moved_repository_is_repaired_with_project_move() {
         world
             .person()
             .in_directory(root.join("tools/forge"))
-            .json(&["here"])["project"]["reference"],
-        "factory/forge"
+            .json(&["here"])["project"]["id"],
+        "forge"
     );
     // Sending it again, as a client does whose answer was lost, changes nothing; from outside
-    // the root a Project Reference names it.
+    // the root its Project Id is enough.
     assert_eq!(
         world
             .person()
-            .run(&[
-                "project",
-                "move",
-                "factory/forge",
-                arg(&root.join("tools/forge"))
-            ])
+            .run(&["project", "move", "forge", arg(&root.join("tools/forge"))])
             .ok(),
-        "Project factory/forge was already at tools/forge\n"
+        "Project forge in Workspace factory was already at tools/forge\n"
     );
 }
 
@@ -282,7 +276,7 @@ fn a_project_move_to_a_path_failing_the_project_rules_is_refused() {
         .run(&["project", "move", "nothing", "forge"])
         .refused(1, "unknown-project");
     person
-        .run(&["project", "move", "other/forge", "forge"])
+        .run(&["project", "move", "forge", "forge", "--workspace", "other"])
         .refused(1, "other-workspace");
     assert_eq!(
         person.json(&["project", "info", "forge"])["project"]["repository"],
@@ -304,9 +298,11 @@ fn a_project_with_a_managed_worktree_is_not_moved() {
     let message = person
         .run(&["project", "move", "forge", "forge-2"])
         .refused(1, "managed-worktrees-exist");
-    assert!(message.contains("factory/forge t1"), "{message}");
+    assert!(message.contains("forge t1"), "{message}");
     assert!(
-        message.ends_with("hint: forge-workspaces worktree list --project factory/forge\n"),
+        message.ends_with(
+            "hint: forge-workspaces worktree list --project forge --workspace factory\n"
+        ),
         "{message}"
     );
     // Another Project of the Workspace moves all the same.
@@ -321,11 +317,11 @@ fn a_project_without_managed_worktrees_is_removed() {
     let person = world.person().in_directory(&root);
     assert_eq!(
         person.json(&["project", "remove", "engine"]),
-        json!({"project": "factory/engine", "removed": true})
+        json!({"project": "engine", "workspace": "factory", "removed": true})
     );
     assert_eq!(
-        person.json(&["project", "list"])["projects"][0]["reference"],
-        "factory/forge"
+        person.json(&["project", "list"])["projects"][0]["id"],
+        "forge"
     );
     assert_eq!(
         person.json(&["project", "list"])["projects"]
@@ -338,12 +334,12 @@ fn a_project_without_managed_worktrees_is_removed() {
     // Removing it again, or a typo, is refused rather than reported as done.
     world
         .person()
-        .run(&["project", "remove", "factory/engine"])
+        .run(&["project", "remove", "engine"])
         .refused(1, "unknown-project");
     person
         .run(&["project", "remove", "engine", "--json"])
         .refused_json(1, "unknown-project");
-    // The Slug and the Repository are free again.
+    // The Project Id and the Repository are free again.
     person
         .run(&["project", "add", "engine", "libs/engine"])
         .ok();
@@ -363,7 +359,7 @@ fn a_project_with_a_managed_worktree_is_not_removed() {
         .run(&["project", "remove", "forge"])
         .refused(1, "managed-worktrees-exist");
     assert!(
-        message.starts_with("the Project factory/forge cannot be removed"),
+        message.starts_with("the Project forge cannot be removed"),
         "{message}"
     );
     assert_eq!(

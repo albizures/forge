@@ -5,7 +5,7 @@ description: Make, inspect and remove Managed Worktrees of a Workspace's Project
 
 # forge-workspaces
 
-forge-workspaces knows the Workspaces on this machine, the Projects in each Workspace Root, and the Managed Worktrees made from each Project's Repository at `<workspace-root>/.forge-workspaces/<slug>/<worktree-id>`. It knows nothing of Records, Tasks or what a branch is for: the caller names every Worktree Id and branch. For flags, add `--help` to a command.
+forge-workspaces knows the Workspaces on this machine, the Projects in each Workspace Root, and the Managed Worktrees made from each Project's Repository at `<workspace-root>/.forge-workspaces/<project-id>/<worktree-id>`. It knows nothing of Records, Tasks or what a branch is for: the caller names every Worktree Id and branch. For flags, add `--help` to a command.
 
 Every command takes `--json` and then prints one JSON object on standard output. Read it by key.
 
@@ -21,12 +21,11 @@ forge-workspaces here --json
 
 ## Choose the Project
 
-Commands on a Project take a Slug (`forge`) or a Project Reference (`factory/forge`).
+Commands on a Project take its Project Id, such as `forge`. Only `--workspace` names a Workspace: `factory/forge` is refused with `invalid-id`.
 
-- Inside a Workspace Root, a bare Slug is that Workspace's Project. A reference or `--workspace` naming another Workspace is refused with `other-workspace`: work on another Workspace from outside every root, or ask.
-- Outside every root, a bare Slug is enough when only one Workspace has the Project. `ambiguous-workspace`: several have it, and the message lists them. Choose with `--workspace` if your work says which one is meant, else ask.
+- Inside a Workspace Root, a Project Id means that Workspace's link. `--workspace` naming another Workspace is refused with `other-workspace`: work on another Workspace from outside every root, or ask.
+- Outside every root, a Project Id is enough when only one Workspace links the Project. `ambiguous-workspace`: several link it, and the message lists them. Choose with `--workspace` if your work says which one is meant, else ask.
 - `no-workspace`: outside every root, a command that names no Project, such as `project list`, needs `--workspace`.
-- `selector-conflict`: `--workspace` and the reference name different Workspaces.
 
 ```sh
 forge-workspaces project list --json
@@ -126,10 +125,10 @@ forge-workspaces and forge-records name the same Workspaces and Projects by conv
 
 Ask the Operator, naming the command, rather than running any of these:
 
-- registering, moving or removing Workspaces and Projects, such as `forge-workspaces project add <slug> <path>`;
-- setting or clearing a Setup Hook, with `forge-workspaces project edit <slug> --setup-hook <command>` or `--clear-setup-hook`;
-- forced removal, `forge-workspaces worktree remove <slug> <worktree-id> --force`;
-- adopting a worktree made by hand or lost from the database, `forge-workspaces worktree recover <slug> <worktree-id>`;
+- registering, moving or removing Workspaces and Projects, such as `forge-workspaces project add <project-id> <path>`;
+- setting or clearing a Setup Hook, with `forge-workspaces project edit <project-id> --setup-hook <command>` or `--clear-setup-hook`;
+- forced removal, `forge-workspaces worktree remove <project-id> <worktree-id> --force`;
+- adopting a worktree made by hand or lost from the database, `forge-workspaces worktree recover <project-id> <worktree-id>`;
 - fixing what the [drift check](DRIFT-CHECK.md) finds;
 - starting, stopping and upgrading the daemon, through forgeup.
 

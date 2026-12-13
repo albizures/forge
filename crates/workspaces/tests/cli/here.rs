@@ -16,7 +16,7 @@ fn inside_a_repository_here_reports_the_workspace_and_its_project() {
     let expected = json!({
         "workspace": {"id": "factory", "root": arg(&root)},
         "project": {
-            "reference": "factory/forge",
+            "id": "forge",
             "repository": "forge",
             "repository_path": arg(&forge),
         },
@@ -35,7 +35,7 @@ fn inside_a_repository_here_reports_the_workspace_and_its_project() {
         format!(
             "workspace        factory\n\
              root             {}\n\
-             project          factory/forge\n\
+             project          forge\n\
              repository path  {}\n",
             arg(&root),
             arg(&forge)
@@ -61,7 +61,7 @@ fn inside_a_repository_nested_in_another_projects_here_reports_the_deepest() {
     assert_eq!(
         project(&engine.join("src")),
         json!({
-            "reference": "single/engine",
+            "id": "engine",
             "repository": "libs/engine",
             "repository_path": arg(&engine),
         })
@@ -70,7 +70,7 @@ fn inside_a_repository_nested_in_another_projects_here_reports_the_deepest() {
     for directory in [root.clone(), root.join("libs")] {
         assert_eq!(
             project(&directory),
-            json!({"reference": "single/single", "repository": ".", "repository_path": arg(&root)}),
+            json!({"id": "single", "repository": ".", "repository_path": arg(&root)}),
         );
     }
 }
@@ -166,13 +166,13 @@ fn a_directory_reached_through_a_link_is_where_its_real_path_is() {
         .in_directory(link.join("forge"))
         .json(&["here"]);
     assert_eq!(here["workspace"]["root"], arg(&root));
-    assert_eq!(here["project"]["reference"], "factory/forge");
+    assert_eq!(here["project"]["id"], "forge");
     assert_eq!(here["project"]["repository_path"], arg(&forge));
     // A link into a root from outside it, too.
     let into = world.root().join("work/forge-link");
     symlink(&forge, &into).unwrap();
     let here = world.person().in_directory(&into).json(&["here"]);
-    assert_eq!(here["project"]["reference"], "factory/forge");
+    assert_eq!(here["project"]["id"], "forge");
     // And a link out of a root leads outside it.
     let elsewhere = world.root().join("work/elsewhere");
     fs::create_dir(&elsewhere).unwrap();
@@ -205,7 +205,7 @@ fn inside_a_managed_worktree_here_reports_it_before_any_repository_holding_it() 
     let expected = json!({
         "workspace": {"id": "single", "root": arg(&root)},
         "project": {
-            "reference": "single/engine",
+            "id": "engine",
             "repository": "libs/engine",
             "repository_path": arg(&engine),
         },
@@ -220,7 +220,7 @@ fn inside_a_managed_worktree_here_reports_it_before_any_repository_holding_it() 
         format!(
             "workspace        single\n\
              root             {}\n\
-             project          single/engine\n\
+             project          engine\n\
              repository path  {}\n\
              worktree         t1\n\
              worktree path    {}\n\

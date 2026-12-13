@@ -16,9 +16,8 @@ fn a_project_is_added_at_the_current_directory_and_listed() {
         added,
         json!({
             "project": {
-                "reference": "factory/forge",
+                "id": "forge",
                 "workspace": "factory",
-                "slug": "forge",
                 "repository": "forge",
                 "repository_path": arg(&forge),
                 "setup_hook": null,
@@ -42,32 +41,27 @@ fn a_project_is_added_at_a_given_path_at_any_depth_and_the_root_as_dot() {
     let added = person.json(&["project", "add", "single", "."]);
     assert_eq!(added["project"]["repository"], ".");
     assert_eq!(added["project"]["repository_path"], arg(&root));
-    // A Project Reference names the new Project as well, and an absolute path is fine.
+    // An absolute path is fine.
     let tools = repository(&root.join("tools"));
-    person
-        .run(&["project", "add", "single/tools", arg(&tools)])
-        .ok();
+    person.run(&["project", "add", "tools", arg(&tools)]).ok();
 
     assert_eq!(
         person.json(&["project", "list"]),
         json!({"workspace": "single", "projects": [
-            {"reference": "single/engine", "workspace": "single", "slug": "engine",
-             "repository": "libs/deep/engine", "repository_path": arg(&deep),
+            {"id": "engine", "workspace": "single", "repository": "libs/deep/engine", "repository_path": arg(&deep),
              "setup_hook": null, "facts": []},
-            {"reference": "single/single", "workspace": "single", "slug": "single",
-             "repository": ".", "repository_path": arg(&root),
+            {"id": "single", "workspace": "single", "repository": ".", "repository_path": arg(&root),
              "setup_hook": null, "facts": []},
-            {"reference": "single/tools", "workspace": "single", "slug": "tools",
-             "repository": "tools", "repository_path": arg(&tools),
+            {"id": "tools", "workspace": "single", "repository": "tools", "repository_path": arg(&tools),
              "setup_hook": null, "facts": []},
         ]})
     );
     assert_eq!(
         person.run(&["project", "list"]).ok(),
-        "PROJECT        REPOSITORY        SETUP HOOK  FACTS\n\
-         single/engine  libs/deep/engine  no\n\
-         single/single  .                 no\n\
-         single/tools   tools             no\n"
+        "PROJECT  REPOSITORY        SETUP HOOK  FACTS\n\
+         engine   libs/deep/engine  no\n\
+         single   .                 no\n\
+         tools    tools             no\n"
     );
 }
 
@@ -79,13 +73,13 @@ fn adding_the_same_project_again_changes_nothing() {
     let person = world.person().in_directory(&root);
     assert_eq!(
         person.run(&["project", "add", "forge", "forge"]).ok(),
-        "added Project factory/forge with its Repository at forge\n"
+        "added Project forge to Workspace factory with its Repository at forge\n"
     );
     let again = person.json(&["project", "add", "forge", "forge"]);
     assert_eq!(again["added"], false);
     assert_eq!(
         person.run(&["project", "add", "forge", "forge"]).ok(),
-        "Project factory/forge was already registered with its Repository at forge\n"
+        "Project forge was already registered in Workspace factory with its Repository at forge\n"
     );
     // With another Setup Hook it is no repeat.
     let ran = person.run(&["project", "add", "forge", "forge", "--setup-hook", "make"]);
@@ -103,7 +97,7 @@ fn an_empty_workspace_says_how_to_add_a_project() {
             .in_directory(&root)
             .run(&["project", "list"])
             .ok(),
-        "Workspace factory has no Projects. Add one with forge-workspaces project add <slug> [<path>].\n"
+        "Workspace factory has no Projects. Add one with forge-workspaces project add <project-id> [<path>].\n"
     );
 }
 
@@ -152,7 +146,7 @@ fn what_cannot_be_a_projects_repository_is_refused() {
 }
 
 #[test]
-fn a_taken_slug_or_repository_and_a_slug_breaking_the_id_rule_are_refused() {
+fn a_second_repository_a_taken_one_and_an_id_breaking_the_rule_are_refused() {
     let world = World::new();
     let root = world.workspace("factory");
     repository(&root.join("forge"));
@@ -163,20 +157,20 @@ fn a_taken_slug_or_repository_and_a_slug_breaking_the_id_rule_are_refused() {
     let ran = person.run(&["project", "add", "forge", "other"]);
     assert_eq!(
         ran.refused(1, "project-exists"),
-        "the Project factory/forge is already registered with the Repository at forge. \
-         Slugs are immutable and unique in their Workspace.\n\
-         hint: forge-workspaces project info factory/forge\n"
+        "the Project forge is already registered in Workspace factory with the Repository at \
+         forge. A Project has one Repository in a Workspace.\n\
+         hint: forge-workspaces project info forge --workspace factory\n"
     );
     // The same Repository through another spelling of its path.
     let ran = person.run(&["project", "add", "again", "./forge/", "--json"]);
     let message = ran.refused_json(1, "repository-registered");
-    assert!(message.contains("factory/forge"), "{message}");
+    assert!(message.contains("forge"), "{message}");
 
     let long = "a".repeat(65);
-    for slug in [
+    for id in [
         "_a", "a.b", "a b", "förge", &long, "factory/", "/forge", "a/b/c",
     ] {
-        let ran = person.run(&["project", "add", slug, "other", "--json"]);
+        let ran = person.run(&["project", "add", id, "other", "--json"]);
         ran.refused_json(1, "invalid-id");
     }
     person
@@ -204,9 +198,8 @@ fn info_shows_the_repository_the_setup_hook_and_the_managed_worktree_count() {
         person.json(&["project", "info", "forge"]),
         json!({
             "project": {
-                "reference": "factory/forge",
+                "id": "forge",
                 "workspace": "factory",
-                "slug": "forge",
                 "repository": "forge",
                 "repository_path": arg(&forge),
                 "setup_hook": "pnpm install",
@@ -216,9 +209,10 @@ fn info_shows_the_repository_the_setup_hook_and_the_managed_worktree_count() {
         })
     );
     assert_eq!(
-        person.run(&["project", "info", "factory/forge"]).ok(),
+        person.run(&["project", "info", "forge"]).ok(),
         format!(
-            "project            factory/forge\n\
+            "project            forge\n\
+             workspace          factory\n\
              repository         forge\n\
              repository path    {}\n\
              setup hook         pnpm install\n\
@@ -253,9 +247,9 @@ fn a_deleted_repository_shows_as_repository_missing() {
     assert_eq!(listed["projects"][1]["facts"], json!([]));
     assert_eq!(
         person.run(&["project", "list"]).ok(),
-        "PROJECT        REPOSITORY  SETUP HOOK  FACTS\n\
-         factory/forge  forge       no          repository-missing\n\
-         factory/other  other       no\n"
+        "PROJECT  REPOSITORY  SETUP HOOK  FACTS\n\
+         forge    forge       no          repository-missing\n\
+         other    other       no\n"
     );
     let info = person.json(&["project", "info", "forge"]);
     assert_eq!(info["project"]["facts"], json!(["repository-missing"]));
@@ -286,13 +280,13 @@ fn the_setup_hook_is_set_changed_and_cleared() {
         person
             .run(&["project", "edit", "forge", "--setup-hook", "cargo build"])
             .ok(),
-        "Project factory/forge now has the Setup Hook cargo build\n"
+        "Project forge in Workspace factory now has the Setup Hook cargo build\n"
     );
     assert_eq!(hook(&person), "cargo build");
     assert_eq!(
         person.run(&["project", "list"]).ok(),
-        "PROJECT        REPOSITORY  SETUP HOOK  FACTS\n\
-         factory/forge  forge       yes\n"
+        "PROJECT  REPOSITORY  SETUP HOOK  FACTS\n\
+         forge    forge       yes\n"
     );
     let edited = person.json(&["project", "edit", "forge", "--setup-hook", "make"]);
     assert_eq!(edited["project"]["setup_hook"], "make");
@@ -302,7 +296,7 @@ fn the_setup_hook_is_set_changed_and_cleared() {
         person
             .run(&["project", "edit", "forge", "--clear-setup-hook"])
             .ok(),
-        "Project factory/forge now has no Setup Hook\n"
+        "Project forge in Workspace factory now has no Setup Hook\n"
     );
     assert_eq!(hook(&person), json!(null));
 

@@ -59,8 +59,8 @@ fn a_clean_pushed_worktree_is_removable() {
     assert_eq!(
         listed,
         format!(
-            "PROJECT        WORKTREE  STATE  BRANCH  SAFETY                              PATH\n\
-             factory/forge  t1        ready  b1      blocked: head-not-in-remote-branch  {}\n",
+            "PROJECT  WORKTREE  STATE  BRANCH  SAFETY                              PATH\n\
+             forge    t1        ready  b1      blocked: head-not-in-remote-branch  {}\n",
             arg(&path)
         )
     );
@@ -275,11 +275,11 @@ fn a_link_in_the_layout_makes_the_placement_invalid() {
     std::fs::remove_file(&path).unwrap();
     std::fs::write(&path, "not a folder").unwrap();
     assert_safety(&world, &root, &misplaced, &misplaced);
-    // The Slug folder too.
+    // The Project's folder too.
     std::fs::remove_file(&path).unwrap();
-    let slug = root.join(".forge-workspaces/forge");
-    std::fs::rename(&slug, world.root().join("work/slug")).unwrap();
-    std::os::unix::fs::symlink(world.root().join("work/slug"), &slug).unwrap();
+    let folder = root.join(".forge-workspaces/forge");
+    std::fs::rename(&folder, world.root().join("work/folder")).unwrap();
+    std::os::unix::fs::symlink(world.root().join("work/folder"), &folder).unwrap();
     assert_safety(&world, &root, &misplaced, &misplaced);
 }
 
@@ -300,9 +300,8 @@ fn a_clean_pushed_worktree_is_removed_without_force_and_its_branch_is_kept() {
         removed,
         json!({
             "worktree": {
-                "project": "factory/forge",
+                "project": "forge",
                 "workspace": "factory",
-                "slug": "forge",
                 "id": "t1",
                 "path": arg(&path),
                 "state": "ready",
@@ -332,7 +331,7 @@ fn a_removed_worktree_id_can_be_created_again() {
     assert_eq!(
         person.run(&["worktree", "remove", "forge", "t1"]).ok(),
         format!(
-            "removed Managed Worktree factory/forge t1 at {}; its branch b1 is kept\n",
+            "removed Managed Worktree forge t1 at {}; its branch b1 is kept\n",
             arg(&path)
         )
     );
@@ -358,7 +357,7 @@ fn assert_refused(world: &World, root: &Path, blockers: &str) {
     assert_eq!(
         message,
         format!(
-            "the Managed Worktree factory/forge t1 could lose work if it were removed ({blockers}). Nothing was removed; --force removes it anyway, and keeps its branch."
+            "the Managed Worktree forge t1 could lose work if it were removed ({blockers}). Nothing was removed; --force removes it anyway, and keeps its branch."
         )
     );
     // Still there.
@@ -404,7 +403,7 @@ fn remove_without_force_refuses_every_blocker() {
         .run(&["worktree", "remove", "forge", "t1"])
         .refused(1, "unsafe-removal");
     assert!(
-        refused.ends_with("\nhint: forge-workspaces worktree info factory/forge t1\n"),
+        refused.ends_with("\nhint: forge-workspaces worktree info forge t1 --workspace factory\n"),
         "{refused}"
     );
 }
@@ -513,7 +512,7 @@ fn force_never_touches_a_path_outside_the_layout() {
         .in_directory(&root)
         .run(&["worktree", "info", "forge", "t1", "--json"])
         .refused_json(1, "unknown-worktree");
-    // A redirected Slug folder too.
+    // A redirected Project's folder too.
     let person = world.person().in_directory(&root);
     std::fs::remove_file(&path).unwrap();
     person
@@ -521,16 +520,16 @@ fn force_never_touches_a_path_outside_the_layout() {
             "worktree", "create", "forge", "t2", "--branch", "b2", "--base", "main",
         ])
         .ok();
-    let slug = root.join(".forge-workspaces/forge");
-    let elsewhere = world.root().join("work/slug");
-    std::fs::rename(&slug, &elsewhere).unwrap();
-    std::os::unix::fs::symlink(&elsewhere, &slug).unwrap();
+    let folder = root.join(".forge-workspaces/forge");
+    let elsewhere = world.root().join("work/folder");
+    std::fs::rename(&folder, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &folder).unwrap();
     assert_eq!(
         person
             .run(&["worktree", "remove", "forge", "t2", "--force"])
             .ok(),
         format!(
-            "removed Managed Worktree factory/forge t2; nothing was deleted at {}\n",
+            "removed Managed Worktree forge t2; nothing was deleted at {}\n",
             arg(&root.join(".forge-workspaces/forge/t2"))
         )
     );

@@ -1,4 +1,4 @@
-//! The id rule, shared by Workspace Ids, Slugs and Worktree Ids: 1 to 64 ASCII letters, digits,
+//! The id rule, shared by Workspace Ids, Project Ids and Worktree Ids: 1 to 64 ASCII letters, digits,
 //! `-` and `_`, starting with a letter or digit, so that no id parses as a flag and every id is
 //! safe in paths, selectors, environment values and command lines.
 use crate::failure::{Failure, Word};
@@ -12,7 +12,7 @@ const LONGEST: usize = 64;
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Kind {
     Workspace,
-    Slug,
+    Project,
     Worktree,
 }
 
@@ -20,7 +20,7 @@ impl Kind {
     fn noun(self) -> &'static str {
         match self {
             Self::Workspace => "Workspace Id",
-            Self::Slug => "Slug",
+            Self::Project => "Project Id",
             Self::Worktree => "Worktree Id",
         }
     }
@@ -83,26 +83,6 @@ impl From<Id> for String {
 impl fmt::Display for Id {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.0)
-    }
-}
-
-/// A Project Reference, `<workspace-id>/<slug>`: a Project named from anywhere. Every
-/// Project Reference forge-workspaces shows is made here.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct ProjectReference<'a> {
-    workspace: &'a Id,
-    slug: &'a Id,
-}
-
-impl<'a> ProjectReference<'a> {
-    pub(crate) fn new(workspace: &'a Id, slug: &'a Id) -> Self {
-        Self { workspace, slug }
-    }
-}
-
-impl fmt::Display for ProjectReference<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{}/{}", self.workspace, self.slug)
     }
 }
 

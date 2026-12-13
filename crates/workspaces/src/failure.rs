@@ -36,17 +36,16 @@ pub enum Word {
     /// The working directory is inside no Workspace Root, nothing names a Workspace, and several
     /// have the Project.
     AmbiguousWorkspace,
-    /// Inside a Workspace Root, a selector names another Workspace.
+    /// Inside a Workspace Root, `--workspace` names another Workspace.
     OtherWorkspace,
     /// The working directory is inside no Workspace Root, where `here` has nothing to report.
     NotInWorkspace,
-    /// `--workspace` and a Project Reference name different Workspaces.
-    SelectorConflict,
     /// No Workspace is registered with this id.
     UnknownWorkspace,
-    /// The Workspace, or every Workspace when none is selected, has no Project with this Slug.
+    /// The Workspace, or every Workspace when none is selected, links no Project with
+    /// this id.
     UnknownProject,
-    /// The Slug is registered in the Workspace with another Repository or Setup Hook.
+    /// The Project is registered in the Workspace with another Repository or Setup Hook.
     ProjectExists,
     /// The Repository is already registered as another Project of the Workspace.
     RepositoryRegistered,
@@ -135,7 +134,6 @@ impl Word {
             | Self::AmbiguousWorkspace
             | Self::OtherWorkspace
             | Self::NotInWorkspace
-            | Self::SelectorConflict
             | Self::UnknownWorkspace
             | Self::UnknownProject
             | Self::ProjectExists
@@ -193,7 +191,6 @@ impl Word {
             Self::AmbiguousWorkspace => "ambiguous-workspace",
             Self::OtherWorkspace => "other-workspace",
             Self::NotInWorkspace => "not-in-workspace",
-            Self::SelectorConflict => "selector-conflict",
             Self::UnknownWorkspace => "unknown-workspace",
             Self::UnknownProject => "unknown-project",
             Self::ProjectExists => "project-exists",
@@ -281,7 +278,7 @@ impl std::error::Error for Failure {}
 mod tests {
     use super::Word;
 
-    const EVERY_WORD: [Word; 50] = [
+    const EVERY_WORD: [Word; 49] = [
         Word::Refused,
         Word::Usage,
         Word::InvalidId,
@@ -295,7 +292,6 @@ mod tests {
         Word::AmbiguousWorkspace,
         Word::OtherWorkspace,
         Word::NotInWorkspace,
-        Word::SelectorConflict,
         Word::UnknownWorkspace,
         Word::UnknownProject,
         Word::ProjectExists,

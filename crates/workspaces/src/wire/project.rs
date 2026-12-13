@@ -3,13 +3,12 @@ use super::{Operation, scope::Scope};
 use crate::ids::Id;
 use serde::{Deserialize, Serialize};
 
-/// A Project as the caller sees it.
+/// A Project as the caller sees it, through its Project Link in one Workspace.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct Project {
-    /// `<workspace-id>/<slug>`.
-    pub(crate) reference: String,
+    /// The Project Id.
+    pub(crate) id: Id,
     pub(crate) workspace: Id,
-    pub(crate) slug: Id,
     /// Relative to the Workspace Root; `.` for the root itself.
     pub(crate) repository: String,
     /// Absolute, under the Workspace Root.
@@ -34,11 +33,11 @@ impl Fact {
     }
 }
 
-/// Registers a Project. The daemon checks the selector, the Slug and the Repository.
+/// Registers a Project. The daemon checks the Project Id and the Repository.
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct AddProject {
     pub(crate) scope: Scope,
-    /// The new Project's selector: a Slug or a Project Reference.
+    /// The new Project's id, as the caller gave it.
     pub(crate) project: String,
     /// Absolute, as the CLI was given it.
     pub(crate) path: String,
@@ -136,8 +135,10 @@ pub(crate) struct RemoveProject {
 
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct ProjectRemoved {
-    /// `<workspace-id>/<slug>`.
-    pub(crate) reference: String,
+    /// The Project Id.
+    pub(crate) project: Id,
+    /// The Workspace that no longer links it.
+    pub(crate) workspace: Id,
 }
 
 impl Operation for RemoveProject {

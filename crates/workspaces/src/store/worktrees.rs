@@ -1,11 +1,11 @@
 //! Managed Worktrees: one row each, holding only its state. Its path is derived and its branch is
-//! git's.
+//! git's. The column `slug` holds the Project Id.
 use super::{Abort, Store, projects};
 use crate::{
     failure::{Failure, Word},
-    ids::{Id, ProjectReference},
+    ids::Id,
     layout::WorktreeKey,
-    store::Registration,
+    store::ProjectLink,
     wire::{workspace::Workspace, worktree::State},
 };
 use rusqlite::{OptionalExtension, Transaction};
@@ -29,7 +29,7 @@ pub(crate) enum Begun {
 impl Store {
     /// Commits a `creating` row for a Managed Worktree of a Project, unless one exists, before
     /// anything is done on disk. The Project was selected as it was then, which must still be so.
-    pub(crate) fn begin_worktree(&self, project: &Registration, id: &Id) -> Result<Begun, Failure> {
+    pub(crate) fn begin_worktree(&self, project: &ProjectLink, id: &Id) -> Result<Begun, Failure> {
         self.insert_worktree(project, id, State::Creating)
     }
 
@@ -38,7 +38,7 @@ impl Store {
     /// still be so.
     pub(crate) fn adopt_worktree(
         &self,
-        project: &Registration,
+        project: &ProjectLink,
         id: &Id,
         state: State,
     ) -> Result<Begun, Failure> {
@@ -47,7 +47,7 @@ impl Store {
 
     fn insert_worktree(
         &self,
-        project: &Registration,
+        project: &ProjectLink,
         id: &Id,
         new: State,
     ) -> Result<Begun, Failure> {
@@ -60,7 +60,7 @@ impl Store {
                 "INSERT INTO worktrees (workspace, slug, worktree, state) VALUES (?1, ?2, ?3, ?4)",
                 (
                     project.workspace.id.as_str(),
-                    project.slug.as_str(),
+                    project.id.as_str(),
                     id.as_str(),
                     new.text(),
                 ),
@@ -82,7 +82,7 @@ impl Store {
                 "UPDATE worktrees SET state = ?5 WHERE workspace = ?1 AND slug = ?2 AND worktree = ?3 AND state = ?4",
                 (
                     key.workspace.id.as_str(),
-                    key.slug.as_str(),
+                    key.project.as_str(),
                     key.id.as_str(),
                     from.text(),
                     to.text(),
@@ -91,7 +91,7 @@ impl Store {
             if changed == 0 {
                 return Err(Failure::refused(format!(
                     "the Managed Worktree {} {} changed while this ran. Run it again.",
-                    key.project(),
+                    key.project,
                     key.id
                 ))
                 .into());
@@ -108,7 +108,7 @@ impl Store {
                 "DELETE FROM worktrees WHERE workspace = ?1 AND slug = ?2 AND worktree = ?3",
                 [
                     key.workspace.id.as_str(),
-                    key.slug.as_str(),
+                    key.project.as_str(),
                     key.id.as_str(),
                 ],
             )?;
@@ -121,11 +121,11 @@ impl Store {
         self.read(|transaction| state(transaction, key))
     }
 
-    /// A Workspace's Managed Worktrees, or one Project's, by Slug and then Worktree Id.
+    /// A Workspace's Managed Worktrees, or one Project's, by Project Id and then Worktree Id.
     pub(crate) fn worktrees(
         &self,
         workspace: &Workspace,
-        slug: Option<&Id>,
+        project: Option<&Id>,
     ) -> Result<Vec<Stored>, Failure> {
         self.read(|transaction| {
             let mut statement = transaction.prepare(
@@ -134,11 +134,11 @@ impl Store {
                  ORDER BY slug, worktree",
             )?;
             let rows =
-                statement.query_map((workspace.id.as_str(), slug.map(Id::as_str)), |row| {
+                statement.query_map((workspace.id.as_str(), project.map(Id::as_str)), |row| {
                     Ok(Stored {
                         key: WorktreeKey {
                             workspace: workspace.clone(),
-                            slug: id(row, 0)?,
+                            project: id(row, 0)?,
                             id: id(row, 1)?,
                         },
                         state: stored_state(row, 2)?,
@@ -150,23 +150,20 @@ impl Store {
 }
 
 /// Refuses a Project that is gone or has another Repository since it was selected.
-pub(super) fn unchanged(
-    transaction: &Transaction<'_>,
-    project: &Registration,
-) -> Result<(), Abort> {
+pub(super) fn unchanged(transaction: &Transaction<'_>, project: &ProjectLink) -> Result<(), Abort> {
     projects::current(transaction, &project.workspace)?;
-    match projects::find(transaction, &project.workspace, &project.slug)? {
+    match projects::find(transaction, &project.workspace, &project.id)? {
         Some(now) if now.repository == project.repository => Ok(()),
         Some(_) => Err(Failure::refused(format!(
             "Project {} moved while this ran. Nothing was changed; run it again.",
-            project.reference()
+            project.id
         ))
         .into()),
         None => Err(Failure::new(
             Word::UnknownProject,
             format!(
                 "Workspace {} has no Project {}.",
-                project.workspace.id, project.slug
+                project.workspace.id, project.id
             ),
         )
         .into()),
@@ -179,7 +176,7 @@ fn state(transaction: &Transaction<'_>, key: &WorktreeKey) -> Result<Option<Stat
             "SELECT state FROM worktrees WHERE workspace = ?1 AND slug = ?2 AND worktree = ?3",
             [
                 key.workspace.id.as_str(),
-                key.slug.as_str(),
+                key.project.as_str(),
                 key.id.as_str(),
             ],
             |row| stored_state(row, 0),
@@ -211,7 +208,7 @@ fn stored_state(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<Stat
 pub(super) fn none_remain(
     transaction: &Transaction<'_>,
     workspace: &Workspace,
-    slug: Option<&Id>,
+    project: Option<&Id>,
     doing: &str,
 ) -> Result<(), Abort> {
     let mut statement = transaction.prepare(
@@ -220,29 +217,20 @@ pub(super) fn none_remain(
          ORDER BY slug, worktree",
     )?;
     let remaining = statement
-        .query_map((workspace.id.as_str(), slug.map(Id::as_str)), |row| {
-            let (slug, worktree) = (id(row, 0)?, id(row, 1)?);
-            Ok(format!(
-                "{} {worktree}",
-                ProjectReference::new(&workspace.id, &slug)
-            ))
+        .query_map((workspace.id.as_str(), project.map(Id::as_str)), |row| {
+            let (project, worktree) = (id(row, 0)?, id(row, 1)?);
+            Ok(format!("{project} {worktree}"))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     if remaining.is_empty() {
         return Ok(());
     }
-    let (what, list) = match slug {
-        Some(slug) => {
-            let reference = ProjectReference::new(&workspace.id, slug);
-            (
-                format!("the Project {reference}"),
-                format!("--project {reference}"),
-            )
-        }
-        None => (
-            format!("Workspace {}", workspace.id),
-            format!("--workspace {}", workspace.id),
+    let (what, only) = match project {
+        Some(project) => (
+            format!("the Project {project}"),
+            format!("--project {project} "),
         ),
+        None => (format!("Workspace {}", workspace.id), String::new()),
     };
     Err(Failure::new(
         Word::ManagedWorktreesExist,
@@ -251,6 +239,9 @@ pub(super) fn none_remain(
             remaining.join(", ")
         ),
     )
-    .hint(format!("forge-workspaces worktree list {list}"))
+    .hint(format!(
+        "forge-workspaces worktree list {only}--workspace {}",
+        workspace.id
+    ))
     .into())
 }

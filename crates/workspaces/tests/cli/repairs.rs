@@ -29,8 +29,8 @@ fn faulty() -> (World, GitWrapper) {
     (world, wrapper)
 }
 
-fn worktree_path(root: &Path, slug: &str, id: &str) -> PathBuf {
-    root.join(".forge-workspaces").join(slug).join(id)
+fn worktree_path(root: &Path, project: &str, id: &str) -> PathBuf {
+    root.join(".forge-workspaces").join(project).join(id)
 }
 
 /// The paths of a Repository's linked worktrees, as git has them registered.
@@ -90,16 +90,15 @@ fn a_failing_worktree_add_leaves_the_worktree_cleanup_required_with_gits_text() 
         .refused_json(1, "git-failed");
     assert_eq!(
         message,
-        format!("git could not make the Managed Worktree factory/forge t1. git said: {INJECTED}")
+        format!("git could not make the Managed Worktree forge t1. git said: {INJECTED}")
     );
     assert_eq!(state(&world, &root, "t1"), "cleanup-required");
     let path = worktree_path(&root, "forge", "t1");
     assert_eq!(
         person.json(&["worktree", "list"]),
         json!({"workspace": "factory", "worktrees": [{
-            "project": "factory/forge",
+            "project": "forge",
             "workspace": "factory",
-            "slug": "forge",
             "id": "t1",
             "path": arg(&path),
             "state": "cleanup-required",
@@ -109,7 +108,7 @@ fn a_failing_worktree_add_leaves_the_worktree_cleanup_required_with_gits_text() 
     );
     let listed = person.run(&["worktree", "list"]).ok();
     assert!(
-        listed.contains("factory/forge  t1        cleanup-required"),
+        listed.contains("forge    t1        cleanup-required"),
         "{listed}"
     );
     assert!(!path.exists());
@@ -145,9 +144,8 @@ fn rerunning_create_deletes_the_leftover_and_its_stale_registration_and_starts_a
         repaired,
         json!({
             "worktree": {
-                "project": "factory/forge",
+                "project": "forge",
                 "workspace": "factory",
-                "slug": "forge",
                 "id": "t1",
                 "path": arg(&t1),
                 "state": "ready",

@@ -46,13 +46,12 @@ impl State {
 /// new field, so the existing ones keep their meaning.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct Worktree {
-    /// Its Project's Reference, `<workspace-id>/<slug>`.
-    pub(crate) project: String,
+    /// The Project Id.
+    pub(crate) project: Id,
     pub(crate) workspace: Id,
-    pub(crate) slug: Id,
     /// The Worktree Id.
     pub(crate) id: Id,
-    /// Absolute: `<workspace-root>/.forge-workspaces/<slug>/<worktree-id>`.
+    /// Absolute: `<workspace-root>/.forge-workspaces/<project-id>/<worktree-id>`.
     pub(crate) path: String,
     pub(crate) state: State,
     /// The branch checked out, read from its HEAD when the daemon answered: none when HEAD is
@@ -139,7 +138,7 @@ impl Safety {
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct CreateWorktree {
     pub(crate) scope: Scope,
-    /// The Project's selector: a Slug or a Project Reference.
+    /// The Project Id, as the caller gave it.
     pub(crate) project: String,
     pub(crate) id: String,
     pub(crate) branch: String,
@@ -171,7 +170,7 @@ pub(crate) struct SetupHook {
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct HookSucceeded {
     pub(crate) scope: Scope,
-    /// The Project's selector: a Slug or a Project Reference.
+    /// The Project Id, as the caller gave it.
     pub(crate) project: String,
     pub(crate) id: String,
 }
@@ -203,7 +202,7 @@ impl Operation for ShowWorktree {
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct ListWorktrees {
     pub(crate) scope: Scope,
-    /// Only this Project's, by its selector.
+    /// Only this Project's, by its Project Id.
     pub(crate) project: Option<String>,
 }
 

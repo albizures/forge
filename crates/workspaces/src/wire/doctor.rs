@@ -7,14 +7,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Doctor {
     pub(crate) scope: Scope,
-    /// Only this Project's, by its selector.
+    /// Only this Project's, by its Project Id.
     pub(crate) project: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct DoctorReport {
     pub(crate) workspace: Id,
-    /// In a fixed order: the Worktree Root's, then each Project's by Slug.
+    /// In a fixed order: the Worktree Root's, then each Project's by Project Id.
     pub(crate) findings: Vec<Finding>,
 }
 
@@ -27,8 +27,8 @@ impl Operation for Doctor {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct Finding {
     pub(crate) word: Drift,
-    /// The Project Reference it is about, if it is about a Project.
-    pub(crate) project: Option<String>,
+    /// The Project Id it is about, if it is about a Project.
+    pub(crate) project: Option<Id>,
     /// The Worktree Id it is about, if it is about a Managed Worktree or its fixed path.
     pub(crate) worktree: Option<Id>,
     /// The absolute path it is about, if any.

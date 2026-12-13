@@ -16,6 +16,8 @@ fn build(commit: &str, protocol: u32) -> Build {
 
 #[test]
 fn a_mismatch_names_both_builds_and_the_older_one() {
+    // Protocol 1 named a Project by Workspace and Slug, so neither side may take the other.
+    assert_eq!(Build::current().protocol, 2);
     let cases = [
         (
             2,
@@ -69,6 +71,7 @@ fn the_protocol_is_checked_before_the_path_and_the_body() {
     for head in [
         "POST /workspace/add HTTP/1.1\r\nx-workspaces-protocol: 999\r\n",
         "POST /nonsense HTTP/1.1\r\nx-workspaces-protocol: 999\r\n",
+        "POST /workspace/add HTTP/1.1\r\nx-workspaces-protocol: 1\r\n",
         "POST /workspace/add HTTP/1.1\r\n",
         "POST /workspace/list HTTP/1.1\r\nx-workspaces-protocol: one\r\n",
     ] {
@@ -76,6 +79,6 @@ fn the_protocol_is_checked_before_the_path_and_the_body() {
             "{head}host: workspaces\r\nconnection: close\r\ncontent-length: 8\r\n\r\nnot json"
         ));
         assert!(answer.starts_with("HTTP/1.1 426 "), "{head}: {answer}");
-        assert!(answer.contains("x-workspaces-protocol: 1\r\n"), "{answer}");
+        assert!(answer.contains("x-workspaces-protocol: 2\r\n"), "{answer}");
     }
 }

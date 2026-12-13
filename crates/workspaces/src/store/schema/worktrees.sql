@@ -1,6 +1,7 @@
 -- One row per Managed Worktree. It holds no path, which is derived from the Workspace Root, the
--- Slug and the Worktree Id, and no branch or base, which git holds. A Worktree Id names one
--- Managed Worktree of a Project, and can be used again once its row is gone.
+-- Project Id and the Worktree Id, and no branch or base, which git holds. A Worktree Id names one
+-- Managed Worktree of a Project Link, and can be used again once its row is gone. The column
+-- `slug` holds the Project Id.
 CREATE TABLE worktrees (
     workspace TEXT NOT NULL,
     slug TEXT NOT NULL,

@@ -6,6 +6,7 @@ mod contract;
 mod daemon_status;
 mod docs;
 mod doctor;
+mod existing;
 mod here;
 mod moves;
 mod output;

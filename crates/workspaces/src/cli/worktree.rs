@@ -23,7 +23,7 @@ pub(super) struct Args {
 
 #[derive(clap::Subcommand)]
 enum Command {
-    /// Create a Managed Worktree at <workspace-root>/.forge-workspaces/<slug>/<worktree-id>
+    /// Create a Managed Worktree at <workspace-root>/.forge-workspaces/<project-id>/<worktree-id>
     Create(CreateArgs),
     /// Register again a linked worktree of the Project's Repository found at the fixed path, made
     /// by hand or lost from the store, on whatever branch it has
@@ -41,14 +41,14 @@ enum Command {
 
 #[derive(clap::Args)]
 struct DoctorArgs {
-    /// Only this Project's: a Slug, or a Project Reference <workspace-id>/<slug>
+    /// Only this Project's, by its Project Id
     #[arg(long)]
     project: Option<String>,
 }
 
 #[derive(clap::Args)]
 struct CreateArgs {
-    /// The Project: a Slug, or a Project Reference <workspace-id>/<slug>
+    /// The Project Id
     project: String,
     /// The Worktree Id, unique in the Project: 1 to 64 ASCII letters, digits, '-' and '_',
     /// starting with a letter or digit
@@ -67,7 +67,7 @@ struct CreateArgs {
 
 #[derive(clap::Args)]
 struct RecoverArgs {
-    /// The Project: a Slug, or a Project Reference <workspace-id>/<slug>
+    /// The Project Id
     project: String,
     /// The Worktree Id whose fixed path holds the worktree
     worktree_id: String,
@@ -78,7 +78,7 @@ struct RecoverArgs {
 
 #[derive(clap::Args)]
 struct InfoArgs {
-    /// The Project: a Slug, or a Project Reference <workspace-id>/<slug>
+    /// The Project Id
     project: String,
     /// The Worktree Id
     worktree_id: String,
@@ -86,14 +86,14 @@ struct InfoArgs {
 
 #[derive(clap::Args)]
 struct ListArgs {
-    /// Only this Project's: a Slug, or a Project Reference <workspace-id>/<slug>
+    /// Only this Project's, by its Project Id
     #[arg(long)]
     project: Option<String>,
 }
 
 #[derive(clap::Args)]
 struct RemoveArgs {
-    /// The Project: a Slug, or a Project Reference <workspace-id>/<slug>
+    /// The Project Id
     project: String,
     /// The Worktree Id
     worktree_id: String,
@@ -235,8 +235,9 @@ fn info(args: InfoArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     let json = json!({"worktree": worktree});
     caller.show(&json, || {
         format!(
-            "project      {}\nworktree id  {}\npath         {}\nstate        {}\nbranch       {}\nsafety       {}: {}\n",
+            "project      {}\nworkspace    {}\nworktree id  {}\npath         {}\nstate        {}\nbranch       {}\nsafety       {}: {}\n",
             worktree.project,
+            worktree.workspace,
             worktree.id,
             printable(&worktree.path),
             worktree.state.text(),
@@ -269,7 +270,7 @@ fn list(args: ListArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
             .iter()
             .map(|worktree| {
                 [
-                    worktree.project.clone(),
+                    worktree.project.to_string(),
                     worktree.id.to_string(),
                     worktree.state.text().to_owned(),
                     branch(worktree),

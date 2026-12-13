@@ -89,13 +89,13 @@ fn assert_findings(world: &World, root: &Path, args: &[&str], expected: &[[&str;
     }
 }
 
-/// Runs a suggested command as the Operator would, from the Workspace Root, and asserts that it
-/// succeeds.
+/// Runs a suggested command as the Operator would, and asserts that it succeeds. Those of
+/// forge-workspaces run from outside every root, so they must name their Workspace.
 fn run_suggestion(world: &World, root: &Path, suggestion: &str) {
     let words: Vec<&str> = suggestion.split(' ').collect();
     match words.split_first() {
         Some((&"forge-workspaces", args)) => {
-            world.person().in_directory(root).run(args).succeeded();
+            world.person().run(args).succeeded();
         }
         Some((&"git", args)) => {
             git(root, args);
@@ -119,8 +119,8 @@ fn assert_healthy(world: &World, root: &Path) {
     assert_eq!(findings(world, root, &[]), Vec::<[String; 4]>::new());
 }
 
-fn worktree_path(root: &Path, slug: &str, id: &str) -> PathBuf {
-    root.join(".forge-workspaces").join(slug).join(id)
+fn worktree_path(root: &Path, project: &str, id: &str) -> PathBuf {
+    root.join(".forge-workspaces").join(project).join(id)
 }
 
 #[test]
@@ -144,12 +144,12 @@ fn a_worktree_whose_setup_hook_has_not_succeeded_is_not_ready_until_create_runs_
             "--no-hook",
         ])
         .ok();
-    let suggestion = "forge-workspaces worktree create factory/forge t2 --branch b2";
+    let suggestion = "forge-workspaces worktree create forge t2 --branch b2 --workspace factory";
     assert_findings(
         &world,
         &root,
         &[],
-        &[["worktree-not-ready", "factory/forge", "t2", suggestion]],
+        &[["worktree-not-ready", "forge", "t2", suggestion]],
     );
     let report = doctor(&world, &root, &[]);
     let finding = &report["findings"][0];
@@ -186,15 +186,15 @@ fn a_worktree_whose_create_failed_is_not_ready_with_a_command_that_repairs_or_fo
     wrapper.set(Fault::FailAfter);
     create("t3", "b3").refused(1, "git-failed");
     wrapper.set(Fault::None);
-    let forget = "forge-workspaces worktree remove factory/forge t2";
-    let repair = "forge-workspaces worktree create factory/forge t3 --branch b3";
+    let forget = "forge-workspaces worktree remove forge t2 --workspace factory";
+    let repair = "forge-workspaces worktree create forge t3 --branch b3 --workspace factory";
     assert_findings(
         &world,
         &root,
         &[],
         &[
-            ["worktree-not-ready", "factory/forge", "t2", forget],
-            ["worktree-not-ready", "factory/forge", "t3", repair],
+            ["worktree-not-ready", "forge", "t2", forget],
+            ["worktree-not-ready", "forge", "t3", repair],
         ],
     );
     run_suggestion(&world, &root, forget);
@@ -207,12 +207,12 @@ fn a_missing_checkout_is_reported_with_the_remove_that_forgets_it() {
     let world = World::new();
     let (root, _) = factory(&world);
     std::fs::remove_dir_all(worktree_path(&root, "forge", "t1")).unwrap();
-    let suggestion = "forge-workspaces worktree remove factory/forge t1";
+    let suggestion = "forge-workspaces worktree remove forge t1 --workspace factory";
     assert_findings(
         &world,
         &root,
         &[],
-        &[["checkout-missing", "factory/forge", "t1", suggestion]],
+        &[["checkout-missing", "forge", "t1", suggestion]],
     );
     run_suggestion(&world, &root, suggestion);
     assert_healthy(&world, &root);
@@ -234,7 +234,7 @@ fn a_checkout_whose_git_link_broke_is_git_metadata_invalid_until_git_repairs_it(
         &world,
         &root,
         &[],
-        &[["git-metadata-invalid", "factory/forge", "t1", &suggestion]],
+        &[["git-metadata-invalid", "forge", "t1", &suggestion]],
     );
     run_suggestion(&world, &root, &suggestion);
     assert_healthy(&world, &root);
@@ -248,12 +248,12 @@ fn a_checkout_behind_a_symbolic_link_is_placement_invalid() {
     let elsewhere = world.root().join("elsewhere");
     std::fs::rename(&path, &elsewhere).unwrap();
     std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
-    let suggestion = "forge-workspaces worktree remove factory/forge t1 --force";
+    let suggestion = "forge-workspaces worktree remove forge t1 --force --workspace factory";
     assert_findings(
         &world,
         &root,
         &[],
-        &[["placement-invalid", "factory/forge", "t1", suggestion]],
+        &[["placement-invalid", "forge", "t1", suggestion]],
     );
     run_suggestion(&world, &root, suggestion);
     // Nothing on disk was touched.
@@ -274,7 +274,7 @@ fn unknown_directories_in_the_worktree_root_are_reported_with_recover_for_a_fixe
     std::fs::create_dir(worktree_path(&root, "forge", ".notes")).unwrap();
     // Files are no directories, and the `.gitignore` is the Worktree Root's own.
     std::fs::write(root.join(".forge-workspaces/forge/README"), "x").unwrap();
-    let recover = "forge-workspaces worktree recover factory/forge t9";
+    let recover = "forge-workspaces worktree recover forge t9 --workspace factory";
     assert_findings(
         &world,
         &root,
@@ -288,11 +288,11 @@ fn unknown_directories_in_the_worktree_root_are_reported_with_recover_for_a_fixe
             ],
             [
                 "unknown-directory",
-                "factory/forge",
+                "forge",
                 "-",
-                "forge-workspaces worktree list --project factory/forge",
+                "forge-workspaces worktree list --project forge --workspace factory",
             ],
-            ["unknown-directory", "factory/forge", "-", recover],
+            ["unknown-directory", "forge", "-", recover],
         ],
     );
     run_suggestion(&world, &root, recover);
@@ -368,7 +368,7 @@ fn a_missing_repository_is_reported_once_for_its_project() {
         .ok();
     std::fs::rename(life.join(".git"), root.join("life-git")).unwrap();
     std::fs::rename(forge.join(".git"), root.join("forge-git")).unwrap();
-    let remove_life = "forge-workspaces project remove factory/life";
+    let remove_life = "forge-workspaces project remove life --workspace factory";
     assert_findings(
         &world,
         &root,
@@ -376,11 +376,11 @@ fn a_missing_repository_is_reported_once_for_its_project() {
         &[
             [
                 "repository-missing",
-                "factory/forge",
+                "forge",
                 "-",
-                "forge-workspaces worktree list --project factory/forge",
+                "forge-workspaces worktree list --project forge --workspace factory",
             ],
-            ["repository-missing", "factory/life", "-", remove_life],
+            ["repository-missing", "life", "-", remove_life],
         ],
     );
     run_suggestion(&world, &root, remove_life);
@@ -427,8 +427,8 @@ fn git_worktrees_in_the_worktree_root_unknown_to_the_store_are_reported() {
         &root,
         &[],
         &[
-            ["unknown-git-worktree", "factory/forge", "-", &drop],
-            ["unknown-git-worktree", "factory/forge", "-", &unlock],
+            ["unknown-git-worktree", "forge", "-", &drop],
+            ["unknown-git-worktree", "forge", "-", &unlock],
         ],
     );
     run_suggestion(&world, &root, &drop);
@@ -439,7 +439,7 @@ fn git_worktrees_in_the_worktree_root_unknown_to_the_store_are_reported() {
         &[],
         &[[
             "unknown-git-worktree",
-            "factory/forge",
+            "forge",
             "-",
             &format!(
                 "git -C {} worktree remove --force {}",
@@ -498,27 +498,27 @@ fn project_limits_the_findings_to_that_project() {
         [
             pair("gitignore-missing", "-"),
             pair("unknown-directory", "-"),
-            pair("git-metadata-invalid", "factory/forge"),
-            // The worktree of `life` that git has in `forge`'s Slug folder.
-            pair("unknown-directory", "factory/forge"),
-            pair("unknown-directory", "factory/forge"),
-            pair("checkout-missing", "factory/life"),
-            pair("unknown-directory", "factory/life"),
-            pair("unknown-git-worktree", "factory/life"),
+            pair("git-metadata-invalid", "forge"),
+            // The worktree of `life` that git has in `forge`'s folder.
+            pair("unknown-directory", "forge"),
+            pair("unknown-directory", "forge"),
+            pair("checkout-missing", "life"),
+            pair("unknown-directory", "life"),
+            pair("unknown-git-worktree", "life"),
         ]
     );
     assert_eq!(
         words(&["--project", "life"]),
         [
-            pair("checkout-missing", "factory/life"),
-            pair("unknown-directory", "factory/life"),
-            pair("unknown-git-worktree", "factory/life"),
+            pair("checkout-missing", "life"),
+            pair("unknown-directory", "life"),
+            pair("unknown-git-worktree", "life"),
         ]
     );
-    // From outside every root, by its Project Reference.
+    // From outside every root, by its Project Id.
     let outside = world
         .person()
-        .json(&["worktree", "doctor", "--project", "factory/forge"]);
+        .json(&["worktree", "doctor", "--project", "forge"]);
     let words: Vec<&str> = outside["findings"]
         .as_array()
         .unwrap()
