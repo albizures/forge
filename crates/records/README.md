@@ -409,6 +409,20 @@ The first migration, from schema 1 to 2, turns a database split into Workspaces 
 - `.forge-records` files, which linked folders to Workspaces, are ignored from then on. Keep them
   while you may still roll back: the older build reads them.
 
+Protocol 2 comes with it, and breaks scripts and instructions written for the older build:
+
+| Before | Now |
+| --- | --- |
+| the `workspace` commands, `here` and `--workspace` | gone, refused with `usage`: a Record's id is enough from any folder |
+| a Project written `factory/forge` | `forge`; the old form is refused with `invalid-id` |
+| `task open`, `wayfinder open` and `initiative open` without a scope made a Projectless Record | each needs `--project` or `--no-projects`, else `usage` |
+| `record list` and `ready` covered one Workspace | both cover the whole board, unless `--project` or `--no-projects` filters them |
+| a Record's `"workspace_id":"factory"` and `"project_scope":{"project_slugs":["factory/forge"]}` | no `workspace_id`, and `"project_scope":["forge"]` |
+| a Project's `reference`, `workspace` and `slug` | `id` |
+| `reference` in the answer of `project remove` | `project` |
+| `workspace` in the answers of `checkout set` and `checkout clear` | gone |
+| the failure words about Workspaces, markers, Project References and a Checkout's folder | gone; the [list of words](#output-and-failures) is complete |
+
 If one Slug exists in two or more Workspaces, the daemon stops with `migration-failed` and exit 8,
 even if the Remote URLs match or no Record uses them: forge-records never decides that two Projects
 are one. The database stays as it was, beside its backup. The message names every such Slug, with
