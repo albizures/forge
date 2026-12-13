@@ -111,6 +111,18 @@ def session_start(projects):
     return notice.encode(errors="replace") + stdout
 
 
+def write(text):
+    """Write to standard output, or do nothing when that is closed or full."""
+    if sys.stdout is None:
+        return
+    try:
+        # As bytes, so that no locale refuses a character.
+        sys.stdout.buffer.write(text)
+        sys.stdout.buffer.flush()
+    except OSError:
+        # Python tries again as it exits, and would then fail.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+
+
 if __name__ == "__main__":
-    # As bytes, so that no locale refuses a character.
-    sys.stdout.buffer.write(session_start(sys.argv[1:]))
+    write(session_start(sys.argv[1:]))

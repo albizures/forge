@@ -276,6 +276,26 @@ fn standard_input_is_ignored() {
     assert_eq!(workspaces.directory(), world.root().join("work"));
 }
 
+/// A session that stops reading, or whose output has nowhere to go, gets no error either.
+#[test]
+fn output_that_cannot_be_written_is_no_failure() {
+    let (world, person) = session();
+    // Closed by its reader, full, and closed from the start.
+    let (reader, unread) = std::io::pipe().unwrap();
+    drop(reader);
+    let full = fs::File::options().write(true).open("/dev/full").unwrap();
+    for output in [Stdio::from(unread), Stdio::from(full)] {
+        let ran = script(&world, &person, &[]).stdout(output).output();
+        Ran::from(ran.unwrap()).ok();
+    }
+    let mut closed = person.program(&system_program("sh"));
+    closed
+        .args(["-c", r#"exec "$@" >&-"#, "sh"])
+        .arg(system_program("python3"))
+        .arg(world.root().join("installed/session-start.py"));
+    Ran::from(closed.output().unwrap()).ok();
+}
+
 /// Runs the script while a program hangs, and returns what it printed after its 10 seconds.
 #[track_caller]
 fn given_up(world: &World, person: &Caller) -> String {
