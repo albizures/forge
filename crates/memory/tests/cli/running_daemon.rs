@@ -1,5 +1,6 @@
 //! The daemon as a process: its log, its signals and its exit.
 use crate::support::{DaemonProcess, World, arg};
+use std::process::Command;
 
 #[test]
 fn sigterm_and_sigint_stop_it_cleanly_with_exit_0() {
@@ -156,6 +157,57 @@ fn sigterm_as_soon_as_the_socket_appears_stops_it_cleanly() {
     }
 }
 
+/// Starts the daemon from a shell that ran this first.
+fn started_after(world: &World, setup: &str) -> DaemonProcess {
+    let directory = world.daemon_directory();
+    let plain = world
+        .person()
+        .command(&["daemon", "run", "--dir", arg(&directory)]);
+    let mut command = Command::new("/bin/sh");
+    command
+        .args(["-c", &format!("{setup}; exec \"$0\" \"$@\"")])
+        .arg(plain.get_program())
+        .args(plain.get_args())
+        .env_clear()
+        .envs(plain.get_envs().filter_map(|(k, v)| v.map(|v| (k, v))))
+        .current_dir(plain.get_current_dir().unwrap());
+    DaemonProcess::spawn(command)
+}
+
+/// What is removed is gone for every reader by then, so only the log says that the file may still
+/// hold it.
+#[test]
+fn a_failed_rewrite_of_the_database_is_logged_and_the_change_stands() {
+    let mut world = World::new();
+    let person = world.person();
+    for summary in ["private-one", "private-two"] {
+        person
+            .run(&["add", "--no-projects", "--summary", summary])
+            .ok();
+    }
+    world.stop();
+    let database = world.daemon_directory().join("memory.sqlite3");
+    let size = std::fs::metadata(database).unwrap().len();
+    // No file may outgrow the database. The journal of one change fits in that, and the journal of
+    // the rewrite, which holds every page and more, does not. `ulimit` counts 512 bytes each.
+    let limit = format!("trap '' XFSZ; ulimit -f {}", size / 512);
+    let daemon = started_after(&world, &limit);
+    let removed = person.run(&["remove", "1"]).ok();
+    assert!(removed.starts_with("removed Memory 1."), "{removed}");
+    person.run(&["show", "1"]).refused(1, "unknown-memory");
+    person
+        .run(&["edit", "2", "--summary", "private-three"])
+        .ok();
+    let log = daemon.terminate().failed(0);
+    let failed = log.matches("removed text may remain in the database file");
+    assert_eq!(failed.count(), 2, "{log}");
+    assert!(!log.contains("private"), "{log}");
+
+    world.start(forge_memory::Limits::default());
+    let shown = person.run(&["show", "2"]).ok();
+    assert!(shown.contains("summary: private-three"), "{shown}");
+}
+
 /// Started by a shell whose umask lets everyone in, so only the daemon's own umask can keep what
 /// it creates private: its store, socket and lock are owner-only.
 #[test]
@@ -163,18 +215,7 @@ fn what_it_creates_is_owner_only_whatever_the_umask_it_inherits() {
     use std::os::unix::fs::PermissionsExt;
     let world = World::without_daemon();
     let directory = world.daemon_directory();
-    let plain = world
-        .person()
-        .command(&["daemon", "run", "--dir", arg(&directory)]);
-    let mut command = std::process::Command::new("/bin/sh");
-    command
-        .args(["-c", "umask 000; exec \"$0\" \"$@\""])
-        .arg(plain.get_program())
-        .args(plain.get_args())
-        .env_clear()
-        .envs(plain.get_envs().filter_map(|(k, v)| v.map(|v| (k, v))))
-        .current_dir(plain.get_current_dir().unwrap());
-    let daemon = DaemonProcess::spawn(command);
+    let daemon = started_after(&world, "umask 000");
     world.person().run(&["project", "list"]).ok();
     let mut found = 0;
     for entry in std::fs::read_dir(&directory).unwrap() {
