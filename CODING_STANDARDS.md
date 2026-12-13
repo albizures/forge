@@ -21,8 +21,8 @@ changes to safety policy require separate, explicit approval before implementati
   CLI and server libraries. Adapters delegate business
   policy rather than independently redefining it. Defensive validation may repeat
   at distinct trust or consistency boundaries.
-  Every other Tool crate that layers itself (today `forge-broker` and
-  `forge-workspaces`) and `forgeup` are exempt: each depends on none of the
+  Every other Tool crate that layers itself (today `forge-broker`,
+  `forge-workspaces` and `forge-memory`) and `forgeup` are exempt: each depends on none of the
   records crates and layers itself.
 - **ARCH-2 — Integration boundaries.** Isolate filesystem, process, and
   provider operations behind explicit interfaces so policy can be tested without
@@ -131,7 +131,7 @@ changes to safety policy require separate, explicit approval before implementati
     8 operator (only `daemon run`, when a restart cannot help). A Tool may add
     codes of its own for failures that fit none of these.
 
-  `forge-records` and `forge-workspaces` follow all of it. `forge-broker`
+  `forge-records`, `forge-workspaces` and `forge-memory` follow all of it. `forge-broker`
   follows the exit families, adds exit 5 for a caller whose identity is missing
   or gone, and predates the rest: it prints
   `<word>: <message>` with no program prefix, spaces in its words, a `next:`
@@ -168,13 +168,15 @@ changes to safety policy require separate, explicit approval before implementati
   ```
 
   `cargo test --workspace` needs `python3`: the Tool Contract's tests in
-  `crates/tool-contract/tests/` run stand-in Tools written in Python.
+  `crates/tool-contract/tests/` run stand-in Tools written in Python, and
+  forge-memory's run its session-start script.
 
   For shipped skill changes, also run:
 
   ```sh
   cargo test -p forge-records-cli -- documented skill
   cargo test -p forge-workspaces documents
+  cargo test -p forge-memory documents
   cargo test -p forge-crew documents
   python3 -m unittest discover -s tests -p 'test_skill_*.py'
   ```
