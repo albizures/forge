@@ -36,13 +36,14 @@ pub(super) fn migrate(
     tracing::info!(from, to, "migrating");
     let failed = |wrong: &Wrong, backup: &str| {
         tracing::error!(from, to, reason = %wrong, "migration failed");
-        Failure::new(
+        checks::for_the_operator(
             Word::MigrationFailed,
-            format!(
+            &format!(
                 "{DATABASE} could not be moved from schema {from} to schema {to} ({wrong}). It was left unchanged{backup}."
             ),
+            // The previous build still runs on the unchanged database.
+            "forgeup rollback memory",
         )
-        .hint(checks::INSTRUCTIONS)
     };
     let backup = back_up(connection, directory, from).map_err(|wrong| failed(&wrong, ""))?;
     tracing::info!(backup, "backed up");

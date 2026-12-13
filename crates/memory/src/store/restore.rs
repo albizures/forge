@@ -69,10 +69,13 @@ fn restore_as(directory: &Path, newest: u32, rename: Rename<'_>) -> Result<Resto
         return Ok(Restored::Openable(contents(directory, newest)?));
     }
     let Some(backup) = newest_backup(directory, newest)? else {
-        return Err(Failure::refused(format!(
-            "{DATABASE} has schema {schema}, and no backup in {BACKUPS}/ has schema {newest} or older and passes its checks. Nothing was changed."
-        ))
-        .hint(checks::INSTRUCTIONS));
+        return Err(checks::for_the_operator(
+            Word::Refused,
+            &format!(
+                "{DATABASE} has schema {schema}, and no backup in {BACKUPS}/ has schema {newest} or older and passes its checks. Nothing was changed."
+            ),
+            checks::STOP,
+        ));
     };
     let backup = format!("{BACKUPS}/{backup}");
     // A copy that was not finished never looks like a database.

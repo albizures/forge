@@ -78,10 +78,9 @@ impl Directory {
         let failure = self.open(schema).err().expect("a failed migration");
         assert_eq!(self.bytes(), before);
         assert_eq!(failure.word, Word::MigrationFailed, "{failure}");
-        assert_eq!(
-            failure.hint.as_deref(),
-            Some("see Restore a backup in crates/memory/README.md of the Forge repository.")
-        );
+        let pointer = " See Restore a backup in crates/memory/README.md of the Forge repository.";
+        assert!(failure.message.ends_with(pointer), "{failure}");
+        assert_eq!(failure.hint.as_deref(), Some("forgeup rollback memory"));
         failure
     }
 }

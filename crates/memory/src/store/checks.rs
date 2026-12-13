@@ -16,11 +16,11 @@ pub(super) const APPLICATION_ID: u32 = 0x4d45_4d4f;
 /// Refuses to take a missing database for one that never was.
 pub(super) fn nothing_remains(directory: &Path) -> Result<(), Failure> {
     let missing = |what: &str| {
-        Err(Failure::new(
+        Err(for_the_operator(
             Word::StoreRefused,
-            format!("{DATABASE} is missing, but {what}."),
-        )
-        .hint(INSTRUCTIONS))
+            &format!("{DATABASE} is missing, but {what}."),
+            STOP,
+        ))
     };
     // `SQLite` would undo it in the new database.
     if exists(&directory.join(format!("{DATABASE}-journal")))? {
@@ -135,16 +135,24 @@ pub(super) fn known(schema: u32, newest: u32) -> Result<(), Failure> {
 }
 
 fn refused(what: &str) -> Failure {
-    Failure::new(
+    for_the_operator(
         Word::StoreRefused,
-        format!("{DATABASE} {what}. It was left untouched."),
+        &format!("{DATABASE} {what}. It was left untouched."),
+        STOP,
     )
-    .hint(INSTRUCTIONS)
 }
 
-/// Where the Operator learns what to do about a database that cannot be used.
-pub(super) const INSTRUCTIONS: &str =
-    "see Restore a backup in crates/memory/README.md of the Forge repository.";
+/// The first step of replacing a database by hand.
+pub(super) const STOP: &str = "forgeup stop memory";
+
+/// A failure that names the document with every step, and the command to begin with.
+pub(super) fn for_the_operator(word: Word, what: &str, first: &str) -> Failure {
+    Failure::new(
+        word,
+        format!("{what} See Restore a backup in crates/memory/README.md of the Forge repository."),
+    )
+    .hint(first)
+}
 
 pub(super) fn unusable(error: &dyn std::error::Error) -> Failure {
     Failure::new(

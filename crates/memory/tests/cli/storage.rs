@@ -10,8 +10,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Where every refusal of a database sends the Operator, beside the hint that names a command.
 const INSTRUCTIONS: &str =
-    "see Restore a backup in crates/memory/README.md of the Forge repository.";
+    " See Restore a backup in crates/memory/README.md of the Forge repository.";
+const HINT: &str = "forgeup stop memory";
 
 fn database(world: &World) -> PathBuf {
     world.daemon_directory().join("memory.sqlite3")
@@ -135,7 +137,8 @@ fn a_database_that_is_not_its_own_is_refused_untouched_with_exit_8() {
         assert_eq!(refused.word, Word::StoreRefused, "{case}: {refused}");
         assert!(refused.message.contains(reason), "{case}: {refused}");
         assert!(refused.message.contains("left untouched"), "{refused}");
-        assert_eq!(refused.hint.as_deref(), Some(INSTRUCTIONS), "{case}");
+        assert!(refused.message.ends_with(INSTRUCTIONS), "{case}: {refused}");
+        assert_eq!(refused.hint.as_deref(), Some(HINT), "{case}");
 
         let (code, stderr) = run_daemon(&world, &directory);
         assert_eq!(code, 8, "{case}: {stderr}");
@@ -184,7 +187,8 @@ fn a_missing_database_is_not_replaced_when_something_remains_of_it() {
         let refused = refused_start(&world);
         assert_eq!(refused.word, Word::StoreRefused, "{refused}");
         assert!(refused.message.contains(reason), "{refused}");
-        assert_eq!(refused.hint.as_deref(), Some(INSTRUCTIONS));
+        assert!(refused.message.ends_with(INSTRUCTIONS), "{refused}");
+        assert_eq!(refused.hint.as_deref(), Some(HINT));
         let (code, stderr) = run_daemon(&world, &directory);
         assert_eq!(code, 8, "{reason}: {stderr}");
         assert_eq!(files(&directory), before);
@@ -258,10 +262,10 @@ fn the_document_that_a_refused_database_points_to_has_that_heading() {
     let mut world = World::new();
     world.stop();
     fs::write(database(&world), "foreign").unwrap();
-    let pointer = refused_start(&world).hint.unwrap();
+    let refused = refused_start(&world).message;
+    let (_, pointer) = refused.split_once(" See ").unwrap();
     let (heading, document) = pointer
-        .strip_prefix("see ")
-        .and_then(|rest| rest.strip_suffix(" of the Forge repository."))
+        .strip_suffix(" of the Forge repository.")
         .and_then(|rest| rest.split_once(" in "))
         .unwrap();
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

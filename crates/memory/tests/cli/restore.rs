@@ -240,7 +240,7 @@ fn without_an_openable_backup_nothing_changes() {
 
         assert!(
             refused.starts_with(&format!(
-                "forge-memory: refused: memory.sqlite3 has schema {}, and no backup in backups/ has schema {schema} or older and passes its checks. Nothing was changed.\n",
+                "forge-memory: refused: memory.sqlite3 has schema {}, and no backup in backups/ has schema {schema} or older and passes its checks. Nothing was changed. See Restore a backup in ",
                 schema + 1
             )),
             "{case}: {refused}"
@@ -312,7 +312,7 @@ fn a_damaged_database_this_build_could_open_is_left_untouched() {
 
     assert!(
         refused.starts_with(
-            "forge-memory: refused: memory.sqlite3 is damaged. It was left untouched.\n"
+            "forge-memory: refused: memory.sqlite3 is damaged. It was left untouched. See Restore a backup in "
         ),
         "{refused}"
     );
