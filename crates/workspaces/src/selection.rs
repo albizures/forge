@@ -87,14 +87,14 @@ pub(crate) fn only(
                 candidates.join(", ")
             ),
         )
-        .hint("forge-workspaces workspace list"));
+        .hint("forge-workspaces project list --all-workspaces"));
     }
     links.pop().ok_or_else(|| {
         Failure::new(
             Word::UnknownProject,
             format!("no Workspace on this machine has a Project {id}."),
         )
-        .hint("forge-workspaces workspace list")
+        .hint("forge-workspaces project list --all-workspaces")
     })
 }
 

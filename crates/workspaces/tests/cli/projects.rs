@@ -24,6 +24,7 @@ fn a_project_is_added_at_the_current_directory_and_listed() {
                 "facts": [],
             },
             "added": true,
+            "other_workspaces": [],
         })
     );
 }
@@ -206,6 +207,7 @@ fn info_shows_the_repository_the_setup_hook_and_the_managed_worktree_count() {
                 "facts": [],
             },
             "managed_worktrees": 0,
+            "other_workspaces": [],
         })
     );
     assert_eq!(

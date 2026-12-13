@@ -33,6 +33,7 @@ pub(super) fn add(shared: &Shared, request: &AddProject) -> Result<ProjectAdded,
     Ok(ProjectAdded {
         project: shown(added.project),
         new: added.new,
+        other_workspaces: added.other_workspaces,
     })
 }
 
@@ -57,9 +58,13 @@ pub(super) fn info(shared: &Shared, request: &ShowProject) -> Result<ProjectInfo
         .store
         .worktrees(&project.workspace, Some(&project.id))?
         .len();
+    let other_workspaces = shared
+        .store
+        .other_workspaces(&project.workspace, &project.id)?;
     Ok(ProjectInfo {
         project: shown(project),
         managed_worktrees: u64::try_from(managed_worktrees).unwrap_or(u64::MAX),
+        other_workspaces,
     })
 }
 
@@ -105,11 +110,12 @@ pub(super) fn remove(shared: &Shared, request: &RemoveProject) -> Result<Project
     let _lane = shared.mutation_lane();
     let ProjectLink { workspace, id, .. } =
         select::project(shared, &request.scope, &request.project)?;
-    shared.store.remove_project(&workspace, &id)?;
+    let other_workspaces = shared.store.remove_project(&workspace, &id)?;
     tracing::info!(workspace = %workspace.id, project = %id, "project removed");
     Ok(ProjectRemoved {
         project: id,
         workspace: workspace.id,
+        other_workspaces,
     })
 }
 

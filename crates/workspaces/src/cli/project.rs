@@ -2,6 +2,7 @@
 use super::{Caller, Stopped, text};
 use crate::{
     failure::{Failure, Word},
+    ids::Id,
     paths::printable,
     wire::project::{
         AddProject, EditProject, ListLinks, ListProjects, MoveProject, Project, RemoveProject,
@@ -116,11 +117,12 @@ fn add(args: AddArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         setup_hook: args.setup_hook,
     })?;
     let project = added.project;
-    let json = json!({"project": project, "added": added.new});
+    let json =
+        json!({"project": project, "added": added.new, "other_workspaces": added.other_workspaces});
     caller.show(&json, || {
         let (id, workspace) = (&project.id, &project.workspace);
         let repository = printable(&project.repository);
-        if added.new {
+        let done = if added.new {
             format!(
                 "added Project {id} to Workspace {workspace} with its Repository at {repository}\n"
             )
@@ -128,7 +130,8 @@ fn add(args: AddArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
             format!(
                 "Project {id} was already registered in Workspace {workspace} with its Repository at {repository}\n"
             )
-        }
+        };
+        done + &others(&added.other_workspaces)
     })
 }
 
@@ -225,7 +228,7 @@ fn info(args: InfoArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         scope: caller.scope()?,
         project: args.project,
     })?;
-    let json = json!({"project": info.project, "managed_worktrees": info.managed_worktrees});
+    let json = json!({"project": info.project, "managed_worktrees": info.managed_worktrees, "other_workspaces": info.other_workspaces});
     caller.show(&json, || {
         let project = &info.project;
         let mut shown = format!(
@@ -240,6 +243,9 @@ fn info(args: InfoArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
                 .map_or_else(|| "none".to_owned(), printable),
             info.managed_worktrees,
         );
+        if !info.other_workspaces.is_empty() {
+            let _ = writeln!(shown, "other workspaces   {}", ids(&info.other_workspaces));
+        }
         if !project.facts.is_empty() {
             let _ = writeln!(shown, "facts              {}", facts(project));
         }
@@ -302,13 +308,30 @@ fn remove(args: RemoveArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         project: args.project,
     })?;
     // `removed` is always true: a Project that is not registered is refused.
-    let json = json!({"project": removed.project, "removed": true, "workspace": removed.workspace});
+    let json = json!({"project": removed.project, "removed": true, "workspace": removed.workspace, "other_workspaces": removed.other_workspaces});
     caller.show(&json, || {
+        let left = if removed.other_workspaces.is_empty() {
+            "That was its last link: no Workspace links it now\n".to_owned()
+        } else {
+            others(&removed.other_workspaces)
+        };
         format!(
-            "removed Project {} from Workspace {}\n",
+            "removed Project {} from Workspace {}\n{left}",
             removed.project, removed.workspace
         )
     })
+}
+
+/// The line that names the other Workspaces that link a Project; nothing when there are none.
+fn others(workspaces: &[Id]) -> String {
+    if workspaces.is_empty() {
+        return String::new();
+    }
+    format!("Other Workspaces that link it: {}\n", ids(workspaces))
+}
+
+fn ids(ids: &[Id]) -> String {
+    ids.iter().map(Id::as_str).collect::<Vec<_>>().join(", ")
 }
 
 fn has_setup_hook(project: &Project) -> String {

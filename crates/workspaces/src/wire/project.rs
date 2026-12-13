@@ -49,6 +49,8 @@ pub(crate) struct ProjectAdded {
     pub(crate) project: Project,
     /// False when it was already registered exactly so.
     pub(crate) new: bool,
+    /// The other Workspaces that link it, by Workspace Id.
+    pub(crate) other_workspaces: Vec<Id>,
 }
 
 impl Operation for AddProject {
@@ -94,6 +96,8 @@ pub(crate) struct ShowProject {
 pub(crate) struct ProjectInfo {
     pub(crate) project: Project,
     pub(crate) managed_worktrees: u64,
+    /// The other Workspaces that link it, by Workspace Id.
+    pub(crate) other_workspaces: Vec<Id>,
 }
 
 impl Operation for ShowProject {
@@ -149,6 +153,8 @@ pub(crate) struct ProjectRemoved {
     pub(crate) project: Id,
     /// The Workspace that no longer links it.
     pub(crate) workspace: Id,
+    /// The Workspaces that still link it, by Workspace Id; none when that was its last link.
+    pub(crate) other_workspaces: Vec<Id>,
 }
 
 impl Operation for RemoveProject {

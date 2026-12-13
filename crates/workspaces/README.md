@@ -147,12 +147,37 @@ where `id` is the Project Id, `repository` is relative to the root, `setup_hook`
 | `workspace list` | `{"workspaces":[{"id":"factory","root":"/home/me/work/factory"}]}` |
 | `workspace move` | `{"moved":true,"workspace":{"id":…,"root":…}}` |
 | `workspace remove` | `{"removed":true,"workspace":"factory"}` |
-| `project add` | `{"added":true,"project":{…}}` |
+| `project add` | `{"added":true,"other_workspaces":[],"project":{…}}` |
 | `project list` | `{"projects":[{…}],"workspace":"factory"}` |
-| `project info` | `{"managed_worktrees":0,"project":{…}}` |
+| `project list --all-workspaces` | `{"projects":[{…}]}` |
+| `project info` | `{"managed_worktrees":0,"other_workspaces":[],"project":{…}}` |
 | `project edit` | `{"project":{…}}` |
 | `project move` | `{"moved":true,"project":{…}}` |
-| `project remove` | `{"project":"forge","removed":true,"workspace":"factory"}` |
+| `project remove` | `{"other_workspaces":[],"project":"forge","removed":true,"workspace":"factory"}` |
+
+`other_workspaces` holds the ids of the other Workspaces that link the Project, such as `["lab"]`.
+
+### Links across Workspaces
+
+```sh
+forge-workspaces project list --all-workspaces
+```
+
+It lists every Project Link on this machine, from any folder, with a Workspace column:
+
+```text
+PROJECT      WORKSPACE  REPOSITORY   SETUP HOOK  FACTS
+forge        factory    forge        no
+forge        lab        tools/forge  yes
+life-engine  factory    life-engine  yes
+```
+
+- It only reads, and is the one command that shows another Workspace's Projects from inside a root.
+  With `--workspace` it is refused with `usage`.
+- `project add`, `project info` and `project remove` name the other Workspaces that link the Project,
+  if there are any.
+- `project remove` says when it removed the last link. forge-workspaces then no longer knows the
+  Project.
 
 ### Choosing the Workspace and Project
 
@@ -169,6 +194,7 @@ the current directory, with links resolved, and the daemon finds the Workspace R
   `unknown-project`.
 - Outside every root, `project add` and commands that name no Project, such as `project list`, need
   the Workspace named, else they are refused with `no-workspace`.
+- `project list --all-workspaces` takes no Workspace, inside a root or outside.
 - `workspace` and `daemon` commands, and `here`, ignore `--workspace`.
 
 ```sh
@@ -411,7 +437,7 @@ The failure words are stable, and skills may test for them:
 | Word | Exit | Meaning |
 | --- | --- | --- |
 | `refused` | 1 | another rule refused it, such as a daemon running during `contract restore` |
-| `usage` | 2 | the arguments are not a command, or `FORGE_WORKSPACES_LOG` is no level |
+| `usage` | 2 | the arguments are not a command, `--workspace` is given with `--all-workspaces`, or `FORGE_WORKSPACES_LOG` is no level |
 | `invalid-id` | 1 | an id breaks the id rule, as a Project Id written `factory/forge` does |
 | `invalid-path` | 1 | a path can't be carried as text |
 | `workspace-exists` | 1 | the Workspace Id is registered with another root |

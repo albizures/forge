@@ -100,3 +100,111 @@ fn all_workspaces_and_one_workspace_together_are_wrong_usage() {
             .refused(2, "usage");
     }
 }
+
+/// Three Workspaces with a Repository `forge` each, where only `lab` and `tools` link it.
+fn linked_in_lab_and_tools() -> (World, PathBuf) {
+    let world = World::new();
+    let factory = world.workspace("factory");
+    repository(&factory.join("forge"));
+    for workspace in ["tools", "lab"] {
+        link(&world, &world.workspace(workspace), "forge");
+    }
+    (world, factory)
+}
+
+#[test]
+fn adding_a_project_names_the_other_workspaces_that_link_it() {
+    let (world, factory) = linked_in_lab_and_tools();
+    let inside = world.person().in_directory(&factory);
+    let forge = factory.join("forge");
+    let add = ["project", "add", "forge", arg(&forge)];
+    let added = inside.json(&add);
+    assert_eq!(added["added"], true);
+    assert_eq!(added["project"]["workspace"], "factory");
+    assert_eq!(added["other_workspaces"], json!(["lab", "tools"]));
+    // Repeated, and from outside every root, it says the same.
+    let outside = [&add[..], &["--workspace", "factory"]].concat();
+    let again = world.person().json(&outside);
+    assert_eq!(again["added"], false);
+    assert_eq!(again["other_workspaces"], json!(["lab", "tools"]));
+    assert_eq!(
+        inside.run(&add).ok(),
+        "Project forge was already registered in Workspace factory with its Repository at forge\n\
+         Other Workspaces that link it: lab, tools\n"
+    );
+    world
+        .person()
+        .run(&["project", "remove", "forge", "--workspace", "lab"])
+        .ok();
+    inside.run(&["project", "remove", "forge"]).ok();
+    assert_eq!(
+        inside.run(&add).ok(),
+        "added Project forge to Workspace factory with its Repository at forge\n\
+         Other Workspaces that link it: tools\n"
+    );
+}
+
+#[test]
+fn info_names_the_other_workspaces_that_link_the_project() {
+    let (world, factory) = linked_in_lab_and_tools();
+    let lab = world.new_root("lab");
+    link(&world, &factory, "engine");
+    for (caller, extra) in [
+        (world.person().in_directory(&lab), &[][..]),
+        (world.person(), &["--workspace", "lab"]),
+    ] {
+        let info = [&["project", "info", "forge"], extra].concat();
+        assert_eq!(caller.json(&info)["other_workspaces"], json!(["tools"]));
+        assert_eq!(
+            caller.run(&info).ok(),
+            format!(
+                "project            forge\n\
+                 workspace          lab\n\
+                 repository         forge\n\
+                 repository path    {}\n\
+                 setup hook         none\n\
+                 managed worktrees  0\n\
+                 other workspaces   tools\n",
+                arg(&lab.join("forge"))
+            )
+        );
+    }
+}
+
+#[test]
+fn removing_a_project_names_the_workspaces_left_and_tells_the_last_link() {
+    let (world, factory) = linked_in_lab_and_tools();
+    let inside = world.person().in_directory(&factory);
+    let outside = world.person();
+    inside.run(&["project", "add", "forge", "forge"]).ok();
+    assert_eq!(
+        inside.json(&["project", "remove", "forge"]),
+        json!({"project": "forge", "removed": true, "workspace": "factory",
+               "other_workspaces": ["lab", "tools"]})
+    );
+    assert_eq!(
+        outside
+            .run(&["project", "remove", "forge", "--workspace", "lab"])
+            .ok(),
+        "removed Project forge from Workspace lab\n\
+         Other Workspaces that link it: tools\n"
+    );
+    assert_eq!(
+        outside.run(&["project", "remove", "forge"]).ok(),
+        "removed Project forge from Workspace tools\n\
+         That was its last link: no Workspace links it now\n"
+    );
+    // It is known no more.
+    assert_eq!(
+        outside.json(&["project", "list", "--all-workspaces"]),
+        json!({"projects": []})
+    );
+    outside
+        .run(&["project", "info", "forge", "--json"])
+        .refused_json(1, "unknown-project");
+    inside.run(&["project", "add", "forge", "forge"]).ok();
+    assert_eq!(
+        inside.json(&["project", "remove", "forge"])["other_workspaces"],
+        json!([])
+    );
+}

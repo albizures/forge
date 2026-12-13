@@ -36,6 +36,8 @@ pub(crate) struct Added {
     pub(crate) project: ProjectLink,
     /// False when the same Project was already registered, as by an earlier attempt.
     pub(crate) new: bool,
+    /// The other Workspaces that link it, by Workspace Id.
+    pub(crate) other_workspaces: Vec<Id>,
 }
 
 impl Store {
@@ -46,6 +48,7 @@ impl Store {
         self.write(|transaction| {
             current(transaction, &project.workspace)?;
             let id = &project.workspace.id;
+            let other_workspaces = others(transaction, &project.workspace, &project.id)?;
             if let Some(existing) = find(transaction, &project.workspace, &project.id)? {
                 if existing.repository == project.repository
                     && existing.setup_hook == project.setup_hook
@@ -53,6 +56,7 @@ impl Store {
                     return Ok(Added {
                         project: existing,
                         new: false,
+                        other_workspaces,
                     });
                 }
                 return Err(exists(&existing, &project.repository).into());
@@ -72,6 +76,7 @@ impl Store {
                 Ok(_) => Ok(Added {
                     project: project.clone(),
                     new: true,
+                    other_workspaces,
                 }),
                 // The checks above leave only a concurrent writer, which the store's lock rules
                 // out; the constraints hold the rule all the same.
@@ -108,13 +113,16 @@ impl Store {
 
     /// Every Project Link of a Project, by Workspace Id.
     pub(crate) fn links(&self, id: &Id) -> Result<Vec<ProjectLink>, Failure> {
-        self.read(|transaction| {
-            let mut found = Vec::new();
-            for workspace in workspaces::all(transaction)? {
-                found.extend(find(transaction, &workspace, id)?);
-            }
-            Ok(found)
-        })
+        self.read(|transaction| links(transaction, id))
+    }
+
+    /// The Workspaces besides this one that link a Project, by Workspace Id.
+    pub(crate) fn other_workspaces(
+        &self,
+        workspace: &Workspace,
+        id: &Id,
+    ) -> Result<Vec<Id>, Failure> {
+        self.read(|transaction| others(transaction, workspace, id))
     }
 
     /// One Project of a Workspace.
@@ -147,8 +155,13 @@ impl Store {
     }
 
     /// Removes a Project's registration, refused while it has a Managed Worktree, and refused with
-    /// `unknown-project` when the Workspace has no such Project.
-    pub(crate) fn remove_project(&self, workspace: &Workspace, id: &Id) -> Result<(), Failure> {
+    /// `unknown-project` when the Workspace has no such Project. Returns the Workspaces that
+    /// still link it, by Workspace Id.
+    pub(crate) fn remove_project(
+        &self,
+        workspace: &Workspace,
+        id: &Id,
+    ) -> Result<Vec<Id>, Failure> {
         self.write(|transaction| {
             current(transaction, workspace)?;
             if find(transaction, workspace, id)?.is_none() {
@@ -159,7 +172,7 @@ impl Store {
                 "DELETE FROM projects WHERE workspace = ?1 AND slug = ?2",
                 (workspace.id.as_str(), id.as_str()),
             )?;
-            Ok(())
+            others(transaction, workspace, id)
         })
     }
 
@@ -220,6 +233,24 @@ pub(super) fn find(
             |row| registration(workspace, row),
         )
         .optional()?)
+}
+
+/// Every Project Link of a Project, by Workspace Id.
+fn links(transaction: &Transaction<'_>, id: &Id) -> Result<Vec<ProjectLink>, Abort> {
+    let mut found = Vec::new();
+    for workspace in workspaces::all(transaction)? {
+        found.extend(find(transaction, &workspace, id)?);
+    }
+    Ok(found)
+}
+
+/// The Workspaces besides this one that link a Project, by Workspace Id.
+fn others(transaction: &Transaction<'_>, workspace: &Workspace, id: &Id) -> Result<Vec<Id>, Abort> {
+    let others = links(transaction, id)?.into_iter();
+    Ok(others
+        .map(|link| link.workspace.id)
+        .filter(|other| *other != workspace.id)
+        .collect())
 }
 
 fn at(
