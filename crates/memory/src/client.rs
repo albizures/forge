@@ -173,7 +173,7 @@ impl Client {
         Failure::new(
             Word::DaemonUnavailable,
             format!(
-                "the daemon on {} closed the connection before answering, so the operation may have completed. Check with forgeup status, and look, such as with forge-memory project list, before running it again.",
+                "the daemon on {} closed the connection before answering, so the operation may have completed. Check with forgeup status, and look, such as with forge-memory list, before running it again.",
                 self.shown_socket
             ),
         )

@@ -9,6 +9,10 @@ use std::{
 
 /// Every command that needs the daemon.
 const COMMANDS: &[&[&str]] = &[
+    &["add", "--summary", "fact", "--no-projects"],
+    &["show", "1"],
+    &["list"],
+    &["confirm", "1"],
     &["project", "add", "factory"],
     &["project", "list"],
     &["project", "remove", "factory"],
@@ -108,7 +112,7 @@ fn a_connection_closed_before_the_answer_says_the_operation_may_have_completed()
         .refused_json(6, "daemon-unavailable");
     assert_eq!(
         message,
-        "the daemon on ~/daemon/memory.sock closed the connection before answering, so the operation may have completed. Check with forgeup status, and look, such as with forge-memory project list, before running it again."
+        "the daemon on ~/daemon/memory.sock closed the connection before answering, so the operation may have completed. Check with forgeup status, and look, such as with forge-memory list, before running it again."
     );
     assert!(closer.join().unwrap(), "the request was sent again");
 }
