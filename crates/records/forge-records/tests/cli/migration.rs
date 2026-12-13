@@ -2,8 +2,9 @@
 //! the daemon starts.
 use crate::support::World;
 use rusqlite::Connection;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     fs::{self, DirBuilder},
     os::unix::fs::DirBuilderExt,
     path::PathBuf,
@@ -17,6 +18,12 @@ const SCHEMA_1: [&str; 5] = [
     include_str!("../../../store/src/database/migration/schema-1/notes.sql"),
     include_str!("../../../store/src/database/migration/schema-1/forced_completions.sql"),
 ];
+
+/// A board with some of everything that schema 1 could hold, in two Workspaces.
+const BOARD: &str = include_str!("migration/board.sql");
+
+/// What the release of schema 1 showed of that board, by command.
+const SHOWN: &str = include_str!("migration/board.json");
 
 /// A World with no daemon yet, whose store is of schema 1 and holds `rows`.
 fn world_with(rows: &str) -> World {
@@ -44,56 +51,56 @@ fn backups(world: &World) -> Vec<PathBuf> {
         .collect()
 }
 
+/// A database file without its header, where a copy counts its own changes.
+fn contents(database: &[u8]) -> &[u8] {
+    &database[100..]
+}
+
+/// Runs a command, given in words, with `--json`.
+fn shown(world: &World, command: &str) -> Value {
+    let words: Vec<&str> = command.split(' ').collect();
+    world.person().json(&words)
+}
+
 #[test]
-fn a_board_of_two_workspaces_becomes_one_when_the_daemon_starts() {
-    let mut world = world_with(
-        "INSERT INTO workspaces VALUES ('factory'), ('personal');
-         INSERT INTO projects VALUES ('factory', 'forge', 'git@example.test:forge.git'),
-                                     ('personal', 'notes', NULL);
-         INSERT INTO records (id, record_type, workspace_id, body, status, completion_resolution,
-                              checkout_machine, checkout_path)
-             VALUES (3, 'spec', 'factory', 'Plan', 'in_progress', NULL, NULL, NULL),
-                    (7, 'task', 'factory', 'Step', 'done', 'Built', 'al', '/work/forge'),
-                    (9, 'task', 'personal', 'Write', 'open', NULL, NULL, NULL);
-         INSERT INTO record_projects VALUES (3, 'factory', 'forge'), (7, 'factory', 'forge'),
-                                            (9, 'personal', 'notes');
-         INSERT INTO record_relationships VALUES (7, 3, 3, 7, 'parent-child');
-         INSERT INTO record_updates (id, record_id, created_at_millis, kind)
-             VALUES (1, 3, 10, 'created'), (2, 7, 11, 'created'), (3, 9, 12, 'created');",
-    );
-    let before = fs::read(world.database()).unwrap();
+fn everything_on_a_board_of_schema_1_is_kept() {
+    let mut world = world_with(BOARD);
+    let old = fs::read(world.database()).unwrap();
 
     world.start();
 
-    let person = world.person();
+    let expected: BTreeMap<String, Value> = serde_json::from_str(SHOWN).unwrap();
+    assert_eq!(expected.len(), 12 * 5);
+    for (command, expected) in &expected {
+        assert_eq!(&shown(&world, command), expected, "{command}");
+    }
+    let url = "git@example.test:forge.git";
     assert_eq!(
-        person.json(&["project", "list"]),
+        shown(&world, "project list"),
         json!({"projects": [
-            {"id": "forge", "remote_url": "git@example.test:forge.git"},
-            {"id": "notes", "remote_url": null},
+            {"id": "Forge", "remote_url": null},
+            {"id": "forge", "remote_url": url},
+            {"id": "life-engine", "remote_url": null},
+            {"id": "notes", "remote_url": url},
         ]})
     );
-    let step = person.json(&["record", "show", "7"]);
-    assert_eq!(step["project_scope"], json!(["forge"]));
-    assert_eq!(step["status"], "done");
-    assert_eq!(step["completion_resolution"], "Built");
-    assert_eq!(
-        step["checkout"],
-        json!({"machine": "al", "path": "/work/forge"})
-    );
-    assert_eq!(step["relationships"][0]["parent_id"], 3);
-    let updates = person.json(&["record", "updates", "9"]);
-    assert_eq!(updates["updates"][0]["created_at_millis"], 12);
+    let records = shown(&world, "record list");
+    let ids: Vec<u64> = records["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|record| record["id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(ids, [44, 43, 42, 41, 8, 7, 6, 5, 4, 3, 2, 1]);
 
-    // Work of the two old Workspaces can now be linked, and numbering goes on.
-    person.json(&["record", "relate", "9", "--kind", "waits-for", "--to", "7"]);
-    let new = person.json(&["task", "open", "--body", "New", "--project", "notes"]);
-    assert_eq!(new["id"], 10);
-
+    // The old database is kept whole.
     let [backup] = &backups(&world)[..] else {
         panic!("{:?}", backups(&world));
     };
-    assert_eq!(fs::read(backup).unwrap().len(), before.len());
+    assert!(
+        contents(&fs::read(backup).unwrap()) == contents(&old),
+        "the backup is another database"
+    );
 
     // The next start has nothing to do.
     world.stop();
@@ -101,25 +108,83 @@ fn a_board_of_two_workspaces_becomes_one_when_the_daemon_starts() {
     assert_eq!(backups(&world).len(), 1);
 }
 
+/// Every number is the one the older release would have given next.
+#[test]
+fn numbering_goes_on_after_the_migration() {
+    let mut world = world_with(BOARD);
+    world.start();
+    let person = world.person();
+
+    // Its Records were in two Workspaces, which schema 1 could not link.
+    person.json(&["record", "relate", "8", "--kind", "waits-for", "--to", "44"]);
+    assert_eq!(shown(&world, "record updates 8")["updates"][0]["id"], 64);
+
+    let note = ["--message", "New"];
+    let numbered = |command: &[&str]| person.json(command)["id"].clone();
+    let task = ["task", "open", "--body", "New", "--project", "notes"];
+    assert_eq!(numbered(&task), 45);
+    person.json(&[&["record", "comment", "45"], &note[..]].concat());
+    let comments = shown(&world, "record comments 45");
+    assert_eq!(comments["comments"][0]["id"], 3);
+    // 3 was a Check that is deleted.
+    let check = ["record", "check", "add", "45", "--name", "Tests"];
+    let verdict = ["--verdict", "pass"];
+    assert_eq!(numbered(&[&check[..], &verdict, &note].concat()), 4);
+    let finding = ["record", "finding", "raise", "45"];
+    assert_eq!(numbered(&[&finding[..], &note].concat()), 3);
+    let findings = shown(&world, "record finding list 45");
+    assert_eq!(findings[0]["activities"][0]["id"], 6);
+}
+
 /// Two Projects must never become one silently, whatever they have in common.
 #[test]
-fn a_slug_in_two_workspaces_refuses_the_migration_and_changes_nothing() {
+fn slugs_in_several_workspaces_refuse_the_migration_and_are_all_named() {
     let world = world_with(
-        "INSERT INTO workspaces VALUES ('factory'), ('personal');
-         INSERT INTO projects VALUES ('factory', 'forge', NULL), ('personal', 'forge', NULL);",
+        "INSERT INTO workspaces VALUES ('factory'), ('personal'), ('spare');
+         INSERT INTO projects VALUES
+             ('factory', 'api', 'git@example.test:api.git'),
+             ('personal', 'api', 'git@example.test:api.git'),
+             ('factory', 'forge', NULL),
+             ('personal', 'forge', 'git@example.test:forge.git'),
+             ('spare', 'forge', 'git@example.test:other.git'),
+             ('factory', 'once', NULL),
+             ('personal', 'Once', NULL);",
     );
     let before = fs::read(world.database()).unwrap();
     let directory = world.daemon_directory();
 
-    let failure = world
+    let message = world
         .person()
         .run(&["daemon", "run", "--dir", directory.to_str().unwrap()]);
 
-    assert_eq!(failure.code, 8, "{failure:?}");
-    assert!(
-        failure.stderr.contains("forge-records: migration-failed: "),
-        "{failure:?}"
+    let [backup] = &backups(&world)[..] else {
+        panic!("{:?}", backups(&world));
+    };
+    assert_eq!(message.code, 8, "{message:?}");
+    let failure = message
+        .stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("forge-records: migration-failed: "))
+        .unwrap_or_else(|| panic!("{message:?}"));
+    let expected = format!(
+        "records.sqlite3 could not be moved from schema 1 to schema 2 (a Slug becomes a Project Id, \
+         and these Slugs are each in several Workspaces: \
+         api in factory with Remote URL \"git@example.test:api.git\" \
+         and in personal with Remote URL \"git@example.test:api.git\"; \
+         forge in factory with no Remote URL \
+         and in personal with Remote URL \"git@example.test:forge.git\" \
+         and in spare with Remote URL \"git@example.test:other.git\"). \
+         It was left unchanged, and backups/{} is a copy of it. \
+         See Restore a backup in crates/records/README.md of the Forge repository.",
+        backup.file_name().unwrap().to_str().unwrap()
     );
-    assert_eq!(fs::read(world.database()).unwrap(), before);
-    assert_eq!(backups(&world).len(), 1);
+    assert_eq!(failure, expected);
+    assert!(
+        fs::read(world.database()).unwrap() == before,
+        "the database changed"
+    );
+    assert!(
+        contents(&fs::read(backup).unwrap()) == contents(&before),
+        "the backup is another database"
+    );
 }

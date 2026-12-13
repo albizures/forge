@@ -11,6 +11,15 @@ use std::{
     path::Path,
 };
 
+/// Schema 1 as its release made it, frozen.
+const SCHEMA_1: [&str; 5] = [
+    include_str!("../../store/src/database/migration/schema-1/workspaces.sql"),
+    include_str!("../../store/src/database/migration/schema-1/projects.sql"),
+    include_str!("../../store/src/database/migration/schema-1/records.sql"),
+    include_str!("../../store/src/database/migration/schema-1/notes.sql"),
+    include_str!("../../store/src/database/migration/schema-1/forced_completions.sql"),
+];
+
 /// The store states of forge-records, made from a store a daemon of this build created.
 struct RecordsStore;
 
@@ -62,8 +71,23 @@ impl Scenarios for RecordsStore {
         .unwrap();
     }
 
-    // `failing_migration` keeps the default, which skips its check. The binary's own migration test
-    // covers exit 8 for a failed migration.
+    /// A database of schema 1 with one Slug in two Workspaces, which schema 2 cannot hold.
+    fn failing_migration(&self, dir: &Path) -> bool {
+        let connection = Connection::open(dir.join("records.sqlite3")).unwrap();
+        for tables in SCHEMA_1 {
+            connection.execute_batch(tables).unwrap();
+        }
+        connection
+            .execute_batch(
+                "INSERT INTO workspaces VALUES ('factory'), ('personal');
+                 INSERT INTO projects VALUES ('factory', 'forge', NULL), ('personal', 'forge', NULL);
+                 PRAGMA application_id = 0x52434453;
+                 PRAGMA user_version = 1;",
+            )
+            .unwrap();
+        connection.close().unwrap();
+        true
+    }
 }
 
 #[test]

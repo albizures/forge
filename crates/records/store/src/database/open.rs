@@ -2,7 +2,7 @@
 use super::{
     Location,
     checks::{self, APPLICATION_ID, unusable},
-    migration,
+    migration::{self, Step},
 };
 use forge_records_app::RegistrationError;
 use rusqlite::{Connection, OpenFlags};
@@ -26,7 +26,7 @@ const TABLES: &[&str] = &[
 
 pub(super) const CURRENT: Schema = Schema {
     tables: TABLES,
-    migrations: &[include_str!("migration/to-schema-2.sql")],
+    migrations: &[migration::TO_SCHEMA_2],
 };
 
 /// How long a write waits for another connection to finish its own.
@@ -37,9 +37,7 @@ pub(super) struct Schema {
     /// What a new database gets.
     pub(super) tables: &'static [&'static str],
     /// What takes a database from each earlier schema to the next one, starting with schema 1.
-    /// A step runs in a transaction that also runs the others, with references unchecked until
-    /// its end, so that it can rebuild tables.
-    pub(super) migrations: &'static [&'static str],
+    pub(super) migrations: &'static [Step],
 }
 
 impl Schema {

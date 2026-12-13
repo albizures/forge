@@ -1,5 +1,5 @@
 -- One board per Profile: Workspaces go, and a Project's Slug becomes its Project Id.
--- The same Slug in two Workspaces breaks the new primary key, so it fails the migration: two
+-- The step's check has refused the same Slug in two Workspaces, so every new id is unique: two
 -- Projects are never made one.
 CREATE TABLE new_projects (
     id TEXT PRIMARY KEY NOT NULL CHECK (length(id) BETWEEN 1 AND 64),

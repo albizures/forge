@@ -2,8 +2,11 @@
 //! checked backup. Backups are never deleted.
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
 mod to_schema_2;
+
+#[cfg(test)]
+pub(super) use to_schema_2::SCHEMA_1;
+pub(super) use to_schema_2::TO_SCHEMA_2;
 
 use super::{
     BACKUPS, Location,
@@ -24,6 +27,14 @@ use std::{
 
 /// What goes wrong in a migration.
 type Wrong = Box<dyn std::error::Error>;
+
+/// What takes a database from one schema to the next. It runs in a transaction that also runs the
+/// other steps, with references unchecked until its end, so that it can rebuild tables.
+pub(super) struct Step {
+    /// Refuses a database this step cannot move, and says why. It runs first, and only reads.
+    pub(super) check: fn(&Connection) -> Result<(), Wrong>,
+    pub(super) sql: &'static str,
+}
 
 /// Backs a database of an older schema up and migrates it.
 pub(super) fn migrate(
@@ -106,7 +117,8 @@ fn apply(connection: &mut Connection, from: u32, schema: &Schema) -> Result<(), 
     let transaction = connection.transaction()?;
     for (number, step) in (1..).zip(schema.migrations) {
         if number >= from {
-            transaction.execute_batch(step)?;
+            (step.check)(&transaction)?;
+            transaction.execute_batch(step.sql)?;
         }
     }
     transaction.pragma_update(None, "user_version", schema.number())?;
