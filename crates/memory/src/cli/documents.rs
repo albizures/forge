@@ -282,7 +282,6 @@ fn a_broken_command_does_not_parse() {
     assert!(is_command(&words("forge-memory project --help")).is_ok());
 }
 
-/// The Tool may be merged before its skill, so a missing skill fails nothing.
 #[test]
 fn documented_commands_parse() {
     let mut documents = skill_documents();
@@ -321,13 +320,14 @@ fn the_readme_shows_every_command() {
     }
 }
 
-/// Once the skill is there, it shows an agent every command it runs.
+/// The skill shows an agent every command it runs.
 #[test]
 fn the_skill_shows_the_agent_its_commands() {
     let documents = skill_documents();
-    let Some((_, skill)) = documents.iter().find(|(name, _)| name == SKILL) else {
-        return;
-    };
+    let (_, skill) = documents
+        .iter()
+        .find(|(name, _)| name == SKILL)
+        .expect("the skill");
     let shown: BTreeSet<String> = examples(skill)
         .unwrap()
         .into_iter()

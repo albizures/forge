@@ -203,6 +203,71 @@ class SkillPortabilityTests(unittest.TestCase):
         self.assertIn("together", pointer)
         self.assertIn("session start", pointer)
 
+    def test_forge_memory_description_says_when_to_use_it_unasked(self):
+        """An agent sees only the description until it opens the skill."""
+        text = (SKILLS / "forge-memory" / "SKILL.md").read_text()
+        description = re.search(r"(?m)^description: (.*)$", text).group(1)
+        for required in (
+            "without being asked",
+            "learn a fact",
+            "neither the docs nor a Record",
+            "acted on a Memory",
+            "review memory",
+            "subagent",
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, description)
+
+    def test_forge_memory_keeps_the_rules_for_each_moment(self):
+        rules = {
+            "## What to write": (
+                "secret",
+                "git history",
+                "its Record",
+                "guess",
+                "`AGENTS.md`",
+            ),
+            "## Write": (
+                "forge-memory list --text",
+                "near-duplicate",
+                "without asking",
+                "in one line",
+                "forge-workspaces here",
+                "forge-workspaces project list",
+                "--no-projects",
+            ),
+            "## Confirm": ("without asking", "acted on it", "hold", "Reading"),
+            "## End a Memory": ("false", "tell the user", "agree", "landed", "user decides"),
+            "## Review": (
+                "--state stale",
+                "--state candidate",
+                "at most one",
+                "end of a task",
+                "session start",
+            ),
+            "## Subagents": ("neither read nor write", "brief", "report", "forge-crew"),
+            "## No Index in this session": ("session-start.py",),
+            "## Failures": ("may have completed", "`add` again", "memory-exists", "show"),
+        }
+        for heading, words in rules.items():
+            text = section("forge-memory/SKILL.md", heading)
+            for word in words:
+                with self.subTest(section=heading, word=word):
+                    self.assertIn(word, text)
+
+    def test_forge_memory_lets_agents_register_only_a_confirmed_id(self):
+        register = section("forge-memory/SKILL.md", "## Register a Project")
+        self.assertIn("confirmed", register)
+        self.assertIn("forge-memory project add", register)
+        operator = section("forge-memory/SKILL.md", "## Left to the Operator")
+        for required in ("forge-memory project remove", "hook", "daemon"):
+            with self.subTest(required=required):
+                self.assertIn(required, operator)
+        self.assertNotIn("project add", operator)
+
+    def test_forge_memory_ships_the_script_it_names(self):
+        self.assertTrue((SKILLS / "forge-memory" / "session-start.py").is_file())
+
     def test_define_hands_task_requests_to_to_tasks(self):
         define = (SKILLS / "spec" / "define.md").read_text()
         self.assertIn("to-tasks.md", define)

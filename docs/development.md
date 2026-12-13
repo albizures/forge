@@ -81,9 +81,10 @@ the commands and warnings an agent needs.
 an isolated directory and checks local documentation links without sibling skills
 or repository docs. Fenced examples describe destination-project files rather
 than installation dependencies and are excluded from link checks. It also checks
-what the `spec`, `forge-records` and `forge-workspaces` skills must and must not
-say: among others, how an agent finds and registers a Project, what stays the
-Operator's, and when the drift check runs.
+what the `spec`, `forge-records`, `forge-workspaces` and `forge-memory` skills must
+and must not say: among others, how an agent finds and registers a Project, what
+stays the Operator's, when the drift check runs, and when an agent writes,
+confirms and reviews Memories without being asked.
 
 ## Verification
 
