@@ -37,21 +37,62 @@ pub(crate) struct Index {
     pub(crate) stale: usize,
 }
 
-/// A current Memory in scope, with its line in the text.
-struct Entry {
+/// A line of the text, and the current Memory in scope that it shows.
+struct Line {
     memory: Memory,
     /// Its place among the requested Projects, or none when it applies everywhere.
     group: Option<usize>,
-    line: String,
+    text: String,
+}
+
+/// Everything in scope, from which the text takes as much as fits.
+struct InScope<'a> {
+    requested: &'a Requested,
+    /// The most recently written or confirmed first.
+    lines: Vec<Line>,
+    candidates: usize,
+    stale: usize,
 }
 
 impl Index {
     /// The Index of what applies everywhere and of these Projects. `memories` are all there are,
     /// the most recently written or confirmed first.
     pub(crate) fn new(memories: Vec<Memory>, requested: &Requested, now: i64) -> Self {
+        let mut scope = InScope::of(memories, requested, now);
+        // As many as may fit by their lines alone, then fewer until the whole text does. One more
+        // Memory may shorten the footer, so this goes down from the most. With none left it fits.
+        let mut length = 0;
+        let mut kept = scope
+            .lines
+            .iter()
+            .take_while(|line| {
+                length += line.text.chars().count();
+                length <= LONGEST
+            })
+            .count();
+        let mut text = scope.text(kept);
+        while kept > 0 && text.chars().count() > LONGEST {
+            kept -= 1;
+            text = scope.text(kept);
+        }
+        let omitted = scope.lines.len() - kept;
+        scope.lines.truncate(kept);
+        scope.lines.sort_by_key(|line| line.group);
+        Self {
+            text,
+            shown: scope.lines.into_iter().map(|line| line.memory).collect(),
+            omitted,
+            candidates: scope.candidates,
+            stale: scope.stale,
+        }
+    }
+}
+
+impl<'a> InScope<'a> {
+    fn of(memories: Vec<Memory>, requested: &'a Requested, now: i64) -> Self {
         let projects = &requested.registered;
         let (mut candidates, mut stale) = (0, 0);
-        let mut entries = Vec::new();
+        let mut lines = Vec::new();
         for memory in memories {
             let scope = &memory.project_scope;
             let group = projects.iter().position(|project| scope.contains(project));
@@ -66,122 +107,92 @@ impl Index {
                 State::Candidate => candidates += 1,
                 State::Unconfirmed => {}
             }
-            entries.push(Entry {
-                line: line(&memory, group.map(|group| &projects[group]), now),
+            lines.push(Line {
+                text: line(&memory, group.map(|group| &projects[group]), now),
                 memory,
                 group,
             });
         }
-        let render = |kept: usize| {
-            let (shown, left_out) = entries.split_at(kept);
-            let mut text = body(shown, left_out, projects);
-            text.push_str(&footer(
-                candidates,
-                stale,
-                left_out,
-                projects,
-                &requested.unregistered,
-            ));
-            text
-        };
-        // As many as may fit by their lines alone, then fewer until the whole text does. One more
-        // Memory may shorten the footer, so this goes down from the most. With none left it fits.
-        let mut length = 0;
-        let mut kept = entries
-            .iter()
-            .take_while(|entry| {
-                length += entry.line.chars().count();
-                length <= LONGEST
-            })
-            .count();
-        let mut text = render(kept);
-        while kept > 0 && text.chars().count() > LONGEST {
-            kept -= 1;
-            text = render(kept);
-        }
-        let omitted = entries.len() - kept;
-        entries.truncate(kept);
-        entries.sort_by_key(|entry| entry.group);
         Self {
-            text,
-            shown: entries.into_iter().map(|entry| entry.memory).collect(),
-            omitted,
+            requested,
+            lines,
             candidates,
             stale,
         }
     }
-}
 
-/// Everything above the footer.
-fn body(shown: &[Entry], left_out: &[Entry], projects: &[ProjectId]) -> String {
-    if shown.is_empty() && left_out.is_empty() {
-        return format!("{HEADING}No current Memories.\n");
+    /// The whole text when it shows only the first so many Memories.
+    fn text(&self, kept: usize) -> String {
+        let (shown, left_out) = self.lines.split_at(kept);
+        self.groups(shown) + &self.footer(left_out)
     }
-    let mut text = format!("{HEADING}{INTRODUCTION}");
-    let mut shown: Vec<&Entry> = shown.iter().collect();
-    // Stable, so that each group keeps the order. What applies everywhere comes first.
-    shown.sort_by_key(|entry| entry.group);
-    for group in shown.chunk_by(|one, next| one.group == next.group) {
-        let heading = match group[0].group {
-            None => "Everywhere",
-            Some(group) => projects[group].as_str(),
-        };
-        let _ = writeln!(text, "\n## {heading}");
-        text.extend(group.iter().map(|entry| entry.line.as_str()));
-    }
-    text
-}
 
-/// The footer after an empty line, or nothing when it has nothing to say.
-fn footer(
-    candidates: usize,
-    stale: usize,
-    left_out: &[Entry],
-    projects: &[ProjectId],
-    unregistered: &[ProjectId],
-) -> String {
-    let mut review = Vec::new();
-    match candidates {
-        0 => {}
-        1 => review.push("1 Promotion Candidate".to_owned()),
-        _ => review.push(format!("{candidates} Promotion Candidates")),
-    }
-    if stale > 0 {
-        review.push(format!("{stale} Stale"));
-    }
-    let mut counts = Vec::new();
-    if !review.is_empty() {
-        counts.push(format!("To review: {}.", review.join(", ")));
-    }
-    if let Some((first, others)) = left_out.split_first() {
-        let one_group = others.iter().all(|entry| entry.group == first.group);
-        let filter = match first.group {
-            _ if !one_group => String::new(),
-            None => " --no-projects".to_owned(),
-            Some(group) => format!(" --project {}", projects[group]),
-        };
-        counts.push(format!(
-            "{} more not shown: `forge-memory list{filter}`",
-            left_out.len()
-        ));
-    }
-    let mut footer = String::new();
-    if !counts.is_empty() {
-        let _ = writeln!(footer, "{}", counts.join(" "));
-    }
-    if !unregistered.is_empty() {
-        let named = &unregistered[..unregistered.len().min(NAMED)];
-        let named: Vec<&str> = named.iter().map(ProjectId::as_str).collect();
-        let _ = write!(footer, "Not registered here: {}", named.join(", "));
-        if unregistered.len() > NAMED {
-            let _ = write!(footer, " and {} more", unregistered.len() - NAMED);
+    /// Everything above the footer.
+    fn groups(&self, shown: &[Line]) -> String {
+        if self.lines.is_empty() {
+            return format!("{HEADING}No current Memories.\n");
         }
-        footer.push('\n');
+        let mut text = format!("{HEADING}{INTRODUCTION}");
+        let mut shown: Vec<&Line> = shown.iter().collect();
+        // Stable, so that each group keeps the order. What applies everywhere comes first.
+        shown.sort_by_key(|line| line.group);
+        for group in shown.chunk_by(|one, next| one.group == next.group) {
+            let heading = match group[0].group {
+                None => "Everywhere",
+                Some(group) => self.requested.registered[group].as_str(),
+            };
+            let _ = writeln!(text, "\n## {heading}");
+            text.extend(group.iter().map(|line| line.text.as_str()));
+        }
+        text
     }
-    if !footer.is_empty() {
-        footer.insert(0, '\n');
+
+    /// The footer after an empty line, or nothing when it has nothing to say.
+    fn footer(&self, left_out: &[Line]) -> String {
+        let unregistered = &self.requested.unregistered;
+        let mut review = Vec::new();
+        match self.candidates {
+            0 => {}
+            1 => review.push("1 Promotion Candidate".to_owned()),
+            _ => review.push(format!("{} Promotion Candidates", self.candidates)),
+        }
+        if self.stale > 0 {
+            review.push(format!("{} Stale", self.stale));
+        }
+        let mut counts = Vec::new();
+        if !review.is_empty() {
+            counts.push(format!("To review: {}.", review.join(", ")));
+        }
+        if let Some((first, others)) = left_out.split_first() {
+            let one_group = others.iter().all(|line| line.group == first.group);
+            let filter = match first.group {
+                _ if !one_group => String::new(),
+                None => " --no-projects".to_owned(),
+                Some(group) => format!(" --project {}", self.requested.registered[group]),
+            };
+            counts.push(format!(
+                "{} more not shown: `forge-memory list{filter}`",
+                left_out.len()
+            ));
+        }
+        let mut footer = String::new();
+        if !counts.is_empty() {
+            let _ = writeln!(footer, "{}", counts.join(" "));
+        }
+        if !unregistered.is_empty() {
+            let named = &unregistered[..unregistered.len().min(NAMED)];
+            let named: Vec<&str> = named.iter().map(ProjectId::as_str).collect();
+            let _ = write!(footer, "Not registered here: {}", named.join(", "));
+            if unregistered.len() > NAMED {
+                let _ = write!(footer, " and {} more", unregistered.len() - NAMED);
+            }
+            footer.push('\n');
+        }
+        if !footer.is_empty() {
+            footer.insert(0, '\n');
+        }
+        footer
     }
-    footer
 }
 
 /// A Memory as one line of the Index, under the heading of this Project or of everywhere.
