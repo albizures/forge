@@ -3,9 +3,11 @@
 
 mod clock;
 mod process;
+mod stand_in;
 
 pub use clock::{NOW, TestClock};
 pub use process::DaemonProcess;
+pub use stand_in::{StandIn, system_program};
 
 use forge_memory::{Build, Clock, Daemon, DaemonConfig, Invocation, Limits};
 use serde_json::Value;
@@ -75,6 +77,11 @@ impl World {
         self.root.path().canonicalize().unwrap()
     }
 
+    /// The only folder on its Callers' `PATH`.
+    pub fn bin(&self) -> PathBuf {
+        self.root().join("bin")
+    }
+
     pub fn daemon_directory(&self) -> PathBuf {
         self.root.path().join("daemon")
     }
@@ -124,9 +131,15 @@ impl Caller {
 
     /// The real binary, ready to run as this caller.
     pub fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_forge-memory"));
+        let mut command = self.program(env!("CARGO_BIN_EXE_forge-memory").as_ref());
+        command.args(args);
         command
-            .args(args)
+    }
+
+    /// Another program, ready to run as this caller.
+    pub fn program(&self, program: &Path) -> Command {
+        let mut command = Command::new(program);
+        command
             .env_clear()
             .envs(&self.env)
             .current_dir(&self.directory)

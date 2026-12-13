@@ -10,6 +10,7 @@ mod output;
 mod projects;
 mod restore;
 mod running_daemon;
+mod session_start;
 mod storage;
 mod support;
 mod transport;
