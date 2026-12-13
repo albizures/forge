@@ -1,14 +1,15 @@
-//! Adding Memories, and showing, listing and confirming them.
+//! Adding Memories, and showing, listing, editing, confirming and removing them.
 use super::Shared;
 use crate::{
     failure::Failure,
     ids::ProjectId,
-    memory::{Author, Body, Memory, NewMemory, Summary},
+    memory::{Author, Body, BodyEdit, Edit, Memory, NewMemory, Summary},
     wire::memory::{
-        self as wire, AddMemory, ConfirmMemory, Described, ListMemories, ListedMemory, ScopeFilter,
-        ShowMemories,
+        self as wire, AddMemory, ConfirmMemory, Described, EditMemory, ListMemories, ListedMemory,
+        MemoryEdited, RemoveMemory, ScopeFilter, ShowMemories,
     },
 };
+use std::collections::BTreeSet;
 
 pub(super) fn add(shared: &Shared, request: &AddMemory) -> Result<wire::Memory, Failure> {
     let new = NewMemory {
@@ -17,11 +18,7 @@ pub(super) fn add(shared: &Shared, request: &AddMemory) -> Result<wire::Memory, 
             Some(body) => Body::parse(body.clone().into_bytes())?,
             None => None,
         },
-        project_scope: request
-            .project_scope
-            .iter()
-            .map(|id| ProjectId::parse(id))
-            .collect::<Result<_, _>>()?,
+        project_scope: scope(&request.project_scope)?,
         author: author(request.author.as_deref())?,
     };
     let now = shared.clock.now()?;
@@ -69,6 +66,30 @@ pub(super) fn list(shared: &Shared, request: &ListMemories) -> Result<Vec<Listed
         .collect())
 }
 
+pub(super) fn edit(shared: &Shared, request: &EditMemory) -> Result<MemoryEdited, Failure> {
+    let edit = Edit {
+        summary: request.summary.as_deref().map(Summary::parse).transpose()?,
+        body: match &request.body {
+            None => BodyEdit::Keep,
+            Some(body) => {
+                Body::parse(body.clone().into_bytes())?.map_or(BodyEdit::Remove, BodyEdit::Replace)
+            }
+        },
+        project_scope: request.project_scope.as_deref().map(scope).transpose()?,
+        author: author(request.author.as_deref())?,
+    };
+    let now = shared.clock.now()?;
+    let edited = shared.store.edit_memory(request.id, &edit, now)?;
+    if edited.changed {
+        tracing::info!(memory = request.id, "memory edited");
+    }
+    Ok(MemoryEdited {
+        memory: whole(edited.memory, now),
+        previous: whole(edited.previous, now),
+        changed: edited.changed,
+    })
+}
+
 pub(super) fn confirm(shared: &Shared, request: &ConfirmMemory) -> Result<wire::Memory, Failure> {
     let author = author(request.author.as_deref())?;
     let now = shared.clock.now()?;
@@ -77,6 +98,18 @@ pub(super) fn confirm(shared: &Shared, request: &ConfirmMemory) -> Result<wire::
         .confirm_memory(request.id, author.as_ref(), now)?;
     tracing::info!(memory = confirmed.id, "memory confirmed");
     Ok(whole(confirmed, now))
+}
+
+pub(super) fn remove(shared: &Shared, request: &RemoveMemory) -> Result<wire::Memory, Failure> {
+    let now = shared.clock.now()?;
+    let removed = shared.store.remove_memory(request.id)?;
+    tracing::info!(memory = removed.id, "memory removed");
+    Ok(whole(removed, now))
+}
+
+/// A Project Scope as a caller gave it. Naming a Project twice counts once.
+fn scope(given: &[String]) -> Result<BTreeSet<ProjectId>, Failure> {
+    given.iter().map(|id| ProjectId::parse(id)).collect()
 }
 
 fn author(given: Option<&str>) -> Result<Option<Author>, Failure> {

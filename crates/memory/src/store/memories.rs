@@ -2,21 +2,26 @@
 use super::{Abort, Store, projects};
 use crate::{
     failure::{Failure, Word},
-    memory::{Author, Body, Confirmation, Memory, NewMemory, Summary},
+    ids::ProjectId,
+    memory::{Author, Body, BodyEdit, Confirmation, Edit, Memory, NewMemory, Summary},
 };
 use rusqlite::{OptionalExtension, Row, Transaction};
-use std::cmp::Reverse;
+use std::{cmp::Reverse, collections::BTreeSet};
+
+/// A Memory after an edit, and before it.
+pub(crate) struct Edited {
+    pub(crate) memory: Memory,
+    pub(crate) previous: Memory,
+    /// False when it already was what the edit asks for.
+    pub(crate) changed: bool,
+}
 
 impl Store {
     /// Adds a Memory, written now.
     pub(crate) fn add_memory(&self, new: &NewMemory, now: i64) -> Result<Memory, Failure> {
         self.write(|transaction| {
-            for project in &new.project_scope {
-                projects::check_registered(transaction, project)?;
-            }
-            if let Some(other) = with_summary(transaction, &new.summary)? {
-                return Err(exists(other).into());
-            }
+            check_scope(transaction, &new.project_scope)?;
+            check_unused(transaction, new.summary.as_str(), &new.project_scope)?;
             transaction.execute(
                 "INSERT INTO memories (summary, body, author, created, written)
                  VALUES (?1, ?2, ?3, ?4, ?4)",
@@ -28,12 +33,7 @@ impl Store {
                 ),
             )?;
             let id = transaction.last_insert_rowid();
-            for project in &new.project_scope {
-                transaction.execute(
-                    "INSERT INTO project_scopes (memory, project) VALUES (?1, ?2)",
-                    (id, project.as_str()),
-                )?;
-            }
+            apply_to(transaction, id, &new.project_scope)?;
             find(transaction, id)
         })
     }
@@ -57,6 +57,62 @@ impl Store {
         })
     }
 
+    /// Edits a Memory in place. New text is written now, by this author or nobody named, and has no
+    /// Confirmations.
+    pub(crate) fn edit_memory(&self, id: i64, edit: &Edit, now: i64) -> Result<Edited, Failure> {
+        let (edited, new_text) = self.write(|transaction| {
+            let previous = find(transaction, id)?;
+            let summary = edit
+                .summary
+                .as_ref()
+                .map_or(previous.summary.as_str(), Summary::as_str);
+            let body = match &edit.body {
+                BodyEdit::Keep => previous.body.as_deref(),
+                BodyEdit::Remove => None,
+                BodyEdit::Replace(body) => Some(body.as_str()),
+            };
+            let scope = match &edit.project_scope {
+                Some(scope) => scope,
+                None => &previous.project_scope.iter().cloned().collect(),
+            };
+            let new_summary = summary != previous.summary;
+            let new_text = new_summary || body != previous.body.as_deref();
+            let new_scope = !scope.iter().eq(&previous.project_scope);
+            check_scope(transaction, scope)?;
+            if new_summary {
+                check_unused(transaction, summary, scope)?;
+            }
+            if new_scope {
+                transaction.execute("DELETE FROM project_scopes WHERE memory = ?1", [id])?;
+                apply_to(transaction, id, scope)?;
+            }
+            if new_text {
+                transaction.execute(
+                    "UPDATE memories SET summary = ?2, body = ?3, author = ?4, written = ?5
+                     WHERE id = ?1",
+                    (
+                        id,
+                        summary,
+                        body,
+                        edit.author.as_ref().map(Author::as_str),
+                        now,
+                    ),
+                )?;
+                transaction.execute("DELETE FROM confirmations WHERE memory = ?1", [id])?;
+            }
+            let edited = Edited {
+                memory: find(transaction, id)?,
+                previous,
+                changed: new_text || new_scope,
+            };
+            Ok((edited, new_text))
+        })?;
+        if new_text {
+            self.erase_remains();
+        }
+        Ok(edited)
+    }
+
     /// Adds a Confirmation, made now, to a Memory.
     pub(crate) fn confirm_memory(
         &self,
@@ -73,27 +129,92 @@ impl Store {
             find(transaction, id)
         })
     }
+
+    /// Deletes a Memory, with its Project Scope and Confirmations, and returns what it was.
+    pub(crate) fn remove_memory(&self, id: i64) -> Result<Memory, Failure> {
+        let removed = self.write(|transaction| {
+            let memory = find(transaction, id)?;
+            transaction.execute("DELETE FROM memories WHERE id = ?1", [id])?;
+            Ok(memory)
+        })?;
+        self.erase_remains();
+        Ok(removed)
+    }
 }
 
-/// The id of the Memory with this Summary.
-fn with_summary(transaction: &Transaction<'_>, summary: &Summary) -> rusqlite::Result<Option<i64>> {
-    transaction
+/// Refuses a Project Scope that names a Project which is not registered.
+fn check_scope(transaction: &Transaction<'_>, scope: &BTreeSet<ProjectId>) -> Result<(), Abort> {
+    scope
+        .iter()
+        .try_for_each(|project| projects::check_registered(transaction, project))
+}
+
+/// Makes this the Project Scope of a Memory that has none yet.
+fn apply_to(
+    transaction: &Transaction<'_>,
+    id: i64,
+    scope: &BTreeSet<ProjectId>,
+) -> rusqlite::Result<()> {
+    for project in scope {
+        transaction.execute(
+            "INSERT INTO project_scopes (memory, project) VALUES (?1, ?2)",
+            (id, project.as_str()),
+        )?;
+    }
+    Ok(())
+}
+
+/// Refuses a Summary that a Memory already has, with how to make that one apply to this Project
+/// Scope too.
+fn check_unused(
+    transaction: &Transaction<'_>,
+    summary: &str,
+    wanted: &BTreeSet<ProjectId>,
+) -> Result<(), Abort> {
+    let other = transaction
         .query_row(
             "SELECT id FROM memories WHERE summary = ?1",
-            [summary.as_str()],
+            [summary],
             |row| row.get(0),
         )
-        .optional()
+        .optional()?;
+    match other {
+        Some(id) => Err(exists(&find(transaction, id)?, wanted).into()),
+        None => Ok(()),
+    }
 }
 
-fn exists(id: i64) -> Failure {
+/// The hint only ever widens where the Memory applies: an edit replaces the whole scope, so it names
+/// what is there already too.
+fn exists(memory: &Memory, wanted: &BTreeSet<ProjectId>) -> Failure {
+    let id = memory.id;
+    let present: BTreeSet<&ProjectId> = memory.project_scope.iter().collect();
+    let both: BTreeSet<&ProjectId> = present.iter().copied().chain(wanted).collect();
+    let joined = |ids: &BTreeSet<&ProjectId>, separator| {
+        let ids: Vec<&str> = ids.iter().map(|id| id.as_str()).collect();
+        ids.join(separator)
+    };
+    let hint = if !present.is_empty() && wanted.is_empty() {
+        format!("forge-memory edit {id} --no-projects")
+    } else if present.is_empty() || both == present {
+        // It applies there already.
+        format!("forge-memory show {id}")
+    } else {
+        let projects = joined(&both, " --project ");
+        format!("forge-memory edit {id} --project {projects}")
+    };
+    let applies = if present.is_empty() {
+        "everywhere".to_owned()
+    } else {
+        format!("to {}", joined(&present, ", "))
+    };
     Failure::new(
         Word::MemoryExists,
         format!(
-            "Memory {id} already has this Summary. To change where it applies, edit its Project Scope."
+            "Memory {id} already has this Summary. It applies {applies}; an edit of its Project Scope replaces all of it."
         ),
     )
-    .hint(format!("forge-memory edit {id} --project <id>"))
+    .hint(hint)
 }
 
 /// The Memory with this id, refused with `unknown-memory` when there is none.
