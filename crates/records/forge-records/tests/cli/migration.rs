@@ -188,3 +188,49 @@ fn slugs_in_several_workspaces_refuse_the_migration_and_are_all_named() {
         "the backup is another database"
     );
 }
+
+/// A Remote URL is stored as typed, so it may hold a password or a token, which must reach neither
+/// the failure nor the log.
+#[test]
+fn a_refused_migration_names_remote_urls_without_their_credentials() {
+    let world = world_with(
+        "INSERT INTO workspaces VALUES ('a'), ('b'), ('c'), ('d'), ('e'), ('f');
+         INSERT INTO projects VALUES
+             ('a', 'forge', 'https://me:s3cret@example.test/me/forge.git'),
+             ('b', 'forge', 'https://s3cret@example.test:8443/forge.git?ref=a@b'),
+             ('c', 'forge', 'https://me:s3cr@t:s3cret@example.test/forge.git'),
+             ('d', 'forge', 'me:s3cret@example.test/forge.git'),
+             ('e', 'forge', 'git@example.test:forge.git'),
+             ('f', 'forge', 'https://example.test/@me/forge.git');",
+    );
+    let directory = world.daemon_directory();
+
+    let ran = world
+        .person()
+        .run(&["daemon", "run", "--dir", directory.to_str().unwrap()]);
+
+    assert_eq!(ran.code, 8, "{ran:?}");
+    let logged = ran
+        .stderr
+        .lines()
+        .find(|line| line.contains("migration failed"));
+    assert!(
+        logged.is_some_and(|line| line.contains("example.test")),
+        "{ran:?}"
+    );
+    for part in ["s3cr", "me:"] {
+        assert!(!ran.stderr.contains(part), "{part}: {ran:?}");
+        assert!(!ran.stdout.contains(part), "{part}: {ran:?}");
+    }
+    assert!(
+        ran.stderr.contains(
+            "forge in a with Remote URL \"https://example.test/me/forge.git\" \
+             and in b with Remote URL \"https://example.test:8443/forge.git?ref=a@b\" \
+             and in c with Remote URL \"https://example.test/forge.git\" \
+             and in d with Remote URL \"example.test/forge.git\" \
+             and in e with Remote URL \"git@example.test:forge.git\" \
+             and in f with Remote URL \"https://example.test/@me/forge.git\")"
+        ),
+        "{ran:?}"
+    );
+}

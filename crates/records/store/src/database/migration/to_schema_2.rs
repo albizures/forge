@@ -30,7 +30,11 @@ fn no_slug_is_in_two_workspaces(connection: &Connection) -> Result<(), Wrong> {
             write!(clashes, "{separator}{slug}")?;
         }
         match row.get::<_, Option<String>>(2)? {
-            Some(url) => write!(clashes, " in {workspace} with Remote URL {url:?}")?,
+            Some(url) => write!(
+                clashes,
+                " in {workspace} with Remote URL {:?}",
+                without_credentials(&url)
+            )?,
             None => write!(clashes, " in {workspace} with no Remote URL")?,
         }
         last = slug;
@@ -42,6 +46,22 @@ fn no_slug_is_in_two_workspaces(connection: &Connection) -> Result<(), Wrong> {
         "a Slug becomes a Project Id, and these Slugs are each in several Workspaces: {clashes}"
     )
     .into())
+}
+
+/// A Remote URL fit for a message and the log (SEC-2): it is stored as typed, so its user
+/// information may be a password or a token. The user of `git@host:path` is neither, and stays.
+fn without_credentials(url: &str) -> String {
+    let (scheme, rest) = match url.find("://") {
+        Some(at) => url.split_at(at + "://".len()),
+        None => ("", url),
+    };
+    let authority = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    match rest[..authority].rfind('@') {
+        Some(at) if !scheme.is_empty() || rest[..at].contains(':') => {
+            format!("{scheme}{}", &rest[at + 1..])
+        }
+        _ => url.to_owned(),
+    }
 }
 
 /// Schema 1 as release 0.1.0 made it, kept as it was.

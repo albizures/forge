@@ -412,8 +412,9 @@ The first migration, from schema 1 to 2, turns a database split into Workspaces 
 If one Slug exists in two or more Workspaces, the daemon stops with `migration-failed` and exit 8,
 even if the Remote URLs match or no Record uses them: forge-records never decides that two Projects
 are one. The database stays as it was, beside its backup. The message names every such Slug, with
-its Workspaces and Remote URLs; `forgeup logs records --lines 20` shows it. Go back to the old
-build, which still runs on that database:
+its Workspaces and Remote URLs, without any user name or password in front of a URL's host;
+`forgeup logs records --lines 20` shows it. Go back to the old build, which still runs on that
+database:
 
 ```sh
 forgeup rollback records
