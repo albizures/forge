@@ -1,20 +1,29 @@
 //! Projects, and Project Scope's references to them, by Project Id.
 use super::{SqliteStore, storage_error};
-use forge_records_app::{Added, Project, ProjectRepository, RegistrationError};
-use rusqlite::{Connection, OptionalExtension, params};
+use forge_records_app::{Project, ProjectAdded, ProjectId, ProjectRepository, RegistrationError};
+use rusqlite::{Connection, OptionalExtension, params, types::Type};
+
+/// A stored Project Id, parsed. Only a valid one is ever written, so another is damage.
+fn row_id(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectId> {
+    row.get::<_, String>(0)?
+        .parse()
+        .map_err(|error: RegistrationError| {
+            rusqlite::Error::FromSqlConversionFailure(0, Type::Text, error.message.into())
+        })
+}
 
 fn row_project(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
     Ok(Project {
-        id: row.get(0)?,
+        id: row_id(row)?,
         remote_url: row.get(1)?,
     })
 }
 
-fn find(connection: &Connection, id: &str) -> Result<Option<Project>, RegistrationError> {
+fn find(connection: &Connection, id: &ProjectId) -> Result<Option<Project>, RegistrationError> {
     connection
         .query_row(
             "SELECT id, remote_url FROM projects WHERE id = ?1",
-            [id],
+            [id.as_str()],
             row_project,
         )
         .optional()
@@ -22,7 +31,7 @@ fn find(connection: &Connection, id: &str) -> Result<Option<Project>, Registrati
 }
 
 /// The Project with this id, or `project-not-found`.
-pub(super) fn get(connection: &Connection, id: &str) -> Result<Project, RegistrationError> {
+pub(super) fn get(connection: &Connection, id: &ProjectId) -> Result<Project, RegistrationError> {
     find(connection, id)?.ok_or_else(|| {
         RegistrationError::new(
             "project-not-found",
@@ -35,12 +44,12 @@ pub(super) fn get(connection: &Connection, id: &str) -> Result<Project, Registra
 pub(super) fn add_to_scope(
     connection: &Connection,
     record: u64,
-    project: &str,
+    project: &ProjectId,
 ) -> Result<(), RegistrationError> {
     connection
         .execute(
             "INSERT INTO record_projects (record_id, project_id) VALUES (?1, ?2)",
-            params![record.cast_signed(), project],
+            params![record.cast_signed(), project.as_str()],
         )
         .map_err(storage_error)?;
     Ok(())
@@ -50,19 +59,18 @@ pub(super) fn add_to_scope(
 pub(super) fn scope(
     connection: &Connection,
     record: u64,
-) -> Result<Vec<String>, RegistrationError> {
+) -> Result<Vec<ProjectId>, RegistrationError> {
     connection
         .prepare("SELECT project_id FROM record_projects WHERE record_id = ?1 ORDER BY project_id")
         .map_err(storage_error)?
-        .query_map([record.cast_signed()], |row| row.get(0))
+        .query_map([record.cast_signed()], row_id)
         .map_err(storage_error)?
         .collect::<Result<_, _>>()
         .map_err(storage_error)
 }
 
 impl ProjectRepository for SqliteStore {
-    fn add_project(&self, project: &Project) -> Result<Added<Project>, RegistrationError> {
-        forge_records_app::check_project_id(&project.id)?;
+    fn add_project(&self, project: &Project) -> Result<ProjectAdded, RegistrationError> {
         // The transaction holds the writer, so the id cannot be taken between the two.
         self.immediate_writer(|transaction| {
             let added = match find(transaction, &project.id)? {
@@ -80,14 +88,14 @@ impl ProjectRepository for SqliteStore {
                     transaction
                         .execute(
                             "INSERT INTO projects (id, remote_url) VALUES (?1, ?2)",
-                            params![project.id, project.remote_url],
+                            params![project.id.as_str(), project.remote_url],
                         )
                         .map_err(storage_error)?;
                     true
                 }
             };
-            Ok(Added {
-                item: project.clone(),
+            Ok(ProjectAdded {
+                project: project.clone(),
                 added,
             })
         })
@@ -106,7 +114,7 @@ impl ProjectRepository for SqliteStore {
 
     fn set_remote_url(
         &self,
-        id: &str,
+        id: &ProjectId,
         remote_url: Option<&str>,
     ) -> Result<Project, RegistrationError> {
         self.immediate_writer(|transaction| {
@@ -114,7 +122,7 @@ impl ProjectRepository for SqliteStore {
             transaction
                 .execute(
                     "UPDATE projects SET remote_url = ?2 WHERE id = ?1",
-                    params![id, remote_url],
+                    params![id.as_str(), remote_url],
                 )
                 .map_err(storage_error)?;
             project.remote_url = remote_url.map(Into::into);
@@ -122,7 +130,7 @@ impl ProjectRepository for SqliteStore {
         })
     }
 
-    fn remove_project(&self, id: &str) -> Result<(), RegistrationError> {
+    fn remove_project(&self, id: &ProjectId) -> Result<(), RegistrationError> {
         // The guard and the removal share one transaction (TX-1), so no Record can take the
         // Project into its scope between them.
         self.immediate_writer(|transaction| {
@@ -130,7 +138,7 @@ impl ProjectRepository for SqliteStore {
             let user: Option<i64> = transaction
                 .query_row(
                     "SELECT min(record_id) FROM record_projects WHERE project_id = ?1",
-                    [id],
+                    [id.as_str()],
                     |row| row.get(0),
                 )
                 .map_err(storage_error)?;
@@ -143,7 +151,7 @@ impl ProjectRepository for SqliteStore {
                 ));
             }
             transaction
-                .execute("DELETE FROM projects WHERE id = ?1", [id])
+                .execute("DELETE FROM projects WHERE id = ?1", [id.as_str()])
                 .map_err(storage_error)?;
             Ok(())
         })

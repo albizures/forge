@@ -12,7 +12,7 @@ pub use forge_records_store::{MIGRATION_FAILED, REFUSED, Restored, SCHEMA, needs
 
 use std::{path::Path, sync::Arc};
 
-use forge_records_app::{Application, RecordStatus, RecordType};
+use forge_records_app::{Application, ProjectId, RecordStatus, RecordType};
 use forge_records_rpc::{
     AddRecordCommentRequest, DaemonApiServer, DaemonStatus, DeleteRecordCommentRequest,
     DoneRecordRequest, EditRecordRequest, ListRecordCommentsResponse, ListRecordUpdatesResponse,
@@ -124,7 +124,7 @@ impl RecordApiServer for Service {
             .open_typed_record_with_generators(
                 forge_records_app::RecordType::Initiative,
                 &request.body,
-                request.project_scope,
+                project_ids(request.project_scope)?,
                 request.generated_by_ids,
             )
             .map(Into::into)
@@ -137,7 +137,7 @@ impl RecordApiServer for Service {
     ) -> RpcResult<forge_records_rpc::ReadyRecordsResponse> {
         self.application
             .ready_records(
-                request.scope,
+                request.scope.map(scope_filter).transpose()?,
                 request.planning,
                 request.include_hitl,
                 request.blocked,
@@ -159,7 +159,7 @@ impl RecordApiServer for Service {
         self.application
             .open_record_with_generators(
                 &request.body,
-                request.project_scope,
+                project_ids(request.project_scope)?,
                 request.generated_by_ids,
             )
             .map(Into::into)
@@ -171,7 +171,7 @@ impl RecordApiServer for Service {
             .open_typed_record_with_generators(
                 forge_records_app::RecordType::Spec,
                 &request.body,
-                vec![request.project],
+                vec![project_id(&request.project)?],
                 request.generated_by_ids,
             )
             .map(Into::into)
@@ -183,7 +183,7 @@ impl RecordApiServer for Service {
             .open_typed_record_with_generators(
                 forge_records_app::RecordType::Task,
                 &request.body,
-                request.project.into_iter().collect(),
+                project_ids(request.project)?,
                 request.generated_by_ids,
             )
             .map(Into::into)
@@ -195,7 +195,7 @@ impl RecordApiServer for Service {
             .open_typed_record_with_generators(
                 forge_records_app::RecordType::Wayfinder,
                 &request.body,
-                request.project_scope,
+                project_ids(request.project_scope)?,
                 request.generated_by_ids,
             )
             .map(Into::into)
@@ -220,7 +220,7 @@ impl RecordApiServer for Service {
             .open_task_under_wayfinder(
                 &request.body,
                 request.wayfinder_id,
-                request.project,
+                request.project.as_deref().map(project_id).transpose()?,
                 request.generated_by_ids,
             )
             .map(Into::into)
@@ -235,7 +235,7 @@ impl RecordApiServer for Service {
             .open_grilling_under_wayfinder(
                 &request.body,
                 request.wayfinder_id,
-                request.project_scope,
+                request.project_scope.map(project_ids).transpose()?,
                 request.generated_by_ids,
             )
             .map(Into::into)
@@ -262,9 +262,10 @@ impl RecordApiServer for Service {
             .as_deref()
             .map(record_type)
             .transpose()?;
+        let scope = request.scope.map(scope_filter).transpose()?;
         let records = self
             .application
-            .list_records(request.scope, status, record_type)
+            .list_records(scope, status, record_type)
             .map_err(rpc_error)?;
         let records = records
             .into_iter()
@@ -364,6 +365,25 @@ impl RecordApiServer for Service {
     }
 }
 
+fn project_id(id: &str) -> RpcResult<ProjectId> {
+    id.parse().map_err(rpc_error)
+}
+
+fn project_ids(ids: impl IntoIterator<Item = String>) -> RpcResult<Vec<ProjectId>> {
+    ids.into_iter().map(|id| project_id(&id)).collect()
+}
+
+fn scope_filter(
+    filter: forge_records_rpc::ScopeFilter,
+) -> RpcResult<forge_records_app::ScopeFilter> {
+    Ok(match filter {
+        forge_records_rpc::ScopeFilter::Project(id) => {
+            forge_records_app::ScopeFilter::Project(project_id(&id)?)
+        }
+        forge_records_rpc::ScopeFilter::NoProjects => forge_records_app::ScopeFilter::NoProjects,
+    })
+}
+
 fn record_status(status: &str) -> RpcResult<RecordStatus> {
     match status {
         "open" => Ok(RecordStatus::Open),
@@ -408,7 +428,7 @@ fn relationship_kind(kind: &str) -> RpcResult<forge_records_app::RecordRelations
 impl ProjectApiServer for Service {
     async fn add(&self, request: ProjectAddRequest) -> RpcResult<ProjectAddedResponse> {
         self.application
-            .add_project(&request.id, request.remote_url.as_deref())
+            .add_project(project_id(&request.id)?, request.remote_url.as_deref())
             .map(Into::into)
             .map_err(rpc_error)
     }
@@ -424,14 +444,14 @@ impl ProjectApiServer for Service {
 
     async fn edit(&self, request: ProjectEditRequest) -> RpcResult<ProjectResponse> {
         self.application
-            .edit_project(&request.id, request.remote_url.as_deref())
+            .edit_project(&project_id(&request.id)?, request.remote_url.as_deref())
             .map(Into::into)
             .map_err(rpc_error)
     }
 
     async fn remove(&self, request: ProjectRemoveRequest) -> RpcResult<ProjectRemoved> {
         self.application
-            .remove_project(&request.id)
+            .remove_project(&project_id(&request.id)?)
             .map_err(rpc_error)?;
         Ok(ProjectRemoved {
             project: request.id,

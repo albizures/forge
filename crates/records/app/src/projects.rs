@@ -1,12 +1,12 @@
 //! Projects: a Project Id with an optional Remote URL, on the Profile's one board.
 //! Records keeps no folder for a Project, never reads git and never infers a Project from a cwd.
-use crate::{Application, RegistrationError, ids};
+use crate::{Application, ProjectId, RegistrationError};
 
 /// A registered Project.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Project {
     /// Its Project Id, immutable and unique.
-    pub id: String,
+    pub id: ProjectId,
     /// A caller-supplied label, stored as typed and never checked against git.
     pub remote_url: Option<String>,
 }
@@ -14,8 +14,8 @@ pub struct Project {
 /// What registering did: `added` is false when the same facts were registered already, as by an
 /// earlier attempt, and nothing changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Added<T> {
-    pub item: T,
+pub struct ProjectAdded {
+    pub project: Project,
     pub added: bool,
 }
 
@@ -25,7 +25,7 @@ pub trait ProjectRepository: Send + Sync {
     /// Registers a new Project. An id taken with the same Remote URL is the same Project: that
     /// changes nothing and answers `added: false`. A taken id with another Remote URL is
     /// `project-exists`.
-    fn add_project(&self, project: &Project) -> Result<Added<Project>, RegistrationError> {
+    fn add_project(&self, project: &Project) -> Result<ProjectAdded, RegistrationError> {
         let _ = project;
         Err(unsupported())
     }
@@ -37,7 +37,7 @@ pub trait ProjectRepository: Send + Sync {
     /// Project can change.
     fn set_remote_url(
         &self,
-        id: &str,
+        id: &ProjectId,
         remote_url: Option<&str>,
     ) -> Result<Project, RegistrationError> {
         let _ = (id, remote_url);
@@ -45,7 +45,7 @@ pub trait ProjectRepository: Send + Sync {
     }
     /// Removes a Project, refused with `project-in-use` in the same transaction while any Record
     /// has it in its Project Scope.
-    fn remove_project(&self, id: &str) -> Result<(), RegistrationError> {
+    fn remove_project(&self, id: &ProjectId) -> Result<(), RegistrationError> {
         let _ = id;
         Err(unsupported())
     }
@@ -58,15 +58,14 @@ fn unsupported() -> RegistrationError {
 impl Application {
     /// Registers a Project; an exact repeat is a no-op.
     /// # Errors
-    /// Returns `invalid-id`, `project-exists` or storage failures.
+    /// Returns `project-exists` or storage failures.
     pub fn add_project(
         &self,
-        id: &str,
+        id: ProjectId,
         remote_url: Option<&str>,
-    ) -> Result<Added<Project>, RegistrationError> {
-        ids::check_project_id(id)?;
+    ) -> Result<ProjectAdded, RegistrationError> {
         self.records.add_project(&Project {
-            id: id.into(),
+            id,
             remote_url: remote_url.map(Into::into),
         })
     }
@@ -80,21 +79,19 @@ impl Application {
 
     /// Sets the Remote URL, or clears it with `None`.
     /// # Errors
-    /// Returns `invalid-id`, `project-not-found` or storage failures.
+    /// Returns `project-not-found` or storage failures.
     pub fn edit_project(
         &self,
-        id: &str,
+        id: &ProjectId,
         remote_url: Option<&str>,
     ) -> Result<Project, RegistrationError> {
-        ids::check_project_id(id)?;
         self.records.set_remote_url(id, remote_url)
     }
 
     /// Removes an unused Project.
     /// # Errors
-    /// Returns `invalid-id`, `project-not-found`, `project-in-use` or storage failures.
-    pub fn remove_project(&self, id: &str) -> Result<(), RegistrationError> {
-        ids::check_project_id(id)?;
+    /// Returns `project-not-found`, `project-in-use` or storage failures.
+    pub fn remove_project(&self, id: &ProjectId) -> Result<(), RegistrationError> {
         self.records.remove_project(id)
     }
 }

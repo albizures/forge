@@ -12,7 +12,7 @@ fn store() -> SqliteStore {
     for id in ["api", "web"] {
         store
             .add_project(&Project {
-                id: id.into(),
+                id: id.parse().unwrap(),
                 remote_url: None,
             })
             .unwrap();
@@ -33,7 +33,7 @@ fn open(store: &SqliteStore, record_type: RecordType, projects: &[&str]) -> Reco
         .open_typed_record(&NewTypedRecord {
             record_type,
             body: "work".into(),
-            project_scope: projects.iter().map(|id| (*id).into()).collect(),
+            project_scope: projects.iter().map(|id| id.parse().unwrap()).collect(),
             generated_by_ids: vec![],
         })
         .unwrap()
@@ -79,7 +79,7 @@ fn waits_for_preserves_endpoint_and_project_scope_eligibility() {
     use forge_records_app::RecordRelationshipKind::WaitsFor;
     let store = store();
     let open = |kind, scope: &[&str]| {
-        let scope = scope.iter().map(|id| (*id).into()).collect();
+        let scope = scope.iter().map(|id| id.parse().unwrap()).collect();
         if kind == RecordType::Grilling {
             let map = store
                 .open_typed_record(&NewTypedRecord {
@@ -165,7 +165,7 @@ fn every_record_kind_takes_its_scope_and_links_locally_and_across_projects() {
         .open_grilling_under_wayfinder("decision", map.id, None, vec![])
         .unwrap();
     for record in [&map, &task, &grilling] {
-        assert_eq!(record.project_scope, ["api"]);
+        assert_eq!(record.project_scope, ["api".parse().unwrap()]);
     }
     let other = open(&store, RecordType::Task, &["web"]);
     for to in [grilling.id, other.id] {
@@ -226,7 +226,7 @@ fn readiness_and_planning_cover_the_whole_board() {
     assert!(task.project_scope.is_empty());
     assert!(decision.project_scope.is_empty());
     let other = app
-        .open_task("another Project", Some("web".into()))
+        .open_task("another Project", Some("web".parse().unwrap()))
         .unwrap();
     app.relate_records(task.id, decision.id, RecordRelationshipKind::WaitsFor)
         .unwrap();
@@ -264,7 +264,7 @@ fn every_record_kind_rejects_unknown_scope_and_provenance_without_partial_writes
             let refused = store.open_typed_record(&NewTypedRecord {
                 record_type,
                 body: "work".into(),
-                project_scope: vec![project.into()],
+                project_scope: vec![project.parse().unwrap()],
                 generated_by_ids: generator.into_iter().collect(),
             });
             assert_eq!(refused.unwrap_err().code, code, "{record_type:?}");
@@ -292,7 +292,7 @@ fn a_records_scope_and_a_relationships_ends_never_change() {
     for id in ["api", "web"] {
         store
             .add_project(&Project {
-                id: id.into(),
+                id: id.parse().unwrap(),
                 remote_url: None,
             })
             .unwrap();

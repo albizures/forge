@@ -7,7 +7,7 @@ use std::{
 };
 
 use forge_records_app::{
-    NewRecord, NewTypedRecord, Record, RecordComment, RecordCommentId, RecordListFilter,
+    NewRecord, NewTypedRecord, ProjectId, Record, RecordComment, RecordCommentId, RecordListFilter,
     RecordRelationship, RecordRelationshipKind, RecordRepository, RecordStatus, RecordType,
     RecordUpdate, RecordUpdateId, RecordUpdateKind, RegistrationError, ScopeFilter,
     checkout::{Checkout, CheckoutChange, CheckoutChanged},
@@ -262,7 +262,7 @@ impl RecordRepository for SqliteStore {
         &self,
         body: &str,
         wayfinder_id: u64,
-        project: Option<String>,
+        project: Option<ProjectId>,
         generated_by_ids: Vec<u64>,
     ) -> Result<Record, RegistrationError> {
         let mut connection = self
@@ -340,7 +340,7 @@ impl RecordRepository for SqliteStore {
         &self,
         body: &str,
         wayfinder_id: u64,
-        project_scope: Option<Vec<String>>,
+        project_scope: Option<Vec<ProjectId>>,
         generated_by_ids: Vec<u64>,
     ) -> Result<Record, RegistrationError> {
         let mut connection = self
@@ -439,7 +439,7 @@ impl RecordRepository for SqliteStore {
                AND (NOT ?2 OR NOT EXISTS(SELECT 1 FROM record_projects scope WHERE scope.record_id = record.id))
                AND (?3 IS NULL OR record.status = ?3)
              ORDER BY record.id DESC"
-        ).map_err(storage_error)?.query_map(params![project, projectless, filter.status.map(status_name)], |row| row.get::<_, i64>(0))
+        ).map_err(storage_error)?.query_map(params![project.map(ProjectId::as_str), projectless, filter.status.map(status_name)], |row| row.get::<_, i64>(0))
             .map_err(storage_error)?.collect::<Result<Vec<_>, _>>().map_err(storage_error)?;
         let records = ids
             .into_iter()
@@ -1165,7 +1165,7 @@ fn record_or_transition_error(
 
 fn validate_projects(
     connection: &Connection,
-    project_scope: &[String],
+    project_scope: &[ProjectId],
 ) -> Result<(), RegistrationError> {
     for project in project_scope {
         projects::get(connection, project)?;
@@ -1332,7 +1332,7 @@ mod tests {
     };
     fn project(id: &str) -> Project {
         Project {
-            id: id.into(),
+            id: id.parse().unwrap(),
             remote_url: None,
         }
     }
@@ -1349,7 +1349,7 @@ mod tests {
             .open_typed_record(&NewTypedRecord {
                 record_type: RecordType::Task,
                 body: "bounded contention".into(),
-                project_scope: vec!["alpha".into()],
+                project_scope: vec!["alpha".parse().unwrap()],
                 generated_by_ids: vec![],
             })
             .unwrap();
@@ -1447,7 +1447,7 @@ mod tests {
         let task = |body: &str| NewTypedRecord {
             record_type: RecordType::Task,
             body: body.into(),
-            project_scope: vec!["alpha".into()],
+            project_scope: vec!["alpha".parse().unwrap()],
             generated_by_ids: vec![],
         };
         let blocked = store.open_typed_record(&task("blocked")).unwrap();
@@ -1584,14 +1584,14 @@ mod tests {
         let alpha = store
             .open_record(&NewRecord {
                 body: "alpha".into(),
-                project_scope: vec!["alpha".into()],
+                project_scope: vec!["alpha".parse().unwrap()],
                 generated_by_ids: vec![],
             })
             .unwrap();
         let both = store
             .open_record(&NewRecord {
                 body: "both".into(),
-                project_scope: vec!["alpha".into(), "beta".into()],
+                project_scope: vec!["alpha".parse().unwrap(), "beta".parse().unwrap()],
                 generated_by_ids: vec![],
             })
             .unwrap();
@@ -1607,7 +1607,7 @@ mod tests {
         assert_eq!(
             store
                 .list_records(&RecordListFilter {
-                    scope: Some(ScopeFilter::Project("alpha".into())),
+                    scope: Some(ScopeFilter::Project("alpha".parse().unwrap())),
                     status: None,
                     record_type: None,
                 })
@@ -1864,16 +1864,16 @@ mod tests {
         let record = store
             .open_record(&NewRecord {
                 body: "scoped".into(),
-                project_scope: vec!["alpha".into()],
+                project_scope: vec!["alpha".parse().unwrap()],
                 generated_by_ids: vec![],
             })
             .unwrap();
-        assert_eq!(record.project_scope, ["alpha"]);
+        assert_eq!(record.project_scope, ["alpha".parse().unwrap()]);
         assert_eq!(
             store
                 .open_record(&NewRecord {
                     body: "bad".into(),
-                    project_scope: vec!["missing".into()],
+                    project_scope: vec!["missing".parse().unwrap()],
                     generated_by_ids: vec![],
                 })
                 .unwrap_err()
@@ -1890,13 +1890,13 @@ mod tests {
             .open_typed_record(&NewTypedRecord {
                 record_type: RecordType::Spec,
                 body: "spec".into(),
-                project_scope: vec!["alpha".into()],
+                project_scope: vec!["alpha".parse().unwrap()],
                 generated_by_ids: vec![],
             })
             .unwrap();
         let task = store.open_task_under_spec("task", spec.id, vec![]).unwrap();
         assert_eq!(task.record_type, RecordType::Task);
-        assert_eq!(task.project_scope, ["alpha"]);
+        assert_eq!(task.project_scope, ["alpha".parse().unwrap()]);
         assert_eq!(task.relationships[0].parent_id, spec.id);
         assert_eq!(
             store
@@ -1947,7 +1947,12 @@ mod tests {
         let store = SqliteStore::in_memory().unwrap();
         let (wayfinder, full_scope) = opens_scoped_grillings(&store);
         let alpha_task = store
-            .open_task_under_wayfinder("alpha task", wayfinder.id, Some("alpha".into()), vec![])
+            .open_task_under_wayfinder(
+                "alpha task",
+                wayfinder.id,
+                Some("alpha".parse().unwrap()),
+                vec![],
+            )
             .unwrap();
         store
             .relate_records(
@@ -1964,7 +1969,7 @@ mod tests {
             .open_typed_record(&NewTypedRecord {
                 record_type: RecordType::Task,
                 body: "gamma task".into(),
-                project_scope: vec!["gamma".into()],
+                project_scope: vec!["gamma".parse().unwrap()],
                 generated_by_ids: vec![],
             })
             .unwrap();
@@ -2000,7 +2005,7 @@ mod tests {
             .open_typed_record(&NewTypedRecord {
                 record_type: RecordType::Wayfinder,
                 body: "wayfinder".into(),
-                project_scope: vec!["alpha".into(), "beta".into()],
+                project_scope: vec!["alpha".parse().unwrap(), "beta".parse().unwrap()],
                 generated_by_ids: vec![],
             })
             .unwrap();
@@ -2008,18 +2013,21 @@ mod tests {
             .open_grilling_under_wayfinder("full", wayfinder.id, None, vec![])
             .unwrap();
         assert_eq!(full_scope.record_type, RecordType::Grilling);
-        assert_eq!(full_scope.project_scope, ["alpha", "beta"]);
+        assert_eq!(
+            full_scope.project_scope,
+            ["alpha".parse().unwrap(), "beta".parse().unwrap()]
+        );
         assert_eq!(
             store
                 .open_grilling_under_wayfinder(
                     "subset",
                     wayfinder.id,
-                    Some(vec!["beta".into()]),
+                    Some(vec!["beta".parse().unwrap()]),
                     vec![]
                 )
                 .unwrap()
                 .project_scope,
-            ["beta"]
+            ["beta".parse().unwrap()]
         );
         assert_eq!(
             store
@@ -2033,7 +2041,7 @@ mod tests {
                 .open_grilling_under_wayfinder(
                     "outside",
                     wayfinder.id,
-                    Some(vec!["gamma".into()]),
+                    Some(vec!["gamma".parse().unwrap()]),
                     vec![]
                 )
                 .unwrap_err()

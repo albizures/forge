@@ -5,7 +5,7 @@ use forge_records_store::SqliteStore;
 
 fn project(id: &str) -> Project {
     Project {
-        id: id.into(),
+        id: id.parse().unwrap(),
         remote_url: None,
     }
 }
@@ -24,18 +24,6 @@ fn registrations_survive_reopen_in_id_order() {
 }
 
 #[test]
-fn invalid_ids_leave_the_store_unchanged() {
-    let store = SqliteStore::in_memory().unwrap();
-    for id in ["", "-a", "a/b", &"a".repeat(65)] {
-        assert_eq!(
-            store.add_project(&project(id)).unwrap_err().code,
-            "invalid-id"
-        );
-    }
-    assert_eq!(store.projects().unwrap(), []);
-}
-
-#[test]
 fn adding_the_same_facts_again_is_a_no_op_and_other_facts_are_refused() {
     let store = SqliteStore::in_memory().unwrap();
     let mut api = project("api");
@@ -43,7 +31,7 @@ fn adding_the_same_facts_again_is_a_no_op_and_other_facts_are_refused() {
     assert!(store.add_project(&api).unwrap().added);
     let again = store.add_project(&api).unwrap();
     assert!(!again.added);
-    assert_eq!(again.item, api);
+    assert_eq!(again.project, api);
     for remote_url in [None, Some("git@example.test:Other.git".into())] {
         let other = Project {
             remote_url,
@@ -66,13 +54,16 @@ fn removal_is_refused_while_a_record_has_the_project_in_its_scope() {
     store
         .open_record(&NewRecord {
             body: "Kept".into(),
-            project_scope: vec!["api".into()],
+            project_scope: vec!["api".parse().unwrap()],
             generated_by_ids: vec![],
         })
         .unwrap();
-    store.remove_project("web").unwrap();
+    store.remove_project(&"web".parse().unwrap()).unwrap();
     for (id, code) in [("api", "project-in-use"), ("web", "project-not-found")] {
-        assert_eq!(store.remove_project(id).unwrap_err().code, code);
+        assert_eq!(
+            store.remove_project(&id.parse().unwrap()).unwrap_err().code,
+            code
+        );
     }
     assert_eq!(store.projects().unwrap(), [project("api")]);
 }

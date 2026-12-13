@@ -6,12 +6,11 @@ pub mod completion;
 pub mod findings;
 mod ids;
 pub mod prerequisites;
-pub use ids::check_project_id;
+pub use ids::ProjectId;
 mod projects;
-pub use projects::{Added, Project, ProjectRepository};
+pub use projects::{Project, ProjectAdded, ProjectRepository};
 mod record_planning;
 pub use record_planning::{Readiness, RecordReadiness};
-use serde::{Deserialize, Serialize};
 
 /// The initial lifecycle status of a Record.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -109,7 +108,7 @@ pub struct Record {
     /// Required Markdown content, separate from its structured metadata.
     pub body: String,
     /// Immutable, lexically ordered Project Scope selected at opening.
-    pub project_scope: Vec<String>,
+    pub project_scope: Vec<ProjectId>,
     /// The Record's lifecycle status.
     pub status: RecordStatus,
     /// Optional explanation recorded when the Record was completed; cleared on reopen.
@@ -124,7 +123,7 @@ pub struct Record {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NewRecord {
     pub body: String,
-    pub project_scope: Vec<String>,
+    pub project_scope: Vec<ProjectId>,
     /// Records which caused this Record to be opened.
     pub generated_by_ids: Vec<u64>,
 }
@@ -134,17 +133,16 @@ pub struct NewRecord {
 pub struct NewTypedRecord {
     pub record_type: RecordType,
     pub body: String,
-    pub project_scope: Vec<String>,
+    pub project_scope: Vec<ProjectId>,
     /// Records which caused this Record to be opened.
     pub generated_by_ids: Vec<u64>,
 }
 
 /// Which Records a listing keeps, by their Project Scope.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ScopeFilter {
     /// Only Records whose Project Scope includes this Project.
-    Project(String),
+    Project(ProjectId),
     /// Only Projectless Records: those with an empty Project Scope.
     NoProjects,
 }
@@ -368,7 +366,7 @@ pub trait RecordRepository: ProjectRepository {
         &self,
         body: &str,
         wayfinder_id: u64,
-        project: Option<String>,
+        project: Option<ProjectId>,
         generated_by_ids: Vec<u64>,
     ) -> Result<Record, RegistrationError>;
     /// Opens a Grilling beneath a Wayfinder, inheriting or selecting its Project Scope.
@@ -380,7 +378,7 @@ pub trait RecordRepository: ProjectRepository {
         &self,
         body: &str,
         wayfinder_id: u64,
-        project_scope: Option<Vec<String>>,
+        project_scope: Option<Vec<ProjectId>>,
         generated_by_ids: Vec<u64>,
     ) -> Result<Record, RegistrationError>;
     /// Lists Records matching Project Scope membership and lifecycle status.
@@ -538,7 +536,7 @@ impl Application {
     pub fn open_record(
         &self,
         body: &str,
-        project_scope: Vec<String>,
+        project_scope: Vec<ProjectId>,
     ) -> Result<Record, RegistrationError> {
         self.open_record_with_generators(body, project_scope, vec![])
     }
@@ -551,7 +549,7 @@ impl Application {
     pub fn open_record_with_generators(
         &self,
         body: &str,
-        project_scope: Vec<String>,
+        project_scope: Vec<ProjectId>,
         generated_by_ids: Vec<u64>,
     ) -> Result<Record, RegistrationError> {
         if body.trim().is_empty() {
@@ -572,7 +570,7 @@ impl Application {
     /// # Errors
     ///
     /// Returns a user-facing error for a blank body or storage failure.
-    pub fn open_spec(&self, body: &str, project: String) -> Result<Record, RegistrationError> {
+    pub fn open_spec(&self, body: &str, project: ProjectId) -> Result<Record, RegistrationError> {
         self.open_typed_record(RecordType::Spec, body, vec![project])
     }
 
@@ -584,7 +582,7 @@ impl Application {
     pub fn open_wayfinder(
         &self,
         body: &str,
-        project_scope: Vec<String>,
+        project_scope: Vec<ProjectId>,
     ) -> Result<Record, RegistrationError> {
         self.open_typed_record(RecordType::Wayfinder, body, project_scope)
     }
@@ -597,7 +595,7 @@ impl Application {
     pub fn open_task(
         &self,
         body: &str,
-        project: Option<String>,
+        project: Option<ProjectId>,
     ) -> Result<Record, RegistrationError> {
         self.open_typed_record(RecordType::Task, body, project.into_iter().collect())
     }
@@ -627,11 +625,10 @@ impl Application {
         &self,
         body: &str,
         wayfinder_id: u64,
-        project: Option<String>,
+        project: Option<ProjectId>,
         generated_by_ids: Vec<u64>,
     ) -> Result<Record, RegistrationError> {
         Self::require_body(body)?;
-        project.as_deref().map_or(Ok(()), check_project_id)?;
         self.records
             .open_task_under_wayfinder(body, wayfinder_id, project, generated_by_ids)
     }
@@ -645,7 +642,7 @@ impl Application {
         &self,
         body: &str,
         wayfinder_id: u64,
-        project_scope: Option<Vec<String>>,
+        project_scope: Option<Vec<ProjectId>>,
         generated_by_ids: Vec<u64>,
     ) -> Result<Record, RegistrationError> {
         Self::require_body(body)?;
@@ -668,9 +665,6 @@ impl Application {
         status: Option<RecordStatus>,
         record_type: Option<RecordType>,
     ) -> Result<Vec<Record>, RegistrationError> {
-        if let Some(ScopeFilter::Project(project)) = &scope {
-            check_project_id(project)?;
-        }
         self.records.list_records(&RecordListFilter {
             scope,
             status,
@@ -798,11 +792,8 @@ impl Application {
         Ok(())
     }
 
-    /// A Project Scope in order: distinct Projects, each named by an id that follows the rule.
-    fn checked_scope(mut projects: Vec<String>) -> Result<Vec<String>, RegistrationError> {
-        for project in &projects {
-            check_project_id(project)?;
-        }
+    /// A Project Scope in order, of distinct Projects.
+    fn checked_scope(mut projects: Vec<ProjectId>) -> Result<Vec<ProjectId>, RegistrationError> {
         projects.sort();
         if projects.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(RegistrationError::new(
@@ -817,7 +808,7 @@ impl Application {
         &self,
         record_type: RecordType,
         body: &str,
-        project_scope: Vec<String>,
+        project_scope: Vec<ProjectId>,
     ) -> Result<Record, RegistrationError> {
         self.open_typed_record_with_generators(record_type, body, project_scope, vec![])
     }
@@ -833,7 +824,7 @@ impl Application {
         &self,
         record_type: RecordType,
         body: &str,
-        project_scope: Vec<String>,
+        project_scope: Vec<ProjectId>,
         generated_by_ids: Vec<u64>,
     ) -> Result<Record, RegistrationError> {
         Self::require_body(body)?;
@@ -1025,7 +1016,7 @@ mod tests {
             &self,
             body: &str,
             wayfinder_id: u64,
-            project: Option<String>,
+            project: Option<ProjectId>,
 
             _generated_by_ids: Vec<u64>,
         ) -> Result<Record, RegistrationError> {
@@ -1083,7 +1074,7 @@ mod tests {
             &self,
             body: &str,
             wayfinder_id: u64,
-            project_scope: Option<Vec<String>>,
+            project_scope: Option<Vec<ProjectId>>,
             _generated_by_ids: Vec<u64>,
         ) -> Result<Record, RegistrationError> {
             let wayfinder = self.show_record(wayfinder_id)?;
@@ -1497,7 +1488,10 @@ mod tests {
         );
         assert_eq!(
             application()
-                .open_record("body", vec!["alpha".into(), "alpha".into()])
+                .open_record(
+                    "body",
+                    vec!["alpha".parse().unwrap(), "alpha".parse().unwrap()]
+                )
                 .unwrap_err()
                 .code,
             "duplicate-project"
@@ -1507,21 +1501,27 @@ mod tests {
     #[test]
     fn typed_records_have_immutable_opening_rules_and_hierarchy() {
         let app = application();
-        let spec = app.open_spec("spec", "alpha".into()).unwrap();
+        let spec = app.open_spec("spec", "alpha".parse().unwrap()).unwrap();
         assert_eq!(spec.record_type, RecordType::Spec);
-        assert_eq!(spec.project_scope, ["alpha"]);
+        assert_eq!(spec.project_scope, ["alpha".parse().unwrap()]);
 
         let wayfinder = app
-            .open_wayfinder("wayfinder", vec!["alpha".into()])
+            .open_wayfinder("wayfinder", vec!["alpha".parse().unwrap()])
             .unwrap();
         let wayfinder_task = app
             .open_task_under_wayfinder("wayfinder child", wayfinder.id, None, vec![])
             .unwrap();
-        assert_eq!(wayfinder_task.project_scope, ["alpha"]);
+        assert_eq!(wayfinder_task.project_scope, ["alpha".parse().unwrap()]);
         let multi_wayfinder = app
-            .open_wayfinder("multi", vec!["beta".into(), "alpha".into()])
+            .open_wayfinder(
+                "multi",
+                vec!["beta".parse().unwrap(), "alpha".parse().unwrap()],
+            )
             .unwrap();
-        assert_eq!(multi_wayfinder.project_scope, ["alpha", "beta"]);
+        assert_eq!(
+            multi_wayfinder.project_scope,
+            ["alpha".parse().unwrap(), "beta".parse().unwrap()]
+        );
         assert_eq!(
             app.open_task_under_wayfinder("missing", multi_wayfinder.id, None, vec![])
                 .unwrap_err()
@@ -1532,7 +1532,7 @@ mod tests {
             app.open_task_under_wayfinder(
                 "outside",
                 multi_wayfinder.id,
-                Some("gamma".into()),
+                Some("gamma".parse().unwrap()),
                 vec![]
             )
             .unwrap_err()
@@ -1545,7 +1545,7 @@ mod tests {
         assert!(standalone.project_scope.is_empty());
         let task = app.open_task_under_spec("child", spec.id, vec![]).unwrap();
         assert_eq!(task.record_type, RecordType::Task);
-        assert_eq!(task.project_scope, ["alpha"]);
+        assert_eq!(task.project_scope, ["alpha".parse().unwrap()]);
         assert_eq!(task.relationships[0].parent_id, spec.id);
         assert_eq!(
             app.open_task_under_spec("invalid", standalone.id, vec![])
@@ -1600,19 +1600,28 @@ mod tests {
     #[test]
     fn lists_records_by_scope_membership_and_status_newest_first() {
         let app = application();
-        let alpha = app.open_record("alpha", vec!["alpha".into()]).unwrap();
+        let alpha = app
+            .open_record("alpha", vec!["alpha".parse().unwrap()])
+            .unwrap();
         let beta = app
-            .open_record("both", vec!["alpha".into(), "beta".into()])
+            .open_record(
+                "both",
+                vec!["alpha".parse().unwrap(), "beta".parse().unwrap()],
+            )
             .unwrap();
         let unscoped = app.open_record("unscoped", vec![]).unwrap();
         app.start_record(beta.id).unwrap();
 
         assert_eq!(
-            app.list_records(Some(ScopeFilter::Project("alpha".into())), None, None)
-                .unwrap()
-                .into_iter()
-                .map(|record| record.id)
-                .collect::<Vec<_>>(),
+            app.list_records(
+                Some(ScopeFilter::Project("alpha".parse().unwrap())),
+                None,
+                None
+            )
+            .unwrap()
+            .into_iter()
+            .map(|record| record.id)
+            .collect::<Vec<_>>(),
             vec![beta.id, alpha.id]
         );
         assert_eq!(
@@ -1736,13 +1745,16 @@ mod tests {
     fn opening_assigns_open_status_and_sorts_scope() {
         assert_eq!(
             application()
-                .open_record("body", vec!["zeta".into(), "alpha".into()])
+                .open_record(
+                    "body",
+                    vec!["zeta".parse().unwrap(), "alpha".parse().unwrap()]
+                )
                 .unwrap(),
             Record {
                 id: 1,
                 record_type: RecordType::Generic,
                 body: "body".into(),
-                project_scope: vec!["alpha".into(), "zeta".into()],
+                project_scope: vec!["alpha".parse().unwrap(), "zeta".parse().unwrap()],
                 status: RecordStatus::Open,
                 completion_resolution: None,
                 relationships: vec![],

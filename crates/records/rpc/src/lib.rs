@@ -5,14 +5,13 @@ pub use checkout::*;
 mod daemon;
 pub use daemon::*;
 
-pub use forge_records_app::ScopeFilter;
 pub use forge_records_app::checks::{Check, CurrentVerdict, NewCheck, Verdict};
 pub use forge_records_app::findings::{
     Finding, FindingAction, FindingActivity, FindingNote, FindingState, RecordNotes,
 };
 use forge_records_app::{
-    Added, Project, Record, RecordComment, RecordRelationshipKind, RecordStatus, RecordUpdate,
-    RecordUpdateKind, RegistrationError,
+    Project, ProjectAdded, Record, RecordComment, RecordRelationshipKind, RecordStatus,
+    RecordUpdate, RecordUpdateKind, RegistrationError,
 };
 use jsonrpsee::{core::RpcResult, proc_macros::rpc};
 use serde::{Deserialize, Serialize};
@@ -176,10 +175,10 @@ pub struct ProjectAddedResponse {
     pub project: ProjectResponse,
     pub added: bool,
 }
-impl From<Added<Project>> for ProjectAddedResponse {
-    fn from(value: Added<Project>) -> Self {
+impl From<ProjectAdded> for ProjectAddedResponse {
+    fn from(value: ProjectAdded) -> Self {
         Self {
-            project: value.item.into(),
+            project: value.project.into(),
             added: value.added,
         }
     }
@@ -187,7 +186,7 @@ impl From<Added<Project>> for ProjectAddedResponse {
 impl From<Project> for ProjectResponse {
     fn from(project: Project) -> Self {
         Self {
-            id: project.id,
+            id: project.id.into(),
             remote_url: project.remote_url,
         }
     }
@@ -265,6 +264,15 @@ pub struct OpenGrillingUnderWayfinderRequest {
 #[serde(deny_unknown_fields)]
 pub struct RecordIdRequest {
     pub id: u64,
+}
+/// Which Records a listing keeps, by their Project Scope.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScopeFilter {
+    /// Only Records whose Project Scope includes this Project, named by its Project Id.
+    Project(String),
+    /// Only Projectless Records: those with an empty Project Scope.
+    NoProjects,
 }
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -544,7 +552,7 @@ impl From<Record> for RecordResponse {
             id: record.id,
             record_type: record.record_type.as_str().into(),
             body: record.body,
-            project_scope: record.project_scope,
+            project_scope: record.project_scope.into_iter().map(Into::into).collect(),
             status: record_status_name(record.status),
             completion_resolution: record.completion_resolution,
             relationships: record
