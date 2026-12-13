@@ -47,8 +47,17 @@ fn no_socket_is_told_on_every_command() {
 #[test]
 fn a_stale_socket_is_told_on_every_command() {
     let world = World::without_daemon();
-    std::fs::create_dir(world.daemon_directory()).unwrap();
-    drop(UnixListener::bind(world.socket()).unwrap());
+    // Left by a process of its own. A socket that this one bound could still be open for a moment, in
+    // a program that another test is starting.
+    world.daemon_process().kill();
+    let files = || {
+        let files = std::fs::read_dir(world.daemon_directory()).unwrap();
+        let mut files: Vec<_> = files.map(|entry| entry.unwrap().file_name()).collect();
+        files.sort();
+        files
+    };
+    let left = files();
+    assert!(left.contains(&"memory.sock".into()), "{left:?}");
     let expected =
         format!("stale socket: the daemon that made ~/daemon/memory.sock no longer runs. {START}");
     for args in COMMANDS {
@@ -62,11 +71,7 @@ fn a_stale_socket_is_told_on_every_command() {
             .run_with(short(), &[*args, &["--json"]].concat());
         assert_eq!(ran.refused_json(6, "daemon-unavailable"), expected);
     }
-    let left: Vec<_> = std::fs::read_dir(world.daemon_directory())
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name())
-        .collect();
-    assert_eq!(left, ["memory.sock"]);
+    assert_eq!(files(), left);
 }
 
 #[test]
