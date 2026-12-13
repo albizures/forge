@@ -80,10 +80,12 @@ fn it_logs_no_summary_body_or_author() {
     person.run(&["confirm", "7"]).refused(1, "unknown-memory");
     person.run(&["list", "--text", "private-text"]).ok();
     person.run(&["show", "1"]).ok();
+    person.run(&["edit", "1", "--body", "private-edit"]).ok();
     let log = daemon.terminate().failed(0);
     for expected in [
         "memory added memory=1",
         "memory confirmed memory=1",
+        "memory edited memory=1",
         "memory-exists",
         "invalid-summary",
         "invalid-author",

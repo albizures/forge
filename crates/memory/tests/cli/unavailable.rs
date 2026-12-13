@@ -12,6 +12,7 @@ const COMMANDS: &[&[&str]] = &[
     &["add", "--summary", "fact", "--no-projects"],
     &["show", "1"],
     &["list"],
+    &["edit", "1", "--no-projects"],
     &["confirm", "1"],
     &["project", "add", "factory"],
     &["project", "list"],

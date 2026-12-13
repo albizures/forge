@@ -1,4 +1,4 @@
-//! Adding Memories, and showing, listing and confirming them.
+//! Adding Memories, and showing, listing, editing and confirming them.
 use super::{Caller, Stopped};
 use crate::{
     clock,
@@ -7,7 +7,8 @@ use crate::{
     memory::{Body, State},
     paths::printable,
     wire::memory::{
-        AddMemory, ConfirmMemory, ListMemories, ListedMemory, Memory, ScopeFilter, ShowMemories,
+        AddMemory, ConfirmMemory, EditMemory, ListMemories, ListedMemory, Memory, ScopeFilter,
+        ShowMemories,
     },
 };
 use serde_json::json;
@@ -54,6 +55,35 @@ pub(super) struct ListArgs {
     /// Only those whose Summary or Body holds this text, in any case
     #[arg(long, allow_hyphen_values = true)]
     text: Option<String>,
+}
+
+#[derive(clap::Args)]
+#[command(
+    group(clap::ArgGroup::new("change").required(true).multiple(true)
+        .args(["summary", "body", "no_body", "project", "no_projects"])),
+    group(clap::ArgGroup::new("new_text").multiple(true).args(["summary", "body", "no_body"])),
+)]
+pub(super) struct EditArgs {
+    /// The Memory Identifier
+    id: i64,
+    /// The new fact, on one line of at most 200 characters
+    #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+    summary: Option<String>,
+    /// The new detail in Markdown, at most 4,096 bytes; `-` reads it from standard input
+    #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
+    body: Option<OsString>,
+    /// Remove the Body
+    #[arg(long, conflicts_with = "body")]
+    no_body: bool,
+    /// A Project it applies to from now on, instead of all those it named. Repeat it for several
+    #[arg(long, value_name = "ID")]
+    project: Vec<String>,
+    /// It applies everywhere from now on
+    #[arg(long, conflicts_with = "project")]
+    no_projects: bool,
+    /// Who writes the new text, at most 100 characters. Without it, the new text has no author
+    #[arg(long, value_name = "TEXT", requires = "new_text")]
+    author: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -154,6 +184,29 @@ fn table(memories: &[ListedMemory]) -> String {
         );
     }
     shown
+}
+
+pub(super) fn edit(args: EditArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    let body = if args.no_body || args.body.is_some() {
+        Some(body(args.body, caller)?.map_or_else(String::new, Body::into_string))
+    } else {
+        None
+    };
+    let edited = caller.client()?.call(&EditMemory {
+        id: args.id,
+        summary: args.summary,
+        body,
+        project_scope: (args.no_projects || !args.project.is_empty()).then_some(args.project),
+        author: args.author,
+    })?;
+    caller.show(&edited, || {
+        let previous = whole(&edited.previous);
+        if edited.changed {
+            format!("edited Memory {}. It was:\n{previous}", args.id)
+        } else {
+            format!("nothing changed in Memory {}. It is:\n{previous}", args.id)
+        }
+    })
 }
 
 pub(super) fn confirm(args: ConfirmArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {

@@ -340,18 +340,18 @@ fn another_memorys_summary_is_refused_with_its_id() {
     add(&person, "other", &[]).ok();
     add(&person, "The gates need python3", &[]).ok();
     // Whatever the rest of it says, and after trimming.
-    assert_eq!(
-        person
-            .run(&[
-                "add",
-                "--summary",
-                " The gates need python3  ",
-                "--project",
-                "forge",
-            ])
-            .refused(1, "memory-exists"),
-        "Memory 2 already has this Summary. To change where it applies, edit its Project Scope.\n\
-         hint: forge-memory edit 2 --project <id>\n"
+    let refused = person
+        .run(&[
+            "add",
+            "--summary",
+            " The gates need python3  ",
+            "--project",
+            "forge",
+        ])
+        .refused(1, "memory-exists");
+    assert!(
+        refused.starts_with("Memory 2 already has this Summary. "),
+        "{refused}"
     );
     // Only exact matches.
     add(&person, "the gates need python3", &[]).ok();
@@ -685,4 +685,368 @@ fn memories_survive_a_restart() {
         person.json(&["show", "1"]),
         json!({"memories": [confirmed["memory"]]})
     );
+}
+
+#[test]
+fn an_edit_of_the_text_prints_the_previous_memory_and_drops_its_confirmations() {
+    let clock = TestClock::new();
+    let (_world, person) = world_at(&clock, &["forge"]);
+    person
+        .run(&[
+            "add",
+            "--summary",
+            "The gates need node",
+            "--body",
+            "# Why\n\n- stand-ins\n",
+            "--project",
+            "forge",
+            "--author",
+            "claude",
+        ])
+        .ok();
+    clock.advance(HOUR);
+    person.run(&["confirm", "1", "--author", "codex"]).ok();
+    clock.advance(HOUR);
+    let previous = json!({
+        "id": 1,
+        "summary": "The gates need node",
+        "body": "# Why\n\n- stand-ins\n",
+        "project_scope": ["forge"],
+        "author": "claude",
+        "state": "candidate",
+        "created": NOW,
+        "written": NOW,
+        "confirmations": [{"at": NOW + 3_600_000, "author": "codex"}],
+    });
+    let memory = json!({
+        "id": 1,
+        "summary": "The gates need python3",
+        "body": "# Why\n\n- stand-ins\n",
+        "project_scope": ["forge"],
+        "author": "gemini",
+        "state": "unconfirmed",
+        "created": NOW,
+        "written": NOW + 7_200_000,
+        "confirmations": [],
+    });
+    let edited = person.json(&[
+        "edit",
+        "1",
+        "--summary",
+        " The gates need python3 ",
+        "--author",
+        " gemini ",
+    ]);
+    assert_eq!(
+        edited,
+        json!({"memory": memory, "previous": previous, "changed": true})
+    );
+    assert_eq!(person.json(&["show", "1"]), json!({"memories": [memory]}));
+
+    let shown = person.run(&["show", "1"]).ok();
+    assert_eq!(
+        person.run(&["edit", "1", "--no-body"]).ok(),
+        format!("edited Memory 1. It was:\n{shown}")
+    );
+    let memory = &person.json(&["show", "1"])["memories"][0];
+    assert_eq!(memory["body"], json!(null));
+    // Whoever wrote the text before did not write this one.
+    assert_eq!(memory["author"], json!(null));
+}
+
+#[test]
+fn an_edit_of_the_scope_replaces_all_of_it_and_nothing_else() {
+    let clock = TestClock::new();
+    let (_world, person) = world_at(&clock, &["forge", "pixelgen", "life-engine"]);
+    let scope = ["--project", "forge", "--author", "claude"];
+    person
+        .run(
+            &[
+                &["add", "--summary", "fact", "--body", "detail"],
+                &scope[..],
+            ]
+            .concat(),
+        )
+        .ok();
+    let mut memory = person.json(&["confirm", "1"])["memory"].clone();
+    clock.advance(HOUR);
+    for (args, scope) in [
+        (
+            &["--project", "pixelgen", "--project", "life-engine"][..],
+            json!(["life-engine", "pixelgen"]),
+        ),
+        (&["--no-projects"], json!([])),
+        (
+            &["--project", "forge", "--project", "forge"],
+            json!(["forge"]),
+        ),
+    ] {
+        let previous = memory.clone();
+        memory["project_scope"] = scope;
+        assert_eq!(
+            person.json(&[&["edit", "1"], args].concat()),
+            json!({"memory": memory, "previous": previous, "changed": true})
+        );
+        assert_eq!(person.json(&["show", "1"]), json!({"memories": [memory]}));
+    }
+}
+
+#[test]
+fn an_edit_of_text_and_scope_changes_both() {
+    let clock = TestClock::new();
+    let (_world, person) = world_at(&clock, &["forge"]);
+    add(&person, "fact", &["--author", "claude"]).ok();
+    person.run(&["confirm", "1"]).ok();
+    clock.advance(HOUR);
+    let args = ["edit", "1", "--body", "-", "--project", "forge", "--json"];
+    let edited: Value = serde_json::from_str(&person.run_input(&args, "\tnew\n").ok()).unwrap();
+    assert_eq!(
+        edited["memory"],
+        json!({
+            "id": 1, "summary": "fact", "body": "\tnew\n", "project_scope": ["forge"],
+            "author": null, "state": "unconfirmed", "created": NOW, "written": NOW + 3_600_000,
+            "confirmations": [],
+        })
+    );
+}
+
+/// The text is whose it was, so the scope is all that such an edit changes.
+#[test]
+fn an_author_counts_only_when_the_text_changes() {
+    let clock = TestClock::new();
+    let (_world, person) = world_at(&clock, &["forge"]);
+    add(&person, "fact", &["--author", "claude"]).ok();
+    person.run(&["confirm", "1"]).ok();
+    clock.advance(HOUR);
+    let same_text = ["edit", "1", "--summary", " fact ", "--author", "codex"];
+    let edited = person.json(&[&same_text[..], &["--project", "forge"]].concat());
+    assert_eq!(edited["changed"], true);
+    let memory = &edited["memory"];
+    assert_eq!(memory["project_scope"], json!(["forge"]));
+    assert_eq!(memory["author"], "claude");
+    assert_eq!(memory["written"], NOW);
+    assert_eq!(
+        memory["confirmations"],
+        json!([{"at": NOW, "author": null}])
+    );
+
+    for args in [
+        &["edit", "1", "--author", "codex"][..],
+        &["edit", "1", "--author", "codex", "--project", "forge"],
+        &["edit", "1", "--author", "codex", "--no-projects"],
+    ] {
+        person.run(args).refused(2, "usage");
+    }
+    person
+        .run(&["edit", "1", "--no-body", "--author", ""])
+        .refused(1, "invalid-author");
+}
+
+#[test]
+fn an_edit_to_what_a_memory_already_is_changes_nothing() {
+    let clock = TestClock::new();
+    let (_world, person) = world_at(&clock, &["forge", "pixelgen"]);
+    let scope = ["--project", "pixelgen", "--project", "forge"];
+    let text = ["--summary", "fact", "--body", "detail"];
+    person
+        .run(&[&["add", "--author", "claude"], &text[..], &scope[..]].concat())
+        .ok();
+    let memory = person.json(&["confirm", "1"])["memory"].clone();
+    clock.advance(HOUR);
+    for args in [
+        &text[..],
+        &scope,
+        &["--summary", "  fact "],
+        &["--body", "detail", "--author", "codex"],
+        &[&text[..], &scope, &["--author", "codex"]].concat(),
+    ] {
+        assert_eq!(
+            person.json(&[&["edit", "1"], args].concat()),
+            json!({"memory": memory, "previous": memory, "changed": false}),
+            "{args:?}"
+        );
+    }
+    let shown = person.run(&["show", "1"]).ok();
+    assert_eq!(
+        person.run(&["edit", "1", "--summary", "fact"]).ok(),
+        format!("nothing changed in Memory 1. It is:\n{shown}")
+    );
+    assert_eq!(person.json(&["show", "1"]), json!({"memories": [memory]}));
+
+    // No Body, to one that has none, is no change either.
+    add(&person, "other", &[]).ok();
+    for args in [&["--no-body"][..], &["--body", " \n"]] {
+        assert_eq!(
+            person.json(&[&["edit", "2"], args].concat())["changed"],
+            false
+        );
+    }
+}
+
+#[test]
+fn a_refused_edit_changes_nothing() {
+    let clock = TestClock::new();
+    let (_world, person) = world_at(&clock, &["forge"]);
+    person
+        .run(&["add", "--summary", "fact", "--project", "forge"])
+        .ok();
+    add(&person, "other", &[]).ok();
+    clock.advance(HOUR);
+    let before = person.json(&["show", "1"]);
+    assert_eq!(
+        person
+            .run(&["edit", "3", "--no-projects"])
+            .refused(1, "unknown-memory"),
+        "there is no Memory 3. It may have been removed.\n"
+    );
+    // Each with something else that could be done.
+    let new = ["edit", "1", "--summary", "new"];
+    assert_eq!(
+        person
+            .run(&[&new[..], &["--project", "pixelgen", "--project", "forge"]].concat())
+            .refused(1, "unknown-project"),
+        "no Project pixelgen is registered in forge-memory.\n\
+         hint: forge-memory project add pixelgen\n"
+    );
+    for (args, word) in [
+        (&["--project", "a.b"][..], "invalid-id"),
+        (&["--body", &"a".repeat(4097)], "invalid-body"),
+        (&["--author", &"a".repeat(101)], "invalid-author"),
+    ] {
+        person.run(&[&new[..], args].concat()).refused(1, word);
+    }
+    for (summary, word) in [
+        ("", "invalid-summary"),
+        ("a\nb", "invalid-summary"),
+        (&"é".repeat(201), "invalid-summary"),
+        (" other ", "memory-exists"),
+    ] {
+        person
+            .run(&["edit", "1", "--no-projects", "--summary", summary])
+            .refused(1, word);
+    }
+    for args in [
+        &["edit"][..],
+        &["edit", "1"],
+        &["edit", "--no-body"],
+        &["edit", "1", "2", "--no-body"],
+        &["edit", "1", "--body", "a", "--no-body"],
+        &["edit", "1", "--project", "forge", "--no-projects"],
+    ] {
+        person.run(args).refused(2, "usage");
+    }
+    assert_eq!(person.json(&["show", "1"]), before);
+}
+
+#[test]
+fn an_edit_takes_text_of_the_greatest_length() {
+    let (_world, person) = world_at(&TestClock::new(), &[]);
+    add(&person, "fact", &[]).ok();
+    let (summary, body, author) = ("é".repeat(200), "é".repeat(2048), "é".repeat(100));
+    let text = ["--summary", &summary, "--body", &body, "--author", &author];
+    let edited = person.json(&[&["edit", "1"], &text[..]].concat());
+    let memory = &edited["memory"];
+    assert_eq!(
+        [&memory["summary"], &memory["body"], &memory["author"]],
+        [&summary, &body, &author]
+    );
+}
+
+/// Runs the command that a refusal's hint names.
+#[track_caller]
+fn follow_hint(person: &Caller, refused: &str) {
+    let (_, hint) = refused.trim_end().split_once("\nhint: ").unwrap();
+    let args: Vec<&str> = hint.split(' ').collect();
+    assert_eq!(args[0], "forge-memory", "{hint}");
+    person.run(&args[1..]).ok();
+}
+
+/// An edit replaces the whole scope, so the hint names all of the new one.
+#[test]
+fn the_hint_for_an_existing_memory_adds_to_its_scope() {
+    let (_world, person) = world_at(&TestClock::new(), &["a", "b", "c"]);
+    let (a, b, c) = (["--project", "a"], ["--project", "b"], ["--project", "c"]);
+    let retry = |scope: &[&str]| {
+        person
+            .run(&[&["add", "--summary", "fact"], scope].concat())
+            .refused(1, "memory-exists")
+    };
+    let scope = || person.json(&["show", "1"])["memories"][0]["project_scope"].clone();
+    person
+        .run(&[&["add", "--summary", "fact"], &a[..], &b].concat())
+        .ok();
+
+    let refused = retry(&[c, b].concat());
+    assert_eq!(
+        refused,
+        "Memory 1 already has this Summary. It applies to a, b; an edit of its Project Scope replaces all of it.\n\
+         hint: forge-memory edit 1 --project a --project b --project c\n"
+    );
+    follow_hint(&person, &refused);
+    assert_eq!(scope(), json!(["a", "b", "c"]));
+
+    // Nothing is missing from it.
+    let refused = retry(&c);
+    assert!(
+        refused.ends_with("\nhint: forge-memory show 1\n"),
+        "{refused}"
+    );
+    follow_hint(&person, &refused);
+
+    // Everywhere covers every Project it named.
+    let refused = retry(&["--no-projects"]);
+    assert!(
+        refused.ends_with("\nhint: forge-memory edit 1 --no-projects\n"),
+        "{refused}"
+    );
+    follow_hint(&person, &refused);
+    assert_eq!(scope(), json!([]));
+
+    // And naming one would narrow it.
+    let refused = retry(&c);
+    assert_eq!(
+        refused,
+        "Memory 1 already has this Summary. It applies everywhere; an edit of its Project Scope replaces all of it.\n\
+         hint: forge-memory show 1\n"
+    );
+
+    // An edit that takes another's Summary is told the same, for the scope it would have.
+    person
+        .run(&[&["add", "--summary", "other"], &c[..]].concat())
+        .ok();
+    person.run(&[&["edit", "1"], &a[..]].concat()).ok();
+    let refused = person
+        .run(&["edit", "2", "--summary", "fact"])
+        .refused(1, "memory-exists");
+    assert!(
+        refused.ends_with("\nhint: forge-memory edit 1 --project a --project c\n"),
+        "{refused}"
+    );
+    let refused = person
+        .run(&[&["edit", "2", "--summary", "fact"], &b[..]].concat())
+        .refused(1, "memory-exists");
+    assert!(
+        refused.ends_with("\nhint: forge-memory edit 1 --project a --project b\n"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn new_text_restarts_the_30_days_and_a_new_scope_does_not() {
+    let clock = TestClock::new();
+    let (_world, person) = world_at(&clock, &["forge"]);
+    add(&person, "fact", &[]).ok();
+    clock.advance(ALMOST_30_DAYS);
+    person.run(&["edit", "1", "--body", "detail"]).ok();
+    clock.advance(ALMOST_30_DAYS);
+    person.run(&["edit", "1", "--project", "forge"]).ok();
+    assert_eq!(state(&person), "unconfirmed");
+    clock.advance(MILLISECOND);
+    assert_eq!(state(&person), "stale");
+    // A Stale one stays so, until it is rewritten.
+    let edited = person.json(&["edit", "1", "--no-projects"]);
+    assert_eq!(edited["memory"]["state"], "stale");
+    let edited = person.json(&["edit", "1", "--summary", "new"]);
+    assert_eq!(edited["previous"]["state"], "stale");
+    assert_eq!(edited["memory"]["state"], "unconfirmed");
 }

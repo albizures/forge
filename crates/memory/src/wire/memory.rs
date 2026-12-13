@@ -84,6 +84,32 @@ impl Operation for ListMemories {
     type Answer = Vec<ListedMemory>;
 }
 
+/// Changes what is given of a Memory, and keeps the rest. The daemon checks the text and the ids.
+#[derive(Deserialize, Serialize)]
+pub(crate) struct EditMemory {
+    pub(crate) id: i64,
+    pub(crate) summary: Option<String>,
+    /// A blank one is no Body, as when adding, and so removes it.
+    pub(crate) body: Option<String>,
+    /// The whole new Project Scope. Empty means everywhere.
+    pub(crate) project_scope: Option<Vec<String>>,
+    /// Who writes the new text. Without new text it says nothing.
+    pub(crate) author: Option<String>,
+}
+
+/// Printed with `--json` as it is here.
+#[derive(Deserialize, Serialize)]
+pub(crate) struct MemoryEdited {
+    pub(crate) memory: Memory,
+    pub(crate) previous: Memory,
+    pub(crate) changed: bool,
+}
+
+impl Operation for EditMemory {
+    const PATH: &'static str = "/edit";
+    type Answer = MemoryEdited;
+}
+
 /// Confirms a Memory. The daemon checks the author.
 #[derive(Deserialize, Serialize)]
 pub(crate) struct ConfirmMemory {

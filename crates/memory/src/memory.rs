@@ -121,6 +121,22 @@ pub(crate) struct NewMemory {
     pub(crate) author: Option<Author>,
 }
 
+/// What a caller changes of a Memory, checked. What is not given stays.
+pub(crate) struct Edit {
+    pub(crate) summary: Option<Summary>,
+    pub(crate) body: BodyEdit,
+    /// Replaces the whole Project Scope.
+    pub(crate) project_scope: Option<BTreeSet<ProjectId>>,
+    /// Who writes the new text, if any is given.
+    pub(crate) author: Option<Author>,
+}
+
+pub(crate) enum BodyEdit {
+    Keep,
+    Remove,
+    Replace(Body),
+}
+
 /// A Memory as it is kept. Times are milliseconds since the Unix epoch.
 pub(crate) struct Memory {
     /// The Memory Identifier.
