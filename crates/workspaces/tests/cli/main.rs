@@ -8,6 +8,7 @@ mod docs;
 mod doctor;
 mod existing;
 mod here;
+mod links;
 mod moves;
 mod output;
 mod projects;

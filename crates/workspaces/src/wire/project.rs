@@ -73,6 +73,16 @@ impl Operation for ListProjects {
     type Answer = ProjectList;
 }
 
+/// Lists every Project Link on the machine, wherever the caller is.
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct ListLinks {}
+
+impl Operation for ListLinks {
+    const PATH: &'static str = "/project/links";
+    /// By Project Id, then by Workspace Id.
+    type Answer = Vec<Project>;
+}
+
 /// Shows one Project.
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct ShowProject {

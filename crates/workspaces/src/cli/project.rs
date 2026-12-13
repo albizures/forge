@@ -1,9 +1,11 @@
 //! `forge-workspaces project`: registering the Projects of a Workspace, each with its Repository.
 use super::{Caller, Stopped, text};
 use crate::{
+    failure::{Failure, Word},
     paths::printable,
     wire::project::{
-        AddProject, EditProject, ListProjects, MoveProject, Project, RemoveProject, ShowProject,
+        AddProject, EditProject, ListLinks, ListProjects, MoveProject, Project, RemoveProject,
+        ShowProject,
     },
 };
 use serde_json::json;
@@ -20,8 +22,8 @@ pub(super) struct Args {
 enum Command {
     /// Register a Project with its Repository
     Add(AddArgs),
-    /// List the Workspace's Projects
-    List,
+    /// List the Workspace's Projects, or every Workspace's
+    List(ListArgs),
     /// Show one Project
     Info(InfoArgs),
     /// Set or clear a Project's Setup Hook
@@ -44,6 +46,14 @@ struct AddArgs {
     /// A command that prepares each new Managed Worktree, run with `sh -c`
     #[arg(long, value_name = "COMMAND")]
     setup_hook: Option<String>,
+}
+
+#[derive(clap::Args)]
+struct ListArgs {
+    /// List the Projects of every Workspace on this machine, from any directory. Not with
+    /// --workspace
+    #[arg(long)]
+    all_workspaces: bool,
 }
 
 #[derive(clap::Args)]
@@ -83,7 +93,10 @@ struct RemoveArgs {
 pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     match args.command {
         Command::Add(args) => add(args, caller),
-        Command::List => list(caller),
+        Command::List(ListArgs {
+            all_workspaces: true,
+        }) => list_all(caller),
+        Command::List(_) => list(caller),
         Command::Info(args) => info(args, caller),
         Command::Edit(args) => edit(args, caller),
         Command::Move(args) => r#move(args, caller),
@@ -131,43 +144,80 @@ fn list(caller: &mut Caller<'_>) -> Result<(), Stopped> {
                 listed.workspace
             );
         }
-        let rows: Vec<[String; 4]> = listed
-            .projects
-            .iter()
-            .map(|project| {
+        table(
+            ["PROJECT", "REPOSITORY", "SETUP HOOK", "FACTS"],
+            listed.projects.iter().map(|project| {
                 [
                     project.id.to_string(),
                     printable(&project.repository),
-                    if project.setup_hook.is_some() { "yes" } else { "no" }.to_owned(),
+                    has_setup_hook(project),
                     facts(project),
                 ]
-            })
-            .collect();
-        let heading = ["PROJECT", "REPOSITORY", "SETUP HOOK", "FACTS"].map(str::to_owned);
-        let width = |column: usize| {
-            std::iter::once(&heading)
-                .chain(&rows)
-                .map(|row| row[column].chars().count())
-                .max()
-                .unwrap_or_default()
-        };
-        let widths = [width(0), width(1), width(2)];
-        let mut shown = String::new();
-        for row in std::iter::once(&heading).chain(&rows) {
-            let line = format!(
-                "{:w0$}  {:w1$}  {:w2$}  {}",
-                row[0],
-                row[1],
-                row[2],
-                row[3],
-                w0 = widths[0],
-                w1 = widths[1],
-                w2 = widths[2],
-            );
-            let _ = writeln!(shown, "{}", line.trim_end());
-        }
-        shown
+            }),
+        )
     })
+}
+
+fn list_all(caller: &mut Caller<'_>) -> Result<(), Stopped> {
+    // Clap does not see a global flag given before the subcommand as a conflict.
+    if caller.workspace.is_some() {
+        return Err(Failure::new(
+            Word::Usage,
+            "--all-workspaces lists the Projects of every Workspace, so --workspace cannot be given with it.",
+        )
+        .into());
+    }
+    let links = caller.client()?.call(&ListLinks {})?;
+    let json = json!({"projects": links});
+    caller.show(&json, || {
+        if links.is_empty() {
+            return "no Projects are linked on this machine. Add one with forge-workspaces project add <project-id> [<path>].\n"
+                .to_owned();
+        }
+        table(
+            [
+                "PROJECT",
+                "WORKSPACE",
+                "REPOSITORY",
+                "SETUP HOOK",
+                "FACTS",
+            ],
+            links.iter().map(|project| {
+                [
+                    project.id.to_string(),
+                    project.workspace.to_string(),
+                    printable(&project.repository),
+                    has_setup_hook(project),
+                    facts(project),
+                ]
+            }),
+        )
+    })
+}
+
+/// Lines up rows in columns under their headings.
+fn table<const COLUMNS: usize>(
+    headings: [&str; COLUMNS],
+    rows: impl Iterator<Item = [String; COLUMNS]>,
+) -> String {
+    let rows: Vec<_> = std::iter::once(headings.map(str::to_owned))
+        .chain(rows)
+        .collect();
+    let mut widths = [0; COLUMNS];
+    for row in &rows {
+        for (width, cell) in widths.iter_mut().zip(row) {
+            *width = cell.chars().count().max(*width);
+        }
+    }
+    let mut shown = String::new();
+    for row in &rows {
+        let mut line = String::new();
+        for (width, cell) in widths.iter().zip(row) {
+            let _ = write!(line, "{cell:width$}  ");
+        }
+        let _ = writeln!(shown, "{}", line.trim_end());
+    }
+    shown
 }
 
 fn info(args: InfoArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
@@ -259,6 +309,15 @@ fn remove(args: RemoveArgs, caller: &mut Caller<'_>) -> Result<(), Stopped> {
             removed.project, removed.workspace
         )
     })
+}
+
+fn has_setup_hook(project: &Project) -> String {
+    let has = if project.setup_hook.is_some() {
+        "yes"
+    } else {
+        "no"
+    };
+    has.to_owned()
 }
 
 fn facts(project: &Project) -> String {

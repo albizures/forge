@@ -93,6 +93,19 @@ impl Store {
         self.read(|transaction| all(transaction, workspace))
     }
 
+    /// Every Project Link on the machine, by Project Id, then by Workspace Id.
+    pub(crate) fn every_link(&self) -> Result<Vec<ProjectLink>, Failure> {
+        self.read(|transaction| {
+            let mut found = Vec::new();
+            for workspace in workspaces::all(transaction)? {
+                found.extend(all(transaction, &workspace)?);
+            }
+            // Stable, so the links of one Project stay by Workspace Id.
+            found.sort_by(|one, other| one.id.cmp(&other.id));
+            Ok(found)
+        })
+    }
+
     /// Every Project Link of a Project, by Workspace Id.
     pub(crate) fn links(&self, id: &Id) -> Result<Vec<ProjectLink>, Failure> {
         self.read(|transaction| {

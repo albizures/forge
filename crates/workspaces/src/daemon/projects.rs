@@ -7,7 +7,7 @@ use crate::{
     repositories,
     store::ProjectLink,
     wire::project::{
-        AddProject, EditProject, Fact, ListProjects, MoveProject, Project, ProjectAdded,
+        AddProject, EditProject, Fact, ListLinks, ListProjects, MoveProject, Project, ProjectAdded,
         ProjectInfo, ProjectList, ProjectMoved, ProjectRemoved, RemoveProject, ShowProject,
     },
 };
@@ -43,6 +43,12 @@ pub(super) fn list(shared: &Shared, request: &ListProjects) -> Result<ProjectLis
         workspace: workspace.id,
         projects: projects.into_iter().map(shown).collect(),
     })
+}
+
+/// Every Project Link, read without the selector rules: it acts in no Workspace.
+pub(super) fn links(shared: &Shared, ListLinks {}: &ListLinks) -> Result<Vec<Project>, Failure> {
+    let links = shared.store.every_link()?;
+    Ok(links.into_iter().map(shown).collect())
 }
 
 pub(super) fn info(shared: &Shared, request: &ShowProject) -> Result<ProjectInfo, Failure> {
