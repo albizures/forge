@@ -165,6 +165,7 @@ forge-records record comments 44
 forge-records record updates 44
 ```
 
+- `record edit` replaces the whole Body. `--body -` reads the new one from standard input.
 - `record list` lists the whole board, newest first. `--project` keeps the Records whose Project
   Scope includes one Project, and `--no-projects` the Projectless ones. An unregistered Project is refused with `project-not-found`, so that a
   typo never reads as no work. `--status` takes `open`,

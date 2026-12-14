@@ -244,6 +244,17 @@ fn a_body_edit_logs_only_body_edited() {
 }
 
 #[test]
+fn a_body_edit_reads_a_dash_from_standard_input() {
+    let world = Board::new();
+    let task = world.task("First draft");
+    let edit = ["record", "edit", &task, "--body", "-"];
+    let body = "# Second draft\n\nWith `code` and $HOME\n";
+    world.caller().run_with_input(&edit, body).ok();
+    assert_eq!(world.show(&task)["body"], body);
+    world.stop();
+}
+
+#[test]
 fn force_and_execution_mode_are_gone_from_the_cli_and_the_rpc() {
     let world = Board::new();
     let task = world.task("Task");
