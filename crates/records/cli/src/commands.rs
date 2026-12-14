@@ -1,4 +1,5 @@
 //! The command tree and what each command does.
+mod body;
 mod checkout;
 mod help;
 mod notes;
@@ -6,6 +7,7 @@ mod projects;
 
 pub(crate) use help::recursive as recursive_help;
 
+use self::body::BodyArgs;
 use crate::{
     Caller,
     daemon::{ContractArgs, DaemonArgs},
@@ -24,7 +26,6 @@ use crate::{
 use clap::{Args, Parser, Subcommand};
 use forge_records_rpc::ScopeFilter;
 use serde_json::json;
-use std::io::Read;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -213,9 +214,8 @@ pub(crate) struct DeleteRecordCommentArgs {
 #[derive(Args, Debug)]
 pub(crate) struct EditRecordArgs {
     id: u64,
-    /// Markdown body, or - to read it from standard input.
-    #[arg(long)]
-    body: String,
+    #[command(flatten)]
+    body: BodyArgs,
 }
 #[derive(Args, Debug)]
 pub(crate) struct ReopenRecordArgs {
@@ -254,9 +254,8 @@ pub(crate) struct RelationshipArgs {
 }
 #[derive(Args, Debug)]
 pub(crate) struct OpenSpecArgs {
-    /// Markdown body, or - to read it from standard input.
-    #[arg(long)]
-    body: String,
+    #[command(flatten)]
+    body: BodyArgs,
     /// The Spec's required Project.
     #[arg(long, value_name = "PROJECT_ID")]
     project: String,
@@ -267,9 +266,8 @@ pub(crate) struct OpenSpecArgs {
 #[derive(Args, Debug)]
 #[command(group(clap::ArgGroup::new("scope").required(true).args(["project", "no_projects"])))]
 pub(crate) struct OpenTaskArgs {
-    /// Markdown body, or - to read it from standard input.
-    #[arg(long)]
-    body: String,
+    #[command(flatten)]
+    body: BodyArgs,
     /// The standalone Task's one Project, immutable once opened.
     #[arg(long, value_name = "PROJECT_ID")]
     project: Option<String>,
@@ -282,9 +280,8 @@ pub(crate) struct OpenTaskArgs {
 }
 #[derive(Args, Debug)]
 pub(crate) struct OpenTaskUnderSpecArgs {
-    /// Markdown body, or - to read it from standard input.
-    #[arg(long)]
-    body: String,
+    #[command(flatten)]
+    body: BodyArgs,
     /// The parent Spec's ID.
     #[arg(long)]
     spec: u64,
@@ -294,9 +291,8 @@ pub(crate) struct OpenTaskUnderSpecArgs {
 }
 #[derive(Args, Debug)]
 pub(crate) struct OpenGrillingUnderWayfinderArgs {
-    /// Markdown body, or - to read it from standard input.
-    #[arg(long)]
-    body: String,
+    #[command(flatten)]
+    body: BodyArgs,
     /// The parent Wayfinder's ID.
     #[arg(long)]
     wayfinder: u64,
@@ -309,9 +305,8 @@ pub(crate) struct OpenGrillingUnderWayfinderArgs {
 }
 #[derive(Args, Debug)]
 pub(crate) struct OpenTaskUnderWayfinderArgs {
-    /// Markdown body, or - to read it from standard input.
-    #[arg(long)]
-    body: String,
+    #[command(flatten)]
+    body: BodyArgs,
     /// The parent Wayfinder's ID.
     #[arg(long)]
     wayfinder: u64,
@@ -326,9 +321,8 @@ pub(crate) struct OpenTaskUnderWayfinderArgs {
 #[derive(Args, Debug)]
 #[command(group(clap::ArgGroup::new("scope").required(true).args(["project", "no_projects"])))]
 pub(crate) struct OpenScopedArgs {
-    /// Markdown body, or - to read it from standard input.
-    #[arg(long)]
-    body: String,
+    #[command(flatten)]
+    body: BodyArgs,
     /// A Project in the Record's immutable Project Scope. Repeat for several.
     #[arg(long = "project", value_name = "PROJECT_ID")]
     project: Vec<String>,
@@ -349,7 +343,7 @@ pub(crate) async fn run(command: Command, caller: &mut Caller<'_>) -> Result<(),
         Command::Initiative {
             command: InitiativeCommand::Open(args),
         } => {
-            let body = read_body(args.body)?;
+            let body = args.body.read()?;
             let record = request_open_initiative(
                 &caller.client()?,
                 &body,
@@ -362,7 +356,7 @@ pub(crate) async fn run(command: Command, caller: &mut Caller<'_>) -> Result<(),
         Command::Spec {
             command: SpecCommand::Open(args),
         } => {
-            let body = read_body(args.body)?;
+            let body = args.body.read()?;
             let record = request_open_spec(
                 &caller.client()?,
                 &body,
@@ -375,7 +369,7 @@ pub(crate) async fn run(command: Command, caller: &mut Caller<'_>) -> Result<(),
         Command::Wayfinder {
             command: WayfinderCommand::Open(args),
         } => {
-            let body = read_body(args.body)?;
+            let body = args.body.read()?;
             let record = request_open_wayfinder(
                 &caller.client()?,
                 &body,
@@ -388,7 +382,7 @@ pub(crate) async fn run(command: Command, caller: &mut Caller<'_>) -> Result<(),
         Command::Grilling {
             command: GrillingCommand::Open(args),
         } => {
-            let body = read_body(args.body)?;
+            let body = args.body.read()?;
             let record = request_open_grilling_under_wayfinder(
                 &caller.client()?,
                 &body,
@@ -411,17 +405,17 @@ pub(crate) async fn run(command: Command, caller: &mut Caller<'_>) -> Result<(),
 async fn open_task(command: TaskCommand, caller: &mut Caller<'_>) -> Result<(), Failure> {
     let record = match command {
         TaskCommand::Open(args) => {
-            let body = read_body(args.body)?;
+            let body = args.body.read()?;
             let client = caller.client()?;
             request_open_task(&client, &body, args.project, args.generated_by_ids).await?
         }
         TaskCommand::UnderSpec(args) => {
-            let body = read_body(args.body)?;
+            let body = args.body.read()?;
             request_open_task_under_spec(&caller.client()?, &body, args.spec, args.generated_by_ids)
                 .await?
         }
         TaskCommand::UnderWayfinder(args) => {
-            let body = read_body(args.body)?;
+            let body = args.body.read()?;
             request_open_task_under_wayfinder(
                 &caller.client()?,
                 &body,
@@ -440,7 +434,7 @@ async fn run_record(command: RecordCommand, caller: &mut Caller<'_>) -> Result<(
         RecordCommand::Finding { command } => notes::run_finding(command, caller).await,
         RecordCommand::Check { command } => notes::run_check(command, caller).await,
         RecordCommand::Open(args) => {
-            let body = read_body(args.body)?;
+            let body = args.body.read()?;
             let record = request_open_record(
                 &caller.client()?,
                 &body,
@@ -466,7 +460,7 @@ async fn run_record(command: RecordCommand, caller: &mut Caller<'_>) -> Result<(
             shown(&record, caller)
         }
         RecordCommand::Edit(args) => {
-            let body = read_body(args.body)?;
+            let body = args.body.read()?;
             let record = request_edit_record(&caller.client()?, args.id, &body).await?;
             shown(&record, caller)
         }
@@ -583,23 +577,6 @@ fn opened(
     caller: &mut Caller<'_>,
 ) -> Result<(), Failure> {
     caller.show(record, || render_record_opened(record))
-}
-
-/// A body as given, or standard input for `-`.
-fn read_body(body: String) -> Result<String, Failure> {
-    if body != "-" {
-        return Ok(body);
-    }
-    let mut contents = String::new();
-    std::io::stdin()
-        .read_to_string(&mut contents)
-        .map_err(|error| {
-            Failure::refused(
-                "unreadable-body",
-                format!("the body could not be read from standard input ({error})."),
-            )
-        })?;
-    Ok(contents)
 }
 
 #[cfg(test)]
