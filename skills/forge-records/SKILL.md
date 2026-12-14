@@ -60,7 +60,7 @@ forge-records ready --project forge --json
 - Grilling: human-in-the-loop leaf under a Wayfinder; takes its Project Scope or a nonempty part of it.
 - Generic Record: an explicit Project Scope, possibly deliberately empty.
 
-The Record Body holds the Markdown work content, including research, prototype and review deliverables; its heading is the title. Creation takes `--body -` to read it from standard input. Project Scope and parent never change once opened.
+The Record Body holds the Markdown work content, including research, prototype and review deliverables; its heading is the title. Creation and `record edit` take `--body -` to read it from standard input. Project Scope and parent never change once opened.
 
 ## Register a Project
 

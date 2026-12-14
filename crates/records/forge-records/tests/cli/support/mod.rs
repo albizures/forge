@@ -13,6 +13,7 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
+    io::Write,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     time::Duration,
@@ -194,6 +195,20 @@ impl Caller {
     /// Runs the real binary.
     pub fn run(&self, args: &[&str]) -> Ran {
         Ran::from(self.command(args).output().unwrap())
+    }
+
+    /// Runs the real binary with this on standard input.
+    pub fn run_with_input(&self, args: &[&str], input: &str) -> Ran {
+        let mut child = self
+            .command(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // A command that never reads its input may close it first; its output says what happened.
+        let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+        Ran::from(child.wait_with_output().unwrap())
     }
 
     /// Runs the real binary with `--json` and returns what it printed on success.

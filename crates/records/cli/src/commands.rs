@@ -213,6 +213,7 @@ pub(crate) struct DeleteRecordCommentArgs {
 #[derive(Args, Debug)]
 pub(crate) struct EditRecordArgs {
     id: u64,
+    /// Markdown body, or - to read it from standard input.
     #[arg(long)]
     body: String,
 }
@@ -465,7 +466,8 @@ async fn run_record(command: RecordCommand, caller: &mut Caller<'_>) -> Result<(
             shown(&record, caller)
         }
         RecordCommand::Edit(args) => {
-            let record = request_edit_record(&caller.client()?, args.id, &args.body).await?;
+            let body = read_body(args.body)?;
+            let record = request_edit_record(&caller.client()?, args.id, &body).await?;
             shown(&record, caller)
         }
         RecordCommand::Start(args) => {
