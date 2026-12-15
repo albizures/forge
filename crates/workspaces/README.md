@@ -29,7 +29,9 @@ another Profile or Forge Home, use its `profiles/<profile>/workspaces/`.
 
 Agents learn it from the [`forge-workspaces` skill](../../skills/forge-workspaces/SKILL.md), and from
 `forge-workspaces --help`. The skill lets an agent register a Project whose id its user confirmed.
-Workspaces, Setup Hooks, `--force`, `recover`, and moving, editing and removing Projects stay yours.
+Workspaces, Setup Hooks, `--force`, `recover`, moving, editing and removing Projects, and making
+Root Links with `root-link create` stay yours: agents run `root-link create` only when you ask.
+Agents may run `root-link check` freely.
 
 ## Install
 
@@ -419,6 +421,118 @@ printf '*\n' > /home/me/work/factory/.forge-workspaces/.gitignore
 For `gitignore-altered` it deletes the file first, so that a link there is replaced rather than
 written through: `rm -f <path> && printf '*\n' > <path>`.
 
+## Root Links
+
+The files that a Workspace's agent sessions share, such as `AGENTS.md`, skills and harness
+settings, live in one Repository, its Source Repository. The Workspace Root only holds Root Links,
+symbolic links to them, named by the Root Link List `root-links.json` at the top of the Source
+Repository:
+
+```json
+{
+  "AGENTS.md": "AGENTS.md",
+  ".ignore": "root.ignore",
+  ".claude/skills": ".claude/skills",
+  ".claude/settings.json": ".claude/settings.json"
+}
+```
+
+Each key is a Root Link's path under the Workspace Root, and each value its target in the Source
+Repository. The two may differ, as `.ignore` does.
+
+```sh
+forge-workspaces root-link check
+forge-workspaces root-link create
+forge-workspaces root-link check --workspace factory --json
+```
+
+- Both select the Workspace as `project list` does: the one whose root holds the current
+  directory, or `--workspace` from outside every root, else `no-workspace`. They take no other
+  option.
+- The Source Repository is the Repository of the one Project of the Workspace whose top level holds
+  `root-links.json`. With none the commands are refused with `no-source-repository`, with several
+  with `ambiguous-source-repository`, which names them, and when that Repository holds the list
+  but is no longer a git repository with `repository-missing`. A Repository whose folder is gone
+  can't be told to hold the list, so it gives `no-source-repository`, whose message names the
+  Projects whose Repositories are missing.
+- A list that can't be read, isn't valid JSON or isn't a JSON object is refused with
+  `invalid-root-link-list`.
+- An entry that can never be made is reported as `invalid-entry`, with its reasons in its
+  message, at most one for its root path and one for its target: either path is absolute, empty,
+  holds a NUL character or leads outside its folder (a `..` that stays inside is fine); its
+  target isn't a string, doesn't exist, or leads outside the Source Repository once
+  its links are followed; its root path repeats an earlier entry's or lies inside another's; or
+  its root path is or lies inside the Source Repository, the Repository of any other Project of
+  the Workspace, or the Worktree Root. Root paths are compared ignoring case, as macOS disks do,
+  so that a list is valid on every machine or on none; names that only look alike, such as `a`
+  and `ab`, are fine. A key repeated exactly counts as a repeat too. Its `path` is the Root
+  Link's path, or the list's own when that path can't be used. A target that can't be followed,
+  such as one in a folder that can't be entered, is reported as `cannot-inspect` instead, since
+  whether it can be linked to is unknown. Either way the entry isn't made, and folders used only
+  by such entries aren't searched for Leftovers.
+- `check` changes nothing, and exits 0 whether or not it finds anything. Agents may run it freely.
+- `create` makes the missing Root Links, each written relative to the folder it is in, and makes
+  missing parent folders as real folders, so that a harness can keep local settings in `.claude`.
+  It replaces and removes nothing, and running it again when all is right changes nothing. It
+  changes the root under every session that runs there, so agents run it only when the user asks.
+- A link already at a Root Link's path counts as correct when it names the listed target, written
+  relative or absolute. Links in the folders on its way are followed, so one written through a
+  linked folder still names the target; but a link that only reaches the target through another
+  link at its end is in the way. One whose destination can't be resolved, other than because it
+  is missing or a loop, is reported as `cannot-inspect`, since whether it is correct is unknown.
+- When `invalid-entry`, `in-the-way`, `parent-not-folder`, or a `cannot-inspect` about an entry,
+  a folder above its root path or its target, is found, `create` writes nothing at all, not even
+  parent folders, and refuses with `root-links-blocked`, naming every problem; run
+  `root-link check --json` for the list. There is no `--force`: move what is in the way yourself.
+- A link the list doesn't name that leads into the Source Repository, such as a Root Link dropped
+  from the list, is a Leftover. Leftovers are searched for at the root and in each real parent
+  folder the list uses, not in deeper folders or in folders the list no longer uses. `check`
+  reports each one as `leftover`, and `create` lists them in its `leftovers`. Neither removes
+  them, and they never stop `create`: delete the ones you don't need yourself. A folder that
+  can't be searched for them is reported as `cannot-inspect`, and so is an unlisted link in it
+  that can't be followed, since whether it is a Leftover is unknown; the rest of that folder is
+  still searched, and neither stops `create`. An unlisted link round a loop leads nowhere, so it
+  is no Leftover and isn't mentioned.
+- Any other file, folder or link the list doesn't name is kept and not mentioned.
+- `check` also follows each Tracked Link, a link git tracks in the Source Repository, since one
+  that works here may break in another clone, such as a skill link `npx skills` made from the
+  wrong folder. It reports one that leads outside the Source Repository at any step, even one that
+  comes back through a Root Link, as `tracked-link-outside`; else one that leads to nothing as
+  `tracked-link-broken`; else one that is absolute, or goes through an absolute link, as
+  `tracked-link-absolute`. Correct relative links, and links git doesn't track, aren't mentioned.
+  When git can't list them, it reports `cannot-inspect` about the Source Repository, with the
+  error, and everything else as usual. When the Source Repository's real path can't be found, it
+  reports one `cannot-inspect` about the Source Repository instead of its Leftovers and Tracked
+  Links, and one about each entry's target, which can't be followed either; so `create` is
+  refused with `root-links-blocked`. A Tracked Link it can't look at or follow is reported as
+  `cannot-inspect` too, about that link.
+  `create` doesn't look at Tracked Links, so they never stop it. It follows them as they are in
+  the working tree, so commit a fix, and don't leave one changed locally, before trusting it.
+- If writing itself fails partway, `create` stops and says what it made and what it didn't; run it
+  again once the cause is fixed to finish.
+- The daemon looks at the root and makes the Root Links; `create` waits for any worktree `create`
+  or `move` to finish first.
+
+| Word | Found |
+| --- | --- |
+| `root-link-missing` | nothing at a Root Link's path |
+| `in-the-way` | a real file, a real folder, or a link to anything but the listed target at a Root Link's path |
+| `parent-not-folder` | a parent of a Root Link's path is a link or a file, not a real folder |
+| `invalid-entry` | an entry of the Root Link List can never be made; the message gives every reason |
+| `cannot-inspect` | a folder above a Root Link's path can't be entered, so nothing below it is called missing, the Root Link's path itself can't be looked at, a listed target can't be followed, a folder can't be searched for Leftovers or a link in it can't be followed, the Source Repository can't be resolved or git can't list its Tracked Links, or a Tracked Link can't be looked at or followed; the message names it and gives the system's or git's error |
+| `leftover` | a link the list doesn't name, at the root or in a real parent folder the list uses, leads into the Source Repository; it is kept |
+| `tracked-link-outside` | a Tracked Link leads outside the Source Repository at some step, even if it comes back; `path` is the link's |
+| `tracked-link-broken` | a Tracked Link leads to nothing, or round a loop of links |
+| `tracked-link-absolute` | a Tracked Link is absolute, or goes through an absolute link, and stays inside the Source Repository: it breaks in a clone elsewhere |
+
+With `--json`, `check` answers `{"findings":[{"message":…,"path":…,"word":…}],"workspace":"factory"}`,
+where `path` is absolute, and `create` answers
+`{"leftovers":[{"message":…,"path":…,"word":"leftover"}],"made":["/home/me/work/factory/AGENTS.md"]}`,
+with the absolute path of each Root Link it made. Its `leftovers` are findings as `check` gives
+them: each Leftover it saw and kept, and a `cannot-inspect` for each folder it couldn't search for
+them, and each unlisted link it couldn't follow. With a list of no entries, nothing blocks it when
+the Source Repository can't be resolved, and its `leftovers` hold one `cannot-inspect` about that.
+
 ## Output and failures
 
 Every command takes `--json`, before or after the command's own arguments.
@@ -478,6 +592,10 @@ The failure words are stable, and skills may test for them:
 | `setup-hook-failed` | 1 | the Setup Hook failed, and the worktree stays `hook-pending` |
 | `unsafe-removal` | 1 | `remove` without `--force` of a worktree with blockers |
 | `worktree-locked` | 1 | git has the worktree locked, so nothing is deleted |
+| `no-source-repository` | 1 | no Project of the Workspace has a `root-links.json` at its Repository's top level |
+| `ambiguous-source-repository` | 1 | several Projects of the Workspace have a `root-links.json`, which it names |
+| `invalid-root-link-list` | 1 | the Root Link List can't be read, isn't valid JSON or isn't a JSON object |
+| `root-links-blocked` | 1 | `root-link create` found a problem that stops it and wrote nothing; the message names every problem |
 | `daemon-unavailable` | 6 | no daemon could be reached, or it closed the connection before answering |
 | `version-mismatch` | 6 | the CLI and the daemon speak different protocols |
 | `storage-error` | 6 | the daemon could not use its database, such as on a full disk |

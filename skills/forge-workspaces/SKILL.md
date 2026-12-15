@@ -1,6 +1,6 @@
 ---
 name: forge-workspaces
-description: Register Projects, and make, inspect and remove their Managed Worktrees, through the forge-workspaces CLI. Use when asked to create a worktree for some work, to find which Workspace, Project or worktree the current folder is in, to register a repository as a Project, to check whether a worktree can be removed and remove it, or to check that forge-workspaces agrees on its Projects with forge-records or forge-memory, where they are used together.
+description: Register Projects, and make, inspect and remove their Managed Worktrees, through the forge-workspaces CLI. Use when asked to create a worktree for some work, to find which Workspace, Project or worktree the current folder is in, to register a repository as a Project, to check whether a worktree can be removed and remove it, to check a Workspace Root's Root Links, or to check that forge-workspaces agrees on its Projects with forge-records or forge-memory, where they are used together.
 ---
 
 # forge-workspaces
@@ -141,6 +141,24 @@ forge-workspaces worktree remove forge 44 --json
 - A `cleanup-required` worktree, or one whose checkout is missing, is removed without force.
 - The branch is always kept. Deleting it is the user's call.
 
+## Root Links
+
+Root Links are the symbolic links at a Workspace Root to the shared files, such as `AGENTS.md` and skills, kept in one Repository, the Source Repository, and named by its `root-links.json`.
+
+```sh
+forge-workspaces root-link check --json
+```
+
+- You may run `check` freely: it changes nothing. It exits 0 with or without findings; read `.findings`, each with a `word`, a `path` and a `message`.
+- `root-link-missing`: nothing is at that path yet. Tell the user; making it is theirs.
+- `in-the-way`, `parent-not-folder`: something the Operator made stands where a Root Link goes. Tell the user, with the message; never move or delete it yourself.
+- `invalid-entry`: an entry of `root-links.json` can never be made; the message says why. `path` is the Root Link's path, or the list's own when that path can't be used. Tell the user; it is fixed in the list.
+- `cannot-inspect`: something couldn't be looked at; `path` and the message say what. It may be a folder or an unlisted link at the root, a Root Link's own path (a link there that can't be resolved), a listed target, the Source Repository (the message says what wasn't checked), or one Tracked Link in it. Tell the user, with the message; change nothing yourself.
+- `leftover`: a link the list no longer names still leads into the Source Repository. It is kept; tell the user, who decides whether to delete it. `create` lists them in its `leftovers` and makes the missing Root Links anyway.
+- `tracked-link-outside`, `tracked-link-broken`, `tracked-link-absolute`: a Tracked Link, a link git tracks in the Source Repository, at `path`, will break in another clone. Tell the user; it is fixed in that Repository, not at the root. They never block `create`.
+- Run `forge-workspaces root-link create` only when the user asks: it changes the root under every session working there.
+- `no-source-repository`, `ambiguous-source-repository`, `invalid-root-link-list`, `repository-missing`, `root-links-blocked`: tell the Operator, with the message. `root-links-blocked` means `create` wrote nothing; `check --json` lists every problem.
+
 ## Failures
 
 A failure prints `forge-workspaces: <word>: <message>` on standard error, maybe with a `hint:` line naming a command; with `--json`, the word is also in `.error.word`. Most words are refusals or failed steps: fix the cause and rerun, as above, or follow the hint. These need more:
@@ -159,6 +177,7 @@ Ask the Operator, naming the command, rather than running any of these:
 
 - moving or removing a Project, `forge-workspaces project move <project-id> <path>` or `forge-workspaces project remove <project-id>`;
 - everything that changes a Workspace: `workspace add`, `workspace move` and `workspace remove`;
+- making Root Links, `forge-workspaces root-link create`, unless the user asked you to;
 - setting or clearing a Setup Hook, with `forge-workspaces project edit <project-id> --setup-hook <command>` or `--clear-setup-hook`;
 - forced removal, `forge-workspaces worktree remove <project-id> <worktree-id> --force`;
 - adopting a worktree made by hand or lost from the database, `forge-workspaces worktree recover <project-id> <worktree-id>`;

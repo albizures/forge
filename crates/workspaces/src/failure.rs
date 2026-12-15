@@ -91,6 +91,15 @@ pub enum Word {
     /// `recover --run-hook` of a worktree whose HEAD is detached: no `create` could repeat its
     /// hook with a branch.
     DetachedHead,
+    /// No Project of the Workspace has a Root Link List at its Repository's top level.
+    NoSourceRepository,
+    /// Several Projects of the Workspace have a Root Link List at their Repository's top level.
+    AmbiguousSourceRepository,
+    /// The Root Link List can't be read, is not valid JSON, or is not a JSON object.
+    InvalidRootLinkList,
+    /// Something at the Workspace Root is in the way of its Root Links, so `root-link create`
+    /// wrote nothing.
+    RootLinksBlocked,
     /// The Workspace or Project still has Managed Worktrees, so it cannot be moved or removed.
     ManagedWorktreesExist,
     /// A git command failed; the message holds git's own text.
@@ -162,7 +171,11 @@ impl Word {
             | Self::GitFailed
             | Self::SetupHookFailed
             | Self::UnsafeRemoval
-            | Self::WorktreeLocked => 1,
+            | Self::WorktreeLocked
+            | Self::NoSourceRepository
+            | Self::AmbiguousSourceRepository
+            | Self::InvalidRootLinkList
+            | Self::RootLinksBlocked => 1,
             Self::Usage => 2,
             Self::DaemonUnavailable
             | Self::VersionMismatch
@@ -220,6 +233,10 @@ impl Word {
             Self::SetupHookFailed => "setup-hook-failed",
             Self::UnsafeRemoval => "unsafe-removal",
             Self::WorktreeLocked => "worktree-locked",
+            Self::NoSourceRepository => "no-source-repository",
+            Self::AmbiguousSourceRepository => "ambiguous-source-repository",
+            Self::InvalidRootLinkList => "invalid-root-link-list",
+            Self::RootLinksBlocked => "root-links-blocked",
             Self::DaemonUnavailable => "daemon-unavailable",
             Self::VersionMismatch => "version-mismatch",
             Self::StorageError => "storage-error",
@@ -278,7 +295,7 @@ impl std::error::Error for Failure {}
 mod tests {
     use super::Word;
 
-    const EVERY_WORD: [Word; 49] = [
+    const EVERY_WORD: [Word; 53] = [
         Word::Refused,
         Word::Usage,
         Word::InvalidId,
@@ -321,6 +338,10 @@ mod tests {
         Word::SetupHookFailed,
         Word::UnsafeRemoval,
         Word::WorktreeLocked,
+        Word::NoSourceRepository,
+        Word::AmbiguousSourceRepository,
+        Word::InvalidRootLinkList,
+        Word::RootLinksBlocked,
         Word::DaemonUnavailable,
         Word::VersionMismatch,
         Word::StorageError,

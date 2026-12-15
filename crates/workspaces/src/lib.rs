@@ -17,11 +17,13 @@ mod limits;
 mod linked;
 mod paths;
 mod repositories;
+mod root_links;
 mod roots;
 mod safety;
 mod selection;
 mod store;
 mod suggest;
+mod tracked_links;
 mod wire;
 
 pub use build::Build;

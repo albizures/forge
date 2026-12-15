@@ -1,9 +1,10 @@
 # Workspaces
 
 The Workspaces context covers the folders on one machine where agents work: the Workspace Roots
-where their sessions start, the Projects linked in them, and the Managed Worktrees made from those
-Projects' Repositories. It knows nothing of Records, and of what it keeps only a Project Id means
-anything on another machine.
+where their sessions start, the Projects linked in them, the Managed Worktrees made from those
+Projects' Repositories, and the Root Links that put one Repository's shared files at a root. It
+knows nothing of Records or agent harnesses, and of what it keeps only a Project Id means anything
+on another machine.
 
 ## Language
 
@@ -97,3 +98,30 @@ _Avoid_: safety check, removal check, health
 An optional shell command of a **Project Link** that prepares a new **Managed Worktree**, run by the
 caller in its own environment. Until it succeeds, the Managed Worktree stays **hook-pending**.
 _Avoid_: Project Setup Hook, post-create hook, install script
+
+### Root Links
+
+**Root Link**:
+A symbolic link at a **Workspace Root** to a file or folder in its **Source Repository**, as one
+entry of the **Root Link List** names it. Never just "link", which a **Project Link** could mean.
+_Avoid_: link, root symlink, shared-file link
+
+**Root Link List**:
+The versioned file at the top of a **Source Repository** that names each **Root Link**: its path
+under the **Workspace Root** and its target in the Source Repository.
+_Avoid_: links file, manifest, root-links config
+
+**Source Repository**:
+The **Repository** of the one **Project Link** in a **Workspace** whose top level holds a **Root
+Link List**: where the files shared by the Workspace's agent sessions really live.
+_Avoid_: workspace repo, source repo, dotfiles repo
+
+**Leftover**:
+A symbolic link at a **Workspace Root** that leads into its **Source Repository** but that the
+**Root Link List** does not name.
+_Avoid_: orphan link, stale link, extra link
+
+**Tracked Link**:
+A symbolic link that git tracks in a **Source Repository**, such as a skill link. It must work in
+any clone of it: relative, and never leading outside it, not even through a **Root Link**.
+_Avoid_: committed symlink, repo link

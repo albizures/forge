@@ -16,19 +16,19 @@ fn build(commit: &str, protocol: u32) -> Build {
 
 #[test]
 fn a_mismatch_names_both_builds_and_the_older_one() {
-    // Protocol 1 named a Project by Workspace and Slug, so neither side may take the other.
-    assert_eq!(Build::current().protocol, 2);
+    // Protocol 3 added the Root Link commands, which a daemon of protocol 2 doesn't serve.
+    assert_eq!(Build::current().protocol, 3);
     let cases = [
         (
+            3,
             2,
-            1,
-            "this forge-workspaces is aaaaaaa (protocol 2), the daemon bbbbbbb (protocol 1). \
+            "this forge-workspaces is aaaaaaa (protocol 3), the daemon bbbbbbb (protocol 2). \
              The daemon is older and must be replaced.",
         ),
         (
-            1,
             2,
-            "this forge-workspaces is aaaaaaa (protocol 1), the daemon bbbbbbb (protocol 2). \
+            3,
+            "this forge-workspaces is aaaaaaa (protocol 2), the daemon bbbbbbb (protocol 3). \
              The CLI is older and must be replaced.",
         ),
     ];
@@ -41,6 +41,7 @@ fn a_mismatch_names_both_builds_and_the_older_one() {
             &["workspace", "add", "bad.id"][..],
             &["workspace", "list"],
             &["daemon", "status"],
+            &["root-link", "create", "--workspace", "bad.id"],
         ] {
             let ours = build("aaaaaaaaaaaa", ours);
             let ran = world.person().run_build(short(), ours.clone(), args);
@@ -71,7 +72,8 @@ fn the_protocol_is_checked_before_the_path_and_the_body() {
     for head in [
         "POST /workspace/add HTTP/1.1\r\nx-workspaces-protocol: 999\r\n",
         "POST /nonsense HTTP/1.1\r\nx-workspaces-protocol: 999\r\n",
-        "POST /workspace/add HTTP/1.1\r\nx-workspaces-protocol: 1\r\n",
+        "POST /workspace/add HTTP/1.1\r\nx-workspaces-protocol: 2\r\n",
+        "POST /root-link/create HTTP/1.1\r\nx-workspaces-protocol: 2\r\n",
         "POST /workspace/add HTTP/1.1\r\n",
         "POST /workspace/list HTTP/1.1\r\nx-workspaces-protocol: one\r\n",
     ] {
@@ -79,6 +81,6 @@ fn the_protocol_is_checked_before_the_path_and_the_body() {
             "{head}host: workspaces\r\nconnection: close\r\ncontent-length: 8\r\n\r\nnot json"
         ));
         assert!(answer.starts_with("HTTP/1.1 426 "), "{head}: {answer}");
-        assert!(answer.contains("x-workspaces-protocol: 2\r\n"), "{answer}");
+        assert!(answer.contains("x-workspaces-protocol: 3\r\n"), "{answer}");
     }
 }

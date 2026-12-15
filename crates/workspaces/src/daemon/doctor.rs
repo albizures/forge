@@ -1,7 +1,7 @@
 //! `worktree doctor`: drift between the store, the Worktree Root and git, found by reading only.
 //! It takes no mutation lane and writes nothing: no file, no git metadata, no row. git is asked
 //! only what cannot refresh an index.
-use super::{Shared, select, worktrees::present_repository};
+use super::{Shared, projects::present_repository, select};
 use crate::{
     failure::Failure,
     ids::{Id, Kind},

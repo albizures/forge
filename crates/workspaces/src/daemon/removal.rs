@@ -1,8 +1,10 @@
 //! Removing a Managed Worktree, in the mutation lane: its safety is assessed, then the folder and
 //! git's registration go, and the row is deleted once the folder is gone. The branch is kept.
 use super::{
-    Shared, select,
-    worktrees::{present_repository, shown, unknown},
+    Shared,
+    projects::present_repository,
+    select,
+    worktrees::{shown, unknown},
 };
 use crate::{
     failure::{Failure, Word},

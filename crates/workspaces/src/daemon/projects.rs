@@ -4,15 +4,19 @@
 use super::{Shared, select};
 use crate::{
     failure::{Failure, Word},
+    paths::printable,
     repositories,
     store::ProjectLink,
-    wire::project::{
-        AddProject, EditProject, Fact, ListProjectLinks, ListProjects, MoveProject, Project,
-        ProjectAdded, ProjectInfo, ProjectList, ProjectMoved, ProjectRemoved, RemoveProject,
-        ShowProject,
+    wire::{
+        project::{
+            AddProject, EditProject, Fact, ListProjectLinks, ListProjects, MoveProject, Project,
+            ProjectAdded, ProjectInfo, ProjectList, ProjectMoved, ProjectRemoved, RemoveProject,
+            ShowProject,
+        },
+        workspace::Workspace,
     },
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub(super) fn add(shared: &Shared, request: &AddProject) -> Result<ProjectAdded, Failure> {
     let (workspace, id) = select::new_project(shared, &request.scope, &request.project)?;
@@ -156,4 +160,27 @@ fn shown(project: ProjectLink) -> Project {
         setup_hook,
         facts,
     }
+}
+
+/// The Project's Repository, refused if it is gone. `stopped` says what that stops, such as
+/// "no Managed Worktree can be made from it".
+pub(super) fn repository(project: &ProjectLink, stopped: &str) -> Result<PathBuf, Failure> {
+    let path = repositories::absolute(&project.workspace.root, &project.repository);
+    if !repositories::is_present(Path::new(&path)) {
+        return Err(Failure::new(
+            Word::RepositoryMissing,
+            format!(
+                "the Repository of the Project {} is missing from {}, so {stopped}.",
+                project.id,
+                printable(&path)
+            ),
+        ));
+    }
+    Ok(PathBuf::from(path))
+}
+
+/// The Repository of a Project, if it is still there.
+pub(super) fn present_repository(workspace: &Workspace, relative: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(repositories::absolute(&workspace.root, relative));
+    repositories::is_present(&path).then_some(path)
 }

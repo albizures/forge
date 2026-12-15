@@ -15,6 +15,7 @@ mod projects;
 mod recover;
 mod repairs;
 mod restore;
+mod root_links;
 mod running_daemon;
 mod safety;
 mod selectors;

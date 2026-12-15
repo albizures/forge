@@ -3,8 +3,10 @@
 //! nothing in the worktree changes: its row is committed, in the state it is adopted in, and the
 //! Worktree Root's `.gitignore` is written again if it went missing.
 use super::{
-    Shared, select,
-    worktrees::{Wanted, repository, setup_hook, shown},
+    Shared,
+    projects::repository,
+    select,
+    worktrees::{WORKTREE_CANNOT_BE_MADE, Wanted, setup_hook, shown},
 };
 use crate::{
     failure::{Failure, Word},
@@ -26,7 +28,7 @@ pub(super) fn recover(
 ) -> Result<WorktreeRecovered, Failure> {
     let id = Id::parse(Kind::Worktree, &request.id)?;
     let project = select::project(shared, &request.scope, &request.project)?;
-    let repository = repository(&project)?;
+    let repository = repository(&project, WORKTREE_CANNOT_BE_MADE)?;
     let _lane = shared.mutation_lane();
     let key = project.worktree(id.clone());
     if let Some(state) = shared.store.worktree(&key)? {
