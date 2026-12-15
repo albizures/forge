@@ -2,14 +2,16 @@
 //! Repository. A check reads only; a create runs in the mutation lane, so that it never races a
 //! worktree create or a move.
 use super::{Shared, projects, select};
-use crate::layout;
 use crate::{
     failure::{Failure, Word},
     git::Git,
     ids::Id,
+    layout,
     paths::printable,
     repositories,
-    root_links::{self, Entry, Fenced, InTheWay, Invalid, LIST, List, NotFolder, Searched, State},
+    root_links::{
+        self, Entry, Fenced, InTheWay, LIST, List, NotFolder, Searched, State, Unfollowed, Unusable,
+    },
     store::ProjectLink,
     suggest,
     tracked_links::{self, Fault, FaultyLink, Unchecked},
@@ -40,7 +42,7 @@ pub(super) fn create(
     let listed = Listed::read(shared, &workspace)?;
     let inspected = listed.inspect();
     // Everything is checked before anything is written.
-    let mut blocking = listed.invalid();
+    let mut blocking = listed.unusable();
     blocking.extend(listed.findings(inspected.iter().filter(|(_, state)| state.blocks())));
     if !blocking.is_empty() {
         return Err(blocked(&workspace, &blocking));
@@ -132,7 +134,7 @@ struct Listed {
 
 impl Listed {
     fn read(shared: &Shared, workspace: &Workspace) -> Result<Self, Failure> {
-        let (project, others) = source_repository(shared, workspace)?;
+        let (project, others) = source_and_other_projects(shared, workspace)?;
         let source = projects::repository(&project, "its Root Link List can't be read")?;
         let mut fenced = vec![
             Fenced::new(&project.repository, "the Source Repository".to_owned()),
@@ -165,7 +167,7 @@ impl Listed {
     /// Every finding of `check`, by path: one for each entry that isn't correct, the Leftovers,
     /// and the Tracked Links that won't work in another clone.
     fn report(&self, git: &Git) -> Vec<Finding> {
-        let mut findings = self.invalid();
+        let mut findings = self.unusable();
         findings.extend(self.findings(&self.inspect()));
         for leftover in self.leftovers() {
             // A folder that can't be entered is already named, as a parent of an entry.
@@ -260,20 +262,22 @@ impl Listed {
         })
     }
 
-    /// An `invalid-entry` for each entry that can never be made, about its root path, or about
-    /// the Root Link List when that path can't be used.
-    fn invalid(&self) -> Vec<Finding> {
+    /// For each entry that can't be made, an `invalid-entry` when it never can, about its root
+    /// path, or about the Root Link List when that path can't be used; and a `cannot-inspect`
+    /// about its target when that couldn't be followed.
+    fn unusable(&self) -> Vec<Finding> {
         let list = self.source.join(LIST);
-        self.list
-            .invalid
-            .iter()
-            .map(
-                |Invalid {
-                     written_path,
-                     written_target,
-                     path,
-                     reasons,
-                 }| Finding {
+        let mut findings = Vec::new();
+        for Unusable {
+            written_path,
+            written_target,
+            path,
+            reasons,
+            unfollowed,
+        } in &self.list.unusable
+        {
+            if !reasons.is_empty() {
+                findings.push(Finding {
                     word: Found::InvalidEntry,
                     path: match path {
                         Some(path) => self.absolute(path),
@@ -286,9 +290,24 @@ impl Listed {
                         for_message(&list),
                         reasons.join("; ")
                     ),
-                },
-            )
-            .collect()
+                });
+            }
+            if let Some(Unfollowed { target, error }) = unfollowed {
+                let target = self.source.join(target);
+                findings.push(Finding {
+                    word: Found::CannotInspect,
+                    message: format!(
+                        "{}, the target of the entry \"{}\" in {}, can't be followed ({}), so whether it can be linked to is unknown.",
+                        for_message(&target),
+                        printable(written_path),
+                        for_message(&list),
+                        printable(error)
+                    ),
+                    path: for_finding(&target),
+                });
+            }
+        }
+        findings
     }
 
     /// A finding for each Leftover, and a `cannot-inspect` for each folder that couldn't be
@@ -342,7 +361,7 @@ fn for_message(path: &Path) -> String {
 
 /// The Project Link whose Repository holds the Root Link List at its top level.
 /// With it, the Workspace's other Project Links.
-fn source_repository(
+fn source_and_other_projects(
     shared: &Shared,
     workspace: &Workspace,
 ) -> Result<(ProjectLink, Vec<ProjectLink>), Failure> {

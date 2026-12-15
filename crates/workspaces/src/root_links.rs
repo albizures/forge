@@ -84,20 +84,32 @@ pub(crate) struct List {
     /// entry can be made: none of them is a Leftover.
     pub(crate) root_paths: Vec<PathBuf>,
     /// The entries that can't be made, in the list's order.
-    pub(crate) invalid: Vec<Invalid>,
+    pub(crate) unusable: Vec<Unusable>,
 }
 
-/// An entry of the Root Link List that can never be made, and why.
+/// An entry of the Root Link List that can't be made: one that never can, and why, or one whose
+/// target couldn't be followed, so that it is unknown whether it can.
 #[derive(Clone, Debug)]
-pub(crate) struct Invalid {
+pub(crate) struct Unusable {
     /// The root path as written.
     pub(crate) written_path: String,
     /// The target as written: its JSON text when it isn't a string.
     pub(crate) written_target: String,
     /// The root path made plain, when it can be used as one.
     pub(crate) path: Option<PathBuf>,
-    /// Each thing wrong with it, such as `its target doesn't exist`.
+    /// Each thing wrong with it, such as `its target doesn't exist`; none when all that stops it
+    /// is a target that couldn't be followed.
     pub(crate) reasons: Vec<String>,
+    /// Its target, when it couldn't be followed.
+    pub(crate) unfollowed: Option<Unfollowed>,
+}
+
+/// A target that couldn't be followed, so that whether it can be linked to is unknown.
+#[derive(Clone, Debug)]
+pub(crate) struct Unfollowed {
+    /// Relative to the Source Repository.
+    pub(crate) target: PathBuf,
+    pub(crate) error: String,
 }
 
 /// A place in the Workspace Root where no Root Link may be made, at it or inside it.
@@ -128,22 +140,21 @@ impl Fenced {
 pub(crate) fn read(source: &Path, fenced: &[Fenced]) -> Result<List, Failure> {
     let file = source.join(LIST);
     let shown = printable(&file.to_string_lossy());
-    let invalid = |why: String| Failure::new(Word::InvalidRootLinkList, format!("{shown} {why}."));
+    let refused = |why: String| Failure::new(Word::InvalidRootLinkList, format!("{shown} {why}."));
+    let not_json = |error: serde_json::Error| refused(format!("is not valid JSON ({error})"));
     let text = std::fs::read_to_string(&file)
-        .map_err(|error| invalid(format!("can't be read ({error})")))?;
-    let value: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|error| invalid(format!("is not valid JSON ({error})")))?;
+        .map_err(|error| refused(format!("can't be read ({error})")))?;
+    let value: serde_json::Value = serde_json::from_str(&text).map_err(not_json)?;
     if !value.is_object() {
-        return Err(invalid("is not a JSON object".to_owned()));
+        return Err(refused("is not a JSON object".to_owned()));
     }
     // Read again in order and with every repeated key, which a JSON object as parsed would drop.
-    let Pairs(pairs) = serde_json::from_str(&text)
-        .map_err(|error| invalid(format!("is not valid JSON ({error})")))?;
-    Ok(sorted(source, fenced, pairs))
+    let Pairs(pairs) = serde_json::from_str(&text).map_err(not_json)?;
+    Ok(tell_apart(source, fenced, pairs))
 }
 
-/// The list's entries, as written, told apart.
-fn sorted(source: &Path, fenced: &[Fenced], pairs: Vec<(String, serde_json::Value)>) -> List {
+/// The list's entries, as written, told apart into those that can be made and those that can't.
+fn tell_apart(source: &Path, fenced: &[Fenced], pairs: Vec<(String, serde_json::Value)>) -> List {
     let root_paths: Vec<PathBuf> = pairs
         .iter()
         .filter_map(|(path, _)| plain(path).ok())
@@ -152,7 +163,7 @@ fn sorted(source: &Path, fenced: &[Fenced], pairs: Vec<(String, serde_json::Valu
     let mut list = List {
         entries: Vec::new(),
         root_paths: root_paths.clone(),
-        invalid: Vec::new(),
+        unusable: Vec::new(),
     };
     let mut earlier: Vec<PathBuf> = Vec::new();
     for (written_path, written_target) in pairs {
@@ -170,6 +181,7 @@ fn sorted(source: &Path, fenced: &[Fenced], pairs: Vec<(String, serde_json::Valu
                 None
             }
         };
+        let mut unfollowed = None;
         let target = match written_target.as_str() {
             None => {
                 reasons.push("its target is not a string".to_owned());
@@ -181,11 +193,15 @@ fn sorted(source: &Path, fenced: &[Fenced], pairs: Vec<(String, serde_json::Valu
                     None
                 }
                 Ok(target) => match target_fault(&real_source, source, &target) {
-                    Some(fault) => {
+                    Ok(Some(fault)) => {
                         reasons.push(format!("its target {fault}"));
                         None
                     }
-                    None => Some(target),
+                    Ok(None) => Some(target),
+                    Err(error) => {
+                        unfollowed = Some(Unfollowed { target, error });
+                        None
+                    }
                 },
             },
         };
@@ -193,7 +209,7 @@ fn sorted(source: &Path, fenced: &[Fenced], pairs: Vec<(String, serde_json::Valu
             (Some(path), Some(target)) if reasons.is_empty() => {
                 list.entries.push(Entry { path, target });
             }
-            (path, _) => list.invalid.push(Invalid {
+            (path, _) => list.unusable.push(Unusable {
                 written_path,
                 written_target: match written_target {
                     serde_json::Value::String(target) => target,
@@ -201,6 +217,7 @@ fn sorted(source: &Path, fenced: &[Fenced], pairs: Vec<(String, serde_json::Valu
                 },
                 path,
                 reasons,
+                unfollowed,
             }),
         }
     }
@@ -264,23 +281,22 @@ fn root_path_fault(
         })
 }
 
-/// Why a plain target can't be linked to, or none.
-fn target_fault(real_source: &io::Result<PathBuf>, source: &Path, target: &Path) -> Option<String> {
-    let real_source = match real_source {
-        Ok(real_source) => real_source,
-        Err(error) => return Some(format!("can't be followed ({error})")),
-    };
-    let real = match resolved(&source.join(target)) {
-        Ok(real) => real,
-        Err(error) => return Some(format!("can't be followed ({error})")),
-    };
+/// Why a plain target can't be linked to, or none; an error when it couldn't be followed, so that
+/// whether it can is unknown.
+fn target_fault(
+    real_source: &io::Result<PathBuf>,
+    source: &Path,
+    target: &Path,
+) -> Result<Option<String>, String> {
+    let real_source = real_source.as_ref().map_err(ToString::to_string)?;
+    let real = resolved(&source.join(target)).map_err(|error| error.to_string())?;
     if !real.starts_with(real_source) {
-        return Some("leads outside the Source Repository".to_owned());
+        return Ok(Some("leads outside the Source Repository".to_owned()));
     }
     match real.try_exists() {
-        Ok(true) => None,
-        Ok(false) => Some("doesn't exist".to_owned()),
-        Err(error) => Some(format!("can't be followed ({error})")),
+        Ok(true) => Ok(None),
+        Ok(false) => Ok(Some("doesn't exist".to_owned())),
+        Err(error) => Err(error.to_string()),
     }
 }
 

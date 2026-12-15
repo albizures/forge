@@ -1161,3 +1161,36 @@ fn a_root_path_inside_a_repository_or_the_worktree_root_is_an_invalid_entry_and_
     let message = blocked(&rooted);
     assert_eq!(message.matches("invalid-entry: ").count(), 5, "{message}");
 }
+
+#[test]
+fn a_target_that_cant_be_followed_is_reported_as_cannot_inspect_not_invalid() {
+    use std::os::unix::fs::PermissionsExt;
+    let rooted = Rooted::new(r#"{"a.md": "locked/a.md", "AGENTS.md": "AGENTS.md"}"#);
+    rooted.target("AGENTS.md").target("locked/a.md");
+    let locked = rooted.source.join("locked");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let report = rooted.json(&["root-link", "check"]);
+    // Not `blocked`, whose snapshot can't look into the locked folder either.
+    let message = rooted
+        .world
+        .person()
+        .in_directory(&rooted.root)
+        .run(&["root-link", "create", "--json"])
+        .refused_json(1, "root-links-blocked");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(!rooted.root.join("AGENTS.md").exists());
+    let mut found_now = findings(&report);
+    found_now.sort();
+    assert_eq!(
+        found_now,
+        [
+            rooted.in_source("cannot-inspect", "locked/a.md"),
+            found("root-link-missing", &rooted, "AGENTS.md"),
+        ]
+    );
+    assert!(
+        message_of(&report, "cannot-inspect").contains("Permission denied"),
+        "{report}"
+    );
+    assert!(message.contains("cannot-inspect: "), "{message}");
+}
