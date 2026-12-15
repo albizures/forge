@@ -30,7 +30,8 @@ another Profile or Forge Home, use its `profiles/<profile>/workspaces/`.
 Agents learn it from the [`forge-workspaces` skill](../../skills/forge-workspaces/SKILL.md), and from
 `forge-workspaces --help`. The skill lets an agent register a Project whose id its user confirmed.
 Workspaces, Setup Hooks, `--force`, `recover`, moving, editing and removing Projects, and making
-Root Links with `root-link create` stay yours. Agents may run `root-link check` freely.
+Root Links with `root-link create` stay yours: agents run `root-link create` only when you ask.
+Agents may run `root-link check` freely.
 
 ## Install
 
@@ -457,8 +458,9 @@ forge-workspaces root-link check --workspace factory --json
 - A list that can't be read, isn't valid JSON or isn't a JSON object is refused with
   `invalid-root-link-list`.
 - An entry that can never be made is reported as `invalid-entry`, with its reasons in its
-  message, at most one for its root path and one for its target: either path is absolute, empty
-  or leads outside its folder (a `..` that stays inside is fine); its target isn't a string, doesn't exist, or leads outside the Source Repository once
+  message, at most one for its root path and one for its target: either path is absolute, empty,
+  holds a NUL character or leads outside its folder (a `..` that stays inside is fine); its
+  target isn't a string, doesn't exist, or leads outside the Source Repository once
   its links are followed; its root path repeats an earlier entry's or lies inside another's; or
   its root path is or lies inside the Source Repository, the Repository of any other Project of
   the Workspace, or the Worktree Root. Root paths are compared ignoring case, as macOS disks do,

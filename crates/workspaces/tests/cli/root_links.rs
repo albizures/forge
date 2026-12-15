@@ -977,7 +977,7 @@ fn messages_of(report: &Value, word: &str) -> Vec<String> {
 }
 
 #[test]
-fn a_path_that_is_absolute_empty_or_leads_outside_its_folder_is_an_invalid_entry() {
+fn a_path_that_is_absolute_empty_holds_a_nul_or_leads_outside_its_folder_is_an_invalid_entry() {
     let rooted = Rooted::new(
         r#"{
           "/etc/a.md": "AGENTS.md",
@@ -990,7 +990,8 @@ fn a_path_that_is_absolute_empty_or_leads_outside_its_folder_is_an_invalid_entry
           "d.md": "../AGENTS.md",
           "e.md": "docs/../../workspace/AGENTS.md",
           "f.md": "docs/../AGENTS.md",
-          "g/../g.md": "AGENTS.md"
+          "g/../g.md": "AGENTS.md",
+          "h.md": "AGENTS\u0000.md"
         }"#,
     );
     rooted.target("AGENTS.md").target("docs/a.md");
@@ -1004,6 +1005,7 @@ fn a_path_that_is_absolute_empty_or_leads_outside_its_folder_is_an_invalid_entry
         found("invalid-entry", &rooted, "c.md"),
         found("invalid-entry", &rooted, "d.md"),
         found("invalid-entry", &rooted, "e.md"),
+        found("invalid-entry", &rooted, "h.md"),
         // Plain once `..` is taken lexically.
         found("root-link-missing", &rooted, "f.md"),
         found("root-link-missing", &rooted, "g.md"),
@@ -1019,11 +1021,12 @@ fn a_path_that_is_absolute_empty_or_leads_outside_its_folder_is_an_invalid_entry
         "its target is absolute",
         "its target is empty",
         "its target leads outside its folder",
+        "its target is not usable as a path",
     ] {
         assert!(messages.contains(reason), "{reason}: {messages}");
     }
     let message = blocked(&rooted);
-    assert_eq!(message.matches("invalid-entry: ").count(), 9, "{message}");
+    assert_eq!(message.matches("invalid-entry: ").count(), 10, "{message}");
 }
 
 #[test]
