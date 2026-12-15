@@ -55,6 +55,13 @@ pub(crate) struct Finding {
 pub(crate) enum Found {
     /// Nothing is at a Root Link's path.
     RootLinkMissing,
+    /// A real file, a real folder, or a link to anything but the listed target is at a Root
+    /// Link's path.
+    InTheWay,
+    /// A parent of a Root Link's path is a link or a file.
+    ParentNotFolder,
+    /// Something couldn't be looked at; the message says which and why.
+    CannotInspect,
 }
 
 impl Found {
@@ -62,6 +69,9 @@ impl Found {
     pub(crate) fn text(self) -> &'static str {
         match self {
             Self::RootLinkMissing => "root-link-missing",
+            Self::InTheWay => "in-the-way",
+            Self::ParentNotFolder => "parent-not-folder",
+            Self::CannotInspect => "cannot-inspect",
         }
     }
 }
@@ -70,7 +80,12 @@ impl Found {
 mod tests {
     use super::Found;
 
-    const EVERY_WORD: [Found; 1] = [Found::RootLinkMissing];
+    const EVERY_WORD: [Found; 4] = [
+        Found::RootLinkMissing,
+        Found::InTheWay,
+        Found::ParentNotFolder,
+        Found::CannotInspect,
+    ];
 
     #[test]
     fn every_word_is_printed_as_it_is_serialised() {

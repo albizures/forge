@@ -23,14 +23,35 @@ pub(crate) struct Entry {
 }
 
 /// What is at a Root Link's path now.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum State {
     /// A symbolic link that names the listed target: the Root Link itself.
     Correct,
     /// Nothing, or a parent folder that is missing.
     Missing,
-    /// Anything else, left as it is.
-    Other,
+    /// Something else at the path itself, left as it is.
+    InTheWay(InTheWay),
+    /// A parent, relative to the root, that is no real folder.
+    ParentNotFolder { parent: PathBuf, is: NotFolder },
+    /// A folder, relative to the root and empty for the root itself, that couldn't be looked
+    /// into, so nothing below it can be told missing.
+    CannotInspect { folder: PathBuf, error: String },
+}
+
+/// What is at a Root Link's path in its place.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum InTheWay {
+    File,
+    Folder,
+    /// A link, with the destination it names.
+    Link(PathBuf),
+}
+
+/// What a parent that is no real folder is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum NotFolder {
+    Link,
+    File,
 }
 
 /// Whether a Repository's top level holds a Root Link List: anything by that name, so that one
@@ -81,29 +102,55 @@ fn normalised(written: &str) -> Option<PathBuf> {
 
 /// What is at an entry's path in the Workspace Root, which is canonical.
 pub(crate) fn inspect(root: &Path, source: &Path, entry: &Entry) -> State {
+    let mut above = Path::new("");
     for parent in parents(&entry.path) {
         match root.join(parent).symlink_metadata() {
             Err(error) if error.kind() == ErrorKind::NotFound => return State::Missing,
-            Ok(metadata) if metadata.is_dir() => {}
-            _ => return State::Other,
+            Err(error) => return cannot_inspect(above, &error),
+            Ok(metadata) if metadata.is_symlink() => {
+                return State::ParentNotFolder {
+                    parent: parent.to_owned(),
+                    is: NotFolder::Link,
+                };
+            }
+            Ok(metadata) if !metadata.is_dir() => {
+                return State::ParentNotFolder {
+                    parent: parent.to_owned(),
+                    is: NotFolder::File,
+                };
+            }
+            Ok(_) => {}
         }
+        // Nothing in a folder that can't be entered can be seen, so it would all look missing.
+        if let Err(error) = root.join(parent).join(".").metadata() {
+            return cannot_inspect(parent, &error);
+        }
+        above = parent;
     }
     let at = root.join(&entry.path);
     match at.symlink_metadata() {
         Err(error) if error.kind() == ErrorKind::NotFound => State::Missing,
-        Ok(metadata) if metadata.is_symlink() => {
-            let names_target = std::fs::read_link(&at).is_ok_and(|destination| {
-                let leads_to =
-                    with_real_parent(&root.join(parent_of(&entry.path)).join(destination));
-                leads_to.is_some() && leads_to == with_real_parent(&source.join(&entry.target))
-            });
-            if names_target {
-                State::Correct
-            } else {
-                State::Other
+        Err(error) => cannot_inspect(above, &error),
+        Ok(metadata) if metadata.is_symlink() => match std::fs::read_link(&at) {
+            Err(error) => cannot_inspect(above, &error),
+            Ok(destination) => {
+                let leads_to = with_real_parent(&root.join(above).join(&destination));
+                if leads_to.is_some() && leads_to == with_real_parent(&source.join(&entry.target)) {
+                    State::Correct
+                } else {
+                    State::InTheWay(InTheWay::Link(destination))
+                }
             }
-        }
-        _ => State::Other,
+        },
+        Ok(metadata) if metadata.is_dir() => State::InTheWay(InTheWay::Folder),
+        Ok(_) => State::InTheWay(InTheWay::File),
+    }
+}
+
+fn cannot_inspect(folder: &Path, error: &io::Error) -> State {
+    State::CannotInspect {
+        folder: folder.to_owned(),
+        error: error.to_string(),
     }
 }
 

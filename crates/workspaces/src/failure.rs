@@ -97,6 +97,9 @@ pub enum Word {
     AmbiguousSourceRepository,
     /// The Root Link List can't be read, is not valid JSON, or is not a JSON object.
     InvalidRootLinkList,
+    /// Something at the Workspace Root is in the way of its Root Links, so `root-link create`
+    /// wrote nothing.
+    RootLinksBlocked,
     /// The Workspace or Project still has Managed Worktrees, so it cannot be moved or removed.
     ManagedWorktreesExist,
     /// A git command failed; the message holds git's own text.
@@ -171,7 +174,8 @@ impl Word {
             | Self::WorktreeLocked
             | Self::NoSourceRepository
             | Self::AmbiguousSourceRepository
-            | Self::InvalidRootLinkList => 1,
+            | Self::InvalidRootLinkList
+            | Self::RootLinksBlocked => 1,
             Self::Usage => 2,
             Self::DaemonUnavailable
             | Self::VersionMismatch
@@ -232,6 +236,7 @@ impl Word {
             Self::NoSourceRepository => "no-source-repository",
             Self::AmbiguousSourceRepository => "ambiguous-source-repository",
             Self::InvalidRootLinkList => "invalid-root-link-list",
+            Self::RootLinksBlocked => "root-links-blocked",
             Self::DaemonUnavailable => "daemon-unavailable",
             Self::VersionMismatch => "version-mismatch",
             Self::StorageError => "storage-error",
@@ -290,7 +295,7 @@ impl std::error::Error for Failure {}
 mod tests {
     use super::Word;
 
-    const EVERY_WORD: [Word; 52] = [
+    const EVERY_WORD: [Word; 53] = [
         Word::Refused,
         Word::Usage,
         Word::InvalidId,
@@ -336,6 +341,7 @@ mod tests {
         Word::NoSourceRepository,
         Word::AmbiguousSourceRepository,
         Word::InvalidRootLinkList,
+        Word::RootLinksBlocked,
         Word::DaemonUnavailable,
         Word::VersionMismatch,
         Word::StorageError,

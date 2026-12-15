@@ -381,3 +381,166 @@ fn a_create_that_fails_while_writing_says_what_was_made_and_a_rerun_finishes() {
         serde_json::json!([])
     );
 }
+
+/// The `(word, path)` pair of a finding about a path under the root.
+fn found(word: &str, rooted: &Rooted, path: &str) -> (String, String) {
+    (word.to_owned(), arg(&rooted.root.join(path)).to_owned())
+}
+
+/// A list of four entries, with a real file, a real folder, a link elsewhere, and a link that
+/// only reaches its listed target through another link at their paths, and an unlisted file.
+fn in_the_way() -> Rooted {
+    let rooted = Rooted::new(
+        r#"{"a.md": "AGENTS.md", "b": "docs", "c.md": "AGENTS.md", "d.md": "AGENTS.md", "e.md": "AGENTS.md"}"#,
+    );
+    rooted.target("AGENTS.md").target("docs/a.md");
+    fs::write(rooted.root.join("a.md"), "mine").unwrap();
+    fs::create_dir(rooted.root.join("b")).unwrap();
+    fs::write(rooted.root.join("b/mine.md"), "mine").unwrap();
+    std::os::unix::fs::symlink("workspace/docs/a.md", rooted.root.join("c.md")).unwrap();
+    std::os::unix::fs::symlink("workspace/AGENTS.md", rooted.root.join("via.md")).unwrap();
+    std::os::unix::fs::symlink("via.md", rooted.root.join("d.md")).unwrap();
+    fs::write(rooted.root.join("unlisted.md"), "mine").unwrap();
+    rooted
+}
+
+#[test]
+fn check_reports_a_file_a_folder_or_another_link_in_the_way_and_changes_nothing() {
+    let rooted = in_the_way();
+    let before = snapshot(&rooted.root);
+    let report = rooted.json(&["root-link", "check"]);
+    assert_eq!(
+        findings(&report),
+        [
+            found("in-the-way", &rooted, "a.md"),
+            found("in-the-way", &rooted, "b"),
+            found("in-the-way", &rooted, "c.md"),
+            found("in-the-way", &rooted, "d.md"),
+            found("root-link-missing", &rooted, "e.md"),
+        ]
+    );
+    assert_eq!(snapshot(&rooted.root), before);
+}
+
+/// Runs `create --json` from the root, asserting it refused as blocked and changed nothing, and
+/// returns its message.
+fn blocked(rooted: &Rooted) -> String {
+    let before = snapshot(&rooted.root);
+    let ran =
+        rooted
+            .world
+            .person()
+            .in_directory(&rooted.root)
+            .run(&["root-link", "create", "--json"]);
+    let hint = "hint: forge-workspaces root-link check --json --workspace factory";
+    assert!(ran.stderr.contains(hint), "{ran:?}");
+    let message = ran.refused_json(1, "root-links-blocked");
+    assert_eq!(snapshot(&rooted.root), before);
+    message
+}
+
+#[test]
+fn create_refuses_when_anything_is_in_the_way_naming_every_problem() {
+    let rooted = in_the_way();
+    let message = blocked(&rooted);
+    assert_eq!(message.matches("in-the-way: ").count(), 4, "{message}");
+    for path in ["a.md", "b", "c.md", "d.md"] {
+        assert!(message.contains(arg(&rooted.root.join(path))), "{message}");
+    }
+    assert!(!message.contains("unlisted.md"), "{message}");
+}
+
+#[test]
+fn one_problem_among_several_missing_root_links_makes_create_write_nothing() {
+    let rooted = real();
+    fs::write(rooted.root.join("AGENTS.md"), "mine").unwrap();
+    let message = blocked(&rooted);
+    assert!(
+        message.contains(arg(&rooted.root.join("AGENTS.md"))),
+        "{message}"
+    );
+    // Not even the `.claude` folder.
+    assert!(!rooted.root.join(".claude").exists());
+    assert_eq!(
+        fs::read_to_string(rooted.root.join("AGENTS.md")).unwrap(),
+        "mine"
+    );
+}
+
+#[test]
+fn a_parent_that_is_a_link_or_a_file_is_reported_once_and_blocks_create() {
+    let rooted = Rooted::new(
+        r#"{".claude/skills": "skills", ".claude/settings.json": "AGENTS.md", "tools/a": "AGENTS.md", "AGENTS.md": "AGENTS.md"}"#,
+    );
+    rooted.target("AGENTS.md").target("skills/a/SKILL.md");
+    // A link to a real folder is still no real folder.
+    fs::create_dir(rooted.root.join("elsewhere")).unwrap();
+    std::os::unix::fs::symlink("elsewhere", rooted.root.join(".claude")).unwrap();
+    fs::write(rooted.root.join("tools"), "mine").unwrap();
+    let before = snapshot(&rooted.root);
+    let report = rooted.json(&["root-link", "check"]);
+    assert_eq!(snapshot(&rooted.root), before);
+    let mut found_now = findings(&report);
+    found_now.sort();
+    assert_eq!(
+        found_now,
+        [
+            found("parent-not-folder", &rooted, ".claude"),
+            found("parent-not-folder", &rooted, "tools"),
+            found("root-link-missing", &rooted, "AGENTS.md"),
+        ]
+    );
+    let message = blocked(&rooted);
+    assert_eq!(
+        message.matches("parent-not-folder: ").count(),
+        2,
+        "{message}"
+    );
+    assert!(
+        fs::read_dir(rooted.root.join("elsewhere"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
+}
+
+#[test]
+fn a_parent_that_cant_be_entered_is_reported_and_nothing_below_it_is_called_missing() {
+    use std::os::unix::fs::PermissionsExt;
+    let rooted = Rooted::new(
+        r#"{".claude/skills": "skills", ".claude/deep/settings.json": "AGENTS.md", "AGENTS.md": "AGENTS.md"}"#,
+    );
+    rooted.target("AGENTS.md").target("skills/a/SKILL.md");
+    let locked = rooted.root.join(".claude");
+    fs::create_dir(&locked).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o600)).unwrap();
+    let before = snapshot(&rooted.root);
+    let report = rooted.json(&["root-link", "check"]);
+    assert_eq!(snapshot(&rooted.root), before);
+    let mut found_now = findings(&report);
+    found_now.sort();
+    assert_eq!(
+        found_now,
+        [
+            found("cannot-inspect", &rooted, ".claude"),
+            found("root-link-missing", &rooted, "AGENTS.md"),
+        ]
+    );
+    let message = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|finding| finding["word"] == "cannot-inspect")
+        .unwrap()["message"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(message.contains(arg(&locked)), "{message}");
+    assert!(message.contains("Permission denied"), "{message}");
+    let blocked_message = blocked(&rooted);
+    assert!(
+        blocked_message.contains("cannot-inspect: "),
+        "{blocked_message}"
+    );
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+}

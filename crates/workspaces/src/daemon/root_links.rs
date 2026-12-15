@@ -7,7 +7,7 @@ use crate::{
     ids::Id,
     paths::printable,
     repositories,
-    root_links::{self, Entry, LIST, State},
+    root_links::{self, Entry, InTheWay, LIST, NotFolder, State},
     store::ProjectLink,
     suggest,
     wire::{
@@ -22,13 +22,9 @@ use std::path::{Path, PathBuf};
 pub(super) fn check(shared: &Shared, request: &CheckRootLinks) -> Result<RootLinkReport, Failure> {
     let workspace = select::workspace(shared, &request.scope)?;
     let listed = Listed::read(shared, &workspace)?;
-    let findings = listed
-        .missing()
-        .map(|entry| listed.missing_finding(entry))
-        .collect();
     Ok(RootLinkReport {
         workspace: workspace.id,
-        findings,
+        findings: listed.findings(&listed.inspect()),
     })
 }
 
@@ -39,7 +35,21 @@ pub(super) fn create(
     let _lane = shared.mutation_lane();
     let workspace = select::workspace(shared, &request.scope)?;
     let listed = Listed::read(shared, &workspace)?;
-    let missing: Vec<&Entry> = listed.missing().collect();
+    let inspected = listed.inspect();
+    // Everything is checked before anything is written.
+    let blocking: Vec<Finding> = listed
+        .findings(&inspected)
+        .into_iter()
+        .filter(|finding| finding.word != Found::RootLinkMissing)
+        .collect();
+    if !blocking.is_empty() {
+        return Err(blocked(&workspace, &blocking));
+    }
+    let missing: Vec<&Entry> = inspected
+        .iter()
+        .filter(|(_, state)| *state == State::Missing)
+        .map(|(entry, _)| *entry)
+        .collect();
     let mut made: Vec<String> = Vec::new();
     for (made_so_far, entry) in missing.iter().enumerate() {
         if let Err(error) = root_links::make(&listed.root, &listed.source_relative, entry) {
@@ -66,6 +76,30 @@ pub(super) fn create(
         made,
         leftovers: Vec::new(),
     })
+}
+
+/// The refusal of a `create` that something is in the way of, naming every problem.
+fn blocked(workspace: &Workspace, blocking: &[Finding]) -> Failure {
+    let named: Vec<String> = blocking
+        .iter()
+        .map(|finding| format!("{}: {}", finding.word.text(), finding.message))
+        .collect();
+    Failure::new(
+        Word::RootLinksBlocked,
+        format!(
+            "nothing was made, because {} in the way of the Root Links of Workspace {}: {}",
+            match blocking.len() {
+                1 => "one thing is".to_owned(),
+                count => format!("{count} things are"),
+            },
+            workspace.id,
+            named.join(" ")
+        ),
+    )
+    .hint(suggest::in_workspace(
+        &workspace.id,
+        &["root-link", "check", "--json"],
+    ))
 }
 
 fn listed_or_none(paths: &[String]) -> String {
@@ -99,22 +133,88 @@ impl Listed {
         })
     }
 
-    fn missing(&self) -> impl Iterator<Item = &Entry> {
+    /// What is at each entry's path, in the list's order.
+    fn inspect(&self) -> Vec<(&Entry, State)> {
         self.entries
             .iter()
-            .filter(|entry| root_links::inspect(&self.root, &self.source, entry) == State::Missing)
+            .map(|entry| (entry, root_links::inspect(&self.root, &self.source, entry)))
+            .collect()
     }
 
-    fn missing_finding(&self, entry: &Entry) -> Finding {
-        Finding {
-            word: Found::RootLinkMissing,
-            path: self.absolute(&entry.path),
-            message: format!(
-                "nothing is at {}, where the Root Link to {} goes.",
-                self.printable_path(&entry.path),
-                printable(&self.source.join(&entry.target).to_string_lossy())
-            ),
+    /// A finding for each entry that isn't correct, without repeating one about a parent that
+    /// several entries share.
+    fn findings(&self, inspected: &[(&Entry, State)]) -> Vec<Finding> {
+        let mut findings: Vec<Finding> = Vec::new();
+        for (entry, state) in inspected {
+            let Some(finding) = self.finding(entry, state) else {
+                continue;
+            };
+            let repeated = findings
+                .iter()
+                .any(|seen| seen.word == finding.word && seen.path == finding.path);
+            if !repeated {
+                findings.push(finding);
+            }
         }
+        findings
+    }
+
+    fn finding(&self, entry: &Entry, state: &State) -> Option<Finding> {
+        let at = self.printable_path(&entry.path);
+        let goes = format!(
+            "where the Root Link to {} goes",
+            printable(&self.source.join(&entry.target).to_string_lossy())
+        );
+        let (word, path, message) = match state {
+            State::Correct => return None,
+            State::Missing => (
+                Found::RootLinkMissing,
+                &entry.path,
+                format!("nothing is at {at}, {goes}."),
+            ),
+            State::InTheWay(what) => {
+                let what = match what {
+                    InTheWay::File => "a real file".to_owned(),
+                    InTheWay::Folder => "a real folder".to_owned(),
+                    InTheWay::Link(destination) => {
+                        format!("a link to {}", printable(&destination.to_string_lossy()))
+                    }
+                };
+                (
+                    Found::InTheWay,
+                    &entry.path,
+                    format!("{what} is at {at}, {goes}. It is kept."),
+                )
+            }
+            State::ParentNotFolder { parent, is } => {
+                let is = match is {
+                    NotFolder::Link => "a link",
+                    NotFolder::File => "a file",
+                };
+                (
+                    Found::ParentNotFolder,
+                    parent,
+                    format!(
+                        "{} is {is}, not a real folder, so no Root Link can be made in it.",
+                        self.printable_path(parent)
+                    ),
+                )
+            }
+            State::CannotInspect { folder, error } => (
+                Found::CannotInspect,
+                folder,
+                format!(
+                    "the folder {} can't be looked into ({}), so the Root Links in it can't be checked.",
+                    self.printable_path(folder),
+                    printable(error)
+                ),
+            ),
+        };
+        Some(Finding {
+            word,
+            path: self.absolute(path),
+            message,
+        })
     }
 
     fn absolute(&self, path: &Path) -> String {
