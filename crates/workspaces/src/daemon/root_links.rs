@@ -10,6 +10,7 @@ use crate::{
     root_links::{self, Entry, InTheWay, LIST, List, NotFolder, Searched, State},
     store::ProjectLink,
     suggest,
+    tracked_links::{self, Fault},
     wire::{
         root_link::{
             CheckRootLinks, CreateRootLinks, Finding, Found, RootLinkReport, RootLinksCreated,
@@ -24,7 +25,7 @@ pub(super) fn check(shared: &Shared, request: &CheckRootLinks) -> Result<RootLin
     let listed = Listed::read(shared, &workspace)?;
     Ok(RootLinkReport {
         workspace: workspace.id,
-        findings: listed.report(),
+        findings: listed.report(shared),
     })
 }
 
@@ -148,9 +149,9 @@ impl Listed {
             .collect()
     }
 
-    /// Every finding of `check`, by path: one for each entry that isn't correct, and the
-    /// Leftovers.
-    fn report(&self) -> Vec<Finding> {
+    /// Every finding of `check`, by path: one for each entry that isn't correct, the Leftovers,
+    /// and the tracked links that won't work in another clone.
+    fn report(&self, shared: &Shared) -> Vec<Finding> {
         let mut findings = self.findings(&self.inspect());
         for leftover in self.leftovers() {
             // A folder that can't be entered is already named, as a parent of an entry.
@@ -161,6 +162,7 @@ impl Listed {
                 findings.push(leftover);
             }
         }
+        findings.extend(self.tracked_links(shared));
         findings.sort_by(|a, b| a.path.cmp(&b.path));
         findings
     }
@@ -268,6 +270,67 @@ impl Listed {
                     ),
                     path: self.absolute(&folder),
                 },
+            })
+            .collect()
+    }
+
+    /// A finding for each link git tracks in the Source Repository that won't work in another
+    /// clone of it, or a `cannot-inspect` about the Repository when git can't list them. Only
+    /// `check` looks at them.
+    fn tracked_links(&self, shared: &Shared) -> Vec<Finding> {
+        let shown_source = printable(&self.source.to_string_lossy());
+        let cannot_list = |error: String| Finding {
+            word: Found::CannotInspect,
+            path: self.source.to_string_lossy().into_owned(),
+            message: format!(
+                "the links git tracks in {shown_source} can't be listed ({}), so they weren't checked.",
+                printable(&error)
+            ),
+        };
+        let real_source = match std::fs::canonicalize(&self.source) {
+            Ok(real) => real,
+            Err(error) => return vec![cannot_list(error.to_string())],
+        };
+        let tracked = match tracked_links::tracked(&shared.git, &self.source) {
+            Ok(tracked) => tracked,
+            Err(error) => return vec![cannot_list(error)],
+        };
+        tracked
+            .iter()
+            .filter_map(|link| {
+                let fault = tracked_links::follow(&real_source, link)?;
+                let path = self.source.join(link);
+                let shown = printable(&path.to_string_lossy());
+                let (word, message) = match fault {
+                    Fault::Outside => (
+                        Found::TrackedLinkOutside,
+                        format!(
+                            "{shown}, a link git tracks, leads outside {shown_source}, so it won't work in another clone of it."
+                        ),
+                    ),
+                    Fault::Absolute => (
+                        Found::TrackedLinkAbsolute,
+                        format!(
+                            "{shown}, a link git tracks, is absolute or goes through an absolute link, so it works only where {shown_source} is now."
+                        ),
+                    ),
+                    Fault::Broken => (
+                        Found::TrackedLinkBroken,
+                        format!("{shown}, a link git tracks, leads to nothing."),
+                    ),
+                    Fault::CannotFollow(error) => (
+                        Found::CannotInspect,
+                        format!(
+                            "{shown}, a link git tracks, can't be followed ({}).",
+                            printable(&error)
+                        ),
+                    ),
+                };
+                Some(Finding {
+                    word,
+                    path: path.to_string_lossy().into_owned(),
+                    message,
+                })
             })
             .collect()
     }

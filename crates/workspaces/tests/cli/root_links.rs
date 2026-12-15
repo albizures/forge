@@ -18,7 +18,10 @@ struct Rooted {
 
 impl Rooted {
     fn new(list: &str) -> Self {
-        let world = World::new();
+        Self::in_world(World::new(), list)
+    }
+
+    fn in_world(world: World, list: &str) -> Self {
         let root = world.workspace("factory");
         let source = repository(&root.join("workspace"));
         fs::write(source.join("root-links.json"), list).unwrap();
@@ -697,4 +700,155 @@ fn create_names_the_leftovers_in_its_plain_answer() {
     assert!(shown.starts_with("nothing to make"), "{shown}");
     assert_eq!(shown.matches("\nleftover: ").count(), 4, "{shown}");
     assert!(shown.contains(arg(&rooted.root.join("gone.md"))), "{shown}");
+}
+
+impl Rooted {
+    /// Makes a link in the Source Repository and has git track it.
+    fn tracked_link(&self, destination: &str, at: &str) -> &Self {
+        let link = self.source.join(at);
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(destination, &link).unwrap();
+        crate::support::git(&self.source, &["add", at]);
+        self
+    }
+
+    /// The `(word, path)` pair of a finding about a path in the Source Repository.
+    fn in_source(&self, word: &str, path: &str) -> (String, String) {
+        (word.to_owned(), arg(&self.source.join(path)).to_owned())
+    }
+}
+
+#[test]
+fn check_reports_a_tracked_link_that_is_broken() {
+    let rooted = Rooted::new(r#"{"AGENTS.md": "AGENTS.md"}"#);
+    rooted
+        .target("AGENTS.md")
+        .tracked_link("gone.md", "broken.md")
+        .tracked_link("loop.md", "loop.md")
+        .tracked_link("AGENTS.md/a.md", "through-file.md");
+    rooted.json(&["root-link", "create"]);
+    let report = rooted.json(&["root-link", "check"]);
+    assert_eq!(
+        findings(&report),
+        [
+            rooted.in_source("tracked-link-broken", "broken.md"),
+            rooted.in_source("tracked-link-broken", "loop.md"),
+            rooted.in_source("tracked-link-broken", "through-file.md"),
+        ]
+    );
+}
+
+#[test]
+fn check_reports_a_tracked_link_that_leads_outside_even_one_that_comes_back() {
+    let rooted = Rooted::new(r#"{".agents": ".agents"}"#);
+    rooted
+        .target(".agents/skills/a/SKILL.md")
+        .target("AGENTS.md");
+    fs::write(rooted.root.join("mine.md"), "mine").unwrap();
+    rooted
+        // Correct, through a correct link, and to a folder.
+        .tracked_link("AGENTS.md", "fine.md")
+        .tracked_link("../fine.md", "deep/fine.md")
+        .tracked_link("../../.agents/skills/a", ".claude/skills/a")
+        // Outside, and back through the folder above, through a Root Link, or through a link.
+        .tracked_link("../mine.md", "outside.md")
+        .tracked_link("../workspace/AGENTS.md", "back.md")
+        .tracked_link("../../.agents/skills/a", "skills/a")
+        .tracked_link("../outside.md", "deep/through.md");
+    rooted.json(&["root-link", "create"]);
+    let report = rooted.json(&["root-link", "check"]);
+    assert_eq!(
+        findings(&report),
+        [
+            rooted.in_source("tracked-link-outside", "back.md"),
+            rooted.in_source("tracked-link-outside", "deep/through.md"),
+            rooted.in_source("tracked-link-outside", "outside.md"),
+            rooted.in_source("tracked-link-outside", "skills/a"),
+        ]
+    );
+}
+
+#[test]
+fn check_reports_a_tracked_link_that_is_absolute_or_follows_one_apart_from_one_that_leads_outside()
+{
+    let rooted = Rooted::new(r#"{".agents": ".agents"}"#);
+    rooted
+        .target(".agents/skills/a/SKILL.md")
+        .target("AGENTS.md");
+    fs::write(rooted.root.join("mine.md"), "mine").unwrap();
+    let absolute = |path: &Path| arg(path).to_owned();
+    rooted
+        .tracked_link(&absolute(&rooted.source.join("AGENTS.md")), "absolute.md")
+        .tracked_link("absolute.md", "follows.md")
+        .tracked_link(&absolute(&rooted.root.join("mine.md")), "outside.md")
+        .tracked_link(&absolute(&rooted.root.join(".agents/skills/a")), "back")
+        // Ends at a folder above the Source Repository.
+        .tracked_link(&absolute(&rooted.root), "up");
+    rooted.json(&["root-link", "create"]);
+    let report = rooted.json(&["root-link", "check"]);
+    assert_eq!(
+        findings(&report),
+        [
+            rooted.in_source("tracked-link-absolute", "absolute.md"),
+            rooted.in_source("tracked-link-outside", "back"),
+            rooted.in_source("tracked-link-absolute", "follows.md"),
+            rooted.in_source("tracked-link-outside", "outside.md"),
+            rooted.in_source("tracked-link-outside", "up"),
+        ]
+    );
+}
+
+#[test]
+fn create_doesnt_look_at_tracked_links_and_untracked_links_are_never_mentioned() {
+    let rooted = Rooted::new(r#"{"AGENTS.md": "AGENTS.md"}"#);
+    rooted
+        .target("AGENTS.md")
+        .tracked_link("gone.md", "broken.md")
+        .tracked_link("../mine.md", "outside.md");
+    std::os::unix::fs::symlink("gone.md", rooted.source.join("untracked.md")).unwrap();
+    let created = rooted.json(&["root-link", "create"]);
+    assert_eq!(
+        created["made"],
+        serde_json::json!([arg(&rooted.root.join("AGENTS.md"))])
+    );
+    assert_eq!(created["leftovers"], serde_json::json!([]));
+    let report = rooted.json(&["root-link", "check"]);
+    assert_eq!(
+        findings(&report),
+        [
+            rooted.in_source("tracked-link-broken", "broken.md"),
+            rooted.in_source("tracked-link-outside", "outside.md"),
+        ]
+    );
+}
+
+#[test]
+fn when_git_cant_list_the_tracked_links_check_says_so_and_reports_everything_else() {
+    use crate::support::{Fault, GitWrapper, INJECTED};
+    let mut world = World::without_daemon();
+    let wrapper = GitWrapper::install(&world, "ls-files");
+    world.start_with_git(wrapper.path());
+    let rooted = Rooted::in_world(world, r#"{"AGENTS.md": "AGENTS.md"}"#);
+    rooted
+        .target("AGENTS.md")
+        .tracked_link("gone.md", "broken.md");
+    wrapper.set(Fault::Fail);
+    let before = snapshot(&rooted.root);
+    let report = rooted.json(&["root-link", "check"]);
+    assert_eq!(snapshot(&rooted.root), before);
+    assert_eq!(
+        findings(&report),
+        [
+            found("root-link-missing", &rooted, "AGENTS.md"),
+            ("cannot-inspect".to_owned(), arg(&rooted.source).to_owned()),
+        ]
+    );
+    let message = message_of(&report, "cannot-inspect");
+    assert!(message.contains(INJECTED), "{message}");
+    // Nor does it stop create.
+    let created = rooted.json(&["root-link", "create"]);
+    assert_eq!(
+        created["made"],
+        serde_json::json!([arg(&rooted.root.join("AGENTS.md"))])
+    );
 }

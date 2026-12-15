@@ -471,6 +471,15 @@ forge-workspaces root-link check --workspace factory --json
   them, and they never stop `create`: delete the ones you don't need yourself. A folder that
   can't be searched for them is reported as `cannot-inspect`, and doesn't stop `create` either.
 - Any other file, folder or link the list doesn't name is kept and not mentioned.
+- `check` also follows each link git tracks in the Source Repository, since one that works here
+  may break in another clone, such as a skill link `npx skills` made from the wrong folder. It
+  reports one that leads outside the Source Repository at any step, even one that comes back
+  through a Root Link, as `tracked-link-outside`; else one that leads to nothing as
+  `tracked-link-broken`; else one that is absolute, or goes through an absolute link, as
+  `tracked-link-absolute`. Correct relative links, and links git doesn't track, aren't mentioned.
+  When git can't list them, it reports `cannot-inspect` about the Source Repository, with git's
+  error, and everything else as usual. `create` doesn't look at tracked links, so they never stop
+  it.
 - If writing itself fails partway, `create` stops and says what it made and what it didn't; run it
   again once the cause is fixed to finish.
 - The daemon looks at the root and makes the Root Links; `create` waits for any worktree `create`
@@ -481,8 +490,11 @@ forge-workspaces root-link check --workspace factory --json
 | `root-link-missing` | nothing at a Root Link's path |
 | `in-the-way` | a real file, a real folder, or a link to anything but the listed target at a Root Link's path |
 | `parent-not-folder` | a parent of a Root Link's path is a link or a file, not a real folder |
-| `cannot-inspect` | a folder above a Root Link's path can't be entered, so nothing below it is called missing, the Root Link's path itself can't be looked at, or a folder can't be searched for Leftovers; the message names it and gives the system's error |
+| `cannot-inspect` | a folder above a Root Link's path can't be entered, so nothing below it is called missing, the Root Link's path itself can't be looked at, a folder can't be searched for Leftovers, git can't list the Source Repository's tracked links, or a tracked link can't be followed; the message names it and gives the system's or git's error |
 | `leftover` | a link the list doesn't name, at the root or in a real parent folder the list uses, leads into the Source Repository; it is kept |
+| `tracked-link-outside` | a link git tracks in the Source Repository leads outside it at some step, even if it comes back; `path` is the link's |
+| `tracked-link-broken` | a link git tracks in the Source Repository leads to nothing, or round in a loop |
+| `tracked-link-absolute` | a link git tracks in the Source Repository is absolute, or goes through an absolute link, and stays inside it: it breaks in a clone elsewhere |
 
 With `--json`, `check` answers `{"findings":[{"message":…,"path":…,"word":…}],"workspace":"factory"}`,
 where `path` is absolute, and `create` answers

@@ -65,6 +65,13 @@ pub(crate) enum Found {
     CannotInspect,
     /// A link the Root Link List doesn't name leads into the Source Repository.
     Leftover,
+    /// A link git tracks in the Source Repository leads to nothing.
+    TrackedLinkBroken,
+    /// A link git tracks in the Source Repository leads outside it at some step.
+    TrackedLinkOutside,
+    /// A link git tracks in the Source Repository is absolute, or follows an absolute link, and
+    /// stays inside it.
+    TrackedLinkAbsolute,
 }
 
 impl Found {
@@ -76,6 +83,9 @@ impl Found {
             Self::ParentNotFolder => "parent-not-folder",
             Self::CannotInspect => "cannot-inspect",
             Self::Leftover => "leftover",
+            Self::TrackedLinkBroken => "tracked-link-broken",
+            Self::TrackedLinkOutside => "tracked-link-outside",
+            Self::TrackedLinkAbsolute => "tracked-link-absolute",
         }
     }
 }
@@ -84,12 +94,15 @@ impl Found {
 mod tests {
     use super::Found;
 
-    const EVERY_WORD: [Found; 5] = [
+    const EVERY_WORD: [Found; 8] = [
         Found::RootLinkMissing,
         Found::InTheWay,
         Found::ParentNotFolder,
         Found::CannotInspect,
         Found::Leftover,
+        Found::TrackedLinkBroken,
+        Found::TrackedLinkOutside,
+        Found::TrackedLinkAbsolute,
     ];
 
     #[test]
