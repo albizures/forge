@@ -480,7 +480,8 @@ forge-workspaces root-link check --workspace factory --json
   When git can't list them, or the Source Repository's real path can't be found, it reports
   `cannot-inspect` about the Source Repository, with the error, and everything else as usual. A
   Tracked Link it can't look at or follow is reported as `cannot-inspect` too, about that link.
-  `create` doesn't look at Tracked Links, so they never stop it.
+  `create` doesn't look at Tracked Links, so they never stop it. It follows them as they are in
+  the working tree, so commit a fix, and don't leave one changed locally, before trusting it.
 - If writing itself fails partway, `create` stops and says what it made and what it didn't; run it
   again once the cause is fixed to finish.
 - The daemon looks at the root and makes the Root Links; `create` waits for any worktree `create`
@@ -494,7 +495,7 @@ forge-workspaces root-link check --workspace factory --json
 | `cannot-inspect` | a folder above a Root Link's path can't be entered, so nothing below it is called missing, the Root Link's path itself can't be looked at, a folder can't be searched for Leftovers, the Source Repository can't be resolved or git can't list its Tracked Links, or a Tracked Link can't be looked at or followed; the message names it and gives the system's or git's error |
 | `leftover` | a link the list doesn't name, at the root or in a real parent folder the list uses, leads into the Source Repository; it is kept |
 | `tracked-link-outside` | a Tracked Link leads outside the Source Repository at some step, even if it comes back; `path` is the link's |
-| `tracked-link-broken` | a Tracked Link leads to nothing, or round in a loop |
+| `tracked-link-broken` | a Tracked Link leads to nothing, or round a loop of links |
 | `tracked-link-absolute` | a Tracked Link is absolute, or goes through an absolute link, and stays inside the Source Repository: it breaks in a clone elsewhere |
 
 With `--json`, `check` answers `{"findings":[{"message":…,"path":…,"word":…}],"workspace":"factory"}`,

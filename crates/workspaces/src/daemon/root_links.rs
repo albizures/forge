@@ -11,7 +11,7 @@ use crate::{
     root_links::{self, Entry, InTheWay, LIST, List, NotFolder, Searched, State},
     store::ProjectLink,
     suggest,
-    tracked_links::{self, Fault, Faulty, Unchecked},
+    tracked_links::{self, Fault, FaultyLink, Unchecked},
     wire::{
         root_link::{
             CheckRootLinks, CreateRootLinks, Finding, Found, RootLinkReport, RootLinksCreated,
@@ -151,7 +151,7 @@ impl Listed {
     }
 
     /// Every finding of `check`, by path: one for each entry that isn't correct, the Leftovers,
-    /// and the tracked links that won't work in another clone.
+    /// and the Tracked Links that won't work in another clone.
     fn report(&self, git: &Git) -> Vec<Finding> {
         let mut findings = self.findings(&self.inspect());
         for leftover in self.leftovers() {
@@ -375,7 +375,7 @@ fn tracked_link_findings(git: &Git, source: &Path) -> Vec<Finding> {
     };
     faulty
         .into_iter()
-        .map(|Faulty { link, fault }| {
+        .map(|FaultyLink { link, fault }| {
             let path = source.join(link);
             let shown_link = for_message(&path);
             let (word, message) = match fault {
@@ -393,7 +393,9 @@ fn tracked_link_findings(git: &Git, source: &Path) -> Vec<Finding> {
                 ),
                 Fault::Broken => (
                     Found::TrackedLinkBroken,
-                    format!("{shown_link}, a Tracked Link, leads to nothing."),
+                    format!(
+                        "{shown_link}, a Tracked Link, leads to nothing, or round a loop of links."
+                    ),
                 ),
                 Fault::CannotFollow(error) => (
                     Found::CannotInspect,

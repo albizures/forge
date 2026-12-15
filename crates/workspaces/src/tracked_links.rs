@@ -1,6 +1,6 @@
-//! The Tracked Links of a Source Repository, the links git tracks in it, and whether each would work in another clone of
-//! it: one that is broken, leads outside the Repository, or is absolute only works, if at all, on
-//! this machine.
+//! The Tracked Links of a Source Repository, the links git tracks in it, and whether each would
+//! work in another clone of it: one that is broken, leads outside the Repository, or is absolute
+//! only works, if at all, on this machine.
 use crate::{
     git::{Git, Outcome},
     root_links::is_absent,
@@ -14,14 +14,14 @@ use std::{
 /// How many links one path may go through before it is taken for a loop, as Linux counts them.
 const MOST_LINKS: usize = 40;
 
-/// A tracked link that won't work in another clone, by its path relative to the Repository.
+/// A Tracked Link that won't work in another clone, by its path relative to the Repository.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Faulty {
+pub(crate) struct FaultyLink {
     pub(crate) link: PathBuf,
     pub(crate) fault: Fault,
 }
 
-/// Why the tracked links weren't checked at all.
+/// Why the Tracked Links weren't checked at all.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Unchecked {
     /// The Repository's real path couldn't be found, for this reason.
@@ -31,7 +31,7 @@ pub(crate) enum Unchecked {
 }
 
 /// Every link git tracks in the Repository that won't work in another clone of it, by path.
-pub(crate) fn check(git: &Git, repository: &Path) -> Result<Vec<Faulty>, Unchecked> {
+pub(crate) fn check(git: &Git, repository: &Path) -> Result<Vec<FaultyLink>, Unchecked> {
     let real = std::fs::canonicalize(repository)
         .map_err(|error| Unchecked::Unresolved(error.to_string()))?;
     let links = tracked_paths(git, repository).map_err(Unchecked::Unlisted)?;
@@ -39,7 +39,7 @@ pub(crate) fn check(git: &Git, repository: &Path) -> Result<Vec<Faulty>, Uncheck
         .into_iter()
         .filter_map(|link| {
             let fault = fault_of(&real, &link)?;
-            Some(Faulty { link, fault })
+            Some(FaultyLink { link, fault })
         })
         .collect())
 }
@@ -66,19 +66,26 @@ fn tracked_paths(git: &Git, repository: &Path) -> Result<BTreeSet<PathBuf>, Stri
         .collect())
 }
 
-/// What is wrong with a tracked link.
+/// What is wrong with a Tracked Link.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum Fault {
     /// It, or a link it goes through, leads outside the Repository at some step, even if it comes
     /// back. Said before anything else, since it is wrong wherever it leads.
     Outside,
-    /// It, or a link it goes through, leads to nothing, or round in a loop.
+    /// It, or a link it goes through, leads to nothing, or round a loop of links.
     Broken,
     /// It, or a link it goes through, is absolute, though it stays inside the Repository: it works
     /// only where the Repository is at this path.
     Absolute,
     /// It couldn't be followed, for this reason.
     CannotFollow(String),
+}
+
+impl Fault {
+    /// A link that couldn't be looked at or read, for this reason.
+    fn cannot_follow(error: &std::io::Error) -> Self {
+        Self::CannotFollow(error.to_string())
+    }
 }
 
 /// What is wrong with the link at this path, relative to the Repository, which is canonical, if
@@ -89,7 +96,7 @@ fn fault_of(repository: &Path, link: &Path) -> Option<Fault> {
         Ok(metadata) if metadata.is_symlink() => {}
         Ok(_) => return None,
         Err(error) if is_absent(&error) => return None,
-        Err(error) => return Some(Fault::CannotFollow(error.to_string())),
+        Err(error) => return Some(Fault::cannot_follow(&error)),
     }
     let mut walk = Walk {
         at: repository.to_owned(),
@@ -101,7 +108,7 @@ fn fault_of(repository: &Path, link: &Path) -> Option<Fault> {
         },
     };
     let followed = walk.through(link);
-    walk.trail.fault(followed)
+    walk.trail.verdict(followed)
 }
 
 /// Whether an error says that a path goes round a loop of links.
@@ -152,7 +159,7 @@ impl Walk<'_> {
                     return Err(if is_absent(&error) {
                         Fault::Broken
                     } else {
-                        Fault::CannotFollow(error.to_string())
+                        Fault::cannot_follow(&error)
                     });
                 }
             };
@@ -176,8 +183,8 @@ impl Walk<'_> {
             if links > MOST_LINKS {
                 return Err(Fault::Broken);
             }
-            let destination = std::fs::read_link(&next)
-                .map_err(|error| Fault::CannotFollow(error.to_string()))?;
+            let destination =
+                std::fs::read_link(&next).map_err(|error| Fault::cannot_follow(&error))?;
             if destination.is_absolute() {
                 self.at = PathBuf::from("/");
                 self.trail.went_absolute();
@@ -205,8 +212,8 @@ impl Trail<'_> {
     /// On the way down from `/`, a link that is only another name for a folder above the
     /// Repository, such as `/home` for `/usr/home`, by that folder's real path. A link to the
     /// Repository itself is no such name: it is a way back in from outside.
-    /// One whose end is missing, or that goes round a loop, is followed as any other link; one that can't be resolved can't
-    /// be told either way.
+    /// One whose end is missing, or that goes round a loop, is followed as any other link; one
+    /// that can't be resolved can't be told either way.
     fn alias_above(&self, link: &Path) -> Result<Option<PathBuf>, Fault> {
         if !self.down_from_root {
             return Ok(None);
@@ -215,7 +222,7 @@ impl Trail<'_> {
             Ok(real) => Ok(self.is_above(&real).then_some(real)),
             // A loop leads nowhere, so it is no other name for anything.
             Err(error) if is_absent(&error) || is_loop(&error) => Ok(None),
-            Err(error) => Err(Fault::CannotFollow(error.to_string())),
+            Err(error) => Err(Fault::cannot_follow(&error)),
         }
     }
 
@@ -232,7 +239,7 @@ impl Trail<'_> {
 
     /// The verdict on a walk that ended so: outside before anything else, then what stopped it,
     /// then absolute.
-    fn fault(&self, followed: Result<(), Fault>) -> Option<Fault> {
+    fn verdict(&self, followed: Result<(), Fault>) -> Option<Fault> {
         // Still on its way down from `/`, it ended at a folder above the Repository.
         let ended_above = followed.is_ok() && self.down_from_root;
         if self.outside || ended_above {
