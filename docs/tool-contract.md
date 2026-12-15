@@ -57,7 +57,9 @@ forge-<name> daemon run --dir <dir>
 The directory holds everything the Tool keeps.
 
 - Supervisors, forgeup included, always pass an absolute `--dir`.
-- The Tool creates `<dir>` at mode 0700 if it is missing, and writes only inside it.
+- The Tool creates `<dir>` at mode 0700 if it is missing, and keeps its own state only inside it.
+  It writes outside `<dir>` only when a command asks it to change something there, such as a
+  folder the Operator registered with it.
 - It needs no environment variables.
 - It holds an exclusive lock inside `<dir>` for its whole run. A second `daemon run`, or a
   `contract restore`, on the same directory fails as an ordinary error.
