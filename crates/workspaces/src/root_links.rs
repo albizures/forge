@@ -66,8 +66,13 @@ pub(crate) enum NotFolder {
 pub(crate) fn holds_list(repository: &Path) -> bool {
     match repository.join(LIST).symlink_metadata() {
         Ok(_) => true,
-        Err(error) => !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory),
+        Err(error) => !is_absent(&error),
     }
+}
+
+/// Whether an error says that nothing is there, rather than that it couldn't be looked at.
+fn is_absent(error: &io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
 }
 
 /// A Root Link List as read.
@@ -231,9 +236,9 @@ fn relative(from: &Path, to: &Path) -> PathBuf {
     path
 }
 
-/// Something found while searching a folder for Leftovers.
+/// What a search for Leftovers found in one place.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Unlisted {
+pub(crate) enum Searched {
     /// A link, relative to the root, that leads into the Source Repository but isn't listed, with
     /// the destination it names.
     Leftover { path: PathBuf, destination: PathBuf },
@@ -241,20 +246,24 @@ pub(crate) enum Unlisted {
     CannotSearch { folder: PathBuf, error: String },
 }
 
-/// The Leftovers in the Workspace Root, which is canonical, and in the real parent folders of
-/// `entries`, by path; deeper folders aren't searched. A root path in `listed` is never a
+/// The Leftovers in the Workspace Root, which is canonical, and in the real parent folders of the
+/// list's entries, by path; deeper folders aren't searched. A root path the list names is never a
 /// Leftover, compared ignoring case. Below a folder that can't be searched, nothing is.
-pub(crate) fn leftovers(
-    root: &Path,
-    source: &Path,
-    entries: &[Entry],
-    listed: &[PathBuf],
-) -> Vec<Unlisted> {
-    let source = std::fs::canonicalize(source).unwrap_or_else(|_| source.to_owned());
-    let listed: Vec<String> = listed.iter().map(|path| folded(path)).collect();
+pub(crate) fn leftovers(root: &Path, source: &Path, list: &List) -> Vec<Searched> {
+    let source = match std::fs::canonicalize(source) {
+        Ok(source) => source,
+        // Nothing could be told to lead into it.
+        Err(error) => {
+            return vec![Searched::CannotSearch {
+                folder: PathBuf::new(),
+                error: error.to_string(),
+            }];
+        }
+    };
+    let root_paths: Vec<String> = list.root_paths.iter().map(|path| folded(path)).collect();
     // Sorted, so that each folder comes after the folders above it.
     let folders: std::collections::BTreeSet<&Path> = std::iter::once(Path::new(""))
-        .chain(entries.iter().flat_map(|entry| parents(&entry.path)))
+        .chain(list.entries.iter().flat_map(|entry| parents(&entry.path)))
         .collect();
     let mut found = Vec::new();
     let mut not_searched: Vec<&Path> = Vec::new();
@@ -262,12 +271,12 @@ pub(crate) fn leftovers(
         if not_searched.iter().any(|above| folder.starts_with(above)) {
             continue;
         }
-        match search(root, folder, &source, &listed) {
+        match search(root, folder, &source, &root_paths) {
             Ok(Some(mut leftovers)) => found.append(&mut leftovers),
             Ok(None) => not_searched.push(folder),
             Err(error) => {
                 not_searched.push(folder);
-                found.push(Unlisted::CannotSearch {
+                found.push(Searched::CannotSearch {
                     folder: folder.to_owned(),
                     error: error.to_string(),
                 });
@@ -278,7 +287,7 @@ pub(crate) fn leftovers(
     found
 }
 
-impl Unlisted {
+impl Searched {
     /// The path, relative to the root, it is about.
     pub(crate) fn path(&self) -> &Path {
         match self {
@@ -294,13 +303,11 @@ fn search(
     root: &Path,
     folder: &Path,
     source: &Path,
-    listed: &[String],
-) -> io::Result<Option<Vec<Unlisted>>> {
+    root_paths: &[String],
+) -> io::Result<Option<Vec<Searched>>> {
     let at = root.join(folder);
     match at.symlink_metadata() {
-        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-            return Ok(None);
-        }
+        Err(error) if is_absent(&error) => return Ok(None),
         Err(error) => return Err(error),
         Ok(metadata) if metadata.is_symlink() || !metadata.is_dir() => return Ok(None),
         Ok(_) => {}
@@ -314,12 +321,12 @@ fn search(
             continue;
         }
         let path = folder.join(child.file_name());
-        if listed.contains(&folded(&path)) {
+        if root_paths.contains(&folded(&path)) {
             continue;
         }
         let destination = std::fs::read_link(child.path())?;
-        if resolved(&at.join(&destination)).starts_with(source) {
-            found.push(Unlisted::Leftover { path, destination });
+        if resolved(&at.join(&destination))?.starts_with(source) {
+            found.push(Searched::Leftover { path, destination });
         }
     }
     Ok(Some(found))
@@ -330,10 +337,14 @@ fn folded(path: &Path) -> String {
     path.to_string_lossy().to_lowercase()
 }
 
-/// Where a path leads, with every link followed; for a part that doesn't exist, as written.
-fn resolved(path: &Path) -> PathBuf {
-    if let Ok(real) = std::fs::canonicalize(path) {
-        return real;
+/// Where a path leads, with every link followed; for a part that doesn't exist, as written. An
+/// error other than that something is absent is returned, so that it isn't read as leading
+/// nowhere.
+fn resolved(path: &Path) -> io::Result<PathBuf> {
+    match std::fs::canonicalize(path) {
+        Ok(real) => return Ok(real),
+        Err(error) if !is_absent(&error) => return Err(error),
+        Err(_) => {}
     }
     let mut plain = PathBuf::new();
     for component in path.components() {
@@ -348,18 +359,22 @@ fn resolved(path: &Path) -> PathBuf {
     let mut missing = Vec::new();
     let mut existing = plain.as_path();
     loop {
-        if let Ok(real) = std::fs::canonicalize(existing) {
-            return missing
-                .iter()
-                .rev()
-                .fold(real, |path, name| path.join(name));
+        match std::fs::canonicalize(existing) {
+            Ok(real) => {
+                return Ok(missing
+                    .iter()
+                    .rev()
+                    .fold(real, |path, name| path.join(name)));
+            }
+            Err(error) if !is_absent(&error) => return Err(error),
+            Err(_) => {}
         }
         match (existing.parent(), existing.file_name()) {
             (Some(parent), Some(name)) => {
                 missing.push(name);
                 existing = parent;
             }
-            _ => return plain,
+            _ => return Ok(plain),
         }
     }
 }

@@ -580,20 +580,20 @@ fn with_leftovers() -> Rooted {
     rooted
 }
 
+/// The `(word, path)` of each Leftover `with_leftovers` made, by path.
+fn the_leftovers(rooted: &Rooted) -> Vec<(String, String)> {
+    [".claude/settings.json", "OLD.md", "docs", "gone.md"]
+        .iter()
+        .map(|path| found("leftover", rooted, path))
+        .collect()
+}
+
 #[test]
 fn check_reports_each_leftover_and_changes_nothing() {
     let rooted = with_leftovers();
     let before = snapshot(&rooted.root);
     let report = rooted.json(&["root-link", "check"]);
-    assert_eq!(
-        findings(&report),
-        [
-            found("leftover", &rooted, ".claude/settings.json"),
-            found("leftover", &rooted, "OLD.md"),
-            found("leftover", &rooted, "docs"),
-            found("leftover", &rooted, "gone.md"),
-        ]
-    );
+    assert_eq!(findings(&report), the_leftovers(&rooted));
     assert_eq!(snapshot(&rooted.root), before);
 }
 
@@ -612,15 +612,7 @@ fn create_lists_the_leftovers_keeps_them_and_still_makes_the_missing_root_links(
         created["made"],
         serde_json::json!([arg(&rooted.root.join("AGENTS.md"))])
     );
-    assert_eq!(
-        leftovers(&created),
-        [
-            found("leftover", &rooted, ".claude/settings.json"),
-            found("leftover", &rooted, "OLD.md"),
-            found("leftover", &rooted, "docs"),
-            found("leftover", &rooted, "gone.md"),
-        ]
-    );
+    assert_eq!(leftovers(&created), the_leftovers(&rooted));
     let mut after = snapshot(&rooted.root);
     assert_eq!(
         after.remove("AGENTS.md").as_deref(),

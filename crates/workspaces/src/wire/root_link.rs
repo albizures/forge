@@ -31,7 +31,8 @@ pub(crate) struct CreateRootLinks {
 pub(crate) struct RootLinksCreated {
     /// The Root Links it made, by absolute path, in the order it made them.
     pub(crate) made: Vec<String>,
-    /// The Leftovers it saw and kept.
+    /// The Leftovers it saw and kept, as `leftover` findings, and a `cannot-inspect` finding for
+    /// each folder it couldn't search for them; by path.
     pub(crate) leftovers: Vec<Finding>,
 }
 

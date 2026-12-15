@@ -7,7 +7,7 @@ use crate::{
     ids::Id,
     paths::printable,
     repositories,
-    root_links::{self, Entry, InTheWay, LIST, NotFolder, State, Unlisted},
+    root_links::{self, Entry, InTheWay, LIST, List, NotFolder, Searched, State},
     store::ProjectLink,
     suggest,
     wire::{
@@ -22,20 +22,9 @@ use std::path::{Path, PathBuf};
 pub(super) fn check(shared: &Shared, request: &CheckRootLinks) -> Result<RootLinkReport, Failure> {
     let workspace = select::workspace(shared, &request.scope)?;
     let listed = Listed::read(shared, &workspace)?;
-    let mut findings = listed.findings(&listed.inspect());
-    for leftover in listed.leftovers() {
-        // A folder that can't be entered is already named, as a parent of an entry.
-        let named = findings
-            .iter()
-            .any(|seen| seen.word == leftover.word && seen.path == leftover.path);
-        if !named {
-            findings.push(leftover);
-        }
-    }
-    findings.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(RootLinkReport {
         workspace: workspace.id,
-        findings,
+        findings: listed.report(),
     })
 }
 
@@ -134,9 +123,7 @@ struct Listed {
     source: PathBuf,
     /// The Source Repository, relative to the root.
     source_relative: PathBuf,
-    entries: Vec<Entry>,
-    /// Every root path the list names, whether or not its entry can be made.
-    root_paths: Vec<PathBuf>,
+    list: List,
 }
 
 impl Listed {
@@ -148,17 +135,34 @@ impl Listed {
             root: PathBuf::from(&workspace.root),
             source,
             source_relative: PathBuf::from(&project.repository),
-            entries: list.entries,
-            root_paths: list.root_paths,
+            list,
         })
     }
 
     /// What is at each entry's path, in the list's order.
     fn inspect(&self) -> Vec<(&Entry, State)> {
-        self.entries
+        self.list
+            .entries
             .iter()
             .map(|entry| (entry, root_links::inspect(&self.root, &self.source, entry)))
             .collect()
+    }
+
+    /// Every finding of `check`, by path: one for each entry that isn't correct, and the
+    /// Leftovers.
+    fn report(&self) -> Vec<Finding> {
+        let mut findings = self.findings(&self.inspect());
+        for leftover in self.leftovers() {
+            // A folder that can't be entered is already named, as a parent of an entry.
+            let named = findings
+                .iter()
+                .any(|seen| seen.word == leftover.word && seen.path == leftover.path);
+            if !named {
+                findings.push(leftover);
+            }
+        }
+        findings.sort_by(|a, b| a.path.cmp(&b.path));
+        findings
     }
 
     /// A finding for each entry that isn't correct, without repeating one about a parent that
@@ -243,10 +247,10 @@ impl Listed {
     /// A finding for each Leftover, and a `cannot-inspect` for each folder that couldn't be
     /// searched for them, by path. Neither blocks `create`.
     fn leftovers(&self) -> Vec<Finding> {
-        root_links::leftovers(&self.root, &self.source, &self.entries, &self.root_paths)
+        root_links::leftovers(&self.root, &self.source, &self.list)
             .into_iter()
             .map(|unlisted| match unlisted {
-                Unlisted::Leftover { path, destination } => Finding {
+                Searched::Leftover { path, destination } => Finding {
                     word: Found::Leftover,
                     message: format!(
                         "{} leads to {}, in the Source Repository, but the Root Link List doesn't name it. It is kept: delete it if it isn't needed.",
@@ -255,7 +259,7 @@ impl Listed {
                     ),
                     path: self.absolute(&path),
                 },
-                Unlisted::CannotSearch { folder, error } => Finding {
+                Searched::CannotSearch { folder, error } => Finding {
                     word: Found::CannotInspect,
                     message: format!(
                         "{} can't be searched for Leftovers ({}).",
