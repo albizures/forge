@@ -455,8 +455,8 @@ forge-workspaces root-link check --workspace factory --json
 - A list that can't be read, isn't valid JSON or isn't a JSON object is refused with
   `invalid-root-link-list`.
 - An entry that can never be made is reported as `invalid-entry`, with its reasons in its
-  message, one for its root path and one or more for its target: either path is absolute, empty or leads outside its folder (a `..` that stays inside
-  is fine); its target isn't a string, doesn't exist, or leads outside the Source Repository once
+  message, at most one for its root path and one for its target: either path is absolute, empty
+  or leads outside its folder (a `..` that stays inside is fine); its target isn't a string, doesn't exist, or leads outside the Source Repository once
   its links are followed; its root path repeats an earlier entry's or lies inside another's; or
   its root path is or lies inside the Source Repository, the Repository of any other Project of
   the Workspace, or the Worktree Root. Root paths are compared ignoring case, as macOS disks do,
@@ -473,6 +473,8 @@ forge-workspaces root-link check --workspace factory --json
   changes the root under every session that runs there, so agents run it only when the user asks.
 - A link already at a Root Link's path counts as correct when it names the listed target, written
   relative or absolute. A link that only reaches the target through another link is in the way.
+  One whose destination can't be resolved, other than because it is missing or a loop, is
+  reported as `cannot-inspect`, since whether it is correct is unknown.
 - When `invalid-entry`, `in-the-way`, `parent-not-folder` or `cannot-inspect` is found, `create` writes nothing at
   all, not even parent folders, and refuses with `root-links-blocked`, naming every problem; run
   `root-link check --json` for the list. There is no `--force`: move what is in the way yourself.
@@ -481,7 +483,10 @@ forge-workspaces root-link check --workspace factory --json
   folder the list uses, not in deeper folders or in folders the list no longer uses. `check`
   reports each one as `leftover`, and `create` lists them in its `leftovers`. Neither removes
   them, and they never stop `create`: delete the ones you don't need yourself. A folder that
-  can't be searched for them is reported as `cannot-inspect`, and doesn't stop `create` either.
+  can't be searched for them is reported as `cannot-inspect`, and so is an unlisted link in it
+  that can't be followed, since whether it is a Leftover is unknown; the rest of that folder is
+  still searched, and neither stops `create`. An unlisted link round a loop leads nowhere, so it
+  is no Leftover and isn't mentioned.
 - Any other file, folder or link the list doesn't name is kept and not mentioned.
 - `check` also follows each Tracked Link, a link git tracks in the Source Repository, since one
   that works here may break in another clone, such as a skill link `npx skills` made from the
@@ -489,8 +494,10 @@ forge-workspaces root-link check --workspace factory --json
   comes back through a Root Link, as `tracked-link-outside`; else one that leads to nothing as
   `tracked-link-broken`; else one that is absolute, or goes through an absolute link, as
   `tracked-link-absolute`. Correct relative links, and links git doesn't track, aren't mentioned.
-  When git can't list them, or the Source Repository's real path can't be found, it reports
-  `cannot-inspect` about the Source Repository, with the error, and everything else as usual. A
+  When git can't list them, it reports `cannot-inspect` about the Source Repository, with the
+  error, and everything else as usual. When the Source Repository's real path can't be found, it
+  reports one `cannot-inspect` about the Source Repository instead of its Leftovers and Tracked
+  Links, and `create` lists that one in its `leftovers`. A
   Tracked Link it can't look at or follow is reported as `cannot-inspect` too, about that link.
   `create` doesn't look at Tracked Links, so they never stop it. It follows them as they are in
   the working tree, so commit a fix, and don't leave one changed locally, before trusting it.
@@ -505,7 +512,7 @@ forge-workspaces root-link check --workspace factory --json
 | `in-the-way` | a real file, a real folder, or a link to anything but the listed target at a Root Link's path |
 | `parent-not-folder` | a parent of a Root Link's path is a link or a file, not a real folder |
 | `invalid-entry` | an entry of the Root Link List can never be made; the message gives every reason |
-| `cannot-inspect` | a folder above a Root Link's path can't be entered, so nothing below it is called missing, the Root Link's path itself can't be looked at, a listed target can't be followed, a folder can't be searched for Leftovers, the Source Repository can't be resolved or git can't list its Tracked Links, or a Tracked Link can't be looked at or followed; the message names it and gives the system's or git's error |
+| `cannot-inspect` | a folder above a Root Link's path can't be entered, so nothing below it is called missing, the Root Link's path itself can't be looked at, a listed target can't be followed, a folder can't be searched for Leftovers or a link in it can't be followed, the Source Repository can't be resolved or git can't list its Tracked Links, or a Tracked Link can't be looked at or followed; the message names it and gives the system's or git's error |
 | `leftover` | a link the list doesn't name, at the root or in a real parent folder the list uses, leads into the Source Repository; it is kept |
 | `tracked-link-outside` | a Tracked Link leads outside the Source Repository at some step, even if it comes back; `path` is the link's |
 | `tracked-link-broken` | a Tracked Link leads to nothing, or round a loop of links |
@@ -516,7 +523,7 @@ where `path` is absolute, and `create` answers
 `{"leftovers":[{"message":…,"path":…,"word":"leftover"}],"made":["/home/me/work/factory/AGENTS.md"]}`,
 with the absolute path of each Root Link it made. Its `leftovers` are findings as `check` gives
 them: each Leftover it saw and kept, and a `cannot-inspect` for each folder it couldn't search for
-them.
+them, each unlisted link it couldn't follow, or the Source Repository when it can't be resolved.
 
 ## Output and failures
 

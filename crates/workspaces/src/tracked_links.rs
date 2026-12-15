@@ -1,9 +1,9 @@
-//! The Tracked Links of a Source Repository, the links git tracks in it, and whether each would
+//! The Tracked Links of a Source Repository, and whether each would
 //! work in another clone of it: one that is broken, leads outside the Repository, or is absolute
 //! only works, if at all, on this machine.
 use crate::{
     git::{Git, Outcome},
-    root_links::is_absent,
+    root_links::{is_absent, is_loop},
 };
 use std::{
     collections::{BTreeSet, VecDeque},
@@ -21,30 +21,20 @@ pub(crate) struct FaultyLink {
     pub(crate) fault: Fault,
 }
 
-/// Why the Tracked Links weren't checked at all.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Unchecked {
-    /// The Repository's real path couldn't be found, for this reason.
-    Unresolved(String),
-    /// git couldn't list them, and said this.
-    Unlisted(String),
-}
-
-/// Every link git tracks in the Repository that won't work in another clone of it, by path.
-pub(crate) fn check(git: &Git, repository: &Path) -> Result<Vec<FaultyLink>, Unchecked> {
-    let real = std::fs::canonicalize(repository)
-        .map_err(|error| Unchecked::Unresolved(error.to_string()))?;
-    let links = tracked_paths(git, repository).map_err(Unchecked::Unlisted)?;
+/// Every Tracked Link of the Repository that won't work in another clone of it, by path, given
+/// the Repository's real path; git's error if it can't list them.
+pub(crate) fn check(git: &Git, repository: &Path, real: &Path) -> Result<Vec<FaultyLink>, String> {
+    let links = tracked_paths(git, repository)?;
     Ok(links
         .into_iter()
         .filter_map(|link| {
-            let fault = fault_of(&real, &link)?;
+            let fault = fault_of(real, &link)?;
             Some(FaultyLink { link, fault })
         })
         .collect())
 }
 
-/// The paths, relative to the Repository, of the links git tracks in it, sorted; git's error if
+/// The paths, relative to the Repository, of its Tracked Links, sorted; git's error if
 /// it can't list them.
 fn tracked_paths(git: &Git, repository: &Path) -> Result<BTreeSet<PathBuf>, String> {
     // Only the Repository itself is looked in, never one above it.
@@ -109,11 +99,6 @@ fn fault_of(repository: &Path, link: &Path) -> Option<Fault> {
     };
     let followed = walk.through(link);
     walk.trail.verdict(followed)
-}
-
-/// Whether an error says that a path goes round a loop of links.
-fn is_loop(error: &std::io::Error) -> bool {
-    rustix::io::Errno::from_io_error(error) == Some(rustix::io::Errno::LOOP)
 }
 
 /// A link followed one name at a time, from a real folder.

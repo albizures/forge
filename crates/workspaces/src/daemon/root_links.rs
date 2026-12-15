@@ -14,7 +14,7 @@ use crate::{
     },
     store::ProjectLink,
     suggest,
-    tracked_links::{self, Fault, FaultyLink, Unchecked},
+    tracked_links::{self, Fault, FaultyLink},
     wire::{
         root_link::{
             CheckRootLinks, CreateRootLinks, Finding, Found, RootLinkReport, RootLinksCreated,
@@ -127,6 +127,8 @@ struct Listed {
     root: PathBuf,
     /// The Source Repository, absolute.
     source: PathBuf,
+    /// The Source Repository's real path, found once, or why it couldn't be.
+    real_source: Result<PathBuf, String>,
     /// The Source Repository, relative to the root.
     source_relative: PathBuf,
     list: List,
@@ -146,10 +148,12 @@ impl Listed {
                 format!("the Repository of the Project {}", other.id),
             )
         }));
-        let list = root_links::read(&source, &fenced)?;
+        let real_source = std::fs::canonicalize(&source).map_err(|error| error.to_string());
+        let list = root_links::read(&source, &real_source, &fenced)?;
         Ok(Self {
             root: PathBuf::from(&workspace.root),
             source,
+            real_source,
             source_relative: PathBuf::from(&project.repository),
             list,
         })
@@ -169,16 +173,16 @@ impl Listed {
     fn report(&self, git: &Git) -> Vec<Finding> {
         let mut findings = self.unusable();
         findings.extend(self.findings(&self.inspect()));
-        for leftover in self.leftovers() {
-            // A folder that can't be entered is already named, as a parent of an entry.
-            let named = findings
-                .iter()
-                .any(|seen| seen.word == leftover.word && seen.path == leftover.path);
-            if !named {
-                findings.push(leftover);
+        match &self.real_source {
+            Ok(real_source) => {
+                // A folder that can't be entered is already named, as a parent of an entry.
+                for leftover in self.leftovers_in(real_source) {
+                    push_new(&mut findings, leftover);
+                }
+                findings.extend(tracked_link_findings(git, &self.source, real_source));
             }
+            Err(error) => findings.push(self.unresolved(error, "Leftovers and Tracked Links")),
         }
-        findings.extend(tracked_link_findings(git, &self.source));
         findings.sort_by(|a, b| a.path.cmp(&b.path));
         findings
     }
@@ -191,14 +195,8 @@ impl Listed {
     ) -> Vec<Finding> {
         let mut findings: Vec<Finding> = Vec::new();
         for (entry, state) in inspected {
-            let Some(finding) = self.finding(entry, state) else {
-                continue;
-            };
-            let repeated = findings
-                .iter()
-                .any(|seen| seen.word == finding.word && seen.path == finding.path);
-            if !repeated {
-                findings.push(finding);
+            if let Some(finding) = self.finding(entry, state) {
+                push_new(&mut findings, finding);
             }
         }
         findings
@@ -311,9 +309,18 @@ impl Listed {
     }
 
     /// A finding for each Leftover, and a `cannot-inspect` for each folder that couldn't be
-    /// searched for them, by path. Neither blocks `create`.
+    /// searched for them and each unlisted link that couldn't be followed, by path; or one
+    /// `cannot-inspect` about the Source Repository when its real path couldn't be found. None
+    /// blocks `create`.
     fn leftovers(&self) -> Vec<Finding> {
-        root_links::leftovers(&self.root, &self.source, &self.list)
+        match &self.real_source {
+            Ok(real_source) => self.leftovers_in(real_source),
+            Err(error) => vec![self.unresolved(error, "Leftovers")],
+        }
+    }
+
+    fn leftovers_in(&self, real_source: &Path) -> Vec<Finding> {
+        root_links::leftovers(&self.root, real_source, &self.list)
             .into_iter()
             .map(|unlisted| match unlisted {
                 Searched::Leftover { path, destination } => Finding {
@@ -334,8 +341,31 @@ impl Listed {
                     ),
                     path: self.absolute(&folder),
                 },
+                Searched::CannotFollow { path, error } => Finding {
+                    word: Found::CannotInspect,
+                    message: format!(
+                        "{} can't be followed ({}), so whether it is a Leftover is unknown. It is kept.",
+                        self.printable_path(&path),
+                        printable(&error)
+                    ),
+                    path: self.absolute(&path),
+                },
             })
             .collect()
+    }
+
+    /// The `cannot-inspect` about the Source Repository when its real path couldn't be found, so
+    /// that what is named wasn't checked.
+    fn unresolved(&self, error: &str, unchecked: &str) -> Finding {
+        Finding {
+            word: Found::CannotInspect,
+            message: format!(
+                "{} can't be resolved ({}), so its {unchecked} weren't checked.",
+                for_message(&self.source),
+                printable(error)
+            ),
+            path: for_finding(&self.source),
+        }
     }
 
     /// A path relative to the root, made absolute.
@@ -346,6 +376,16 @@ impl Listed {
     /// A path relative to the root, made absolute and safe to print.
     fn printable_path(&self, path: &Path) -> String {
         for_message(&self.root.join(path))
+    }
+}
+
+/// Adds a finding unless one with its word and path is already there.
+fn push_new(findings: &mut Vec<Finding>, finding: Finding) {
+    if !findings
+        .iter()
+        .any(|seen| seen.word == finding.word && seen.path == finding.path)
+    {
+        findings.push(finding);
     }
 }
 
@@ -418,25 +458,18 @@ fn ids<'a>(ids: impl Iterator<Item = &'a Id>) -> String {
 /// A finding for each Tracked Link of the Source Repository that won't work in another
 /// clone of it, or a `cannot-inspect` about the Repository when git can't list them. Only
 /// `check` looks at them.
-fn tracked_link_findings(git: &Git, source: &Path) -> Vec<Finding> {
+fn tracked_link_findings(git: &Git, source: &Path, real_source: &Path) -> Vec<Finding> {
     let shown_source = for_message(source);
-    let faulty = match tracked_links::check(git, source) {
+    let faulty = match tracked_links::check(git, source, real_source) {
         Ok(faulty) => faulty,
-        Err(unchecked) => {
-            let message = match unchecked {
-                Unchecked::Unresolved(error) => format!(
-                    "{shown_source} can't be resolved ({}), so the links git tracks in it weren't checked.",
-                    printable(&error)
-                ),
-                Unchecked::Unlisted(error) => format!(
-                    "the links git tracks in {shown_source} can't be listed ({}), so they weren't checked.",
-                    printable(&error)
-                ),
-            };
+        Err(error) => {
             return vec![Finding {
                 word: Found::CannotInspect,
                 path: for_finding(source),
-                message,
+                message: format!(
+                    "the Tracked Links of {shown_source} can't be listed ({}), so they weren't checked.",
+                    printable(&error)
+                ),
             }];
         }
     };

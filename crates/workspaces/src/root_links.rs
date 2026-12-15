@@ -75,6 +75,11 @@ pub(crate) fn is_absent(error: &io::Error) -> bool {
     matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
 }
 
+/// Whether an error says that a path goes round a loop of links, so that it leads nowhere.
+pub(crate) fn is_loop(error: &io::Error) -> bool {
+    rustix::io::Errno::from_io_error(error) == Some(rustix::io::Errno::LOOP)
+}
+
 /// A Root Link List as read.
 #[derive(Clone, Debug)]
 pub(crate) struct List {
@@ -137,7 +142,12 @@ impl Fenced {
 
 /// Reads the Source Repository's Root Link List, refusing one that isn't a JSON object, and tells
 /// the entries that can be made from those that can't. No root path may lie in a fenced place.
-pub(crate) fn read(source: &Path, fenced: &[Fenced]) -> Result<List, Failure> {
+/// `real_source` is the Source Repository's real path, or why it couldn't be found.
+pub(crate) fn read(
+    source: &Path,
+    real_source: &Result<PathBuf, String>,
+    fenced: &[Fenced],
+) -> Result<List, Failure> {
     let file = source.join(LIST);
     let shown = printable(&file.to_string_lossy());
     let refused = |why: String| Failure::new(Word::InvalidRootLinkList, format!("{shown} {why}."));
@@ -150,16 +160,20 @@ pub(crate) fn read(source: &Path, fenced: &[Fenced]) -> Result<List, Failure> {
     }
     // Read again in order and with every repeated key, which a JSON object as parsed would drop.
     let Pairs(pairs) = serde_json::from_str(&text).map_err(not_json)?;
-    Ok(tell_apart(source, fenced, pairs))
+    Ok(tell_apart(source, real_source, fenced, pairs))
 }
 
 /// The list's entries, as written, told apart into those that can be made and those that can't.
-fn tell_apart(source: &Path, fenced: &[Fenced], pairs: Vec<(String, serde_json::Value)>) -> List {
+fn tell_apart(
+    source: &Path,
+    real_source: &Result<PathBuf, String>,
+    fenced: &[Fenced],
+    pairs: Vec<(String, serde_json::Value)>,
+) -> List {
     let root_paths: Vec<PathBuf> = pairs
         .iter()
         .filter_map(|(path, _)| plain(path).ok())
         .collect();
-    let real_source = std::fs::canonicalize(source);
     let mut list = List {
         entries: Vec::new(),
         root_paths: root_paths.clone(),
@@ -192,7 +206,7 @@ fn tell_apart(source: &Path, fenced: &[Fenced], pairs: Vec<(String, serde_json::
                     reasons.push(format!("its target {fault}"));
                     None
                 }
-                Ok(target) => match target_fault(&real_source, source, &target) {
+                Ok(target) => match target_fault(real_source, source, &target) {
                     Ok(Some(fault)) => {
                         reasons.push(format!("its target {fault}"));
                         None
@@ -284,11 +298,11 @@ fn root_path_fault(
 /// Why a plain target can't be linked to, or none; an error when it couldn't be followed, so that
 /// whether it can is unknown.
 fn target_fault(
-    real_source: &io::Result<PathBuf>,
+    real_source: &Result<PathBuf, String>,
     source: &Path,
     target: &Path,
 ) -> Result<Option<String>, String> {
-    let real_source = real_source.as_ref().map_err(ToString::to_string)?;
+    let real_source = real_source.as_ref().map_err(Clone::clone)?;
     let real = resolved(&source.join(target)).map_err(|error| error.to_string())?;
     if !real.starts_with(real_source) {
         return Ok(Some("leads outside the Source Repository".to_owned()));
@@ -359,8 +373,17 @@ pub(crate) fn inspect(root: &Path, source: &Path, entry: &Entry) -> State {
         Ok(metadata) if metadata.is_symlink() => match std::fs::read_link(&at) {
             Err(error) => cannot_inspect(&entry.path, &error),
             Ok(destination) => {
-                let leads_to = with_real_parent(&root.join(above).join(&destination));
-                if leads_to.is_some() && leads_to == with_real_parent(&source.join(&entry.target)) {
+                // A link whose destination or target can't be resolved can't be told correct or
+                // not, so it is said to be unknown rather than in the way.
+                let leads_to = match with_real_parent(&root.join(above).join(&destination)) {
+                    Ok(leads_to) => leads_to,
+                    Err(error) => return cannot_inspect(&entry.path, &error),
+                };
+                let listed = match with_real_parent(&source.join(&entry.target)) {
+                    Ok(listed) => listed,
+                    Err(error) => return cannot_inspect(&entry.path, &error),
+                };
+                if leads_to.is_some() && leads_to == listed {
                     State::Correct
                 } else {
                     State::InTheWay(InTheWay::Link(destination))
@@ -415,11 +438,17 @@ fn parent_of(path: &Path) -> &Path {
 }
 
 /// The path with the links in its parents followed, but not a link at its own end; none if its
-/// parent can't be resolved.
-fn with_real_parent(path: &Path) -> Option<PathBuf> {
-    match (path.parent(), path.file_name()) {
-        (Some(parent), Some(name)) => Some(std::fs::canonicalize(parent).ok()?.join(name)),
-        _ => std::fs::canonicalize(path).ok(),
+/// parent leads nowhere, being absent or a loop. Any other error is returned, so that it isn't
+/// read as leading nowhere.
+fn with_real_parent(path: &Path) -> io::Result<Option<PathBuf>> {
+    let real = match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => std::fs::canonicalize(parent).map(|real| real.join(name)),
+        _ => std::fs::canonicalize(path),
+    };
+    match real {
+        Ok(real) => Ok(Some(real)),
+        Err(error) if is_absent(&error) || is_loop(&error) => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -445,22 +474,16 @@ pub(crate) enum Searched {
     Leftover { path: PathBuf, destination: PathBuf },
     /// A folder, relative to the root, that couldn't be searched.
     CannotSearch { folder: PathBuf, error: String },
+    /// An unlisted link, relative to the root, that couldn't be followed, so that whether it is a
+    /// Leftover is unknown. The rest of its folder is still searched.
+    CannotFollow { path: PathBuf, error: String },
 }
 
 /// The Leftovers in the Workspace Root, which is canonical, and in the real parent folders of the
 /// list's valid entries, by path; deeper folders aren't searched. A root path the list names is
 /// never a Leftover, compared ignoring case. Below a folder that can't be searched, nothing is.
-pub(crate) fn leftovers(root: &Path, source: &Path, list: &List) -> Vec<Searched> {
-    let source = match std::fs::canonicalize(source) {
-        Ok(source) => source,
-        // Nothing could be told to lead into it.
-        Err(error) => {
-            return vec![Searched::CannotSearch {
-                folder: PathBuf::new(),
-                error: error.to_string(),
-            }];
-        }
-    };
+/// `real_source` is the Source Repository's real path.
+pub(crate) fn leftovers(root: &Path, real_source: &Path, list: &List) -> Vec<Searched> {
     let root_paths: Vec<String> = list.root_paths.iter().map(|path| folded(path)).collect();
     // Sorted, so that each folder comes after the folders above it.
     let folders: std::collections::BTreeSet<&Path> = std::iter::once(Path::new(""))
@@ -472,7 +495,7 @@ pub(crate) fn leftovers(root: &Path, source: &Path, list: &List) -> Vec<Searched
         if not_searched.iter().any(|above| folder.starts_with(above)) {
             continue;
         }
-        match search(root, folder, &source, &root_paths) {
+        match search(root, folder, real_source, &root_paths) {
             Ok(Some(mut leftovers)) => found.append(&mut leftovers),
             Ok(None) => not_searched.push(folder),
             Err(error) => {
@@ -492,7 +515,7 @@ impl Searched {
     /// The path, relative to the root, it is about.
     pub(crate) fn path(&self) -> &Path {
         match self {
-            Self::Leftover { path, .. } => path,
+            Self::Leftover { path, .. } | Self::CannotFollow { path, .. } => path,
             Self::CannotSearch { folder, .. } => folder,
         }
     }
@@ -525,9 +548,28 @@ fn search(
         if root_paths.contains(&folded(&path)) {
             continue;
         }
-        let destination = std::fs::read_link(child.path())?;
-        if resolved(&at.join(&destination))?.starts_with(source) {
-            found.push(Searched::Leftover { path, destination });
+        // One link that can't be followed says nothing of the others beside it.
+        let destination = match std::fs::read_link(child.path()) {
+            Ok(destination) => destination,
+            Err(error) => {
+                found.push(Searched::CannotFollow {
+                    path,
+                    error: error.to_string(),
+                });
+                continue;
+            }
+        };
+        match resolved(&at.join(&destination)) {
+            Ok(real) if real.starts_with(source) => {
+                found.push(Searched::Leftover { path, destination });
+            }
+            Ok(_) => {}
+            // A loop leads nowhere, so not into the Source Repository.
+            Err(error) if is_loop(&error) => {}
+            Err(error) => found.push(Searched::CannotFollow {
+                path,
+                error: error.to_string(),
+            }),
         }
     }
     Ok(Some(found))

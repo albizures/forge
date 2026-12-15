@@ -1194,3 +1194,136 @@ fn a_target_that_cant_be_followed_is_reported_as_cannot_inspect_not_invalid() {
     );
     assert!(message.contains("cannot-inspect: "), "{message}");
 }
+
+#[test]
+fn a_link_whose_destination_cant_be_resolved_is_reported_as_cannot_inspect_not_in_the_way() {
+    use std::os::unix::fs::PermissionsExt;
+    let rooted = Rooted::new(r#"{"AGENTS.md": "AGENTS.md", "loop.md": "AGENTS.md"}"#);
+    rooted.target("AGENTS.md");
+    // Outside the root, so that the root can still be looked at to show nothing was written.
+    let locked = rooted.root.parent().unwrap().join("locked");
+    fs::create_dir_all(locked.join("sub")).unwrap();
+    std::os::unix::fs::symlink("../locked/sub/AGENTS.md", rooted.root.join("AGENTS.md")).unwrap();
+    // A destination round a loop leads nowhere, so it is known not to be the target.
+    std::os::unix::fs::symlink("round", rooted.root.join("round")).unwrap();
+    std::os::unix::fs::symlink("round/AGENTS.md", rooted.root.join("loop.md")).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let report = rooted.json(&["root-link", "check"]);
+    let blocked_message = blocked(&rooted);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        findings(&report),
+        [
+            found("cannot-inspect", &rooted, "AGENTS.md"),
+            found("in-the-way", &rooted, "loop.md"),
+        ]
+    );
+    let message = message_of(&report, "cannot-inspect");
+    assert!(message.contains("Permission denied"), "{message}");
+    assert!(
+        blocked_message.contains("cannot-inspect: "),
+        "{blocked_message}"
+    );
+}
+
+#[test]
+fn an_unlisted_link_that_cant_be_followed_hides_no_other_leftover() {
+    use std::os::unix::fs::PermissionsExt;
+    let rooted = with_leftovers();
+    let locked = rooted.root.join("locked");
+    fs::create_dir_all(locked.join("sub")).unwrap();
+    std::os::unix::fs::symlink("locked/sub/a.md", rooted.root.join("unknown.md")).unwrap();
+    // A loop leads nowhere, so it is no Leftover and isn't mentioned.
+    std::os::unix::fs::symlink("round", rooted.root.join("round")).unwrap();
+    fs::remove_file(rooted.root.join("AGENTS.md")).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let report = rooted.json(&["root-link", "check"]);
+    let created = rooted.json(&["root-link", "create"]);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut expected = the_leftovers(&rooted);
+    expected.push(found("cannot-inspect", &rooted, "unknown.md"));
+    expected.sort_by(|a, b| a.1.cmp(&b.1));
+    let mut with_missing = expected.clone();
+    with_missing.push(found("root-link-missing", &rooted, "AGENTS.md"));
+    with_missing.sort_by(|a, b| a.1.cmp(&b.1));
+    assert_eq!(findings(&report), with_missing);
+    let message = message_of(&report, "cannot-inspect");
+    assert!(message.contains("Permission denied"), "{message}");
+    assert_eq!(
+        created["made"],
+        serde_json::json!([arg(&rooted.root.join("AGENTS.md"))])
+    );
+    assert_eq!(leftovers(&created), expected);
+    assert!(rooted.root.join("unknown.md").symlink_metadata().is_ok());
+}
+
+#[test]
+fn makes_root_links_whose_names_must_be_escaped_to_be_shown() {
+    let rooted = Rooted::new(r#"{"é/a\nb": "docs", "docs": "docs"}"#);
+    rooted.target("docs/a.md");
+    let shown = rooted
+        .world
+        .person()
+        .in_directory(&rooted.root)
+        .run(&["root-link", "create"])
+        .ok();
+    let odd = rooted.root.join("\u{e9}/a\nb");
+    assert!(
+        shown.contains(&format!(
+            "made {}\n",
+            arg(&rooted.root.join("\u{e9}/a\\nb"))
+        )),
+        "{shown}"
+    );
+    assert_eq!(shown.lines().count(), 2, "{shown}");
+    assert_eq!(fs::read_link(&odd).unwrap(), Path::new("../workspace/docs"));
+    assert_eq!(
+        fs::read_link(rooted.root.join("docs")).unwrap(),
+        Path::new("workspace/docs")
+    );
+    // The JSON answer gives the path as it is, unescaped.
+    let report = rooted.json(&["root-link", "check"]);
+    assert_eq!(findings(&report), []);
+    fs::remove_file(&odd).unwrap();
+    let report = rooted.json(&["root-link", "check"]);
+    assert_eq!(
+        findings(&report),
+        [("root-link-missing".to_owned(), arg(&odd).to_owned())]
+    );
+}
+
+#[test]
+fn the_commands_run_from_a_folder_reached_through_a_link() {
+    let rooted = Rooted::new(r#"{"AGENTS.md": "AGENTS.md"}"#);
+    rooted.target("AGENTS.md");
+    let elsewhere = rooted.root.parent().unwrap().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&rooted.root, elsewhere.join("factory")).unwrap();
+    let person = rooted.world.person();
+    for through in [
+        elsewhere.join("factory"),
+        elsewhere.join("factory/workspace"),
+    ] {
+        let report = person
+            .clone()
+            .in_directory(&through)
+            .json(&["root-link", "check"]);
+        assert_eq!(report["workspace"], "factory");
+        assert_eq!(
+            findings(&report),
+            [found("root-link-missing", &rooted, "AGENTS.md")]
+        );
+    }
+    let created = person
+        .in_directory(elsewhere.join("factory"))
+        .json(&["root-link", "create"]);
+    assert_eq!(
+        created["made"],
+        serde_json::json!([arg(&rooted.root.join("AGENTS.md"))])
+    );
+    assert_eq!(
+        fs::read_link(rooted.root.join("AGENTS.md")).unwrap(),
+        Path::new("workspace/AGENTS.md")
+    );
+    assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 1);
+}

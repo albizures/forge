@@ -67,12 +67,12 @@ pub(crate) enum Found {
     InvalidEntry,
     /// A link the Root Link List doesn't name leads into the Source Repository.
     Leftover,
-    /// A link git tracks in the Source Repository leads to nothing.
+    /// A Tracked Link leads to nothing.
     TrackedLinkBroken,
-    /// A link git tracks in the Source Repository leads outside it at some step.
+    /// A Tracked Link leads outside the Source Repository at some step.
     TrackedLinkOutside,
-    /// A link git tracks in the Source Repository is absolute, or follows an absolute link, and
-    /// stays inside it.
+    /// A Tracked Link is absolute, or follows an absolute link, and stays inside the Source
+    /// Repository.
     TrackedLinkAbsolute,
 }
 

@@ -153,7 +153,7 @@ forge-workspaces root-link check --json
 - `root-link-missing`: nothing is at that path yet. Tell the user; making it is theirs.
 - `in-the-way`, `parent-not-folder`: something the Operator made stands where a Root Link goes. Tell the user, with the message; never move or delete it yourself.
 - `invalid-entry`: an entry of `root-links.json` can never be made; the message says why. `path` is the Root Link's path, or the list's own when that path can't be used. Tell the user; it is fixed in the list.
-- `cannot-inspect`: something couldn't be looked at; `path` and the message say what. It may be a folder at the root, a listed target, the Source Repository (its Tracked Links weren't checked), or one Tracked Link in it. Tell the user, with the message; change nothing yourself.
+- `cannot-inspect`: something couldn't be looked at; `path` and the message say what. It may be a folder or an unlisted link at the root, a listed target, the Source Repository (the message says what wasn't checked), or one Tracked Link in it. Tell the user, with the message; change nothing yourself.
 - `leftover`: a link the list no longer names still leads into the Source Repository. It is kept; tell the user, who decides whether to delete it. `create` lists them in its `leftovers` and makes the missing Root Links anyway.
 - `tracked-link-outside`, `tracked-link-broken`, `tracked-link-absolute`: a Tracked Link, a link git tracks in the Source Repository, at `path`, will break in another clone. Tell the user; it is fixed in that Repository, not at the root. They never block `create`.
 - Run `forge-workspaces root-link create` only when the user asks: it changes the root under every session working there.
