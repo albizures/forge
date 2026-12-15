@@ -4,6 +4,7 @@
 use super::{Shared, projects, select};
 use crate::{
     failure::{Failure, Word},
+    git::Git,
     ids::Id,
     paths::printable,
     repositories,
@@ -162,7 +163,7 @@ impl Listed {
                 findings.push(leftover);
             }
         }
-        findings.extend(self.tracked_links(shared));
+        findings.extend(tracked_link_findings(&shared.git, &self.source));
         findings.sort_by(|a, b| a.path.cmp(&b.path));
         findings
     }
@@ -274,70 +275,6 @@ impl Listed {
             .collect()
     }
 
-    /// A finding for each link git tracks in the Source Repository that won't work in another
-    /// clone of it, or a `cannot-inspect` about the Repository when git can't list them. Only
-    /// `check` looks at them.
-    fn tracked_links(&self, shared: &Shared) -> Vec<Finding> {
-        let source = for_message(&self.source);
-        let faulty = match tracked_links::check(&shared.git, &self.source) {
-            Ok(faulty) => faulty,
-            Err(unchecked) => {
-                let message = match unchecked {
-                    Unchecked::Unresolved(error) => format!(
-                        "{source} can't be resolved ({}), so the links git tracks in it weren't checked.",
-                        printable(&error)
-                    ),
-                    Unchecked::Unlisted(error) => format!(
-                        "the links git tracks in {source} can't be listed ({}), so they weren't checked.",
-                        printable(&error)
-                    ),
-                };
-                return vec![Finding {
-                    word: Found::CannotInspect,
-                    path: for_finding(&self.source),
-                    message,
-                }];
-            }
-        };
-        faulty
-            .into_iter()
-            .map(|Faulty { link, fault }| {
-                let path = self.source.join(link);
-                let link = for_message(&path);
-                let (word, message) = match fault {
-                    Fault::Outside => (
-                        Found::TrackedLinkOutside,
-                        format!(
-                            "{link}, a link git tracks, leads outside {source}, so it won't work in another clone of it."
-                        ),
-                    ),
-                    Fault::Absolute => (
-                        Found::TrackedLinkAbsolute,
-                        format!(
-                            "{link}, a link git tracks, is absolute or goes through an absolute link, so it works only where {source} is now."
-                        ),
-                    ),
-                    Fault::Broken => (
-                        Found::TrackedLinkBroken,
-                        format!("{link}, a link git tracks, leads to nothing."),
-                    ),
-                    Fault::CannotFollow(error) => (
-                        Found::CannotInspect,
-                        format!(
-                            "{link}, a link git tracks, can't be followed ({}).",
-                            printable(&error)
-                        ),
-                    ),
-                };
-                Finding {
-                    word,
-                    path: for_finding(&path),
-                    message,
-                }
-            })
-            .collect()
-    }
-
     /// A path relative to the root, made absolute.
     fn absolute(&self, path: &Path) -> String {
         for_finding(&self.root.join(path))
@@ -409,4 +346,68 @@ fn source_repository(shared: &Shared, workspace: &Workspace) -> Result<ProjectLi
 
 fn ids<'a>(ids: impl Iterator<Item = &'a Id>) -> String {
     ids.map(Id::as_str).collect::<Vec<_>>().join(", ")
+}
+
+/// A finding for each Tracked Link of the Source Repository that won't work in another
+/// clone of it, or a `cannot-inspect` about the Repository when git can't list them. Only
+/// `check` looks at them.
+fn tracked_link_findings(git: &Git, source_path: &Path) -> Vec<Finding> {
+    let source = for_message(source_path);
+    let faulty = match tracked_links::check(git, source_path) {
+        Ok(faulty) => faulty,
+        Err(unchecked) => {
+            let message = match unchecked {
+                Unchecked::Unresolved(error) => format!(
+                    "{source} can't be resolved ({}), so the links git tracks in it weren't checked.",
+                    printable(&error)
+                ),
+                Unchecked::Unlisted(error) => format!(
+                    "the links git tracks in {source} can't be listed ({}), so they weren't checked.",
+                    printable(&error)
+                ),
+            };
+            return vec![Finding {
+                word: Found::CannotInspect,
+                path: for_finding(source_path),
+                message,
+            }];
+        }
+    };
+    faulty
+        .into_iter()
+        .map(|Faulty { link, fault }| {
+            let path = source_path.join(link);
+            let link = for_message(&path);
+            let (word, message) = match fault {
+                Fault::Outside => (
+                    Found::TrackedLinkOutside,
+                    format!(
+                        "{link}, a Tracked Link, leads outside {source}, so it won't work in another clone of it."
+                    ),
+                ),
+                Fault::Absolute => (
+                    Found::TrackedLinkAbsolute,
+                    format!(
+                        "{link}, a Tracked Link, is absolute or goes through an absolute link, so it works only where {source} is now."
+                    ),
+                ),
+                Fault::Broken => (
+                    Found::TrackedLinkBroken,
+                    format!("{link}, a Tracked Link, leads to nothing."),
+                ),
+                Fault::CannotFollow(error) => (
+                    Found::CannotInspect,
+                    format!(
+                        "{link}, a Tracked Link, can't be followed ({}).",
+                        printable(&error)
+                    ),
+                ),
+            };
+            Finding {
+                word,
+                path: for_finding(&path),
+                message,
+            }
+        })
+        .collect()
 }

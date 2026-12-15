@@ -1,4 +1,4 @@
-//! The links git tracks in a Source Repository, and whether each would work in another clone of
+//! The Tracked Links of a Source Repository, the links git tracks in it, and whether each would work in another clone of
 //! it: one that is broken, leads outside the Repository, or is absolute only works, if at all, on
 //! this machine.
 use crate::git::{Git, Outcome};
@@ -32,11 +32,11 @@ pub(crate) enum Unchecked {
 pub(crate) fn check(git: &Git, repository: &Path) -> Result<Vec<Faulty>, Unchecked> {
     let real = std::fs::canonicalize(repository)
         .map_err(|error| Unchecked::Unresolved(error.to_string()))?;
-    let links = listed(git, repository).map_err(Unchecked::Unlisted)?;
+    let links = tracked_paths(git, repository).map_err(Unchecked::Unlisted)?;
     Ok(links
         .into_iter()
         .filter_map(|link| {
-            let fault = follow(&real, &link)?;
+            let fault = fault_of(&real, &link)?;
             Some(Faulty { link, fault })
         })
         .collect())
@@ -44,7 +44,7 @@ pub(crate) fn check(git: &Git, repository: &Path) -> Result<Vec<Faulty>, Uncheck
 
 /// The paths, relative to the Repository, of the links git tracks in it, sorted; git's error if
 /// it can't list them.
-fn listed(git: &Git, repository: &Path) -> Result<BTreeSet<PathBuf>, String> {
+fn tracked_paths(git: &Git, repository: &Path) -> Result<BTreeSet<PathBuf>, String> {
     // Only the Repository itself is looked in, never one above it.
     let ceiling = repository.parent();
     let listed = git
@@ -82,7 +82,7 @@ pub(crate) enum Fault {
 /// What is wrong with the link at this path, relative to the Repository, which is canonical, if
 /// anything. A path that is no longer a link in the working tree is left alone; one that can't be
 /// looked at is said to be so.
-fn follow(repository: &Path, link: &Path) -> Option<Fault> {
+fn fault_of(repository: &Path, link: &Path) -> Option<Fault> {
     match repository.join(link).symlink_metadata() {
         Ok(metadata) if metadata.is_symlink() => {}
         Ok(_) => return None,
@@ -163,7 +163,7 @@ impl Walk<'_> {
                 self.at = next;
                 continue;
             }
-            if let Some(real) = self.record.alias_above(&next) {
+            if let Some(real) = self.record.alias_above(&next)? {
                 self.record.step(&real);
                 self.at = real;
                 continue;
@@ -178,8 +178,7 @@ impl Walk<'_> {
                 .map_err(|error| Fault::CannotFollow(error.to_string()))?;
             if destination.is_absolute() {
                 self.at = PathBuf::from("/");
-                self.record.absolute = true;
-                self.record.down_from_root = true;
+                self.record.went_absolute();
             }
             for name in names(&destination).into_iter().rev() {
                 ahead.push_front(name);
@@ -204,12 +203,23 @@ impl Record<'_> {
     /// On the way down from `/`, a link that is only another name for a folder above the
     /// Repository, such as `/home` for `/usr/home`, by that folder's real path. A link to the
     /// Repository itself is no such name: it is a way back in from outside.
-    fn alias_above(&self, link: &Path) -> Option<PathBuf> {
+    /// One whose end is missing is followed as any other link; one that can't be resolved can't
+    /// be told either way.
+    fn alias_above(&self, link: &Path) -> Result<Option<PathBuf>, Fault> {
         if !self.down_from_root {
-            return None;
+            return Ok(None);
         }
-        let real = std::fs::canonicalize(link).ok()?;
-        self.is_above(&real).then_some(real)
+        match std::fs::canonicalize(link) {
+            Ok(real) => Ok(self.is_above(&real).then_some(real)),
+            Err(error) if is_absent(&error) => Ok(None),
+            Err(error) => Err(Fault::CannotFollow(error.to_string())),
+        }
+    }
+
+    /// Notes an absolute link: the walk starts again from `/`, on its way down.
+    fn went_absolute(&mut self) {
+        self.absolute = true;
+        self.down_from_root = true;
     }
 
     /// Whether a path is a folder above the Repository.

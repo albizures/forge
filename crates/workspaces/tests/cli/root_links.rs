@@ -894,3 +894,59 @@ fn a_tracked_link_that_cant_be_looked_at_is_reported_not_skipped() {
     let message = message_of(&report, "cannot-inspect");
     assert!(message.contains("Permission denied"), "{message}");
 }
+
+#[test]
+fn a_link_above_the_source_repository_that_cant_be_resolved_is_reported_not_called_outside() {
+    use std::os::unix::fs::PermissionsExt;
+    let rooted = Rooted::new(r#"{"AGENTS.md": "AGENTS.md"}"#);
+    rooted.target("AGENTS.md");
+    // `<roots>/alias` leads into a folder that can't be entered.
+    let roots = rooted.root.parent().unwrap();
+    let locked = roots.join("locked");
+    fs::create_dir(&locked).unwrap();
+    std::os::unix::fs::symlink("locked/factory", roots.join("alias")).unwrap();
+    rooted.tracked_link(
+        arg(&roots.join("alias/workspace/AGENTS.md")),
+        "through-locked.md",
+    );
+    rooted.json(&["root-link", "create"]);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let report = rooted.json(&["root-link", "check"]);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        findings(&report),
+        [rooted.in_source("cannot-inspect", "through-locked.md")]
+    );
+}
+
+#[test]
+fn a_tracked_link_in_a_merge_conflict_is_reported_once() {
+    use crate::support::git;
+    let rooted = Rooted::new(r#"{"AGENTS.md": "AGENTS.md"}"#);
+    rooted
+        .target("AGENTS.md")
+        .tracked_link("gone.md", "conflicted.md");
+    git(&rooted.source, &["commit", "-q", "-m", "link"]);
+    git(&rooted.source, &["checkout", "-q", "-b", "other"]);
+    fs::remove_file(rooted.source.join("conflicted.md")).unwrap();
+    std::os::unix::fs::symlink("other-gone.md", rooted.source.join("conflicted.md")).unwrap();
+    git(&rooted.source, &["commit", "-q", "-am", "other"]);
+    git(&rooted.source, &["checkout", "-q", "main"]);
+    fs::remove_file(rooted.source.join("conflicted.md")).unwrap();
+    std::os::unix::fs::symlink("main-gone.md", rooted.source.join("conflicted.md")).unwrap();
+    git(&rooted.source, &["commit", "-q", "-am", "main"]);
+    // The merge stops on the conflict, leaving the link at three stages.
+    let merged = std::process::Command::new("git")
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+        .args(["merge", "-q", "other"])
+        .current_dir(&rooted.source)
+        .output()
+        .unwrap();
+    assert!(!merged.status.success());
+    rooted.json(&["root-link", "create"]);
+    let report = rooted.json(&["root-link", "check"]);
+    assert_eq!(
+        findings(&report),
+        [rooted.in_source("tracked-link-broken", "conflicted.md")]
+    );
+}
