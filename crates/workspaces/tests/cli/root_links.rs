@@ -1,0 +1,345 @@
+//! `forge-workspaces root-link check` and `create`: the Root Links of a Workspace Root, made from
+//! the Root Link List in its Source Repository.
+use crate::support::{World, arg, repository};
+use serde_json::Value;
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
+
+/// A Workspace `factory` whose Project `workspace` is the Source Repository, holding this Root
+/// Link List and a file or folder for each target it names.
+struct Rooted {
+    world: World,
+    root: PathBuf,
+    source: PathBuf,
+}
+
+impl Rooted {
+    fn new(list: &str) -> Self {
+        let world = World::new();
+        let root = world.workspace("factory");
+        let source = repository(&root.join("workspace"));
+        fs::write(source.join("root-links.json"), list).unwrap();
+        world
+            .person()
+            .in_directory(&root)
+            .run(&["project", "add", "workspace", "workspace"])
+            .ok();
+        Self {
+            world,
+            root,
+            source,
+        }
+    }
+
+    /// Makes a file in the Source Repository, with its folders.
+    fn target(&self, path: &str) -> &Self {
+        let file = self.source.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, path).unwrap();
+        self
+    }
+
+    fn json(&self, args: &[&str]) -> Value {
+        self.world.person().in_directory(&self.root).json(args)
+    }
+}
+
+/// Everything under a folder, by path relative to it: `dir`, `file`, or `link -> <destination>`.
+fn snapshot(folder: &Path) -> BTreeMap<String, String> {
+    let mut found = BTreeMap::new();
+    let mut folders = vec![folder.to_owned()];
+    while let Some(current) = folders.pop() {
+        for entry in fs::read_dir(&current).unwrap() {
+            let path = entry.unwrap().path();
+            let relative = path.strip_prefix(folder).unwrap().display().to_string();
+            let metadata = fs::symlink_metadata(&path).unwrap();
+            let kind = if metadata.is_symlink() {
+                format!("link -> {}", fs::read_link(&path).unwrap().display())
+            } else if metadata.is_dir() {
+                folders.push(path);
+                "dir".to_owned()
+            } else {
+                "file".to_owned()
+            };
+            found.insert(relative, kind);
+        }
+    }
+    found
+}
+
+/// The `(word, path)` of each finding.
+fn findings(report: &Value) -> Vec<(String, String)> {
+    report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|finding| {
+            assert!(finding["message"].as_str().is_some_and(|m| !m.is_empty()));
+            (
+                finding["word"].as_str().unwrap().to_owned(),
+                finding["path"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn check_reports_each_missing_root_link_and_changes_nothing() {
+    let rooted = Rooted::new(r#"{"AGENTS.md": "AGENTS.md", ".claude/skills": "skills"}"#);
+    rooted.target("AGENTS.md").target("skills/a/SKILL.md");
+    let before = snapshot(&rooted.root);
+    let report = rooted.json(&["root-link", "check"]);
+    assert_eq!(report["workspace"], "factory");
+    assert_eq!(
+        findings(&report),
+        [
+            (
+                "root-link-missing".to_owned(),
+                arg(&rooted.root.join(".claude/skills")).to_owned()
+            ),
+            (
+                "root-link-missing".to_owned(),
+                arg(&rooted.root.join("AGENTS.md")).to_owned()
+            ),
+        ]
+    );
+    assert_eq!(snapshot(&rooted.root), before);
+}
+
+/// The shape of the `factory` Workspace's own list.
+const REAL_LIST: &str = r#"{
+  "AGENTS.md": "AGENTS.md",
+  ".agents": ".agents",
+  "docs": "docs",
+  "skills-lock.json": "skills-lock.json",
+  ".ignore": "root.ignore",
+  ".claude/skills": ".claude/skills",
+  ".claude/settings.json": ".claude/settings.json"
+}"#;
+
+fn real() -> Rooted {
+    let rooted = Rooted::new(REAL_LIST);
+    for target in [
+        "AGENTS.md",
+        ".agents/skills/a/SKILL.md",
+        "docs/agents/a.md",
+        "skills-lock.json",
+        "root.ignore",
+        ".claude/skills/a",
+        ".claude/settings.json",
+    ] {
+        rooted.target(target);
+    }
+    rooted
+}
+
+#[test]
+fn create_makes_every_missing_root_link_in_an_empty_root_and_a_real_claude_folder() {
+    let rooted = real();
+    let created = rooted.json(&["root-link", "create"]);
+    assert_eq!(created["leftovers"], serde_json::json!([]));
+    let mut made: Vec<&str> = created["made"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|path| path.as_str().unwrap())
+        .collect();
+    made.sort_unstable();
+    let mut expected: Vec<String> = [
+        ".agents",
+        ".claude/settings.json",
+        ".claude/skills",
+        ".ignore",
+        "AGENTS.md",
+        "docs",
+        "skills-lock.json",
+    ]
+    .iter()
+    .map(|path| arg(&rooted.root.join(path)).to_owned())
+    .collect();
+    expected.sort_unstable();
+    assert_eq!(made, expected);
+
+    let root = snapshot(&rooted.root);
+    let at_root = |path: &str| root.get(path).map(String::as_str);
+    // Written relative to the folder each is in, and a path may differ from its target's.
+    assert_eq!(at_root("AGENTS.md"), Some("link -> workspace/AGENTS.md"));
+    assert_eq!(at_root(".ignore"), Some("link -> workspace/root.ignore"));
+    assert_eq!(at_root(".claude"), Some("dir"));
+    assert_eq!(
+        at_root(".claude/skills"),
+        Some("link -> ../workspace/.claude/skills")
+    );
+    assert_eq!(
+        at_root(".claude/settings.json"),
+        Some("link -> ../workspace/.claude/settings.json")
+    );
+    assert_eq!(
+        fs::read_to_string(rooted.root.join(".ignore")).unwrap(),
+        "root.ignore"
+    );
+    assert_eq!(
+        rooted.json(&["root-link", "check"])["findings"],
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn a_second_create_changes_nothing() {
+    let rooted = real();
+    rooted.json(&["root-link", "create"]);
+    let before = snapshot(&rooted.root);
+    let again = rooted.json(&["root-link", "create"]);
+    assert_eq!(again, serde_json::json!({"made": [], "leftovers": []}));
+    assert_eq!(snapshot(&rooted.root), before);
+}
+
+#[test]
+fn create_makes_only_the_missing_root_links() {
+    let rooted = Rooted::new(r#"{"AGENTS.md": "AGENTS.md", "docs": "docs", "tools": "tools"}"#);
+    rooted
+        .target("AGENTS.md")
+        .target("docs/a.md")
+        .target("tools/a");
+    // An existing link naming the listed target counts, relative or absolute.
+    std::os::unix::fs::symlink("workspace/AGENTS.md", rooted.root.join("AGENTS.md")).unwrap();
+    std::os::unix::fs::symlink(rooted.source.join("docs"), rooted.root.join("docs")).unwrap();
+    let report = rooted.json(&["root-link", "check"]);
+    assert_eq!(
+        findings(&report),
+        [(
+            "root-link-missing".to_owned(),
+            arg(&rooted.root.join("tools")).to_owned()
+        )]
+    );
+    let created = rooted.json(&["root-link", "create"]);
+    assert_eq!(
+        created["made"],
+        serde_json::json!([arg(&rooted.root.join("tools"))])
+    );
+    let root = snapshot(&rooted.root);
+    assert_eq!(root["AGENTS.md"], "link -> workspace/AGENTS.md");
+    assert_eq!(
+        root["docs"],
+        format!("link -> {}", rooted.source.join("docs").display())
+    );
+    assert_eq!(root["tools"], "link -> workspace/tools");
+}
+
+const BOTH: [&str; 2] = ["check", "create"];
+
+/// Runs both commands with `--json` from the root, asserting each refused with this word and
+/// changed nothing, and returns their messages.
+fn refused_both(rooted: &Rooted, word: &str) -> Vec<String> {
+    let before = snapshot(&rooted.root);
+    let messages = BOTH
+        .iter()
+        .map(|command| {
+            rooted
+                .world
+                .person()
+                .in_directory(&rooted.root)
+                .run(&["root-link", command, "--json"])
+                .refused_json(1, word)
+        })
+        .collect();
+    assert_eq!(snapshot(&rooted.root), before);
+    messages
+}
+
+#[test]
+fn a_workspace_without_a_root_link_list_has_no_source_repository() {
+    let rooted = Rooted::new("{}");
+    fs::remove_file(rooted.source.join("root-links.json")).unwrap();
+    refused_both(&rooted, "no-source-repository");
+}
+
+#[test]
+fn several_projects_with_a_root_link_list_are_refused_and_named() {
+    let rooted = Rooted::new(r#"{"AGENTS.md": "AGENTS.md"}"#);
+    let other = repository(&rooted.root.join("shared"));
+    fs::write(other.join("root-links.json"), "{}").unwrap();
+    rooted
+        .world
+        .person()
+        .in_directory(&rooted.root)
+        .run(&["project", "add", "shared", "shared"])
+        .ok();
+    for message in refused_both(&rooted, "ambiguous-source-repository") {
+        assert!(
+            message.contains("shared") && message.contains("workspace"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn a_source_repository_that_is_missing_is_refused() {
+    let rooted = Rooted::new(r#"{"AGENTS.md": "AGENTS.md"}"#);
+    rooted.target("AGENTS.md");
+    fs::remove_dir_all(rooted.source.join(".git")).unwrap();
+    refused_both(&rooted, "repository-missing");
+}
+
+#[test]
+fn a_list_that_cant_be_read_isnt_json_or_isnt_an_object_is_refused() {
+    let rooted = Rooted::new("{}");
+    let list = rooted.source.join("root-links.json");
+    for written in ["{\"AGENTS.md\": ", "[\"AGENTS.md\"]", "\"AGENTS.md\""] {
+        fs::write(&list, written).unwrap();
+        refused_both(&rooted, "invalid-root-link-list");
+    }
+    fs::remove_file(&list).unwrap();
+    std::os::unix::fs::symlink("nowhere.json", &list).unwrap();
+    refused_both(&rooted, "invalid-root-link-list");
+}
+
+#[test]
+fn the_workspace_is_selected_as_project_list_selects_it() {
+    let rooted = Rooted::new(r#"{"AGENTS.md": "AGENTS.md"}"#);
+    rooted.target("AGENTS.md");
+    let missing = || {
+        vec![(
+            "root-link-missing".to_owned(),
+            arg(&rooted.root.join("AGENTS.md")).to_owned(),
+        )]
+    };
+    let person = rooted.world.person();
+    // From a subfolder.
+    let report = person
+        .clone()
+        .in_directory(&rooted.source)
+        .json(&["root-link", "check"]);
+    assert_eq!(findings(&report), missing());
+    // From outside every root, only with --workspace.
+    for command in BOTH {
+        person
+            .run(&["root-link", command, "--json"])
+            .refused_json(1, "no-workspace");
+    }
+    let report = person.json(&["root-link", "check", "--workspace", "factory"]);
+    assert_eq!(findings(&report), missing());
+    let created = person.json(&["root-link", "create", "--workspace", "factory"]);
+    assert_eq!(
+        created["made"],
+        serde_json::json!([arg(&rooted.root.join("AGENTS.md"))])
+    );
+}
+
+#[test]
+fn the_commands_take_no_other_option() {
+    let rooted = Rooted::new("{}");
+    for command in BOTH {
+        for extra in ["--force", "--project", "AGENTS.md"] {
+            rooted
+                .world
+                .person()
+                .in_directory(&rooted.root)
+                .run(&["root-link", command, extra])
+                .refused(2, "usage");
+        }
+    }
+}

@@ -1,5 +1,5 @@
 //! From requests to operations and back.
-use super::{Shared, doctor, here, projects, recover, removal, workspaces, worktrees};
+use super::{Shared, doctor, here, projects, recover, removal, root_links, workspaces, worktrees};
 use crate::{
     build::Build,
     failure::{Failure, Word},
@@ -40,6 +40,8 @@ pub(super) fn router(status: DaemonStatus, shared: Shared) -> Router {
     let routes = add(routes, recover::recover);
     let routes = add(routes, removal::remove);
     let routes = add(routes, doctor::doctor);
+    let routes = add(routes, root_links::check);
+    let routes = add(routes, root_links::create);
     let build = status.build.clone();
     let contract = forge_tool_contract::Status {
         identity: build.identity(),

@@ -114,6 +114,6 @@ fn every_other_request_without_the_protocol_header_is_refused() {
         let mut answer = String::new();
         stream.read_to_string(&mut answer).unwrap();
         assert!(answer.starts_with("HTTP/1.1 426 "), "{head}: {answer}");
-        assert!(answer.contains("x-workspaces-protocol: 2\r\n"), "{answer}");
+        assert!(answer.contains("x-workspaces-protocol: 3\r\n"), "{answer}");
     }
 }

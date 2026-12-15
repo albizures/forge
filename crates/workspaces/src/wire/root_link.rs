@@ -1,0 +1,94 @@
+//! Checking and making the Root Links at a Workspace Root.
+use super::{Operation, scope::Scope};
+use crate::ids::Id;
+use serde::{Deserialize, Serialize};
+
+/// Compares the selected Workspace Root with its Root Link List, changing nothing.
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct CheckRootLinks {
+    pub(crate) scope: Scope,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct RootLinkReport {
+    pub(crate) workspace: Id,
+    /// By root path.
+    pub(crate) findings: Vec<Finding>,
+}
+
+impl Operation for CheckRootLinks {
+    const PATH: &'static str = "/root-link/check";
+    type Answer = RootLinkReport;
+}
+
+/// Makes the selected Workspace Root's missing Root Links.
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct CreateRootLinks {
+    pub(crate) scope: Scope,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct RootLinksCreated {
+    /// The Root Links it made, by absolute path, in the order it made them.
+    pub(crate) made: Vec<String>,
+    /// The Leftovers it saw and kept.
+    pub(crate) leftovers: Vec<Finding>,
+}
+
+impl Operation for CreateRootLinks {
+    const PATH: &'static str = "/root-link/create";
+    type Answer = RootLinksCreated;
+}
+
+/// One thing wrong with the Root Links.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct Finding {
+    pub(crate) word: Found,
+    /// The absolute path it is about.
+    pub(crate) path: String,
+    pub(crate) message: String,
+}
+
+/// The stable word of a finding.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Found {
+    /// Nothing is at a Root Link's path.
+    RootLinkMissing,
+}
+
+impl Found {
+    /// The word as it is printed.
+    pub(crate) fn text(self) -> &'static str {
+        match self {
+            Self::RootLinkMissing => "root-link-missing",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Found;
+
+    const EVERY_WORD: [Found; 1] = [Found::RootLinkMissing];
+
+    #[test]
+    fn every_word_is_printed_as_it_is_serialised() {
+        for word in EVERY_WORD {
+            assert_eq!(
+                serde_json::to_value(word).unwrap(),
+                serde_json::Value::from(word.text())
+            );
+        }
+    }
+
+    /// The user guide lists every finding word.
+    #[test]
+    fn the_readme_lists_every_finding_word() {
+        let readme = include_str!("../../README.md");
+        for word in EVERY_WORD {
+            let row = format!("| `{}` |", word.text());
+            assert!(readme.contains(&row), "{row}");
+        }
+    }
+}

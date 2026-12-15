@@ -5,6 +5,7 @@ pub(crate) mod doctor;
 pub(crate) mod here;
 pub(crate) mod project;
 pub(crate) mod recover;
+pub(crate) mod root_link;
 pub(crate) mod scope;
 pub(crate) mod status;
 pub(crate) mod workspace;

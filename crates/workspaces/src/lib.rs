@@ -17,6 +17,7 @@ mod limits;
 mod linked;
 mod paths;
 mod repositories;
+mod root_links;
 mod roots;
 mod safety;
 mod selection;

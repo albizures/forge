@@ -9,6 +9,7 @@ mod peer;
 mod projects;
 mod recover;
 mod removal;
+mod root_links;
 mod router;
 mod select;
 mod workspaces;
@@ -68,9 +69,9 @@ struct Running {
 struct Shared {
     store: Store,
     git: Git,
-    /// The mutation lane: every operation that changes git state or the Worktree Root holds it
-    /// for its whole run, so that two never race on one Repository's git metadata. Reads do not
-    /// take it.
+    /// The mutation lane: every operation that changes git state, the Worktree Root or the Root
+    /// Links holds it for its whole run, so that two never race on one Repository's git metadata
+    /// or one Workspace Root. Reads do not take it.
     lane: Mutex<()>,
 }
 

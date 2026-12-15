@@ -29,7 +29,8 @@ another Profile or Forge Home, use its `profiles/<profile>/workspaces/`.
 
 Agents learn it from the [`forge-workspaces` skill](../../skills/forge-workspaces/SKILL.md), and from
 `forge-workspaces --help`. The skill lets an agent register a Project whose id its user confirmed.
-Workspaces, Setup Hooks, `--force`, `recover`, and moving, editing and removing Projects stay yours.
+Workspaces, Setup Hooks, `--force`, `recover`, moving, editing and removing Projects, and making
+Root Links with `root-link create` stay yours. Agents may run `root-link check` freely.
 
 ## Install
 
@@ -419,6 +420,59 @@ printf '*\n' > /home/me/work/factory/.forge-workspaces/.gitignore
 For `gitignore-altered` it deletes the file first, so that a link there is replaced rather than
 written through: `rm -f <path> && printf '*\n' > <path>`.
 
+## Root Links
+
+The files that a Workspace's agent sessions share, such as `AGENTS.md`, skills and harness
+settings, live in one Repository, its Source Repository. The Workspace Root only holds Root Links,
+symbolic links to them, named by the Root Link List `root-links.json` at the top of the Source
+Repository:
+
+```json
+{
+  "AGENTS.md": "AGENTS.md",
+  ".ignore": "root.ignore",
+  ".claude/skills": ".claude/skills",
+  ".claude/settings.json": ".claude/settings.json"
+}
+```
+
+Each key is a Root Link's path under the Workspace Root, and each value its target in the Source
+Repository. The two may differ, as `.ignore` does.
+
+```sh
+forge-workspaces root-link check
+forge-workspaces root-link create
+forge-workspaces root-link check --workspace factory --json
+```
+
+- Both select the Workspace as `project list` does: the one whose root holds the current
+  directory, or `--workspace` from outside every root, else `no-workspace`. They take no other
+  option.
+- The Source Repository is the Repository of the one Project of the Workspace whose top level holds
+  `root-links.json`. With none the commands are refused with `no-source-repository`, with several
+  with `ambiguous-source-repository`, which names them, and when that Repository is gone with
+  `repository-missing`.
+- A list that can't be read, isn't valid JSON or isn't a JSON object is refused with
+  `invalid-root-link-list`.
+- `check` changes nothing, and exits 0 whether or not it finds anything. Agents may run it freely.
+- `create` makes the missing Root Links, each written relative to the folder it is in, and makes
+  missing parent folders as real folders, so that a harness can keep local settings in `.claude`.
+  It replaces and removes nothing, and running it again when all is right changes nothing. It
+  changes the root under every session that runs there, so agents run it only when the user asks.
+- A link already at a Root Link's path counts as correct when it names the listed target, written
+  relative or absolute.
+- The daemon looks at the root and makes the Root Links; `create` waits for any worktree `create`
+  or `move` to finish first.
+
+| Word | Found |
+| --- | --- |
+| `root-link-missing` | nothing at a Root Link's path |
+
+With `--json`, `check` answers `{"findings":[{"message":…,"path":…,"word":…}],"workspace":"factory"}`,
+where `path` is absolute, and `create` answers
+`{"leftovers":[],"made":["/home/me/work/factory/AGENTS.md"]}`, with the absolute path of each Root
+Link it made.
+
 ## Output and failures
 
 Every command takes `--json`, before or after the command's own arguments.
@@ -478,6 +532,9 @@ The failure words are stable, and skills may test for them:
 | `setup-hook-failed` | 1 | the Setup Hook failed, and the worktree stays `hook-pending` |
 | `unsafe-removal` | 1 | `remove` without `--force` of a worktree with blockers |
 | `worktree-locked` | 1 | git has the worktree locked, so nothing is deleted |
+| `no-source-repository` | 1 | no Project of the Workspace has a `root-links.json` at its Repository's top level |
+| `ambiguous-source-repository` | 1 | several Projects of the Workspace have a `root-links.json`, which it names |
+| `invalid-root-link-list` | 1 | the Root Link List can't be read, isn't valid JSON or isn't a JSON object |
 | `daemon-unavailable` | 6 | no daemon could be reached, or it closed the connection before answering |
 | `version-mismatch` | 6 | the CLI and the daemon speak different protocols |
 | `storage-error` | 6 | the daemon could not use its database, such as on a full disk |

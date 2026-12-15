@@ -10,6 +10,7 @@ mod daemon;
 mod documents;
 mod here;
 mod project;
+mod root_link;
 mod setup_hook;
 mod workspace;
 mod worktree;
@@ -75,6 +76,9 @@ enum Command {
     Project(project::Args),
     /// Create, recover, inspect, list and remove the Managed Worktrees of Projects
     Worktree(worktree::Args),
+    /// Check and make the Root Links at the Workspace Root, from its Source Repository's Root Link
+    /// List
+    RootLink(root_link::Args),
     /// Show which Workspace, and which Project and Managed Worktree in it, the current directory
     /// is in
     Here,
@@ -208,6 +212,7 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
                 Command::Workspace(args) => workspace::run(args, &mut caller),
                 Command::Project(args) => project::run(args, &mut caller),
                 Command::Worktree(args) => worktree::run(args, &mut caller),
+                Command::RootLink(args) => root_link::run(&args, &mut caller),
                 Command::Here => here::run(&mut caller),
                 Command::Daemon(args) => daemon::run(args, &mut caller),
                 Command::Contract(args) => contract::run(args, &mut caller),
