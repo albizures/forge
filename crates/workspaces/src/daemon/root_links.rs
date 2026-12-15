@@ -311,7 +311,8 @@ impl Listed {
     /// A finding for each Leftover, and a `cannot-inspect` for each folder that couldn't be
     /// searched for them and each unlisted link that couldn't be followed, by path; or one
     /// `cannot-inspect` about the Source Repository when its real path couldn't be found. None
-    /// blocks `create`.
+    /// blocks `create`, though in that last case every entry's target does, so `create` gets
+    /// here only with a list of no entries.
     fn leftovers(&self) -> Vec<Finding> {
         match &self.real_source {
             Ok(real_source) => self.leftovers_in(real_source),

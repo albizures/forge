@@ -12,7 +12,8 @@ pub(crate) struct CheckRootLinks {
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct RootLinkReport {
     pub(crate) workspace: Id,
-    /// By root path.
+    /// By absolute path, so that those about the Source Repository and its Tracked Links sort
+    /// among those about the Workspace Root.
     pub(crate) findings: Vec<Finding>,
 }
 
@@ -32,8 +33,9 @@ pub(crate) struct RootLinksCreated {
     /// The Root Links it made, by absolute path, in the order it made them.
     pub(crate) made: Vec<String>,
     /// The Leftovers it saw and kept, as `leftover` findings, and a `cannot-inspect` finding for
-    /// each folder it couldn't search for them, each unlisted link it couldn't follow, or the
-    /// Source Repository when its real path can't be found; by path.
+    /// each folder it couldn't search for them and each unlisted link it couldn't follow; by path.
+    /// When the Source Repository's real path can't be found, every entry is blocked, so only a
+    /// list of no entries gets here, with one `cannot-inspect` about the Source Repository.
     pub(crate) leftovers: Vec<Finding>,
 }
 

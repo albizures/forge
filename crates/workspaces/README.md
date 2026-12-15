@@ -499,8 +499,9 @@ forge-workspaces root-link check --workspace factory --json
   When git can't list them, it reports `cannot-inspect` about the Source Repository, with the
   error, and everything else as usual. When the Source Repository's real path can't be found, it
   reports one `cannot-inspect` about the Source Repository instead of its Leftovers and Tracked
-  Links, and `create` lists that one in its `leftovers`. A
-  Tracked Link it can't look at or follow is reported as `cannot-inspect` too, about that link.
+  Links, and one about each entry's target, which can't be followed either; so `create` is
+  refused with `root-links-blocked`. A Tracked Link it can't look at or follow is reported as
+  `cannot-inspect` too, about that link.
   `create` doesn't look at Tracked Links, so they never stop it. It follows them as they are in
   the working tree, so commit a fix, and don't leave one changed locally, before trusting it.
 - If writing itself fails partway, `create` stops and says what it made and what it didn't; run it
@@ -525,7 +526,8 @@ where `path` is absolute, and `create` answers
 `{"leftovers":[{"message":…,"path":…,"word":"leftover"}],"made":["/home/me/work/factory/AGENTS.md"]}`,
 with the absolute path of each Root Link it made. Its `leftovers` are findings as `check` gives
 them: each Leftover it saw and kept, and a `cannot-inspect` for each folder it couldn't search for
-them, each unlisted link it couldn't follow, or the Source Repository when it can't be resolved.
+them, and each unlisted link it couldn't follow. With a list of no entries, nothing blocks it when
+the Source Repository can't be resolved, and its `leftovers` hold one `cannot-inspect` about that.
 
 ## Output and failures
 
