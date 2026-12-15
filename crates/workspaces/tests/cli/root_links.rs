@@ -347,7 +347,7 @@ fn the_commands_take_no_other_option() {
 #[test]
 fn a_create_that_fails_while_writing_says_what_was_made_and_a_rerun_finishes() {
     use std::os::unix::fs::PermissionsExt;
-    // Made in the list's order: AGENTS.md, then z/AGENTS.md in a folder that refuses writing.
+    // Made in sorted order: AGENTS.md, then z/AGENTS.md in a folder that refuses writing.
     let rooted = Rooted::new(r#"{"AGENTS.md": "AGENTS.md", "z/AGENTS.md": "AGENTS.md"}"#);
     rooted.target("AGENTS.md");
     let locked = rooted.root.join("z");

@@ -41,17 +41,17 @@ pub(super) fn create(
     let listed = Listed::read(shared, &workspace)?;
     let missing: Vec<&Entry> = listed.missing().collect();
     let mut made: Vec<String> = Vec::new();
-    for (done, entry) in missing.iter().enumerate() {
+    for (made_so_far, entry) in missing.iter().enumerate() {
         if let Err(error) = root_links::make(&listed.root, &listed.source_relative, entry) {
-            let not_made: Vec<String> = missing[done..]
+            let not_made: Vec<String> = missing[made_so_far..]
                 .iter()
-                .map(|entry| listed.shown(&entry.path))
+                .map(|entry| listed.printable_path(&entry.path))
                 .collect();
-            let made: Vec<String> = made.iter().map(|path| printable(path)).collect();
+            let made_shown: Vec<String> = made.iter().map(|path| printable(path)).collect();
             return Err(Failure::refused(format!(
                 "writing {} failed ({error}). Made: {}. Not made: {}.",
-                listed.shown(&entry.path),
-                listed_or_none(&made),
+                listed.printable_path(&entry.path),
+                listed_or_none(&made_shown),
                 not_made.join(", "),
             ))
             .hint(suggest::in_workspace(
@@ -111,7 +111,7 @@ impl Listed {
             path: self.absolute(&entry.path),
             message: format!(
                 "nothing is at {}, where the Root Link to {} goes.",
-                self.shown(&entry.path),
+                self.printable_path(&entry.path),
                 printable(&self.source.join(&entry.target).to_string_lossy())
             ),
         }
@@ -121,7 +121,7 @@ impl Listed {
         self.root.join(path).to_string_lossy().into_owned()
     }
 
-    fn shown(&self, path: &Path) -> String {
+    fn printable_path(&self, path: &Path) -> String {
         printable(&self.absolute(path))
     }
 }
