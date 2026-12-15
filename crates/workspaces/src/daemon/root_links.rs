@@ -10,7 +10,7 @@ use crate::{
     root_links::{self, Entry, InTheWay, LIST, List, NotFolder, Searched, State},
     store::ProjectLink,
     suggest,
-    tracked_links::{self, Fault},
+    tracked_links::{self, Fault, Faulty, Unchecked},
     wire::{
         root_link::{
             CheckRootLinks, CreateRootLinks, Finding, Found, RootLinkReport, RootLinksCreated,
@@ -278,89 +278,85 @@ impl Listed {
     /// clone of it, or a `cannot-inspect` about the Repository when git can't list them. Only
     /// `check` looks at them.
     fn tracked_links(&self, shared: &Shared) -> Vec<Finding> {
-        let shown_source = shown(&self.source);
-        let about_source = |message: String| Finding {
-            word: Found::CannotInspect,
-            path: full(&self.source),
-            message,
-        };
-        let real_source = match std::fs::canonicalize(&self.source) {
-            Ok(real) => real,
-            Err(error) => {
-                return vec![about_source(format!(
-                    "{shown_source} can't be resolved ({}), so the links git tracks in it weren't checked.",
-                    printable(&error.to_string())
-                ))];
+        let source = for_message(&self.source);
+        let faulty = match tracked_links::check(&shared.git, &self.source) {
+            Ok(faulty) => faulty,
+            Err(unchecked) => {
+                let message = match unchecked {
+                    Unchecked::Unresolved(error) => format!(
+                        "{source} can't be resolved ({}), so the links git tracks in it weren't checked.",
+                        printable(&error)
+                    ),
+                    Unchecked::Unlisted(error) => format!(
+                        "the links git tracks in {source} can't be listed ({}), so they weren't checked.",
+                        printable(&error)
+                    ),
+                };
+                return vec![Finding {
+                    word: Found::CannotInspect,
+                    path: for_finding(&self.source),
+                    message,
+                }];
             }
         };
-        let tracked = match tracked_links::tracked(&shared.git, &self.source) {
-            Ok(tracked) => tracked,
-            Err(error) => {
-                return vec![about_source(format!(
-                    "the links git tracks in {shown_source} can't be listed ({}), so they weren't checked.",
-                    printable(&error)
-                ))];
-            }
-        };
-        tracked
-            .iter()
-            .filter_map(|link| {
-                let fault = tracked_links::follow(&real_source, link)?;
+        faulty
+            .into_iter()
+            .map(|Faulty { link, fault }| {
                 let path = self.source.join(link);
-                let shown = shown(&path);
+                let link = for_message(&path);
                 let (word, message) = match fault {
                     Fault::Outside => (
                         Found::TrackedLinkOutside,
                         format!(
-                            "{shown}, a link git tracks, leads outside {shown_source}, so it won't work in another clone of it."
+                            "{link}, a link git tracks, leads outside {source}, so it won't work in another clone of it."
                         ),
                     ),
                     Fault::Absolute => (
                         Found::TrackedLinkAbsolute,
                         format!(
-                            "{shown}, a link git tracks, is absolute or goes through an absolute link, so it works only where {shown_source} is now."
+                            "{link}, a link git tracks, is absolute or goes through an absolute link, so it works only where {source} is now."
                         ),
                     ),
                     Fault::Broken => (
                         Found::TrackedLinkBroken,
-                        format!("{shown}, a link git tracks, leads to nothing."),
+                        format!("{link}, a link git tracks, leads to nothing."),
                     ),
                     Fault::CannotFollow(error) => (
                         Found::CannotInspect,
                         format!(
-                            "{shown}, a link git tracks, can't be followed ({}).",
+                            "{link}, a link git tracks, can't be followed ({}).",
                             printable(&error)
                         ),
                     ),
                 };
-                Some(Finding {
+                Finding {
                     word,
-                    path: full(&path),
+                    path: for_finding(&path),
                     message,
-                })
+                }
             })
             .collect()
     }
 
     /// A path relative to the root, made absolute.
     fn absolute(&self, path: &Path) -> String {
-        full(&self.root.join(path))
+        for_finding(&self.root.join(path))
     }
 
     /// A path relative to the root, made absolute and safe to print.
     fn printable_path(&self, path: &Path) -> String {
-        shown(&self.root.join(path))
+        for_message(&self.root.join(path))
     }
 }
 
-/// An absolute path as a finding gives it.
-fn full(path: &Path) -> String {
+/// An absolute path as a finding's `path` gives it, unescaped.
+fn for_finding(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// An absolute path as a message shows it.
-fn shown(path: &Path) -> String {
-    printable(&full(path))
+/// An absolute path as a message shows it, escaped to be printed safely.
+fn for_message(path: &Path) -> String {
+    printable(&for_finding(path))
 }
 
 /// The Project Link whose Repository holds the Root Link List at its top level.

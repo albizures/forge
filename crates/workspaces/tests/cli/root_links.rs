@@ -795,6 +795,12 @@ fn check_reports_a_tracked_link_that_is_absolute_or_follows_one_apart_from_one_t
     rooted
         .tracked_link(&absolute(&alias.join("workspace/AGENTS.md")), "alias.md")
         .tracked_link(&absolute(&alias.join(".agents/skills/a")), "alias-back");
+    // Missing, outside; and through a link at the root to the Source Repository itself, which
+    // only comes back.
+    std::os::unix::fs::symlink("workspace", rooted.root.join("ws")).unwrap();
+    rooted
+        .tracked_link(&absolute(&rooted.root.join("gone.md")), "gone-outside.md")
+        .tracked_link(&absolute(&rooted.root.join("ws/AGENTS.md")), "via-ws.md");
     rooted.json(&["root-link", "create"]);
     let report = rooted.json(&["root-link", "check"]);
     assert_eq!(
@@ -805,8 +811,11 @@ fn check_reports_a_tracked_link_that_is_absolute_or_follows_one_apart_from_one_t
             rooted.in_source("tracked-link-absolute", "alias.md"),
             rooted.in_source("tracked-link-outside", "back"),
             rooted.in_source("tracked-link-absolute", "follows.md"),
+            rooted.in_source("tracked-link-outside", "gone-outside.md"),
             rooted.in_source("tracked-link-outside", "outside.md"),
             rooted.in_source("tracked-link-outside", "up"),
+            rooted.in_source("tracked-link-outside", "via-ws.md"),
+            found("leftover", &rooted, "ws"),
         ]
     );
 }
