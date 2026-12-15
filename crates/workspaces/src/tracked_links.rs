@@ -24,13 +24,15 @@ pub(crate) fn tracked(git: &Git, repository: &Path) -> Result<Vec<PathBuf>, Stri
         Outcome::Succeeded(listed) => listed,
         Outcome::Failed(error) => return Err(error),
     };
-    // Each entry is `<mode> <object> <stage>\t<path>`; a link's mode is 120000.
-    Ok(listed
+    // Each entry is `<mode> <object> <stage>\t<path>`; a link's mode is 120000. One in a merge
+    // conflict is listed once for each side.
+    let links: std::collections::BTreeSet<PathBuf> = listed
         .split('\0')
         .filter_map(|entry| entry.strip_prefix("120000 "))
         .filter_map(|entry| entry.split_once('\t'))
         .map(|(_, path)| PathBuf::from(path))
-        .collect())
+        .collect();
+    Ok(links.into_iter().collect())
 }
 
 /// What is wrong with a tracked link.
@@ -49,28 +51,36 @@ pub(crate) enum Fault {
 }
 
 /// What is wrong with the link at this path, relative to the Repository, which is canonical, if
-/// anything. A path that is no longer a link in the working tree is left alone.
+/// anything. A path that is no longer a link in the working tree is left alone; one that can't be
+/// looked at is said to be so.
 pub(crate) fn follow(repository: &Path, link: &Path) -> Option<Fault> {
     match repository.join(link).symlink_metadata() {
         Ok(metadata) if metadata.is_symlink() => {}
-        _ => return None,
+        Ok(_) => return None,
+        Err(error) if is_absent(&error) => return None,
+        Err(error) => return Some(Fault::CannotFollow(error.to_string())),
     }
     let mut walk = Walk {
         repository,
         at: repository.to_owned(),
         outside: false,
         absolute: false,
-        descending: false,
+        down_from_root: false,
     };
-    let ended = walk.through(link);
-    // Still on its way down, it ended at a folder above the Repository.
-    if ended.is_ok() && walk.descending {
+    let followed = walk.through(link);
+    // Still on its way down from `/`, it ended at a folder above the Repository.
+    if followed.is_ok() && walk.down_from_root {
         walk.outside = true;
     }
     if walk.outside {
         return Some(Fault::Outside);
     }
-    ended.err().or(walk.absolute.then_some(Fault::Absolute))
+    followed.err().or(walk.absolute.then_some(Fault::Absolute))
+}
+
+/// Whether an error says that nothing is there, rather than that it couldn't be looked at.
+fn is_absent(error: &std::io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
 }
 
 /// A link followed one name at a time, from a real folder, noting each step outside.
@@ -83,7 +93,7 @@ struct Walk<'a> {
     absolute: bool,
     /// Whether it is on its way down from `/` along an absolute link, where the folders above the
     /// Repository are no step outside it.
-    descending: bool,
+    down_from_root: bool,
 }
 
 impl Walk<'_> {
@@ -92,6 +102,10 @@ impl Walk<'_> {
         let mut ahead: VecDeque<OsString> = names(link);
         let mut links = 0;
         while let Some(name) = ahead.pop_front() {
+            // Left by a trailing `/`: what came before it was a folder, or it would have ended.
+            if name == "." {
+                continue;
+            }
             if name == ".." {
                 self.at.pop();
                 self.step(&self.at.clone());
@@ -99,13 +113,19 @@ impl Walk<'_> {
             }
             let next = self.at.join(&name);
             match next.symlink_metadata() {
-                Err(error)
-                    if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
-                {
-                    return Err(Fault::Broken);
-                }
+                Err(error) if is_absent(&error) => return Err(Fault::Broken),
                 Err(error) => return Err(Fault::CannotFollow(error.to_string())),
                 Ok(metadata) if metadata.is_symlink() => {
+                    // On the way down, a link above the Repository may only be another name for
+                    // one of its folders, such as `/home` for `/usr/home`.
+                    if self.down_from_root
+                        && let Ok(real) = std::fs::canonicalize(&next)
+                        && self.repository.starts_with(&real)
+                    {
+                        self.step(&real);
+                        self.at = real;
+                        continue;
+                    }
                     // A link is a step too, where it is, such as a Root Link at the Workspace Root.
                     self.step(&next);
                     links += 1;
@@ -117,7 +137,7 @@ impl Walk<'_> {
                     if destination.is_absolute() {
                         self.at = PathBuf::from("/");
                         self.absolute = true;
-                        self.descending = true;
+                        self.down_from_root = true;
                     }
                     for name in names(&destination).into_iter().rev() {
                         ahead.push_front(name);
@@ -138,23 +158,29 @@ impl Walk<'_> {
 
     /// Notes a step to this path, with no link in its parents.
     fn step(&mut self, to: &Path) {
-        if self.descending && self.repository.starts_with(to) && to != self.repository {
+        if self.down_from_root && self.repository.starts_with(to) && to != self.repository {
             return;
         }
-        self.descending = false;
+        self.down_from_root = false;
         if !to.starts_with(self.repository) {
             self.outside = true;
         }
     }
 }
 
-/// A path's names, with `..` kept and `.` and the root left out.
+/// A path's names, with `..` kept and `.` and the root left out, and a `.` for a trailing `/`,
+/// which only a folder may have.
 fn names(path: &Path) -> VecDeque<OsString> {
-    path.components()
+    let mut names: VecDeque<OsString> = path
+        .components()
         .filter_map(|component| match component {
             Component::Normal(name) => Some(name.to_owned()),
             Component::ParentDir => Some(OsString::from("..")),
             Component::CurDir | Component::RootDir | Component::Prefix(_) => None,
         })
-        .collect()
+        .collect();
+    if !names.is_empty() && path.as_os_str().as_encoded_bytes().ends_with(b"/") {
+        names.push_back(OsString::from("."));
+    }
+    names
 }

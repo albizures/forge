@@ -120,3 +120,8 @@ _Avoid_: workspace repo, source repo, dotfiles repo
 A symbolic link at a **Workspace Root** that leads into its **Source Repository** but that the
 **Root Link List** does not name.
 _Avoid_: orphan link, stale link, extra link
+
+**Tracked Link**:
+A symbolic link that git tracks in a **Source Repository**, such as a skill link. It must work in
+any clone of it: relative, and never leading outside it, not even through a **Root Link**.
+_Avoid_: committed symlink, repo link

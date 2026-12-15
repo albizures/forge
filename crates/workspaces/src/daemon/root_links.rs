@@ -278,29 +278,36 @@ impl Listed {
     /// clone of it, or a `cannot-inspect` about the Repository when git can't list them. Only
     /// `check` looks at them.
     fn tracked_links(&self, shared: &Shared) -> Vec<Finding> {
-        let shown_source = printable(&self.source.to_string_lossy());
-        let cannot_list = |error: String| Finding {
+        let shown_source = shown(&self.source);
+        let about_source = |message: String| Finding {
             word: Found::CannotInspect,
-            path: self.source.to_string_lossy().into_owned(),
-            message: format!(
-                "the links git tracks in {shown_source} can't be listed ({}), so they weren't checked.",
-                printable(&error)
-            ),
+            path: full(&self.source),
+            message,
         };
         let real_source = match std::fs::canonicalize(&self.source) {
             Ok(real) => real,
-            Err(error) => return vec![cannot_list(error.to_string())],
+            Err(error) => {
+                return vec![about_source(format!(
+                    "{shown_source} can't be resolved ({}), so the links git tracks in it weren't checked.",
+                    printable(&error.to_string())
+                ))];
+            }
         };
         let tracked = match tracked_links::tracked(&shared.git, &self.source) {
             Ok(tracked) => tracked,
-            Err(error) => return vec![cannot_list(error)],
+            Err(error) => {
+                return vec![about_source(format!(
+                    "the links git tracks in {shown_source} can't be listed ({}), so they weren't checked.",
+                    printable(&error)
+                ))];
+            }
         };
         tracked
             .iter()
             .filter_map(|link| {
                 let fault = tracked_links::follow(&real_source, link)?;
                 let path = self.source.join(link);
-                let shown = printable(&path.to_string_lossy());
+                let shown = shown(&path);
                 let (word, message) = match fault {
                     Fault::Outside => (
                         Found::TrackedLinkOutside,
@@ -328,20 +335,32 @@ impl Listed {
                 };
                 Some(Finding {
                     word,
-                    path: path.to_string_lossy().into_owned(),
+                    path: full(&path),
                     message,
                 })
             })
             .collect()
     }
 
+    /// A path relative to the root, made absolute.
     fn absolute(&self, path: &Path) -> String {
-        self.root.join(path).to_string_lossy().into_owned()
+        full(&self.root.join(path))
     }
 
+    /// A path relative to the root, made absolute and safe to print.
     fn printable_path(&self, path: &Path) -> String {
-        printable(&self.absolute(path))
+        shown(&self.root.join(path))
     }
+}
+
+/// An absolute path as a finding gives it.
+fn full(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+/// An absolute path as a message shows it.
+fn shown(path: &Path) -> String {
+    printable(&full(path))
 }
 
 /// The Project Link whose Repository holds the Root Link List at its top level.

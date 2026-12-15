@@ -725,7 +725,10 @@ fn check_reports_a_tracked_link_that_is_broken() {
         .target("AGENTS.md")
         .tracked_link("gone.md", "broken.md")
         .tracked_link("loop.md", "loop.md")
-        .tracked_link("AGENTS.md/a.md", "through-file.md");
+        .tracked_link("AGENTS.md/a.md", "through-file.md")
+        .tracked_link("AGENTS.md/", "slash.md")
+        .tracked_link("docs/", "docs-slash");
+    rooted.target("docs/a.md");
     rooted.json(&["root-link", "create"]);
     let report = rooted.json(&["root-link", "check"]);
     assert_eq!(
@@ -733,6 +736,7 @@ fn check_reports_a_tracked_link_that_is_broken() {
         [
             rooted.in_source("tracked-link-broken", "broken.md"),
             rooted.in_source("tracked-link-broken", "loop.md"),
+            rooted.in_source("tracked-link-broken", "slash.md"),
             rooted.in_source("tracked-link-broken", "through-file.md"),
         ]
     );
@@ -784,12 +788,21 @@ fn check_reports_a_tracked_link_that_is_absolute_or_follows_one_apart_from_one_t
         .tracked_link(&absolute(&rooted.root.join(".agents/skills/a")), "back")
         // Ends at a folder above the Source Repository.
         .tracked_link(&absolute(&rooted.root), "up");
+    // Written through another name for the Workspace Root: still inside, unless it then goes
+    // through a Root Link.
+    let alias = rooted.root.parent().unwrap().join("alias");
+    std::os::unix::fs::symlink(&rooted.root, &alias).unwrap();
+    rooted
+        .tracked_link(&absolute(&alias.join("workspace/AGENTS.md")), "alias.md")
+        .tracked_link(&absolute(&alias.join(".agents/skills/a")), "alias-back");
     rooted.json(&["root-link", "create"]);
     let report = rooted.json(&["root-link", "check"]);
     assert_eq!(
         findings(&report),
         [
             rooted.in_source("tracked-link-absolute", "absolute.md"),
+            rooted.in_source("tracked-link-outside", "alias-back"),
+            rooted.in_source("tracked-link-absolute", "alias.md"),
             rooted.in_source("tracked-link-outside", "back"),
             rooted.in_source("tracked-link-absolute", "follows.md"),
             rooted.in_source("tracked-link-outside", "outside.md"),
@@ -851,4 +864,24 @@ fn when_git_cant_list_the_tracked_links_check_says_so_and_reports_everything_els
         created["made"],
         serde_json::json!([arg(&rooted.root.join("AGENTS.md"))])
     );
+}
+
+#[test]
+fn a_tracked_link_that_cant_be_looked_at_is_reported_not_skipped() {
+    use std::os::unix::fs::PermissionsExt;
+    let rooted = Rooted::new(r#"{"AGENTS.md": "AGENTS.md"}"#);
+    rooted
+        .target("AGENTS.md")
+        .tracked_link("../AGENTS.md", "locked/a.md");
+    rooted.json(&["root-link", "create"]);
+    let locked = rooted.source.join("locked");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o600)).unwrap();
+    let report = rooted.json(&["root-link", "check"]);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        findings(&report),
+        [rooted.in_source("cannot-inspect", "locked/a.md")]
+    );
+    let message = message_of(&report, "cannot-inspect");
+    assert!(message.contains("Permission denied"), "{message}");
 }
