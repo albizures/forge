@@ -343,3 +343,41 @@ fn the_commands_take_no_other_option() {
         }
     }
 }
+
+#[test]
+fn a_create_that_fails_while_writing_says_what_was_made_and_a_rerun_finishes() {
+    use std::os::unix::fs::PermissionsExt;
+    // Made in the list's order: AGENTS.md, then z/AGENTS.md in a folder that refuses writing.
+    let rooted = Rooted::new(r#"{"AGENTS.md": "AGENTS.md", "z/AGENTS.md": "AGENTS.md"}"#);
+    rooted.target("AGENTS.md");
+    let locked = rooted.root.join("z");
+    fs::create_dir(&locked).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+    let message = rooted
+        .world
+        .person()
+        .in_directory(&rooted.root)
+        .run(&["root-link", "create", "--json"])
+        .refused_json(1, "refused");
+    let (made, not_made) = message.split_once("Not made").unwrap();
+    assert!(
+        made.contains(arg(&rooted.root.join("AGENTS.md"))),
+        "{message}"
+    );
+    assert!(
+        not_made.contains(arg(&locked.join("AGENTS.md"))),
+        "{message}"
+    );
+    assert!(rooted.root.join("AGENTS.md").is_symlink());
+
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    let created = rooted.json(&["root-link", "create"]);
+    assert_eq!(
+        created["made"],
+        serde_json::json!([arg(&locked.join("AGENTS.md"))])
+    );
+    assert_eq!(
+        rooted.json(&["root-link", "check"])["findings"],
+        serde_json::json!([])
+    );
+}

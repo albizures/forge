@@ -25,7 +25,7 @@ pub(crate) struct Entry {
 /// What is at a Root Link's path now.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum State {
-    /// A link that names its target.
+    /// A symbolic link that names the listed target: the Root Link itself.
     Correct,
     /// Nothing, or a parent folder that is missing.
     Missing,
@@ -59,15 +59,15 @@ pub(crate) fn read(source: &Path) -> Result<Vec<Entry>, Failure> {
         .filter_map(|(path, target)| {
             // An entry that can't be used is never made.
             Some(Entry {
-                path: plain(path)?,
-                target: plain(target.as_str()?)?,
+                path: normalised(path)?,
+                target: normalised(target.as_str()?)?,
             })
         })
         .collect())
 }
 
 /// A path written in the list, if it is relative, names something, and never leads up.
-fn plain(written: &str) -> Option<PathBuf> {
+fn normalised(written: &str) -> Option<PathBuf> {
     let mut path = PathBuf::new();
     for component in Path::new(written).components() {
         match component {
@@ -88,11 +88,11 @@ pub(crate) fn inspect(root: &Path, source: &Path, entry: &Entry) -> State {
             _ => return State::Other,
         }
     }
-    let link = root.join(&entry.path);
-    match link.symlink_metadata() {
+    let at = root.join(&entry.path);
+    match at.symlink_metadata() {
         Err(error) if error.kind() == ErrorKind::NotFound => State::Missing,
         Ok(metadata) if metadata.is_symlink() => {
-            let names_target = std::fs::read_link(&link).is_ok_and(|destination| {
+            let names_target = std::fs::read_link(&at).is_ok_and(|destination| {
                 let leads_to =
                     with_real_parent(&root.join(parent_of(&entry.path)).join(destination));
                 leads_to.is_some() && leads_to == with_real_parent(&source.join(&entry.target))

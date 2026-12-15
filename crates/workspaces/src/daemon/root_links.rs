@@ -40,18 +40,18 @@ pub(super) fn create(
     let workspace = select::workspace(shared, &request.scope)?;
     let listed = Listed::read(shared, &workspace)?;
     let missing: Vec<&Entry> = listed.missing().collect();
-    let mut made = Vec::new();
+    let mut made: Vec<String> = Vec::new();
     for (done, entry) in missing.iter().enumerate() {
         if let Err(error) = root_links::make(&listed.root, &listed.source_relative, entry) {
             let not_made: Vec<String> = missing[done..]
                 .iter()
                 .map(|entry| listed.shown(&entry.path))
                 .collect();
-            let made: Vec<String> = made.iter().map(|path: &String| printable(path)).collect();
+            let made: Vec<String> = made.iter().map(|path| printable(path)).collect();
             return Err(Failure::refused(format!(
                 "writing {} failed ({error}). Made: {}. Not made: {}.",
                 listed.shown(&entry.path),
-                none_or(&made),
+                listed_or_none(&made),
                 not_made.join(", "),
             ))
             .hint(suggest::in_workspace(
@@ -68,7 +68,7 @@ pub(super) fn create(
     })
 }
 
-fn none_or(paths: &[String]) -> String {
+fn listed_or_none(paths: &[String]) -> String {
     if paths.is_empty() {
         "none".to_owned()
     } else {
