@@ -71,7 +71,7 @@ pub(crate) fn holds_list(repository: &Path) -> bool {
 }
 
 /// Whether an error says that nothing is there, rather than that it couldn't be looked at.
-fn is_absent(error: &io::Error) -> bool {
+pub(crate) fn is_absent(error: &io::Error) -> bool {
     matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
 }
 

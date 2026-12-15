@@ -26,7 +26,7 @@ pub(super) fn check(shared: &Shared, request: &CheckRootLinks) -> Result<RootLin
     let listed = Listed::read(shared, &workspace)?;
     Ok(RootLinkReport {
         workspace: workspace.id,
-        findings: listed.report(shared),
+        findings: listed.report(&shared.git),
     })
 }
 
@@ -152,7 +152,7 @@ impl Listed {
 
     /// Every finding of `check`, by path: one for each entry that isn't correct, the Leftovers,
     /// and the tracked links that won't work in another clone.
-    fn report(&self, shared: &Shared) -> Vec<Finding> {
+    fn report(&self, git: &Git) -> Vec<Finding> {
         let mut findings = self.findings(&self.inspect());
         for leftover in self.leftovers() {
             // A folder that can't be entered is already named, as a parent of an entry.
@@ -163,7 +163,7 @@ impl Listed {
                 findings.push(leftover);
             }
         }
-        findings.extend(tracked_link_findings(&shared.git, &self.source));
+        findings.extend(tracked_link_findings(git, &self.source));
         findings.sort_by(|a, b| a.path.cmp(&b.path));
         findings
     }
@@ -351,24 +351,24 @@ fn ids<'a>(ids: impl Iterator<Item = &'a Id>) -> String {
 /// A finding for each Tracked Link of the Source Repository that won't work in another
 /// clone of it, or a `cannot-inspect` about the Repository when git can't list them. Only
 /// `check` looks at them.
-fn tracked_link_findings(git: &Git, source_path: &Path) -> Vec<Finding> {
-    let source = for_message(source_path);
-    let faulty = match tracked_links::check(git, source_path) {
+fn tracked_link_findings(git: &Git, source: &Path) -> Vec<Finding> {
+    let shown_source = for_message(source);
+    let faulty = match tracked_links::check(git, source) {
         Ok(faulty) => faulty,
         Err(unchecked) => {
             let message = match unchecked {
                 Unchecked::Unresolved(error) => format!(
-                    "{source} can't be resolved ({}), so the links git tracks in it weren't checked.",
+                    "{shown_source} can't be resolved ({}), so the links git tracks in it weren't checked.",
                     printable(&error)
                 ),
                 Unchecked::Unlisted(error) => format!(
-                    "the links git tracks in {source} can't be listed ({}), so they weren't checked.",
+                    "the links git tracks in {shown_source} can't be listed ({}), so they weren't checked.",
                     printable(&error)
                 ),
             };
             return vec![Finding {
                 word: Found::CannotInspect,
-                path: for_finding(source_path),
+                path: for_finding(source),
                 message,
             }];
         }
@@ -376,29 +376,29 @@ fn tracked_link_findings(git: &Git, source_path: &Path) -> Vec<Finding> {
     faulty
         .into_iter()
         .map(|Faulty { link, fault }| {
-            let path = source_path.join(link);
-            let link = for_message(&path);
+            let path = source.join(link);
+            let shown_link = for_message(&path);
             let (word, message) = match fault {
                 Fault::Outside => (
                     Found::TrackedLinkOutside,
                     format!(
-                        "{link}, a Tracked Link, leads outside {source}, so it won't work in another clone of it."
+                        "{shown_link}, a Tracked Link, leads outside {shown_source}, so it won't work in another clone of it."
                     ),
                 ),
                 Fault::Absolute => (
                     Found::TrackedLinkAbsolute,
                     format!(
-                        "{link}, a Tracked Link, is absolute or goes through an absolute link, so it works only where {source} is now."
+                        "{shown_link}, a Tracked Link, is absolute or goes through an absolute link, so it works only where {shown_source} is now."
                     ),
                 ),
                 Fault::Broken => (
                     Found::TrackedLinkBroken,
-                    format!("{link}, a Tracked Link, leads to nothing."),
+                    format!("{shown_link}, a Tracked Link, leads to nothing."),
                 ),
                 Fault::CannotFollow(error) => (
                     Found::CannotInspect,
                     format!(
-                        "{link}, a Tracked Link, can't be followed ({}).",
+                        "{shown_link}, a Tracked Link, can't be followed ({}).",
                         printable(&error)
                     ),
                 ),

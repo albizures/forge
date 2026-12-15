@@ -801,6 +801,10 @@ fn check_reports_a_tracked_link_that_is_absolute_or_follows_one_apart_from_one_t
     rooted
         .tracked_link(&absolute(&rooted.root.join("gone.md")), "gone-outside.md")
         .tracked_link(&absolute(&rooted.root.join("ws/AGENTS.md")), "via-ws.md");
+    // Round a loop outside, on the way down.
+    let roots = rooted.root.parent().unwrap();
+    std::os::unix::fs::symlink("loop", roots.join("loop")).unwrap();
+    rooted.tracked_link(&absolute(&roots.join("loop/AGENTS.md")), "loop-outside.md");
     rooted.json(&["root-link", "create"]);
     let report = rooted.json(&["root-link", "check"]);
     assert_eq!(
@@ -812,6 +816,7 @@ fn check_reports_a_tracked_link_that_is_absolute_or_follows_one_apart_from_one_t
             rooted.in_source("tracked-link-outside", "back"),
             rooted.in_source("tracked-link-absolute", "follows.md"),
             rooted.in_source("tracked-link-outside", "gone-outside.md"),
+            rooted.in_source("tracked-link-outside", "loop-outside.md"),
             rooted.in_source("tracked-link-outside", "outside.md"),
             rooted.in_source("tracked-link-outside", "up"),
             rooted.in_source("tracked-link-outside", "via-ws.md"),

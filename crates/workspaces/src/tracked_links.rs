@@ -1,11 +1,13 @@
 //! The Tracked Links of a Source Repository, the links git tracks in it, and whether each would work in another clone of
 //! it: one that is broken, leads outside the Repository, or is absolute only works, if at all, on
 //! this machine.
-use crate::git::{Git, Outcome};
+use crate::{
+    git::{Git, Outcome},
+    root_links::is_absent,
+};
 use std::{
     collections::{BTreeSet, VecDeque},
     ffi::OsString,
-    io::ErrorKind,
     path::{Component, Path, PathBuf},
 };
 
@@ -91,7 +93,7 @@ fn fault_of(repository: &Path, link: &Path) -> Option<Fault> {
     }
     let mut walk = Walk {
         at: repository.to_owned(),
-        record: Record {
+        trail: Trail {
             repository,
             outside: false,
             absolute: false,
@@ -99,23 +101,23 @@ fn fault_of(repository: &Path, link: &Path) -> Option<Fault> {
         },
     };
     let followed = walk.through(link);
-    walk.record.fault(followed)
+    walk.trail.fault(followed)
 }
 
-/// Whether an error says that nothing is there, rather than that it couldn't be looked at.
-fn is_absent(error: &std::io::Error) -> bool {
-    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
+/// Whether an error says that a path goes round a loop of links.
+fn is_loop(error: &std::io::Error) -> bool {
+    rustix::io::Errno::from_io_error(error) == Some(rustix::io::Errno::LOOP)
 }
 
 /// A link followed one name at a time, from a real folder.
 struct Walk<'a> {
     /// Where it has got to, with every link on the way followed.
     at: PathBuf,
-    record: Record<'a>,
+    trail: Trail<'a>,
 }
 
 /// What a walk has done so far that matters to its verdict.
-struct Record<'a> {
+struct Trail<'a> {
     repository: &'a Path,
     /// Whether any step was outside the Repository. Once outside, it stays so.
     outside: bool,
@@ -138,7 +140,7 @@ impl Walk<'_> {
             }
             if name == ".." {
                 self.at.pop();
-                self.record.step(&self.at);
+                self.trail.step(&self.at);
                 continue;
             }
             let next = self.at.join(&name);
@@ -146,7 +148,7 @@ impl Walk<'_> {
                 Ok(metadata) => metadata,
                 Err(error) => {
                     // Where it would have gone counts, whether or not anything is there.
-                    self.record.step(&next);
+                    self.trail.step(&next);
                     return Err(if is_absent(&error) {
                         Fault::Broken
                     } else {
@@ -156,20 +158,20 @@ impl Walk<'_> {
             };
             if !metadata.is_symlink() {
                 // A name after one that isn't a folder leads to nothing.
-                self.record.step(&next);
+                self.trail.step(&next);
                 if !metadata.is_dir() && !ahead.is_empty() {
                     return Err(Fault::Broken);
                 }
                 self.at = next;
                 continue;
             }
-            if let Some(real) = self.record.alias_above(&next)? {
-                self.record.step(&real);
+            if let Some(real) = self.trail.alias_above(&next)? {
+                self.trail.step(&real);
                 self.at = real;
                 continue;
             }
             // A link is a step too, where it is, such as a Root Link at the Workspace Root.
-            self.record.step(&next);
+            self.trail.step(&next);
             links += 1;
             if links > MOST_LINKS {
                 return Err(Fault::Broken);
@@ -178,7 +180,7 @@ impl Walk<'_> {
                 .map_err(|error| Fault::CannotFollow(error.to_string()))?;
             if destination.is_absolute() {
                 self.at = PathBuf::from("/");
-                self.record.went_absolute();
+                self.trail.went_absolute();
             }
             for name in names(&destination).into_iter().rev() {
                 ahead.push_front(name);
@@ -188,7 +190,7 @@ impl Walk<'_> {
     }
 }
 
-impl Record<'_> {
+impl Trail<'_> {
     /// Notes a step to this path, with no link in its parents.
     fn step(&mut self, to: &Path) {
         if self.down_from_root && self.is_above(to) {
@@ -203,7 +205,7 @@ impl Record<'_> {
     /// On the way down from `/`, a link that is only another name for a folder above the
     /// Repository, such as `/home` for `/usr/home`, by that folder's real path. A link to the
     /// Repository itself is no such name: it is a way back in from outside.
-    /// One whose end is missing is followed as any other link; one that can't be resolved can't
+    /// One whose end is missing, or that goes round a loop, is followed as any other link; one that can't be resolved can't
     /// be told either way.
     fn alias_above(&self, link: &Path) -> Result<Option<PathBuf>, Fault> {
         if !self.down_from_root {
@@ -211,7 +213,8 @@ impl Record<'_> {
         }
         match std::fs::canonicalize(link) {
             Ok(real) => Ok(self.is_above(&real).then_some(real)),
-            Err(error) if is_absent(&error) => Ok(None),
+            // A loop leads nowhere, so it is no other name for anything.
+            Err(error) if is_absent(&error) || is_loop(&error) => Ok(None),
             Err(error) => Err(Fault::CannotFollow(error.to_string())),
         }
     }
