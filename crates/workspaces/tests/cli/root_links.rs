@@ -1327,3 +1327,19 @@ fn the_commands_run_from_a_folder_reached_through_a_link() {
     );
     assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 1);
 }
+
+#[test]
+fn a_root_link_written_through_a_linked_folder_is_correct() {
+    let rooted = Rooted::new(r#"{"AGENTS.md": "AGENTS.md"}"#);
+    rooted.target("AGENTS.md");
+    // Outside the root, so that it is no Leftover.
+    let roots = rooted.root.parent().unwrap();
+    std::os::unix::fs::symlink("factory/workspace", roots.join("alias")).unwrap();
+    std::os::unix::fs::symlink("../alias/AGENTS.md", rooted.root.join("AGENTS.md")).unwrap();
+    let before = snapshot(&rooted.root);
+    let report = rooted.json(&["root-link", "check"]);
+    assert_eq!(findings(&report), []);
+    let created = rooted.json(&["root-link", "create"]);
+    assert_eq!(created["made"], serde_json::json!([]));
+    assert_eq!(snapshot(&rooted.root), before);
+}

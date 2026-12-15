@@ -474,11 +474,13 @@ forge-workspaces root-link check --workspace factory --json
   It replaces and removes nothing, and running it again when all is right changes nothing. It
   changes the root under every session that runs there, so agents run it only when the user asks.
 - A link already at a Root Link's path counts as correct when it names the listed target, written
-  relative or absolute. A link that only reaches the target through another link is in the way.
-  One whose destination can't be resolved, other than because it is missing or a loop, is
-  reported as `cannot-inspect`, since whether it is correct is unknown.
-- When `invalid-entry`, `in-the-way`, `parent-not-folder` or `cannot-inspect` is found, `create` writes nothing at
-  all, not even parent folders, and refuses with `root-links-blocked`, naming every problem; run
+  relative or absolute. Links in the folders on its way are followed, so one written through a
+  linked folder still names the target; but a link that only reaches the target through another
+  link at its end is in the way. One whose destination can't be resolved, other than because it
+  is missing or a loop, is reported as `cannot-inspect`, since whether it is correct is unknown.
+- When `invalid-entry`, `in-the-way`, `parent-not-folder`, or a `cannot-inspect` about an entry,
+  a folder above its root path or its target, is found, `create` writes nothing at all, not even
+  parent folders, and refuses with `root-links-blocked`, naming every problem; run
   `root-link check --json` for the list. There is no `--force`: move what is in the way yourself.
 - A link the list doesn't name that leads into the Source Repository, such as a Root Link dropped
   from the list, is a Leftover. Leftovers are searched for at the root and in each real parent
