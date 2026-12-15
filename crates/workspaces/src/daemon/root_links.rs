@@ -7,7 +7,7 @@ use crate::{
     ids::Id,
     paths::printable,
     repositories,
-    root_links::{self, Entry, InTheWay, LIST, NotFolder, State},
+    root_links::{self, Entry, InTheWay, LIST, NotFolder, State, Unlisted},
     store::ProjectLink,
     suggest,
     wire::{
@@ -22,9 +22,20 @@ use std::path::{Path, PathBuf};
 pub(super) fn check(shared: &Shared, request: &CheckRootLinks) -> Result<RootLinkReport, Failure> {
     let workspace = select::workspace(shared, &request.scope)?;
     let listed = Listed::read(shared, &workspace)?;
+    let mut findings = listed.findings(&listed.inspect());
+    for leftover in listed.leftovers() {
+        // A folder that can't be entered is already named, as a parent of an entry.
+        let named = findings
+            .iter()
+            .any(|seen| seen.word == leftover.word && seen.path == leftover.path);
+        if !named {
+            findings.push(leftover);
+        }
+    }
+    findings.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(RootLinkReport {
         workspace: workspace.id,
-        findings: listed.findings(&listed.inspect()),
+        findings,
     })
 }
 
@@ -41,6 +52,7 @@ pub(super) fn create(
     if !blocking.is_empty() {
         return Err(blocked(&workspace, &blocking));
     }
+    let leftovers = listed.leftovers();
     let missing: Vec<&Entry> = inspected
         .iter()
         .filter(|(_, state)| *state == State::Missing)
@@ -80,10 +92,7 @@ pub(super) fn create(
         tracing::info!(workspace = %workspace.id, "root link made");
         made.push(listed.absolute(&entry.path));
     }
-    Ok(RootLinksCreated {
-        made,
-        leftovers: Vec::new(),
-    })
+    Ok(RootLinksCreated { made, leftovers })
 }
 
 /// The refusal of a `create` that something is in the way of, naming every problem.
@@ -126,18 +135,21 @@ struct Listed {
     /// The Source Repository, relative to the root.
     source_relative: PathBuf,
     entries: Vec<Entry>,
+    /// Every root path the list names, whether or not its entry can be made.
+    root_paths: Vec<PathBuf>,
 }
 
 impl Listed {
     fn read(shared: &Shared, workspace: &Workspace) -> Result<Self, Failure> {
         let project = source_repository(shared, workspace)?;
         let source = projects::repository(&project, "its Root Link List can't be read")?;
-        let entries = root_links::read(&source)?;
+        let list = root_links::read(&source)?;
         Ok(Self {
             root: PathBuf::from(&workspace.root),
             source,
             source_relative: PathBuf::from(&project.repository),
-            entries,
+            entries: list.entries,
+            root_paths: list.root_paths,
         })
     }
 
@@ -226,6 +238,34 @@ impl Listed {
             path: self.absolute(path),
             message,
         })
+    }
+
+    /// A finding for each Leftover, and a `cannot-inspect` for each folder that couldn't be
+    /// searched for them, by path. Neither blocks `create`.
+    fn leftovers(&self) -> Vec<Finding> {
+        root_links::leftovers(&self.root, &self.source, &self.entries, &self.root_paths)
+            .into_iter()
+            .map(|unlisted| match unlisted {
+                Unlisted::Leftover { path, destination } => Finding {
+                    word: Found::Leftover,
+                    message: format!(
+                        "{} leads to {}, in the Source Repository, but the Root Link List doesn't name it. It is kept: delete it if it isn't needed.",
+                        self.printable_path(&path),
+                        printable(&destination.to_string_lossy())
+                    ),
+                    path: self.absolute(&path),
+                },
+                Unlisted::CannotSearch { folder, error } => Finding {
+                    word: Found::CannotInspect,
+                    message: format!(
+                        "{} can't be searched for Leftovers ({}).",
+                        self.printable_path(&folder),
+                        printable(&error)
+                    ),
+                    path: self.absolute(&folder),
+                },
+            })
+            .collect()
     }
 
     fn absolute(&self, path: &Path) -> String {

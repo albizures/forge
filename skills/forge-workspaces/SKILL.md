@@ -152,6 +152,7 @@ forge-workspaces root-link check --json
 - You may run `check` freely: it changes nothing. It exits 0 with or without findings; read `.findings`, each with a `word`, a `path` and a `message`.
 - `root-link-missing`: nothing is at that path yet. Tell the user; making it is theirs.
 - `in-the-way`, `parent-not-folder`, `cannot-inspect`: something the Operator made, or can't be looked into, stands where a Root Link goes. Tell the user, with the message; never move or delete it yourself.
+- `leftover`: a link the list no longer names still leads into the Source Repository. It is kept; tell the user, who decides whether to delete it. `create` lists them in its `leftovers` and makes the missing Root Links anyway.
 - Run `forge-workspaces root-link create` only when the user asks: it changes the root under every session working there.
 - `no-source-repository`, `ambiguous-source-repository`, `invalid-root-link-list`, `repository-missing`, `root-links-blocked`: tell the Operator, with the message. `root-links-blocked` means `create` wrote nothing; `check --json` lists every problem.
 

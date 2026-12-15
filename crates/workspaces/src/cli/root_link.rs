@@ -61,12 +61,20 @@ fn create(caller: &mut Caller<'_>) -> Result<(), Stopped> {
     })?;
     let json = json!({"made": created.made, "leftovers": created.leftovers});
     caller.show(&json, || {
-        if created.made.is_empty() {
-            return "nothing to make: every Root Link is in place.\n".to_owned();
-        }
         let mut shown = String::new();
+        if created.made.is_empty() {
+            shown.push_str("nothing to make: every Root Link is in place.\n");
+        }
         for path in &created.made {
             let _ = writeln!(shown, "made {}", printable(path));
+        }
+        for leftover in &created.leftovers {
+            let _ = writeln!(
+                shown,
+                "{}: {}",
+                leftover.word.text(),
+                printable(&leftover.message)
+            );
         }
         shown
     })

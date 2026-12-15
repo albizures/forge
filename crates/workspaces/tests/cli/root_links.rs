@@ -429,6 +429,8 @@ fn check_reports_a_file_a_folder_or_another_link_in_the_way_and_changes_nothing(
             found("in-the-way", &rooted, "c.md"),
             found("in-the-way", &rooted, "d.md"),
             found("root-link-missing", &rooted, "e.md"),
+            // The link `d.md` goes through.
+            found("leftover", &rooted, "via.md"),
         ]
     );
     assert_eq!(snapshot(&rooted.root), before);
@@ -547,4 +549,160 @@ fn a_parent_that_cant_be_entered_is_reported_and_nothing_below_it_is_called_miss
         "{blocked_message}"
     );
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// A Root Link List of `AGENTS.md` and `.claude/skills`, made, with a Leftover dropped from the
+/// list at the root and in `.claude`, and unlisted things that are no Leftovers beside them.
+fn with_leftovers() -> Rooted {
+    let rooted = Rooted::new(r#"{"AGENTS.md": "AGENTS.md", ".claude/skills": "skills"}"#);
+    rooted
+        .target("AGENTS.md")
+        .target("skills/a/SKILL.md")
+        .target("docs/a.md");
+    rooted.json(&["root-link", "create"]);
+    let link = |destination: &str, at: &str| {
+        std::os::unix::fs::symlink(destination, rooted.root.join(at)).unwrap();
+    };
+    // Dropped from the list, relative and absolute, and one whose target is gone.
+    link("workspace/docs", "docs");
+    link(arg(&rooted.source.join("AGENTS.md")), "OLD.md");
+    link("workspace/gone.md", "gone.md");
+    link("../workspace/docs/a.md", ".claude/settings.json");
+    // Not Leftovers: links elsewhere, a real file, and a link in a folder the list doesn't use.
+    fs::create_dir(rooted.root.join("elsewhere")).unwrap();
+    link("elsewhere", "mine");
+    fs::write(rooted.root.join("notes.md"), "mine").unwrap();
+    fs::create_dir(rooted.root.join("tools")).unwrap();
+    link("../workspace/docs", "tools/docs");
+    // Nor deeper folders.
+    fs::create_dir(rooted.root.join(".claude/deep")).unwrap();
+    link("../../workspace/docs", ".claude/deep/docs");
+    rooted
+}
+
+#[test]
+fn check_reports_each_leftover_and_changes_nothing() {
+    let rooted = with_leftovers();
+    let before = snapshot(&rooted.root);
+    let report = rooted.json(&["root-link", "check"]);
+    assert_eq!(
+        findings(&report),
+        [
+            found("leftover", &rooted, ".claude/settings.json"),
+            found("leftover", &rooted, "OLD.md"),
+            found("leftover", &rooted, "docs"),
+            found("leftover", &rooted, "gone.md"),
+        ]
+    );
+    assert_eq!(snapshot(&rooted.root), before);
+}
+
+/// The `(word, path)` of each of `create`'s Leftovers.
+fn leftovers(created: &Value) -> Vec<(String, String)> {
+    findings(&serde_json::json!({"findings": created["leftovers"]}))
+}
+
+#[test]
+fn create_lists_the_leftovers_keeps_them_and_still_makes_the_missing_root_links() {
+    let rooted = with_leftovers();
+    fs::remove_file(rooted.root.join("AGENTS.md")).unwrap();
+    let before = snapshot(&rooted.root);
+    let created = rooted.json(&["root-link", "create"]);
+    assert_eq!(
+        created["made"],
+        serde_json::json!([arg(&rooted.root.join("AGENTS.md"))])
+    );
+    assert_eq!(
+        leftovers(&created),
+        [
+            found("leftover", &rooted, ".claude/settings.json"),
+            found("leftover", &rooted, "OLD.md"),
+            found("leftover", &rooted, "docs"),
+            found("leftover", &rooted, "gone.md"),
+        ]
+    );
+    let mut after = snapshot(&rooted.root);
+    assert_eq!(
+        after.remove("AGENTS.md").as_deref(),
+        Some("link -> workspace/AGENTS.md")
+    );
+    assert_eq!(after, before);
+}
+
+#[test]
+fn a_folder_that_cant_be_searched_for_leftovers_is_reported_and_doesnt_block_create() {
+    use std::os::unix::fs::PermissionsExt;
+    let rooted = with_leftovers();
+    fs::remove_file(rooted.root.join("AGENTS.md")).unwrap();
+    // Entered, but not listed.
+    let locked = rooted.root.join(".claude");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o300)).unwrap();
+    let report = rooted.json(&["root-link", "check"]);
+    assert_eq!(
+        findings(&report),
+        [
+            found("cannot-inspect", &rooted, ".claude"),
+            found("root-link-missing", &rooted, "AGENTS.md"),
+            found("leftover", &rooted, "OLD.md"),
+            found("leftover", &rooted, "docs"),
+            found("leftover", &rooted, "gone.md"),
+        ]
+    );
+    let message = message_of(&report, "cannot-inspect");
+    assert!(message.contains(arg(&locked)), "{message}");
+    assert!(message.contains("Permission denied"), "{message}");
+
+    let created = rooted.json(&["root-link", "create"]);
+    assert_eq!(
+        created["made"],
+        serde_json::json!([arg(&rooted.root.join("AGENTS.md"))])
+    );
+    assert_eq!(
+        leftovers(&created).first(),
+        Some(&found("cannot-inspect", &rooted, ".claude"))
+    );
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn a_listed_root_path_is_never_a_leftover_and_an_invalid_list_yields_none() {
+    let rooted = with_leftovers();
+    let list = rooted.source.join("root-links.json");
+    // `docs` is listed with a target that can't be used, and `OLD.md` in another case.
+    fs::write(
+        &list,
+        r#"{"AGENTS.md": "AGENTS.md", ".claude/skills": "skills", "docs": "../docs", "old.md": "AGENTS.md"}"#,
+    )
+    .unwrap();
+    let report = rooted.json(&["root-link", "check"]);
+    let leftovers: Vec<String> = findings(&report)
+        .into_iter()
+        .filter(|(word, _)| word == "leftover")
+        .map(|(_, path)| path)
+        .collect();
+    assert_eq!(
+        leftovers,
+        [
+            arg(&rooted.root.join(".claude/settings.json")),
+            arg(&rooted.root.join("gone.md")),
+        ]
+    );
+    fs::write(&list, "[").unwrap();
+    for message in refused_both(&rooted, "invalid-root-link-list") {
+        assert!(!message.contains("gone.md"), "{message}");
+    }
+}
+
+#[test]
+fn create_names_the_leftovers_in_its_plain_answer() {
+    let rooted = with_leftovers();
+    let shown = rooted
+        .world
+        .person()
+        .in_directory(&rooted.root)
+        .run(&["root-link", "create"])
+        .ok();
+    assert!(shown.starts_with("nothing to make"), "{shown}");
+    assert_eq!(shown.matches("\nleftover: ").count(), 4, "{shown}");
+    assert!(shown.contains(arg(&rooted.root.join("gone.md"))), "{shown}");
 }

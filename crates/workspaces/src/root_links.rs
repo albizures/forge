@@ -70,8 +70,18 @@ pub(crate) fn holds_list(repository: &Path) -> bool {
     }
 }
 
+/// A Root Link List as read.
+#[derive(Clone, Debug)]
+pub(crate) struct List {
+    /// The entries that can be made.
+    pub(crate) entries: Vec<Entry>,
+    /// Every root path the list names, made plain, whether or not its entry can be made: none of
+    /// them is a Leftover.
+    pub(crate) root_paths: Vec<PathBuf>,
+}
+
 /// Reads the Source Repository's Root Link List, refusing one that isn't a JSON object.
-pub(crate) fn read(source: &Path) -> Result<Vec<Entry>, Failure> {
+pub(crate) fn read(source: &Path) -> Result<List, Failure> {
     let file = source.join(LIST);
     let shown = printable(&file.to_string_lossy());
     let invalid = |why: String| Failure::new(Word::InvalidRootLinkList, format!("{shown} {why}."));
@@ -82,16 +92,19 @@ pub(crate) fn read(source: &Path) -> Result<Vec<Entry>, Failure> {
     let serde_json::Value::Object(entries) = value else {
         return Err(invalid("is not a JSON object".to_owned()));
     };
-    Ok(entries
-        .iter()
-        .filter_map(|(path, target)| {
-            // An entry that can't be used is never made.
-            Some(Entry {
-                path: normalised(path)?,
-                target: normalised(target.as_str()?)?,
+    Ok(List {
+        entries: entries
+            .iter()
+            .filter_map(|(path, target)| {
+                // An entry that can't be used is never made.
+                Some(Entry {
+                    path: normalised(path)?,
+                    target: normalised(target.as_str()?)?,
+                })
             })
-        })
-        .collect())
+            .collect(),
+        root_paths: entries.keys().filter_map(|path| normalised(path)).collect(),
+    })
 }
 
 /// A path written in the list, if it is relative, names something, and never leads up.
@@ -216,4 +229,137 @@ fn relative(from: &Path, to: &Path) -> PathBuf {
         path.push(component);
     }
     path
+}
+
+/// Something found while searching a folder for Leftovers.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum Unlisted {
+    /// A link, relative to the root, that leads into the Source Repository but isn't listed, with
+    /// the destination it names.
+    Leftover { path: PathBuf, destination: PathBuf },
+    /// A folder, relative to the root, that couldn't be searched.
+    CannotSearch { folder: PathBuf, error: String },
+}
+
+/// The Leftovers in the Workspace Root, which is canonical, and in the real parent folders of
+/// `entries`, by path; deeper folders aren't searched. A root path in `listed` is never a
+/// Leftover, compared ignoring case. Below a folder that can't be searched, nothing is.
+pub(crate) fn leftovers(
+    root: &Path,
+    source: &Path,
+    entries: &[Entry],
+    listed: &[PathBuf],
+) -> Vec<Unlisted> {
+    let source = std::fs::canonicalize(source).unwrap_or_else(|_| source.to_owned());
+    let listed: Vec<String> = listed.iter().map(|path| folded(path)).collect();
+    // Sorted, so that each folder comes after the folders above it.
+    let folders: std::collections::BTreeSet<&Path> = std::iter::once(Path::new(""))
+        .chain(entries.iter().flat_map(|entry| parents(&entry.path)))
+        .collect();
+    let mut found = Vec::new();
+    let mut not_searched: Vec<&Path> = Vec::new();
+    for folder in folders {
+        if not_searched.iter().any(|above| folder.starts_with(above)) {
+            continue;
+        }
+        match search(root, folder, &source, &listed) {
+            Ok(Some(mut leftovers)) => found.append(&mut leftovers),
+            Ok(None) => not_searched.push(folder),
+            Err(error) => {
+                not_searched.push(folder);
+                found.push(Unlisted::CannotSearch {
+                    folder: folder.to_owned(),
+                    error: error.to_string(),
+                });
+            }
+        }
+    }
+    found.sort_by(|a, b| a.path().cmp(b.path()));
+    found
+}
+
+impl Unlisted {
+    /// The path, relative to the root, it is about.
+    pub(crate) fn path(&self) -> &Path {
+        match self {
+            Self::Leftover { path, .. } => path,
+            Self::CannotSearch { folder, .. } => folder,
+        }
+    }
+}
+
+/// The Leftovers in one folder, relative to the root; none if it is no real folder, so that the
+/// list no longer uses it.
+fn search(
+    root: &Path,
+    folder: &Path,
+    source: &Path,
+    listed: &[String],
+) -> io::Result<Option<Vec<Unlisted>>> {
+    let at = root.join(folder);
+    match at.symlink_metadata() {
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+        Ok(metadata) if metadata.is_symlink() || !metadata.is_dir() => return Ok(None),
+        Ok(_) => {}
+    }
+    // A folder that can be listed but not entered would show links it can't read.
+    at.join(".").metadata()?;
+    let mut found = Vec::new();
+    for child in std::fs::read_dir(&at)? {
+        let child = child?;
+        if !child.file_type()?.is_symlink() {
+            continue;
+        }
+        let path = folder.join(child.file_name());
+        if listed.contains(&folded(&path)) {
+            continue;
+        }
+        let destination = std::fs::read_link(child.path())?;
+        if resolved(&at.join(&destination)).starts_with(source) {
+            found.push(Unlisted::Leftover { path, destination });
+        }
+    }
+    Ok(Some(found))
+}
+
+/// A root path as it is compared: ignoring case, as macOS disks do.
+fn folded(path: &Path) -> String {
+    path.to_string_lossy().to_lowercase()
+}
+
+/// Where a path leads, with every link followed; for a part that doesn't exist, as written.
+fn resolved(path: &Path) -> PathBuf {
+    if let Ok(real) = std::fs::canonicalize(path) {
+        return real;
+    }
+    let mut plain = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::ParentDir => {
+                plain.pop();
+            }
+            Component::CurDir => {}
+            other => plain.push(other),
+        }
+    }
+    let mut missing = Vec::new();
+    let mut existing = plain.as_path();
+    loop {
+        if let Ok(real) = std::fs::canonicalize(existing) {
+            return missing
+                .iter()
+                .rev()
+                .fold(real, |path, name| path.join(name));
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                missing.push(name);
+                existing = parent;
+            }
+            _ => return plain,
+        }
+    }
 }

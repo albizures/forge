@@ -62,6 +62,8 @@ pub(crate) enum Found {
     ParentNotFolder,
     /// Something couldn't be looked at; the message says which and why.
     CannotInspect,
+    /// A link the Root Link List doesn't name leads into the Source Repository.
+    Leftover,
 }
 
 impl Found {
@@ -72,6 +74,7 @@ impl Found {
             Self::InTheWay => "in-the-way",
             Self::ParentNotFolder => "parent-not-folder",
             Self::CannotInspect => "cannot-inspect",
+            Self::Leftover => "leftover",
         }
     }
 }
@@ -80,11 +83,12 @@ impl Found {
 mod tests {
     use super::Found;
 
-    const EVERY_WORD: [Found; 4] = [
+    const EVERY_WORD: [Found; 5] = [
         Found::RootLinkMissing,
         Found::InTheWay,
         Found::ParentNotFolder,
         Found::CannotInspect,
+        Found::Leftover,
     ];
 
     #[test]

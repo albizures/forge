@@ -464,7 +464,13 @@ forge-workspaces root-link check --workspace factory --json
 - When `in-the-way`, `parent-not-folder` or `cannot-inspect` is found, `create` writes nothing at
   all, not even parent folders, and refuses with `root-links-blocked`, naming every problem; run
   `root-link check --json` for the list. There is no `--force`: move what is in the way yourself.
-- Files and folders the list doesn't name are kept and not mentioned.
+- A link the list doesn't name that leads into the Source Repository, such as a Root Link dropped
+  from the list, is a Leftover. Leftovers are searched for at the root and in each real parent
+  folder the list uses, not in deeper folders or in folders the list no longer uses. `check`
+  reports each one as `leftover`, and `create` lists them in its `leftovers`. Neither removes
+  them, and they never stop `create`: delete the ones you don't need yourself. A folder that
+  can't be searched for them is reported as `cannot-inspect`, and doesn't stop `create` either.
+- Any other file, folder or link the list doesn't name is kept and not mentioned.
 - If writing itself fails partway, `create` stops and says what it made and what it didn't; run it
   again once the cause is fixed to finish.
 - The daemon looks at the root and makes the Root Links; `create` waits for any worktree `create`
@@ -475,12 +481,15 @@ forge-workspaces root-link check --workspace factory --json
 | `root-link-missing` | nothing at a Root Link's path |
 | `in-the-way` | a real file, a real folder, or a link to anything but the listed target at a Root Link's path |
 | `parent-not-folder` | a parent of a Root Link's path is a link or a file, not a real folder |
-| `cannot-inspect` | a folder above a Root Link's path can't be entered, so nothing below it is called missing, or the Root Link's path itself can't be looked at; the message names it and gives the system's error |
+| `cannot-inspect` | a folder above a Root Link's path can't be entered, so nothing below it is called missing, the Root Link's path itself can't be looked at, or a folder can't be searched for Leftovers; the message names it and gives the system's error |
+| `leftover` | a link the list doesn't name, at the root or in a real parent folder the list uses, leads into the Source Repository; it is kept |
 
 With `--json`, `check` answers `{"findings":[{"message":…,"path":…,"word":…}],"workspace":"factory"}`,
 where `path` is absolute, and `create` answers
-`{"leftovers":[],"made":["/home/me/work/factory/AGENTS.md"]}`, with the absolute path of each Root
-Link it made.
+`{"leftovers":[{"message":…,"path":…,"word":"leftover"}],"made":["/home/me/work/factory/AGENTS.md"]}`,
+with the absolute path of each Root Link it made. Its `leftovers` are findings as `check` gives
+them: each Leftover it saw and kept, and a `cannot-inspect` for each folder it couldn't search for
+them.
 
 ## Output and failures
 
