@@ -955,3 +955,209 @@ fn a_tracked_link_in_a_merge_conflict_is_reported_once() {
         [rooted.in_source("tracked-link-broken", "conflicted.md")]
     );
 }
+
+/// The `(word, path)` of an `invalid-entry` about the Root Link List itself, for an entry whose
+/// root path can't be used.
+fn invalid_in_list(rooted: &Rooted) -> (String, String) {
+    (
+        "invalid-entry".to_owned(),
+        arg(&rooted.source.join("root-links.json")).to_owned(),
+    )
+}
+
+/// The messages of every finding with this word.
+fn messages_of(report: &Value, word: &str) -> Vec<String> {
+    report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|finding| finding["word"] == word)
+        .map(|finding| finding["message"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn a_path_that_is_absolute_empty_or_leads_outside_its_folder_is_an_invalid_entry() {
+    let rooted = Rooted::new(
+        r#"{
+          "/etc/a.md": "AGENTS.md",
+          "": "AGENTS.md",
+          "./.": "AGENTS.md",
+          "../up.md": "AGENTS.md",
+          "deep/../../up.md": "AGENTS.md",
+          "b.md": "/etc/passwd",
+          "c.md": "",
+          "d.md": "../AGENTS.md",
+          "e.md": "docs/../../workspace/AGENTS.md",
+          "f.md": "docs/../AGENTS.md",
+          "g/../g.md": "AGENTS.md"
+        }"#,
+    );
+    rooted.target("AGENTS.md").target("docs/a.md");
+    let before = snapshot(&rooted.root);
+    let report = rooted.json(&["root-link", "check"]);
+    assert_eq!(snapshot(&rooted.root), before);
+    let mut found_now = findings(&report);
+    found_now.sort();
+    let mut expected = vec![
+        found("invalid-entry", &rooted, "b.md"),
+        found("invalid-entry", &rooted, "c.md"),
+        found("invalid-entry", &rooted, "d.md"),
+        found("invalid-entry", &rooted, "e.md"),
+        // Plain once `..` is taken lexically.
+        found("root-link-missing", &rooted, "f.md"),
+        found("root-link-missing", &rooted, "g.md"),
+    ];
+    expected.extend(std::iter::repeat_n(invalid_in_list(&rooted), 5));
+    expected.sort();
+    assert_eq!(found_now, expected);
+    let messages = messages_of(&report, "invalid-entry").join("\n");
+    for reason in [
+        "its root path is absolute",
+        "its root path is empty",
+        "its root path leads outside its folder",
+        "its target is absolute",
+        "its target is empty",
+        "its target leads outside its folder",
+    ] {
+        assert!(messages.contains(reason), "{reason}: {messages}");
+    }
+    let message = blocked(&rooted);
+    assert_eq!(message.matches("invalid-entry: ").count(), 9, "{message}");
+}
+
+#[test]
+fn a_target_that_doesnt_exist_leads_outside_or_isnt_a_string_is_an_invalid_entry() {
+    let rooted = Rooted::new(
+        r#"{
+          "gone.md": "gone.md",
+          "out.md": "out/AGENTS.md",
+          "number.md": 7,
+          "object.md": {"target": "AGENTS.md"},
+          "AGENTS.md": "AGENTS.md"
+        }"#,
+    );
+    rooted.target("AGENTS.md");
+    // Inside the Source Repository as written, outside it once followed.
+    std::os::unix::fs::symlink("../elsewhere", rooted.source.join("out")).unwrap();
+    fs::create_dir(rooted.root.join("elsewhere")).unwrap();
+    fs::write(rooted.root.join("elsewhere/AGENTS.md"), "mine").unwrap();
+    let report = rooted.json(&["root-link", "check"]);
+    assert_eq!(
+        findings(&report),
+        [
+            found("root-link-missing", &rooted, "AGENTS.md"),
+            found("invalid-entry", &rooted, "gone.md"),
+            found("invalid-entry", &rooted, "number.md"),
+            found("invalid-entry", &rooted, "object.md"),
+            found("invalid-entry", &rooted, "out.md"),
+        ]
+    );
+    let messages = messages_of(&report, "invalid-entry").join("\n");
+    for reason in [
+        "its target doesn't exist",
+        "its target leads outside the Source Repository",
+        "its target is not a string",
+    ] {
+        assert!(messages.contains(reason), "{reason}: {messages}");
+    }
+    let message = blocked(&rooted);
+    assert_eq!(message.matches("invalid-entry: ").count(), 4, "{message}");
+    assert!(!rooted.root.join("AGENTS.md").exists());
+}
+
+#[test]
+fn a_root_path_that_repeats_or_lies_inside_another_ignoring_case_is_an_invalid_entry() {
+    let rooted = Rooted::new(
+        r#"{
+          "docs": "docs",
+          "DOCS/a.md": "AGENTS.md",
+          "Docs": "docs",
+          "a": "AGENTS.md",
+          "ab": "AGENTS.md",
+          "a.md": "AGENTS.md",
+          "a.md": "AGENTS.md"
+        }"#,
+    );
+    rooted.target("AGENTS.md").target("docs/a.md");
+    let report = rooted.json(&["root-link", "check"]);
+    let mut found_now = findings(&report);
+    found_now.sort();
+    let mut expected = vec![
+        // Names that only look alike are accepted.
+        found("root-link-missing", &rooted, "a"),
+        found("root-link-missing", &rooted, "a.md"),
+        found("root-link-missing", &rooted, "ab"),
+        found("root-link-missing", &rooted, "docs"),
+        // Repeated exactly, as JSON allows.
+        found("invalid-entry", &rooted, "a.md"),
+        found("invalid-entry", &rooted, "DOCS/a.md"),
+        found("invalid-entry", &rooted, "Docs"),
+    ];
+    expected.sort();
+    assert_eq!(found_now, expected);
+    let messages = messages_of(&report, "invalid-entry").join("\n");
+    assert_eq!(
+        messages.matches("repeats another entry's").count(),
+        2,
+        "{messages}"
+    );
+    assert!(
+        messages.contains("lies inside docs, another entry's"),
+        "{messages}"
+    );
+    blocked(&rooted);
+}
+
+#[test]
+fn a_root_path_inside_a_repository_or_the_worktree_root_is_an_invalid_entry_and_not_searched() {
+    let rooted = Rooted::new(
+        r#"{
+          "workspace": "AGENTS.md",
+          "Workspace/b.md": "AGENTS.md",
+          "shared/c.md": "AGENTS.md",
+          ".forge-workspaces/workspace/d.md": "AGENTS.md",
+          ".Forge-Workspaces": "AGENTS.md",
+          "sharedness.md": "AGENTS.md"
+        }"#,
+    );
+    rooted.target("AGENTS.md");
+    repository(&rooted.root.join("shared"));
+    rooted
+        .world
+        .person()
+        .in_directory(&rooted.root)
+        .run(&["project", "add", "shared", "shared"])
+        .ok();
+    // Links into the Source Repository in folders only invalid entries use: no Leftovers.
+    let worktrees = rooted.root.join(".forge-workspaces/workspace");
+    fs::create_dir_all(&worktrees).unwrap();
+    std::os::unix::fs::symlink("../../workspace/AGENTS.md", worktrees.join("old.md")).unwrap();
+    std::os::unix::fs::symlink("../workspace/AGENTS.md", rooted.root.join("shared/old.md"))
+        .unwrap();
+    let before = snapshot(&rooted.root);
+    let report = rooted.json(&["root-link", "check"]);
+    assert_eq!(snapshot(&rooted.root), before);
+    let mut found_now = findings(&report);
+    found_now.sort();
+    let mut expected = vec![
+        found("invalid-entry", &rooted, "workspace"),
+        found("invalid-entry", &rooted, "Workspace/b.md"),
+        found("invalid-entry", &rooted, "shared/c.md"),
+        found("invalid-entry", &rooted, ".forge-workspaces/workspace/d.md"),
+        found("invalid-entry", &rooted, ".Forge-Workspaces"),
+        found("root-link-missing", &rooted, "sharedness.md"),
+    ];
+    expected.sort();
+    assert_eq!(found_now, expected);
+    let messages = messages_of(&report, "invalid-entry").join("\n");
+    for reason in [
+        "its root path lies inside the Source Repository",
+        "its root path lies inside the Repository of the Project shared",
+        "its root path lies inside the Worktree Root",
+    ] {
+        assert!(messages.contains(reason), "{reason}: {messages}");
+    }
+    let message = blocked(&rooted);
+    assert_eq!(message.matches("invalid-entry: ").count(), 5, "{message}");
+}

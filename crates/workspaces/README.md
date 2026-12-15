@@ -454,6 +454,16 @@ forge-workspaces root-link check --workspace factory --json
   `repository-missing`.
 - A list that can't be read, isn't valid JSON or isn't a JSON object is refused with
   `invalid-root-link-list`.
+- An entry that can never be made is reported as `invalid-entry`, with every reason in its
+  message: either path is absolute, empty or leads outside its folder (a `..` that stays inside
+  is fine); its target isn't a string, doesn't exist, or leads outside the Source Repository once
+  its links are followed; its root path repeats an earlier entry's or lies inside another's; or
+  its root path is or lies inside the Source Repository, the Repository of any other Project of
+  the Workspace, or the Worktree Root. Root paths are compared ignoring case, as macOS disks do,
+  so that a list is valid on every machine or on none; names that only look alike, such as `a`
+  and `ab`, are fine. A key repeated exactly counts as a repeat too. Its `path` is the Root
+  Link's path, or the list's own when that path can't be used. Folders used only by invalid
+  entries aren't searched for Leftovers.
 - `check` changes nothing, and exits 0 whether or not it finds anything. Agents may run it freely.
 - `create` makes the missing Root Links, each written relative to the folder it is in, and makes
   missing parent folders as real folders, so that a harness can keep local settings in `.claude`.
@@ -461,7 +471,7 @@ forge-workspaces root-link check --workspace factory --json
   changes the root under every session that runs there, so agents run it only when the user asks.
 - A link already at a Root Link's path counts as correct when it names the listed target, written
   relative or absolute. A link that only reaches the target through another link is in the way.
-- When `in-the-way`, `parent-not-folder` or `cannot-inspect` is found, `create` writes nothing at
+- When `invalid-entry`, `in-the-way`, `parent-not-folder` or `cannot-inspect` is found, `create` writes nothing at
   all, not even parent folders, and refuses with `root-links-blocked`, naming every problem; run
   `root-link check --json` for the list. There is no `--force`: move what is in the way yourself.
 - A link the list doesn't name that leads into the Source Repository, such as a Root Link dropped
@@ -492,6 +502,7 @@ forge-workspaces root-link check --workspace factory --json
 | `root-link-missing` | nothing at a Root Link's path |
 | `in-the-way` | a real file, a real folder, or a link to anything but the listed target at a Root Link's path |
 | `parent-not-folder` | a parent of a Root Link's path is a link or a file, not a real folder |
+| `invalid-entry` | an entry of the Root Link List can never be made; the message gives every reason |
 | `cannot-inspect` | a folder above a Root Link's path can't be entered, so nothing below it is called missing, the Root Link's path itself can't be looked at, a folder can't be searched for Leftovers, the Source Repository can't be resolved or git can't list its Tracked Links, or a Tracked Link can't be looked at or followed; the message names it and gives the system's or git's error |
 | `leftover` | a link the list doesn't name, at the root or in a real parent folder the list uses, leads into the Source Repository; it is kept |
 | `tracked-link-outside` | a Tracked Link leads outside the Source Repository at some step, even if it comes back; `path` is the link's |

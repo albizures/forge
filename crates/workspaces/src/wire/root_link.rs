@@ -63,6 +63,8 @@ pub(crate) enum Found {
     ParentNotFolder,
     /// Something couldn't be looked at; the message says which and why.
     CannotInspect,
+    /// An entry of the Root Link List can never be made; the message says why.
+    InvalidEntry,
     /// A link the Root Link List doesn't name leads into the Source Repository.
     Leftover,
     /// A link git tracks in the Source Repository leads to nothing.
@@ -82,6 +84,7 @@ impl Found {
             Self::InTheWay => "in-the-way",
             Self::ParentNotFolder => "parent-not-folder",
             Self::CannotInspect => "cannot-inspect",
+            Self::InvalidEntry => "invalid-entry",
             Self::Leftover => "leftover",
             Self::TrackedLinkBroken => "tracked-link-broken",
             Self::TrackedLinkOutside => "tracked-link-outside",
@@ -94,11 +97,12 @@ impl Found {
 mod tests {
     use super::Found;
 
-    const EVERY_WORD: [Found; 8] = [
+    const EVERY_WORD: [Found; 9] = [
         Found::RootLinkMissing,
         Found::InTheWay,
         Found::ParentNotFolder,
         Found::CannotInspect,
+        Found::InvalidEntry,
         Found::Leftover,
         Found::TrackedLinkBroken,
         Found::TrackedLinkOutside,

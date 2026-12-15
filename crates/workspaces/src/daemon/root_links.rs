@@ -2,13 +2,14 @@
 //! Repository. A check reads only; a create runs in the mutation lane, so that it never races a
 //! worktree create or a move.
 use super::{Shared, projects, select};
+use crate::layout;
 use crate::{
     failure::{Failure, Word},
     git::Git,
     ids::Id,
     paths::printable,
     repositories,
-    root_links::{self, Entry, InTheWay, LIST, List, NotFolder, Searched, State},
+    root_links::{self, Entry, Fenced, InTheWay, Invalid, LIST, List, NotFolder, Searched, State},
     store::ProjectLink,
     suggest,
     tracked_links::{self, Fault, FaultyLink, Unchecked},
@@ -39,7 +40,8 @@ pub(super) fn create(
     let listed = Listed::read(shared, &workspace)?;
     let inspected = listed.inspect();
     // Everything is checked before anything is written.
-    let blocking = listed.findings(inspected.iter().filter(|(_, state)| state.blocks()));
+    let mut blocking = listed.invalid();
+    blocking.extend(listed.findings(inspected.iter().filter(|(_, state)| state.blocks())));
     if !blocking.is_empty() {
         return Err(blocked(&workspace, &blocking));
     }
@@ -130,9 +132,19 @@ struct Listed {
 
 impl Listed {
     fn read(shared: &Shared, workspace: &Workspace) -> Result<Self, Failure> {
-        let project = source_repository(shared, workspace)?;
+        let (project, others) = source_repository(shared, workspace)?;
         let source = projects::repository(&project, "its Root Link List can't be read")?;
-        let list = root_links::read(&source)?;
+        let mut fenced = vec![
+            Fenced::new(&project.repository, "the Source Repository".to_owned()),
+            Fenced::new(layout::WORKTREE_ROOT, "the Worktree Root".to_owned()),
+        ];
+        fenced.extend(others.iter().map(|other| {
+            Fenced::new(
+                &other.repository,
+                format!("the Repository of the Project {}", other.id),
+            )
+        }));
+        let list = root_links::read(&source, &fenced)?;
         Ok(Self {
             root: PathBuf::from(&workspace.root),
             source,
@@ -153,7 +165,8 @@ impl Listed {
     /// Every finding of `check`, by path: one for each entry that isn't correct, the Leftovers,
     /// and the Tracked Links that won't work in another clone.
     fn report(&self, git: &Git) -> Vec<Finding> {
-        let mut findings = self.findings(&self.inspect());
+        let mut findings = self.invalid();
+        findings.extend(self.findings(&self.inspect()));
         for leftover in self.leftovers() {
             // A folder that can't be entered is already named, as a parent of an entry.
             let named = findings
@@ -247,6 +260,37 @@ impl Listed {
         })
     }
 
+    /// An `invalid-entry` for each entry that can never be made, about its root path, or about
+    /// the Root Link List when that path can't be used.
+    fn invalid(&self) -> Vec<Finding> {
+        let list = self.source.join(LIST);
+        self.list
+            .invalid
+            .iter()
+            .map(
+                |Invalid {
+                     written_path,
+                     written_target,
+                     path,
+                     reasons,
+                 }| Finding {
+                    word: Found::InvalidEntry,
+                    path: match path {
+                        Some(path) => self.absolute(path),
+                        None => for_finding(&list),
+                    },
+                    message: format!(
+                        "the entry \"{}\": \"{}\" in {} can never be made: {}.",
+                        printable(written_path),
+                        printable(written_target),
+                        for_message(&list),
+                        reasons.join("; ")
+                    ),
+                },
+            )
+            .collect()
+    }
+
     /// A finding for each Leftover, and a `cannot-inspect` for each folder that couldn't be
     /// searched for them, by path. Neither blocks `create`.
     fn leftovers(&self) -> Vec<Finding> {
@@ -297,7 +341,11 @@ fn for_message(path: &Path) -> String {
 }
 
 /// The Project Link whose Repository holds the Root Link List at its top level.
-fn source_repository(shared: &Shared, workspace: &Workspace) -> Result<ProjectLink, Failure> {
+/// With it, the Workspace's other Project Links.
+fn source_repository(
+    shared: &Shared,
+    workspace: &Workspace,
+) -> Result<(ProjectLink, Vec<ProjectLink>), Failure> {
     let projects = shared.store.projects(workspace)?;
     let (mut holders, others): (Vec<ProjectLink>, Vec<ProjectLink>) =
         projects.into_iter().partition(|project| {
@@ -307,7 +355,7 @@ fn source_repository(shared: &Shared, workspace: &Workspace) -> Result<ProjectLi
             )))
         });
     match holders.len() {
-        1 => Ok(holders.remove(0)),
+        1 => Ok((holders.remove(0), others)),
         0 => {
             let gone: Vec<&Id> = others
                 .iter()

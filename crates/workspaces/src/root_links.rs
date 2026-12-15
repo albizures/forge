@@ -80,13 +80,52 @@ pub(crate) fn is_absent(error: &io::Error) -> bool {
 pub(crate) struct List {
     /// The entries that can be made.
     pub(crate) entries: Vec<Entry>,
-    /// Every root path the list names, made plain, whether or not its entry can be made: none of
-    /// them is a Leftover.
+    /// Every root path the list names that can be used as one, made plain, whether or not its
+    /// entry can be made: none of them is a Leftover.
     pub(crate) root_paths: Vec<PathBuf>,
+    /// The entries that can't be made, in the list's order.
+    pub(crate) invalid: Vec<Invalid>,
 }
 
-/// Reads the Source Repository's Root Link List, refusing one that isn't a JSON object.
-pub(crate) fn read(source: &Path) -> Result<List, Failure> {
+/// An entry of the Root Link List that can never be made, and why.
+#[derive(Clone, Debug)]
+pub(crate) struct Invalid {
+    /// The root path as written.
+    pub(crate) written_path: String,
+    /// The target as written: its JSON text when it isn't a string.
+    pub(crate) written_target: String,
+    /// The root path made plain, when it can be used as one.
+    pub(crate) path: Option<PathBuf>,
+    /// Each thing wrong with it, such as `its target doesn't exist`.
+    pub(crate) reasons: Vec<String>,
+}
+
+/// A place in the Workspace Root where no Root Link may be made, at it or inside it.
+#[derive(Clone, Debug)]
+pub(crate) struct Fenced {
+    /// Relative to the Workspace Root; empty for the root itself.
+    path: PathBuf,
+    /// What it is, such as `the Worktree Root`.
+    what: String,
+}
+
+impl Fenced {
+    /// A place by its plain path relative to the root, as Repositories are stored: `.` for the
+    /// root itself.
+    pub(crate) fn new(relative: &str, what: String) -> Self {
+        Self {
+            path: Path::new(relative)
+                .components()
+                .filter(|component| !matches!(component, Component::CurDir))
+                .collect(),
+            what,
+        }
+    }
+}
+
+/// Reads the Source Repository's Root Link List, refusing one that isn't a JSON object, and tells
+/// the entries that can be made from those that can't. No root path may lie in a fenced place.
+pub(crate) fn read(source: &Path, fenced: &[Fenced]) -> Result<List, Failure> {
     let file = source.join(LIST);
     let shown = printable(&file.to_string_lossy());
     let invalid = |why: String| Failure::new(Word::InvalidRootLinkList, format!("{shown} {why}."));
@@ -94,35 +133,181 @@ pub(crate) fn read(source: &Path) -> Result<List, Failure> {
         .map_err(|error| invalid(format!("can't be read ({error})")))?;
     let value: serde_json::Value = serde_json::from_str(&text)
         .map_err(|error| invalid(format!("is not valid JSON ({error})")))?;
-    let serde_json::Value::Object(entries) = value else {
+    if !value.is_object() {
         return Err(invalid("is not a JSON object".to_owned()));
-    };
-    Ok(List {
-        entries: entries
-            .iter()
-            .filter_map(|(path, target)| {
-                // An entry that can't be used is never made.
-                Some(Entry {
-                    path: normalised(path)?,
-                    target: normalised(target.as_str()?)?,
-                })
-            })
-            .collect(),
-        root_paths: entries.keys().filter_map(|path| normalised(path)).collect(),
-    })
+    }
+    // Read again in order and with every repeated key, which a JSON object as parsed would drop.
+    let Pairs(pairs) = serde_json::from_str(&text)
+        .map_err(|error| invalid(format!("is not valid JSON ({error})")))?;
+    Ok(sorted(source, fenced, pairs))
 }
 
-/// A path written in the list, if it is relative, names something, and never leads up.
-fn normalised(written: &str) -> Option<PathBuf> {
+/// The list's entries, as written, told apart.
+fn sorted(source: &Path, fenced: &[Fenced], pairs: Vec<(String, serde_json::Value)>) -> List {
+    let root_paths: Vec<PathBuf> = pairs
+        .iter()
+        .filter_map(|(path, _)| plain(path).ok())
+        .collect();
+    let real_source = std::fs::canonicalize(source);
+    let mut list = List {
+        entries: Vec::new(),
+        root_paths: root_paths.clone(),
+        invalid: Vec::new(),
+    };
+    let mut earlier: Vec<PathBuf> = Vec::new();
+    for (written_path, written_target) in pairs {
+        let mut reasons = Vec::new();
+        let path = match plain(&written_path) {
+            Ok(path) => {
+                if let Some(fault) = root_path_fault(&path, &earlier, &root_paths, fenced) {
+                    reasons.push(format!("its root path {fault}"));
+                }
+                earlier.push(path.clone());
+                Some(path)
+            }
+            Err(fault) => {
+                reasons.push(format!("its root path {fault}"));
+                None
+            }
+        };
+        let target = match written_target.as_str() {
+            None => {
+                reasons.push("its target is not a string".to_owned());
+                None
+            }
+            Some(target) => match plain(target) {
+                Err(fault) => {
+                    reasons.push(format!("its target {fault}"));
+                    None
+                }
+                Ok(target) => match target_fault(&real_source, source, &target) {
+                    Some(fault) => {
+                        reasons.push(format!("its target {fault}"));
+                        None
+                    }
+                    None => Some(target),
+                },
+            },
+        };
+        match (path, target) {
+            (Some(path), Some(target)) if reasons.is_empty() => {
+                list.entries.push(Entry { path, target });
+            }
+            (path, _) => list.invalid.push(Invalid {
+                written_path,
+                written_target: match written_target {
+                    serde_json::Value::String(target) => target,
+                    other => other.to_string(),
+                },
+                path,
+                reasons,
+            }),
+        }
+    }
+    list
+}
+
+/// A path written in the list, made plain, with `..` taken as written, or why it can't be used
+/// as one inside its folder.
+fn plain(written: &str) -> Result<PathBuf, &'static str> {
+    if written.contains('\0') {
+        return Err("is not usable as a path");
+    }
     let mut path = PathBuf::new();
     for component in Path::new(written).components() {
         match component {
             Component::Normal(name) => path.push(name),
             Component::CurDir => {}
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
+            Component::ParentDir => {
+                if !path.pop() {
+                    return Err("leads outside its folder");
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => return Err("is absolute"),
         }
     }
-    (!path.as_os_str().is_empty()).then_some(path)
+    if path.as_os_str().is_empty() {
+        Err("is empty")
+    } else {
+        Ok(path)
+    }
+}
+
+/// Why a plain root path can't be used beside the list's other ones, or none. Case is ignored, as
+/// macOS disks do, so that a list is valid on every machine or on none.
+fn root_path_fault(
+    path: &Path,
+    earlier: &[PathBuf],
+    every: &[PathBuf],
+    fenced: &[Fenced],
+) -> Option<String> {
+    let path = folded_path(path);
+    for place in fenced {
+        if path.starts_with(folded_path(&place.path)) {
+            return Some(format!("lies inside {}", place.what));
+        }
+    }
+    if earlier.iter().any(|other| folded_path(other) == path) {
+        return Some("repeats another entry's".to_owned());
+    }
+    every
+        .iter()
+        .find(|other| {
+            let other = folded_path(other);
+            path != other && path.starts_with(&other)
+        })
+        .map(|other| {
+            format!(
+                "lies inside {}, another entry's",
+                printable(&other.to_string_lossy())
+            )
+        })
+}
+
+/// Why a plain target can't be linked to, or none.
+fn target_fault(real_source: &io::Result<PathBuf>, source: &Path, target: &Path) -> Option<String> {
+    let real_source = match real_source {
+        Ok(real_source) => real_source,
+        Err(error) => return Some(format!("can't be followed ({error})")),
+    };
+    let real = match resolved(&source.join(target)) {
+        Ok(real) => real,
+        Err(error) => return Some(format!("can't be followed ({error})")),
+    };
+    if !real.starts_with(real_source) {
+        return Some("leads outside the Source Repository".to_owned());
+    }
+    match real.try_exists() {
+        Ok(true) => None,
+        Ok(false) => Some("doesn't exist".to_owned()),
+        Err(error) => Some(format!("can't be followed ({error})")),
+    }
+}
+
+/// A JSON object's members in order, keeping repeated keys.
+struct Pairs(Vec<(String, serde_json::Value)>);
+
+impl<'de> serde::Deserialize<'de> for Pairs {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Members;
+        impl<'de> serde::de::Visitor<'de> for Members {
+            type Value = Pairs;
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("a JSON object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Pairs, A::Error> {
+                let mut pairs = Vec::new();
+                while let Some(pair) = map.next_entry()? {
+                    pairs.push(pair);
+                }
+                Ok(Pairs(pairs))
+            }
+        }
+        deserializer.deserialize_map(Members)
+    }
 }
 
 /// What is at an entry's path in the Workspace Root, which is canonical.
@@ -247,8 +432,8 @@ pub(crate) enum Searched {
 }
 
 /// The Leftovers in the Workspace Root, which is canonical, and in the real parent folders of the
-/// list's entries, by path; deeper folders aren't searched. A root path the list names is never a
-/// Leftover, compared ignoring case. Below a folder that can't be searched, nothing is.
+/// list's valid entries, by path; deeper folders aren't searched. A root path the list names is
+/// never a Leftover, compared ignoring case. Below a folder that can't be searched, nothing is.
 pub(crate) fn leftovers(root: &Path, source: &Path, list: &List) -> Vec<Searched> {
     let source = match std::fs::canonicalize(source) {
         Ok(source) => source,
@@ -335,6 +520,11 @@ fn search(
 /// A root path as it is compared: ignoring case, as macOS disks do.
 fn folded(path: &Path) -> String {
     path.to_string_lossy().to_lowercase()
+}
+
+/// A root path as it is compared, as a path, so that `a` holds `a/b` but not `ab`.
+fn folded_path(path: &Path) -> PathBuf {
+    PathBuf::from(folded(path))
 }
 
 /// Where a path leads, with every link followed; for a part that doesn't exist, as written. An
