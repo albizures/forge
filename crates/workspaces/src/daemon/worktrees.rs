@@ -1,21 +1,22 @@
 //! Creating, inspecting and listing Managed Worktrees. A create runs in the mutation lane: its
 //! row is committed before git runs, git runs outside every transaction, and the row then moves
 //! on with what git did. A create that did not finish is repaired by the next.
-use super::{Shared, select};
+use super::{
+    Shared,
+    projects::{present_repository, repository},
+    select,
+};
 use crate::{
     failure::{Failure, Word},
     ids::{Id, Kind},
     layout::{self, WorktreeKey},
     linked,
     paths::printable,
-    repositories, safety,
+    safety,
     store::{Begun, ProjectLink, Stored},
-    wire::{
-        workspace::Workspace,
-        worktree::{
-            CreateWorktree, HookSucceeded, ListWorktrees, SetupHook, ShowWorktree, State, Worktree,
-            WorktreeCreated, WorktreeList,
-        },
+    wire::worktree::{
+        CreateWorktree, HookSucceeded, ListWorktrees, SetupHook, ShowWorktree, State, Worktree,
+        WorktreeCreated, WorktreeList,
     },
 };
 use std::{
@@ -23,13 +24,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// What a missing Repository stops, as a refusal says.
+pub(super) const WORKTREE_CANNOT_BE_MADE: &str = "no Managed Worktree can be made from it";
+
 pub(super) fn create(
     shared: &Shared,
     request: &CreateWorktree,
 ) -> Result<WorktreeCreated, Failure> {
     let id = Id::parse(Kind::Worktree, &request.id)?;
     let project = select::project(shared, &request.scope, &request.project)?;
-    let repository = repository(&project)?;
+    let repository = repository(&project, WORKTREE_CANNOT_BE_MADE)?;
     linked::check_branch(&shared.git, &repository, &request.branch)?;
     if let Some(base) = &request.base {
         linked::check_base(base)?;
@@ -370,22 +374,6 @@ fn base_for_existing(branch: &str) -> Failure {
     )
 }
 
-/// The Project's Repository, refused if it is gone.
-pub(super) fn repository(project: &ProjectLink) -> Result<PathBuf, Failure> {
-    let path = repositories::absolute(&project.workspace.root, &project.repository);
-    if !repositories::is_present(Path::new(&path)) {
-        return Err(Failure::new(
-            Word::RepositoryMissing,
-            format!(
-                "the Repository of the Project {} is missing from {}, so no Managed Worktree can be made from it.",
-                project.id,
-                printable(&path)
-            ),
-        ));
-    }
-    Ok(PathBuf::from(path))
-}
-
 /// The Project has no Managed Worktree with this Worktree Id.
 pub(super) fn unknown(project: &ProjectLink, id: &Id) -> Failure {
     Failure::new(
@@ -393,12 +381,6 @@ pub(super) fn unknown(project: &ProjectLink, id: &Id) -> Failure {
         format!("the Project {} has no Managed Worktree {id}.", project.id),
     )
     .hint(project.worktree_list())
-}
-
-/// The Repository of a Project, if it is still there.
-pub(super) fn present_repository(workspace: &Workspace, relative: &str) -> Option<PathBuf> {
-    let path = PathBuf::from(repositories::absolute(&workspace.root, relative));
-    repositories::is_present(&path).then_some(path)
 }
 
 /// A Managed Worktree as its caller sees it, with its branch and safety assessed now. The
