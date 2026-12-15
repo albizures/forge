@@ -461,8 +461,8 @@ forge-workspaces root-link check --workspace factory --json
   changes the root under every session that runs there, so agents run it only when the user asks.
 - A link already at a Root Link's path counts as correct when it names the listed target, written
   relative or absolute. A link that only reaches the target through another link is in the way.
-- When anything below other than `root-link-missing` is found, `create` writes nothing at all, not
-  even parent folders, and refuses with `root-links-blocked`, naming every problem; run
+- When `in-the-way`, `parent-not-folder` or `cannot-inspect` is found, `create` writes nothing at
+  all, not even parent folders, and refuses with `root-links-blocked`, naming every problem; run
   `root-link check --json` for the list. There is no `--force`: move what is in the way yourself.
 - Files and folders the list doesn't name are kept and not mentioned.
 - If writing itself fails partway, `create` stops and says what it made and what it didn't; run it
@@ -475,7 +475,7 @@ forge-workspaces root-link check --workspace factory --json
 | `root-link-missing` | nothing at a Root Link's path |
 | `in-the-way` | a real file, a real folder, or a link to anything but the listed target at a Root Link's path |
 | `parent-not-folder` | a parent of a Root Link's path is a link or a file, not a real folder |
-| `cannot-inspect` | a folder above a Root Link's path can't be entered, so nothing below it is called missing; the message names it and gives the system's error |
+| `cannot-inspect` | a folder above a Root Link's path can't be entered, so nothing below it is called missing, or the Root Link's path itself can't be looked at; the message names it and gives the system's error |
 
 With `--json`, `check` answers `{"findings":[{"message":…,"path":…,"word":…}],"workspace":"factory"}`,
 where `path` is absolute, and `create` answers
@@ -544,7 +544,7 @@ The failure words are stable, and skills may test for them:
 | `no-source-repository` | 1 | no Project of the Workspace has a `root-links.json` at its Repository's top level |
 | `ambiguous-source-repository` | 1 | several Projects of the Workspace have a `root-links.json`, which it names |
 | `invalid-root-link-list` | 1 | the Root Link List can't be read, isn't valid JSON or isn't a JSON object |
-| `root-links-blocked` | 1 | `root-link create` found something in the way and wrote nothing; the message names every problem |
+| `root-links-blocked` | 1 | `root-link create` found a problem that stops it and wrote nothing; the message names every problem |
 | `daemon-unavailable` | 6 | no daemon could be reached, or it closed the connection before answering |
 | `version-mismatch` | 6 | the CLI and the daemon speak different protocols |
 | `storage-error` | 6 | the daemon could not use its database, such as on a full disk |

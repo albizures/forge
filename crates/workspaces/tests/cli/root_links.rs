@@ -347,8 +347,11 @@ fn the_commands_take_no_other_option() {
 #[test]
 fn a_create_that_fails_while_writing_says_what_was_made_and_a_rerun_finishes() {
     use std::os::unix::fs::PermissionsExt;
-    // Made in sorted order: AGENTS.md, then z/AGENTS.md in a folder that refuses writing.
-    let rooted = Rooted::new(r#"{"AGENTS.md": "AGENTS.md", "z/AGENTS.md": "AGENTS.md"}"#);
+    // Made in sorted order: AGENTS.md, n/AGENTS.md in a new folder, then z/AGENTS.md in a folder
+    // that refuses writing.
+    let rooted = Rooted::new(
+        r#"{"AGENTS.md": "AGENTS.md", "n/AGENTS.md": "AGENTS.md", "z/AGENTS.md": "AGENTS.md"}"#,
+    );
     rooted.target("AGENTS.md");
     let locked = rooted.root.join("z");
     fs::create_dir(&locked).unwrap();
@@ -368,6 +371,8 @@ fn a_create_that_fails_while_writing_says_what_was_made_and_a_rerun_finishes() {
         not_made.contains(arg(&locked.join("AGENTS.md"))),
         "{message}"
     );
+    let folders = format!("Folders made: {}.", arg(&rooted.root.join("n")));
+    assert!(made.contains(&folders), "{message}");
     assert!(rooted.root.join("AGENTS.md").is_symlink());
 
     fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
@@ -380,6 +385,13 @@ fn a_create_that_fails_while_writing_says_what_was_made_and_a_rerun_finishes() {
         rooted.json(&["root-link", "check"])["findings"],
         serde_json::json!([])
     );
+}
+
+/// The message of the first finding with this word.
+fn message_of(report: &Value, word: &str) -> String {
+    let found = report["findings"].as_array().unwrap();
+    let finding = found.iter().find(|finding| finding["word"] == word);
+    finding.unwrap()["message"].as_str().unwrap().to_owned()
 }
 
 /// The `(word, path)` pair of a finding about a path under the root.
@@ -526,15 +538,7 @@ fn a_parent_that_cant_be_entered_is_reported_and_nothing_below_it_is_called_miss
             found("root-link-missing", &rooted, "AGENTS.md"),
         ]
     );
-    let message = report["findings"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|finding| finding["word"] == "cannot-inspect")
-        .unwrap()["message"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let message = message_of(&report, "cannot-inspect");
     assert!(message.contains(arg(&locked)), "{message}");
     assert!(message.contains("Permission denied"), "{message}");
     let blocked_message = blocked(&rooted);

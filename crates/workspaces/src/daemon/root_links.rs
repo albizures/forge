@@ -37,11 +37,7 @@ pub(super) fn create(
     let listed = Listed::read(shared, &workspace)?;
     let inspected = listed.inspect();
     // Everything is checked before anything is written.
-    let blocking: Vec<Finding> = listed
-        .findings(&inspected)
-        .into_iter()
-        .filter(|finding| finding.word != Found::RootLinkMissing)
-        .collect();
+    let blocking = listed.findings(inspected.iter().filter(|(_, state)| state.blocks()));
     if !blocking.is_empty() {
         return Err(blocked(&workspace, &blocking));
     }
@@ -51,17 +47,29 @@ pub(super) fn create(
         .map(|(entry, _)| *entry)
         .collect();
     let mut made: Vec<String> = Vec::new();
+    let mut folders_made: Vec<PathBuf> = Vec::new();
     for (made_so_far, entry) in missing.iter().enumerate() {
-        if let Err(error) = root_links::make(&listed.root, &listed.source_relative, entry) {
+        let written = root_links::make(
+            &listed.root,
+            &listed.source_relative,
+            entry,
+            &mut folders_made,
+        );
+        if let Err(error) = written {
             let not_made: Vec<String> = missing[made_so_far..]
                 .iter()
                 .map(|entry| listed.printable_path(&entry.path))
                 .collect();
             let made_shown: Vec<String> = made.iter().map(|path| printable(path)).collect();
+            let folders_shown: Vec<String> = folders_made
+                .iter()
+                .map(|folder| listed.printable_path(folder))
+                .collect();
             return Err(Failure::refused(format!(
-                "writing {} failed ({error}). Made: {}. Not made: {}.",
+                "writing {} failed ({error}). Made: {}. Folders made: {}. Not made: {}.",
                 listed.printable_path(&entry.path),
                 listed_or_none(&made_shown),
+                listed_or_none(&folders_shown),
                 not_made.join(", "),
             ))
             .hint(suggest::in_workspace(
@@ -87,10 +95,10 @@ fn blocked(workspace: &Workspace, blocking: &[Finding]) -> Failure {
     Failure::new(
         Word::RootLinksBlocked,
         format!(
-            "nothing was made, because {} in the way of the Root Links of Workspace {}: {}",
+            "nothing was made, because of {} with the Root Links of Workspace {}: {}",
             match blocking.len() {
-                1 => "one thing is".to_owned(),
-                count => format!("{count} things are"),
+                1 => "one problem".to_owned(),
+                count => format!("{count} problems"),
             },
             workspace.id,
             named.join(" ")
@@ -143,7 +151,10 @@ impl Listed {
 
     /// A finding for each entry that isn't correct, without repeating one about a parent that
     /// several entries share.
-    fn findings(&self, inspected: &[(&Entry, State)]) -> Vec<Finding> {
+    fn findings<'a>(
+        &self,
+        inspected: impl IntoIterator<Item = &'a (&'a Entry, State)>,
+    ) -> Vec<Finding> {
         let mut findings: Vec<Finding> = Vec::new();
         for (entry, state) in inspected {
             let Some(finding) = self.finding(entry, state) else {
@@ -200,12 +211,12 @@ impl Listed {
                     ),
                 )
             }
-            State::CannotInspect { folder, error } => (
+            State::CannotInspect { path, error } => (
                 Found::CannotInspect,
-                folder,
+                path,
                 format!(
-                    "the folder {} can't be looked into ({}), so the Root Links in it can't be checked.",
-                    self.printable_path(folder),
+                    "{} can't be looked at ({}), so the Root Links at or below it can't be checked.",
+                    self.printable_path(path),
                     printable(error)
                 ),
             ),

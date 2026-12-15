@@ -33,9 +33,16 @@ pub(crate) enum State {
     InTheWay(InTheWay),
     /// A parent, relative to the root, that is no real folder.
     ParentNotFolder { parent: PathBuf, is: NotFolder },
-    /// A folder, relative to the root and empty for the root itself, that couldn't be looked
-    /// into, so nothing below it can be told missing.
-    CannotInspect { folder: PathBuf, error: String },
+    /// A path, relative to the root, that couldn't be looked at: a parent folder that can't be
+    /// entered, so nothing below it can be told missing, or the Root Link's path itself.
+    CannotInspect { path: PathBuf, error: String },
+}
+
+impl State {
+    /// Whether it stops `create` making any Root Link.
+    pub(crate) fn blocks(&self) -> bool {
+        !matches!(self, Self::Correct | Self::Missing)
+    }
 }
 
 /// What is at a Root Link's path in its place.
@@ -107,16 +114,15 @@ pub(crate) fn inspect(root: &Path, source: &Path, entry: &Entry) -> State {
         match root.join(parent).symlink_metadata() {
             Err(error) if error.kind() == ErrorKind::NotFound => return State::Missing,
             Err(error) => return cannot_inspect(above, &error),
-            Ok(metadata) if metadata.is_symlink() => {
-                return State::ParentNotFolder {
-                    parent: parent.to_owned(),
-                    is: NotFolder::Link,
+            Ok(metadata) if metadata.is_symlink() || !metadata.is_dir() => {
+                let is = if metadata.is_symlink() {
+                    NotFolder::Link
+                } else {
+                    NotFolder::File
                 };
-            }
-            Ok(metadata) if !metadata.is_dir() => {
                 return State::ParentNotFolder {
                     parent: parent.to_owned(),
-                    is: NotFolder::File,
+                    is,
                 };
             }
             Ok(_) => {}
@@ -130,9 +136,9 @@ pub(crate) fn inspect(root: &Path, source: &Path, entry: &Entry) -> State {
     let at = root.join(&entry.path);
     match at.symlink_metadata() {
         Err(error) if error.kind() == ErrorKind::NotFound => State::Missing,
-        Err(error) => cannot_inspect(above, &error),
+        Err(error) => cannot_inspect(&entry.path, &error),
         Ok(metadata) if metadata.is_symlink() => match std::fs::read_link(&at) {
-            Err(error) => cannot_inspect(above, &error),
+            Err(error) => cannot_inspect(&entry.path, &error),
             Ok(destination) => {
                 let leads_to = with_real_parent(&root.join(above).join(&destination));
                 if leads_to.is_some() && leads_to == with_real_parent(&source.join(&entry.target)) {
@@ -147,20 +153,27 @@ pub(crate) fn inspect(root: &Path, source: &Path, entry: &Entry) -> State {
     }
 }
 
-fn cannot_inspect(folder: &Path, error: &io::Error) -> State {
+fn cannot_inspect(path: &Path, error: &io::Error) -> State {
     State::CannotInspect {
-        folder: folder.to_owned(),
+        path: path.to_owned(),
         error: error.to_string(),
     }
 }
 
-/// Makes a missing Root Link, with its missing parent folders as real folders. Written relative
-/// to the folder it is in. `source` is relative to the Workspace Root.
-pub(crate) fn make(root: &Path, source: &Path, entry: &Entry) -> io::Result<()> {
+/// Makes a missing Root Link, with its missing parent folders as real folders, adding each folder
+/// it makes, relative to the root, to `folders_made`. Written relative to the folder it is in.
+/// `source` is relative to the Workspace Root.
+pub(crate) fn make(
+    root: &Path,
+    source: &Path,
+    entry: &Entry,
+    folders_made: &mut Vec<PathBuf>,
+) -> io::Result<()> {
     for parent in parents(&entry.path) {
         let folder = root.join(parent);
         if !folder.is_dir() {
             std::fs::create_dir(&folder)?;
+            folders_made.push(parent.to_owned());
         }
     }
     let destination = relative(parent_of(&entry.path), &source.join(&entry.target));
