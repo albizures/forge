@@ -5,7 +5,7 @@
 - [Skills](./skills/CONTEXT.md) — defines reusable agent workflows
 - [Records](./crates/records/CONTEXT.md) — tracks specs, tasks and other Records (`forge-records`)
 - [Broker](./crates/broker/CONTEXT.md) — carries Messages between registered Participants (`forge-broker`)
-- [Workspaces](./crates/workspaces/CONTEXT.md) — registers this machine's Workspace Roots, the Projects linked in them and their Managed Worktrees (`forge-workspaces`)
+- [Workspaces](./crates/workspaces/CONTEXT.md) — registers this machine's Workspace Roots, the Projects linked in them, their Managed Worktrees, and the Root Links each root holds to its Source Repository (`forge-workspaces`)
 - [Memory](./crates/memory/CONTEXT.md) — keeps provisional facts that agents learn, until they reach the docs (`forge-memory`)
 - [Forgeup](./crates/forgeup/CONTEXT.md) — the Forge family as a whole: Tools, the Tool Manager and Profiles
 - [Crew](./crates/crew/CONTEXT.md) — starts and stops coding agents in a Place on request and issues their Identity Tokens (`forge-crew`)

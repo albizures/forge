@@ -450,8 +450,10 @@ forge-workspaces root-link check --workspace factory --json
   option.
 - The Source Repository is the Repository of the one Project of the Workspace whose top level holds
   `root-links.json`. With none the commands are refused with `no-source-repository`, with several
-  with `ambiguous-source-repository`, which names them, and when that Repository is gone with
-  `repository-missing`.
+  with `ambiguous-source-repository`, which names them, and when that Repository holds the list
+  but is no longer a git repository with `repository-missing`. A Repository whose folder is gone
+  can't be told to hold the list, so it gives `no-source-repository`, whose message names the
+  Projects whose Repositories are missing.
 - A list that can't be read, isn't valid JSON or isn't a JSON object is refused with
   `invalid-root-link-list`.
 - An entry that can never be made is reported as `invalid-entry`, with its reasons in its

@@ -32,7 +32,8 @@ pub(crate) struct RootLinksCreated {
     /// The Root Links it made, by absolute path, in the order it made them.
     pub(crate) made: Vec<String>,
     /// The Leftovers it saw and kept, as `leftover` findings, and a `cannot-inspect` finding for
-    /// each folder it couldn't search for them; by path.
+    /// each folder it couldn't search for them, each unlisted link it couldn't follow, or the
+    /// Source Repository when its real path can't be found; by path.
     pub(crate) leftovers: Vec<Finding>,
 }
 
@@ -67,7 +68,7 @@ pub(crate) enum Found {
     InvalidEntry,
     /// A link the Root Link List doesn't name leads into the Source Repository.
     Leftover,
-    /// A Tracked Link leads to nothing.
+    /// A Tracked Link leads to nothing, or round a loop of links.
     TrackedLinkBroken,
     /// A Tracked Link leads outside the Source Repository at some step.
     TrackedLinkOutside,
