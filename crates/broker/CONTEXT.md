@@ -11,7 +11,7 @@ Anything registered with the broker under a **Name**, with an **Inbox**: a codin
 _Avoid_: agent, member, user, bot
 
 **Session**:
-One Claude Code or Pi conversation through which a **Participant** acts. A Participant may have several Sessions over time, from either vendor, but at most one current Session; a Session acts as at most one Participant at a time. A Participant bound to a **Principal** is recognised by its **Identity Token**, whatever Session presents it.
+One Claude Code or Pi conversation through which a **Participant** acts. A Participant may have several Sessions over time, from either vendor; a Session acts as at most one Participant at a time. A Participant bound to a **Principal** is recognised by its **Identity Token**, whatever Session presents it, and may have several Sessions at once; any other has at most one current Session.
 _Avoid_: participant, assignment session
 
 **Name**:
@@ -67,6 +67,14 @@ _Avoid_: cursor, delivered, acknowledged
 **Inbox**:
 A **Participant's** view of its unread **Messages**, the **Requests** it has yet to answer, and its own Requests still awaiting a **Reply**.
 _Avoid_: mailbox, queue
+
+**Notice**:
+What a **Session** is told, unasked, when **Messages** for its **Participant** are waiting: who sent each, in which **Conversation**, and whether it is a **Request** or a **Reply**, never its **Body**. A Session is given Notice of a Message once, and that neither reads the Message nor changes the **Inbox**.
+_Avoid_: nudge, notification, alert, announcement, wake
+
+**Notice Position**:
+How far into a **Conversation** a **Session** has been given Notice of its **Participant's** **Messages**. It only moves forward, is separate from the **Read Position**, and starts afresh with each new Session.
+_Avoid_: cursor, announced, seen
 
 ### Calls
 
