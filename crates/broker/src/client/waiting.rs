@@ -4,10 +4,8 @@ use crate::{
     failure::Failure,
     wire::wait::{Event, Wait, Waited},
 };
-use http_body_util::BodyExt;
-use hyper::body::Bytes;
 use std::time::Duration;
-use tokio::time::{Instant, timeout_at};
+use tokio::time::Instant;
 
 impl Client {
     /// Waits for this long, again and again if daemons come and go meanwhile.
@@ -19,7 +17,9 @@ impl Client {
             loop {
                 let reason = match self.wait_once(&mut wait, deadline, &mut heard).await {
                     Ok(returned) => return returned,
-                    Err(Attempt::Definite(failure)) => return Err(failure),
+                    Err(Attempt::Definite(failure) | Attempt::Older(failure)) => {
+                        return Err(failure);
+                    }
                     Err(Attempt::Foreign) => {
                         return Err(unavailable("what answered is not a broker daemon."));
                     }
@@ -53,49 +53,24 @@ impl Client {
         wait.milliseconds = u64::try_from(left.as_millis()).unwrap_or(u64::MAX);
         let body = serde_json::to_vec(&wait)
             .map_err(|error| Attempt::Definite(unavailable(&error.to_string())))?;
-        let mut connection = self.connect(Wait::PATH, Bytes::from(body)).await?;
         let silence = self.limits.silence;
-        let response = timeout_at(*heard + silence, connection.response())
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .ok_or(Attempt::Lost)?;
-        self.check_protocol(response.headers())?;
-        if !response.status().is_success() {
-            // Refused before the wait began, as the token layer refuses: a failure, not events.
-            let body = timeout_at(*heard + silence, response.into_body().collect())
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .ok_or(Attempt::Lost)?;
-            return serde_json::from_slice(&body.to_bytes())
-                .map(Err)
-                .map_err(|_| Attempt::Foreign);
-        }
-        let mut events = response.into_body();
-        let mut unfinished = Vec::new();
+        let mut events = match self.events(Wait::PATH, body, *heard + silence).await? {
+            Ok(events) => events,
+            Err(refused) => return Ok(Err(refused)),
+        };
         let mut told = false;
         loop {
-            let frame = timeout_at(*heard + silence, events.frame())
-                .await
-                .map_err(|_| Attempt::Lost)?;
-            let Some(Ok(frame)) = frame else {
+            let event = events.next(*heard + silence).await;
+            if told && matches!(event, Err(Attempt::Lost)) {
                 // Until now it was there.
-                if told {
-                    *heard = Instant::now();
-                }
-                return Err(Attempt::Lost);
-            };
-            unfinished.extend_from_slice(frame.data_ref().unwrap_or(&Bytes::new()));
-            while let Some(end) = unfinished.iter().position(|byte| *byte == b'\n') {
-                let line: Vec<u8> = unfinished.drain(..=end).collect();
-                match serde_json::from_slice(&line).map_err(|_| Attempt::Foreign)? {
-                    Event::Waiting { participant } => wait.participant = Some(participant),
-                    Event::Returned(result) => return Ok(result),
-                }
                 *heard = Instant::now();
-                told = true;
             }
+            match event? {
+                Event::Waiting { participant } => wait.participant = Some(participant),
+                Event::Returned(result) => return Ok(result),
+            }
+            *heard = Instant::now();
+            told = true;
         }
     }
 }

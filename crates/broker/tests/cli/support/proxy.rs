@@ -10,11 +10,13 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
     thread,
+    time::{Duration, Instant},
 };
 
-/// How many answers the proxy lost, or is yet to lose.
+/// What passed through the proxy.
 pub struct Proxy {
     requests: Arc<AtomicUsize>,
+    listening: Arc<AtomicUsize>,
 }
 
 impl Proxy {
@@ -36,15 +38,41 @@ impl Proxy {
         let listener = UnixListener::bind(socket).unwrap();
         let requests = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&requests);
+        let listening = Arc::new(AtomicUsize::new(0));
+        let signs = Arc::clone(&listening);
         thread::spawn(move || {
             for client in listener.incoming() {
                 let Ok(client) = client else { return };
                 let before = counter.fetch_add(1, Ordering::SeqCst);
                 let daemon = daemon(before);
-                thread::spawn(move || pass(client, &daemon, before < lose));
+                let signs = Arc::clone(&signs);
+                thread::spawn(move || pass(client, &daemon, before < lose, &signs));
             }
         });
-        Self { requests }
+        Self {
+            requests,
+            listening,
+        }
+    }
+
+    /// Returns once this many requests came.
+    #[track_caller]
+    pub fn until_requests(&self, expected: usize) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while self.requests() < expected {
+            assert!(Instant::now() < deadline, "not {expected} requests came");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Returns once the daemon has said to this many `notices --wait` that it listens for them.
+    #[track_caller]
+    pub fn until_listening(&self, expected: usize) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while self.listening.load(Ordering::SeqCst) < expected {
+            assert!(Instant::now() < deadline, "not {expected} are listening");
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// How many requests came.
@@ -54,7 +82,7 @@ impl Proxy {
 }
 
 /// The CLI opens a connection for each request, so one answer is all there is to pass.
-fn pass(mut client: UnixStream, daemon: &Path, lose: bool) {
+fn pass(mut client: UnixStream, daemon: &Path, lose: bool, listening: &AtomicUsize) {
     let Ok(mut daemon) = UnixStream::connect(daemon) else {
         return;
     };
@@ -66,11 +94,17 @@ fn pass(mut client: UnixStream, daemon: &Path, lose: bool) {
         let _ = to_daemon.shutdown(Shutdown::Write);
     });
     let mut buffer = [0; 16 * 1024];
+    let mut listens = false;
     loop {
         // The daemon answers after its commit, so a lost answer is to something done.
         let read = daemon.read(&mut buffer).unwrap_or(0);
         if read == 0 || lose || client.write_all(&buffer[..read]).is_err() {
             break;
+        }
+        let sign = b"\"listening\"";
+        if !listens && buffer[..read].windows(sign.len()).any(|part| part == sign) {
+            listens = true;
+            listening.fetch_add(1, Ordering::SeqCst);
         }
     }
     // Fails only if the client has already closed.

@@ -6,16 +6,16 @@ use crate::{
     clock,
     failure::{Failure, Word},
     identity::{Reader, Session},
-    store::Standing,
+    store::{Standing, Store},
     wire::{
         Operation,
-        notices::{MarkNoticed, Notices},
+        notices::{Listen, MarkNoticed, Notices, StopListening, Told},
     },
 };
 use axum::{
     Router,
     extract::{Request, State},
-    http::{Method, header::AUTHORIZATION},
+    http::{HeaderMap, HeaderValue, Method, header::AUTHORIZATION},
     middleware::{self, Next},
     response::{IntoResponse, Response},
 };
@@ -68,13 +68,7 @@ async fn check(State(gate): State<Gate>, mut request: Request, next: Next) -> Re
             }
         };
     };
-    let token = header
-        .to_str()
-        .ok()
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .map(str::trim)
-        .unwrap_or_default()
-        .to_owned();
+    let token = bearer_token(&header);
     let seen = is_agents_doing(request.uri().path());
     let principal = match accept(&gate.shared, token, seen).await {
         Ok(principal) => principal,
@@ -99,7 +93,27 @@ pub(super) async fn not_for_token_holders(request: Request, next: Next) -> Respo
 /// Whether the agent itself asks for this, so that its Participant counts as seen. A harness adapter
 /// asks for Notices, whether or not the agent does anything.
 fn is_agents_doing(path: &str) -> bool {
-    !matches!(path, Notices::PATH | MarkNoticed::PATH)
+    !matches!(
+        path,
+        Notices::PATH | MarkNoticed::PATH | Listen::PATH | StopListening::PATH
+    )
+}
+
+/// The token in an `Authorization` header, or nothing, which is no token either.
+fn bearer_token(header: &HeaderValue) -> String {
+    header
+        .to_str()
+        .ok()
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// The token that a request was accepted with, for what goes on for so long that it may be refused
+/// meanwhile.
+pub(super) fn sent(headers: &HeaderMap) -> Option<String> {
+    headers.get(AUTHORIZATION).map(bearer_token)
 }
 
 /// Checks a token, and its Principal's standing, and records that its Participant was seen if this
@@ -107,38 +121,42 @@ fn is_agents_doing(path: &str) -> bool {
 async fn accept(shared: &Arc<Shared>, token: String, seen: bool) -> Result<Principal, Failure> {
     shared
         .on_store(move |store| {
-            let trusted = store.trusted_keys()?;
-            let checked = match forge_identity::check(&token, &trusted, SystemTime::now()) {
-                Ok(checked) => checked,
-                Err(refusal) => {
-                    let kid = forge_identity::untrusted_key_id(&token);
-                    tracing::warn!(reason = %refusal, kid, "refused an Identity Token");
-                    return Err(token_refused(&refusal.to_string()));
-                }
-            };
-            let (principal, kid) = (checked.principal, checked.key_id.to_string());
-            match store.standing(&principal)? {
-                Standing::Blocked => {
-                    tracing::warn!(reason = "Blocked", kid, principal = %principal, "refused an Identity Token");
-                    Err(token_refused("its Principal is Blocked"))
-                }
-                Standing::Retired { name, at } => {
-                    tracing::warn!(reason = "Retired", kid, principal = %principal, "refused an Identity Token");
-                    Err(Failure::new(
-                        Word::ParticipantRetired,
-                        format!("{name} was Retired at {}.", clock::local(at)),
-                    )
-                    .next("stop using the broker and tell your user."))
-                }
-                Standing::Usable => {
-                    if seen {
-                        store.token_seen(&principal, clock::now()?)?;
-                    }
-                    Ok(principal)
-                }
+            let principal = check_token(store, &token)?;
+            if seen {
+                store.token_seen(&principal, clock::now()?)?;
             }
+            Ok(principal)
         })
         .await
+}
+
+/// Checks a token, and its Principal's standing. Records nothing.
+pub(super) fn check_token(store: &Store, token: &str) -> Result<Principal, Failure> {
+    let trusted = store.trusted_keys()?;
+    let checked = match forge_identity::check(token, &trusted, SystemTime::now()) {
+        Ok(checked) => checked,
+        Err(refusal) => {
+            let kid = forge_identity::untrusted_key_id(token);
+            tracing::warn!(reason = %refusal, kid, "refused an Identity Token");
+            return Err(token_refused(&refusal.to_string()));
+        }
+    };
+    let (principal, kid) = (checked.principal, checked.key_id.to_string());
+    match store.standing(&principal)? {
+        Standing::Blocked => {
+            tracing::warn!(reason = "Blocked", kid, principal = %principal, "refused an Identity Token");
+            Err(token_refused("its Principal is Blocked"))
+        }
+        Standing::Retired { name, at } => {
+            tracing::warn!(reason = "Retired", kid, principal = %principal, "refused an Identity Token");
+            Err(Failure::new(
+                Word::ParticipantRetired,
+                format!("{name} was Retired at {}.", clock::local(at)),
+            )
+            .next("stop using the broker and tell your user."))
+        }
+        Standing::Usable => Ok(principal),
+    }
 }
 
 /// The Session a request acts through: the one of its token's holder, or the one its body names.
@@ -163,13 +181,9 @@ pub(super) fn session(
 /// Whose Notices a request is for: the Session its caller acts through, and the vendor's Session
 /// that is told. Without a token they are one. With one, the token alone says who the caller is, and
 /// the Session beside it only picks among that Participant's own Notice Positions.
-pub(super) fn told(
-    bearer: Option<&Bearer>,
-    named: Option<&Session>,
-    beside_token: Option<&Session>,
-) -> Result<(Session, Session), Failure> {
-    let acting = session(bearer, named)?;
-    let told = match (bearer, beside_token) {
+pub(super) fn told(bearer: Option<&Bearer>, told: &Told) -> Result<(Session, Session), Failure> {
+    let acting = session(bearer, told.session.as_ref())?;
+    let told = match (bearer, &told.beside_token) {
         (Some(_), Some(told)) => told.clone(),
         (Some(_), None) => {
             return Err(Failure::refused(

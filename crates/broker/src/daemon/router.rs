@@ -9,12 +9,12 @@ use crate::{
     build::Build,
     clock,
     failure::{Failure, Word},
-    issuers,
+    issuers, listeners,
     name::Name,
     wire::{
         self, COMMIT_HEADER, Operation, PROTOCOL_HEADER,
         block::{BlockAdd, BlockList, BlockRemove},
-        notices::{MarkNoticed, Notices},
+        notices::{Listen, MarkNoticed, Notices, StopListening},
         retire::Retire,
         status::{DaemonStatus, Status},
         trust::{TrustAdd, TrustList, TrustRemove},
@@ -72,25 +72,43 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
         shared.store.inbox(&session)
     });
     let routes = add_as(routes, |shared, request: &Notices, bearer| {
-        let (acting, told) = tokens::told(
-            bearer,
-            request.session.as_ref(),
-            request.beside_token.as_ref(),
-        )?;
+        let (acting, told) = tokens::told(bearer, &request.told)?;
+        let caller = listeners::Caller::new(&acting, &told);
+        // Before it looks, so that the older one gives no Notice of the same.
+        shared.listeners.end(caller, request.begun);
         shared.store.notices(&acting, &told)
     });
+    let routes = add_as(routes, |shared, request: &StopListening, bearer| {
+        let (acting, told) = tokens::told(bearer, &request.told)?;
+        let caller = listeners::Caller::new(&acting, &told);
+        shared.listeners.end(caller, request.begun);
+        Ok(())
+    });
     let routes = add_as(routes, |shared, request: &MarkNoticed, bearer| {
-        let (acting, told) = tokens::told(
-            bearer,
-            request.session.as_ref(),
-            request.beside_token.as_ref(),
-        )?;
+        let (acting, told) = tokens::told(bearer, &request.told)?;
         shared.store.mark_noticed(request, &acting, &told)
     });
     let routes = trust(routes);
     let routes = retire(routes);
     let routes = block(routes);
     let shared = Arc::clone(&waiting.shared);
+    let listening = waiting.clone();
+    let routes = routes.route(
+        Listen::PATH,
+        post(
+            move |bearer: Option<Extension<Bearer>>,
+                  headers: HeaderMap,
+                  Json(request): Json<Listen>| async move {
+                let bearer = bearer.map(|Extension(bearer)| bearer);
+                match tokens::told(bearer.as_ref(), &request.told) {
+                    Ok((acting, told)) => {
+                        listening.listen(request, acting, told, tokens::sent(&headers))
+                    }
+                    Err(failure) => Refusal(failure).into_response(),
+                }
+            },
+        ),
+    );
     let routes = routes.route(
         Wait::PATH,
         post(

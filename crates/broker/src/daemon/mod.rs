@@ -2,7 +2,9 @@
 //! nothing that no command asks for.
 mod config;
 mod directory;
+mod events;
 mod listener;
+mod listening;
 pub(crate) mod log;
 mod peer;
 mod router;
@@ -14,6 +16,7 @@ use crate::{
     clock,
     failure::{Failure, Word},
     limits::Limits,
+    listeners::Listeners,
     paths::{RESTRICTED_SOCKET, SOCKET},
     store::Store,
     waits::Waits,
@@ -66,6 +69,7 @@ const UNFINISHED: &str = "the daemon failed while doing this.";
 struct Shared {
     store: Store,
     waits: Arc<Waits>,
+    listeners: Arc<Listeners>,
     /// Whether the Restricted Socket is on, which needs a trusted Issuer.
     restricted: bool,
 }
@@ -153,6 +157,7 @@ impl Daemon {
         let shared = Arc::new(Shared {
             store,
             waits: Arc::default(),
+            listeners: Arc::default(),
             restricted: config.restricted,
         });
         let waiting = Waiting {

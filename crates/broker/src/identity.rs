@@ -49,7 +49,7 @@ impl From<Vendor> for SessionKind {
 
 /// Whose a Session is: a vendor's, or that of an Identity Token's holder, whose one Session has
 /// its Principal for an ID.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum SessionKind {
     Claude,
@@ -84,7 +84,7 @@ impl SessionKind {
 }
 
 /// A vendor's own identifier of one of its sessions.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(try_from = "String")]
 pub(crate) struct SessionId(String);
 

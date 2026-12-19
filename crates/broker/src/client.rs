@@ -1,4 +1,6 @@
 //! The CLI's side of the socket.
+mod events;
+mod listening;
 mod waiting;
 
 use crate::{
@@ -42,6 +44,8 @@ enum Attempt {
     Silent,
     /// Something answered that cannot be a broker.
     Foreign,
+    /// It speaks an older protocol, so that one of this build's may yet take its place.
+    Older(Failure),
     /// Definite, and not worth another attempt.
     Definite(Failure),
 }
@@ -107,7 +111,7 @@ impl Client {
             let reason = match self.attempt::<O>(body.clone()).await {
                 Ok(Err(failure)) if lost && failure.word.is_of_one_attempt() => break failure,
                 Ok(result) => return result,
-                Err(Attempt::Definite(failure)) => break failure,
+                Err(Attempt::Definite(failure) | Attempt::Older(failure)) => break failure,
                 Err(Attempt::Foreign) => {
                     lost = true;
                     break unavailable("what answered is not a broker daemon.");
@@ -222,13 +226,12 @@ impl Client {
             self.build.short_commit(),
             paths::printable(build::short(header(COMMIT_HEADER).unwrap_or("unknown"))),
         );
-        Err(Attempt::Definite(
-            Failure::new(Word::VersionMismatch, message).next(if ours > theirs {
-                "tell your user to restart the daemon."
-            } else {
-                "run the command again."
-            }),
-        ))
+        let failure = Failure::new(Word::VersionMismatch, message);
+        Err(if ours > theirs {
+            Attempt::Older(failure.next("tell your user to restart the daemon."))
+        } else {
+            Attempt::Definite(failure.next("run the command again."))
+        })
     }
 }
 

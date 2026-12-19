@@ -325,6 +325,7 @@ impl Caller {
                 env: self.env.clone(),
                 directory: Some(self.directory.clone()),
                 stdin: Box::new(Cursor::new(input.to_owned())),
+                output: None,
                 limits,
                 build,
             },

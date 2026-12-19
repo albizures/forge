@@ -11,7 +11,10 @@ pub struct Limits {
     pub answer: Duration,
     /// How long `wait` goes on with no word from a daemon.
     pub silence: Duration,
-    /// How often the daemon tells a pending wait that it is still there.
+    /// How long `notices --wait` pauses before it asks for a daemon again. It does so without end,
+    /// so more rarely than a command that gives up.
+    pub again: Duration,
+    /// How often the daemon tells a pending wait, or `notices --wait`, that it is still there.
     pub sign: Duration,
     /// How long the daemon waits for a database that something else has locked.
     pub database: Duration,
@@ -25,6 +28,7 @@ impl Default for Limits {
             unavailable: Duration::from_secs(5),
             answer: Duration::from_secs(15),
             silence: Duration::from_secs(30),
+            again: Duration::from_secs(3),
             sign: Duration::from_secs(10),
             database: Duration::from_secs(5),
             drain: Duration::from_secs(1),

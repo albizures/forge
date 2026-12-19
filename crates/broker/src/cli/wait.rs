@@ -29,13 +29,13 @@ pub(super) struct Args {
 
 /// How long to wait, in the words of the caller.
 #[derive(Clone)]
-struct Timeout {
+pub(super) struct Timeout {
     text: String,
-    time: Duration,
+    pub(super) time: Duration,
 }
 
 impl Timeout {
-    fn parse(text: &str) -> Result<Self, &'static str> {
+    pub(super) fn parse(text: &str) -> Result<Self, &'static str> {
         let (number, unit) = [("s", 1), ("m", 60), ("h", 60 * 60)]
             .into_iter()
             .find_map(|(unit, seconds)| Some((text.strip_suffix(unit)?, seconds)))

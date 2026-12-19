@@ -386,9 +386,9 @@ fn a_session_beside_a_token_travels_in_its_own_field() {
         post(socket, &request)
     };
     let session = r#"{"vendor":"claude","id":"session-of-parent"}"#;
-    let identity = format!(r#"{{"session":{session}}}"#);
-    let beside = format!(r#"{{"beside_token":{session}}}"#);
-    let both = format!(r#"{{"session":{session},"beside_token":{session}}}"#);
+    let identity = format!(r#"{{"session":{session},"begun":1}}"#);
+    let beside = format!(r#"{{"beside_token":{session},"begun":1}}"#);
+    let both = format!(r#"{{"session":{session},"beside_token":{session},"begun":1}}"#);
     for socket in [world.restricted_socket(), world.socket()] {
         for body in [&identity, &both] {
             let answer = ask(&socket, Some(&token), body);
@@ -398,7 +398,7 @@ fn a_session_beside_a_token_travels_in_its_own_field() {
                 "{answer}"
             );
         }
-        let answer = ask(&socket, Some(&token), "{}");
+        let answer = ask(&socket, Some(&token), r#"{"begun":1}"#);
         assert!(answer.starts_with("HTTP/1.1 422 "), "{answer}");
         let answer = ask(&socket, Some(&token), &beside);
         assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");

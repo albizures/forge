@@ -83,6 +83,8 @@ forge-broker read c4 --from 20 --operator
 
 ```sh
 forge-broker notices --session claude:0b5c1f9e-7a52-4c0e-9d0c-2f1f6d1f8a11
+forge-broker notices --session claude:0b5c1f9e-7a52-4c0e-9d0c-2f1f6d1f8a11 --wait
+forge-broker notices --session claude:0b5c1f9e-7a52-4c0e-9d0c-2f1f6d1f8a11 --stop
 ```
 
 - This is for harness adapters, which hand what it prints to the session they run in. Agents use
@@ -90,6 +92,14 @@ forge-broker notices --session claude:0b5c1f9e-7a52-4c0e-9d0c-2f1f6d1f8a11
 - It prints who wrote, where and of what kind, never a Body, and exits 0. It exits 3, printing
   nothing, when there is nothing that this session was not told of yet. It marks nothing read, and
   does not count as the Participant being seen.
+- `--wait` blocks until a Notice is due, for as long as that takes or until `--timeout` is over, and
+  then also exits 3. It goes on while the session is not registered, and while the daemon is stopped
+  or older than the command. It ends with exit 4, printing nothing, when a newer call for the same
+  session, with or without `--wait`, takes its place; with exit 5 when its Identity Token is refused;
+  with exit 6 when the daemon is newer and speaks another protocol; and when nobody holds the other
+  end of its output any more.
+- `--stop` ends the session's blocked `--wait`, if there is one, and exits 0, printing nothing.
+- A pending `notices --wait` is no `wait`: others do not see the Participant as waiting.
 - `--session` takes `claude:<id>` or `pi:<id>`. Beside an Identity Token, which says who the caller
   is, it only says which of that Participant's sessions is told.
 

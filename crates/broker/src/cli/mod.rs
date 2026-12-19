@@ -29,6 +29,7 @@ use std::{
     collections::BTreeMap,
     ffi::OsString,
     io::{self, Read, Write},
+    os::fd::OwnedFd,
     path::PathBuf,
 };
 
@@ -42,6 +43,9 @@ pub struct Invocation {
     pub directory: Option<PathBuf>,
     /// Where a command's text comes from, unless it names a file.
     pub stdin: Box<dyn Read>,
+    /// The file that standard output is, if it is one of the process's own, to see when nobody reads
+    /// it any more.
+    pub output: Option<OwnedFd>,
     /// Time limits. The binary always uses the defaults.
     pub limits: Limits,
     /// Which broker to be. The binary is always its own build.
@@ -82,6 +86,9 @@ enum Command {
     /// instead. An agent that runs this uses up its own Notices.
     ///
     /// Prints the Notice that is due and exits 0, or prints nothing and exits 3. Marks nothing read.
+    /// With --wait it blocks until one is due, also while the session is not registered or no daemon
+    /// runs. It prints nothing and exits 3 after --timeout, and 4 if a newer call for the session, or
+    /// one with --stop, ends it.
     Notices(notices::Args),
     /// List Participants
     Participants(participants::Args),
@@ -126,6 +133,7 @@ struct Caller<'a> {
     env: &'a Env,
     directory: Option<PathBuf>,
     stdin: Box<dyn Read>,
+    output: Option<OwnedFd>,
     limits: Limits,
     build: &'a Build,
     stdout: &'a mut dyn Write,
@@ -157,6 +165,7 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
         env,
         directory,
         stdin,
+        output,
         limits,
         build,
     } = invocation;
@@ -166,6 +175,7 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
                 env: &env,
                 directory,
                 stdin,
+                output,
                 limits,
                 build: &build,
                 stdout: &mut *stdout,
