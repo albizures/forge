@@ -9,6 +9,7 @@ use crate::{
     build::Build,
     clock,
     failure::{Failure, Word},
+    identity::Reader,
     issuers, listeners,
     name::Name,
     wire::{
@@ -54,8 +55,10 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
         },
     );
     let routes = add_as(routes, |shared, request: &wire::send::Send, bearer| {
-        let session = tokens::session(bearer, request.session.as_ref())?;
-        shared.store.send(request, &session, &shared.attending())
+        let session = tokens::session(bearer, request.told.session.as_ref())?;
+        let asking = tokens::asking(bearer, &session, request.told.beside_token.as_ref())?;
+        let answer = shared.store.send(request, &session, &shared.attending())?;
+        Ok(shared.hinted(asking.as_ref(), answer))
     });
     let routes = add_as(routes, |shared, request: &wire::reply::Reply, bearer| {
         let session = tokens::session(bearer, request.session.as_ref())?;
@@ -63,15 +66,24 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
     });
     let routes = add_as(routes, |shared, request: &wire::read::Read, bearer| {
         let reader = tokens::reader(bearer, request.reader.as_ref())?;
-        shared.store.messages(&request.what, &reader)
+        let asking = match &reader {
+            Reader::Session(session) => {
+                tokens::asking(bearer, session, request.beside_token.as_ref())?
+            }
+            Reader::Operator => None,
+        };
+        let answer = shared.store.messages(&request.what, &reader)?;
+        Ok(shared.hinted(asking.as_ref(), answer))
     });
     let routes = add_as(routes, |shared, request: &wire::read::MarkRead, bearer| {
         let session = tokens::session(bearer, request.session.as_ref())?;
         shared.store.mark_read(request, &session)
     });
     let routes = add_as(routes, |shared, request: &wire::inbox::Inbox, bearer| {
-        let session = tokens::session(bearer, request.session.as_ref())?;
-        shared.store.inbox(&session)
+        let session = tokens::session(bearer, request.told.session.as_ref())?;
+        let asking = tokens::asking(bearer, &session, request.told.beside_token.as_ref())?;
+        let answer = shared.store.inbox(&session)?;
+        Ok(shared.hinted(asking.as_ref(), answer))
     });
     let routes = notices(routes);
     let routes = trust(routes);

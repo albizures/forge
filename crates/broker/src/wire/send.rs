@@ -1,8 +1,7 @@
-use super::Operation;
+use super::{Hinted, Operation, notices::Told};
 use crate::{
     body::Body,
     call::Kind,
-    identity::Session,
     reference::{ConversationRef, MessageRef},
 };
 use serde::{Deserialize, Serialize};
@@ -11,9 +10,8 @@ use serde::{Deserialize, Serialize};
 pub(crate) struct Send {
     /// The Message's UUID, the same on every attempt.
     pub(crate) id: String,
-    /// The caller's Session, unless it holds an Identity Token, which says who it is instead.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) session: Option<Session>,
+    #[serde(flatten)]
+    pub(crate) told: Told,
     pub(crate) target: Target,
     /// Whether it asks for a Reply.
     pub(crate) request: bool,
@@ -70,7 +68,7 @@ impl Send {
 
 impl Operation for Send {
     const PATH: &'static str = "/send";
-    type Answer = Sent;
+    type Answer = Hinted<Sent>;
 
     fn check_if_lost(&self) -> Option<String> {
         Some(super::check_if_stored(&self.id, "sending"))

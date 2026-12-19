@@ -13,7 +13,7 @@ pub(crate) mod status;
 pub(crate) mod trust;
 pub(crate) mod wait;
 
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 /// Headers on every request and every answer. They must keep their meaning in every protocol.
 pub(crate) const PROTOCOL_HEADER: &str = "x-broker-protocol";
@@ -28,6 +28,14 @@ pub(crate) trait Operation: Serialize + DeserializeOwned {
     fn check_if_lost(&self) -> Option<String> {
         None
     }
+}
+
+/// An answer, with what the caller's hints about `wait` depend on.
+#[derive(Deserialize, Serialize)]
+pub(crate) struct Hinted<T> {
+    /// Whether the Session that asked takes Notices. Others on its token may.
+    pub(crate) takes_notices: bool,
+    pub(crate) answer: T,
 }
 
 /// How a sender that was not told finds out whether its Message was stored.

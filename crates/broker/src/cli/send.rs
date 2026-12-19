@@ -5,7 +5,11 @@ use crate::{
     identity::Session,
     ids,
     reference::{ConversationRef, Reference},
-    wire::send::{Attention, Send, Target},
+    wire::{
+        Hinted,
+        notices::Told,
+        send::{Attention, Send, Target},
+    },
 };
 use std::io::{self, Write};
 
@@ -23,8 +27,8 @@ pub(super) struct Args {
 }
 
 pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
-    let session = Session::unless_token(caller.env)?;
-    let vendor = Session::kind(session.as_ref());
+    let told = Told::from_env(caller.env)?;
+    let vendor = Session::kind(told.session.as_ref());
     let target = match Reference::find(&args.to) {
         Some(Reference::Conversation(conversation)) => Target::Conversation(conversation),
         Some(Reference::Message(message)) => {
@@ -37,9 +41,12 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         None => Target::Name(args.to),
     };
     let body = args.text.read(body::BODY, caller)?;
-    let sent = caller.client()?.call(&Send {
+    let Hinted {
+        takes_notices,
+        answer: sent,
+    } = caller.client()?.call(&Send {
         id: ids::make()?,
-        session,
+        told,
         target,
         request: args.request,
         body,
@@ -72,11 +79,14 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         ));
     }
     if args.request && sent.attention != Attention::NoSession {
-        next.push(wait::long(
-            vendor,
-            &sent.message.to_string(),
-            wait::SUGGESTED,
-        ));
+        let wait = wait::long(vendor, &sent.message.to_string(), wait::SUGGESTED);
+        next.push(if takes_notices {
+            format!(
+                "nothing to wait for; you will be given Notice of the Reply. To hear also if none comes: {wait}"
+            )
+        } else {
+            wait
+        });
     }
     if !next.is_empty() {
         writeln!(caller.stdout, "next: {}", next.join(", then "))?;

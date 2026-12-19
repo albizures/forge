@@ -16,11 +16,11 @@ use crate::{
     clock,
     failure::{Failure, Word},
     limits::Limits,
-    listeners::Listeners,
+    listeners::{Caller, Listeners},
     paths::{RESTRICTED_SOCKET, SOCKET},
     store::{Attending, Store},
     waits::Waits,
-    wire::status::DaemonStatus,
+    wire::{Hinted, status::DaemonStatus},
 };
 use config::Config;
 pub(crate) use directory::Lock;
@@ -80,6 +80,15 @@ impl Shared {
         Attending {
             waits: &self.waits,
             listeners: &self.listeners,
+        }
+    }
+
+    /// Adds whether the Session that asks takes Notices. One that is not known does not: a `wait`
+    /// too many is harmless, and an agent that goes idle unwoken is not.
+    fn hinted<T>(&self, asking: Option<&Caller>, answer: T) -> Hinted<T> {
+        Hinted {
+            takes_notices: asking.is_some_and(|caller| self.listeners.takes(caller)),
+            answer,
         }
     }
 

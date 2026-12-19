@@ -1,7 +1,7 @@
 //! A Session's Notices. Asking for them and confirming them are two operations, so that a Notice
 //! that its caller did not get to print is given again.
 use super::{Operation, wait::Unread};
-use crate::{failure::Failure, identity::Session, reference::MessageRef};
+use crate::{failure::Failure, identity::Session, paths::Env, reference::MessageRef};
 use serde::{Deserialize, Serialize};
 
 /// The caller, and the Session that is told.
@@ -15,6 +15,17 @@ pub(crate) struct Told {
     /// of who the caller is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) beside_token: Option<Session>,
+}
+
+impl Told {
+    /// Takes both from the environment, for a command whose hints depend on whether its Session
+    /// takes Notices. Fails only without any identity.
+    pub(crate) fn from_env(env: &Env) -> Result<Self, Failure> {
+        Ok(Self {
+            session: Session::unless_token(env)?,
+            beside_token: Session::beside_token(env),
+        })
+    }
 }
 
 /// Asks which Messages a Session is due Notice of, and ends an older [`Listen`]. Moves nothing.

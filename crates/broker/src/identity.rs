@@ -189,6 +189,12 @@ impl Session {
         }
     }
 
+    /// The vendor's Session that a holder of an Identity Token runs in, if the environment names
+    /// one. Only hints depend on it, so anything missing or unfamiliar is no failure.
+    pub(crate) fn beside_token(env: &Env) -> Option<Self> {
+        token(env).and_then(|_| Self::from_env(env).ok())
+    }
+
     /// Reads a Session as an argument names it: `claude:<id>` or `pi:<id>`.
     pub(crate) fn parse(text: &str) -> Result<Self, &'static str> {
         text.split_once(':')

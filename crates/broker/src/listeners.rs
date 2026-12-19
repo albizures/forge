@@ -129,6 +129,13 @@ impl Listeners {
             .map(Taking::Since)
     }
 
+    /// Whether this Session takes Notices, whatever others on its caller's token do.
+    pub(crate) fn takes(&self, caller: &Caller) -> bool {
+        let listeners = self.lock();
+        let calls = listeners.callers.get(caller);
+        calls.is_some_and(|calls| calls.listening.is_some() || calls.answered.is_some())
+    }
+
     /// Puts this call in the place of an older one. Returns its number, and whether it is the newest.
     fn newest(
         &self,

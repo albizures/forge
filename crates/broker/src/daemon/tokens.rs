@@ -6,6 +6,7 @@ use crate::{
     clock,
     failure::{Failure, Word},
     identity::{Reader, Session},
+    listeners::Caller,
     store::{Standing, Store},
     wire::{
         Operation,
@@ -183,21 +184,39 @@ pub(super) fn session(
 /// the Session beside it only picks among that Participant's own Notice Positions.
 pub(super) fn told(bearer: Option<&Bearer>, told: &Told) -> Result<(Session, Session), Failure> {
     let acting = session(bearer, told.session.as_ref())?;
-    let told = match (bearer, &told.beside_token) {
-        (Some(_), Some(told)) => told.clone(),
-        (Some(_), None) => {
-            return Err(Failure::refused(
-                "this request does not say which Session beside its Identity Token is to be told.",
-            ));
-        }
-        (None, None) => acting.clone(),
-        (None, Some(_)) => {
-            return Err(Failure::refused(
-                "this request names a Session beside an Identity Token and carries no token.",
-            ));
-        }
-    };
+    let told = told_as(bearer, &acting, told.beside_token.as_ref())?.ok_or_else(|| {
+        Failure::refused(
+            "this request does not say which Session beside its Identity Token is to be told.",
+        )
+    })?;
     Ok((acting, told))
+}
+
+/// Whose Notices the hints of an answer depend on, or nothing if a token holder does not say which
+/// Session it runs in.
+pub(super) fn asking(
+    bearer: Option<&Bearer>,
+    acting: &Session,
+    beside_token: Option<&Session>,
+) -> Result<Option<Caller>, Failure> {
+    let told = told_as(bearer, acting, beside_token)?;
+    Ok(told.map(|told| Caller::new(acting, &told)))
+}
+
+/// The vendor's Session that is told what is for the one its caller acts through, or nothing if a
+/// token holder does not say which.
+fn told_as(
+    bearer: Option<&Bearer>,
+    acting: &Session,
+    beside_token: Option<&Session>,
+) -> Result<Option<Session>, Failure> {
+    match (bearer, beside_token) {
+        (Some(_), told) => Ok(told.cloned()),
+        (None, None) => Ok(Some(acting.clone())),
+        (None, Some(_)) => Err(Failure::refused(
+            "this request names a Session beside an Identity Token and carries no token.",
+        )),
+    }
 }
 
 /// Who reads: the token's holder, or whom the body names. A token holder is never the Operator.
