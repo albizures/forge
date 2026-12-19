@@ -71,7 +71,7 @@ One rule for every agent you started, in a tab or headless, before or after its 
    - `started` or `uncertain`: it is still running, or crew cannot tell. Wait again.
    - `ended`, `stopped` or `failed`: it is gone. Its work may be done, half done or untouched: look, then tell your user. Start it again only if they say so.
 
-The broker cannot tell you an agent has gone; only crew can.
+The broker cannot tell you an agent has gone; only crew can. This holds even if you take Notices: they cannot tell you that an agent has gone.
 
 ## The same agent again
 

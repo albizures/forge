@@ -9,11 +9,13 @@ use crate::{
     build::Build,
     clock,
     failure::{Failure, Word},
+    identity::Reader,
     issuers,
     name::Name,
     wire::{
-        self, COMMIT_HEADER, Operation, PROTOCOL_HEADER,
+        self, COMMIT_HEADER, Hinted, Operation, PROTOCOL_HEADER,
         block::{BlockAdd, BlockList, BlockRemove},
+        notices::{Listen, MarkNoticed, Notices, StopListening},
         retire::Retire,
         status::{DaemonStatus, Status},
         trust::{TrustAdd, TrustList, TrustRemove},
@@ -45,35 +47,68 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
     let routes = add_as(
         routes,
         |shared, request: &wire::participants::Participants, _| {
-            shared
-                .store
-                .participants(request.name.as_deref(), request.retired, &shared.waits)
+            shared.store.participants(
+                request.name.as_deref(),
+                request.retired,
+                &shared.attending(),
+            )
         },
     );
     let routes = add_as(routes, |shared, request: &wire::send::Send, bearer| {
-        let session = tokens::session(bearer, request.session.as_ref())?;
-        shared.store.send(request, &session, &shared.waits)
+        let identity = &request.identity;
+        let session = tokens::session(bearer, identity.session.as_ref())?;
+        shared.hinted(bearer, &session, identity.beside_token.as_ref(), || {
+            shared.store.send(request, &session, &shared.attending())
+        })
     });
     let routes = add_as(routes, |shared, request: &wire::reply::Reply, bearer| {
         let session = tokens::session(bearer, request.session.as_ref())?;
-        shared.store.reply(request, &session, &shared.waits)
+        shared.store.reply(request, &session, &shared.attending())
     });
     let routes = add_as(routes, |shared, request: &wire::read::Read, bearer| {
         let reader = tokens::reader(bearer, request.reader.as_ref())?;
-        shared.store.messages(&request.what, &reader)
+        let answer = || shared.store.messages(&request.what, &reader);
+        match &reader {
+            Reader::Session(session) => {
+                shared.hinted(bearer, session, request.beside_token.as_ref(), answer)
+            }
+            Reader::Operator => Ok(Hinted {
+                takes_notices: false,
+                answer: answer()?,
+            }),
+        }
     });
     let routes = add_as(routes, |shared, request: &wire::read::MarkRead, bearer| {
         let session = tokens::session(bearer, request.session.as_ref())?;
         shared.store.mark_read(request, &session)
     });
     let routes = add_as(routes, |shared, request: &wire::inbox::Inbox, bearer| {
-        let session = tokens::session(bearer, request.session.as_ref())?;
-        shared.store.inbox(&session)
+        let identity = &request.identity;
+        let session = tokens::session(bearer, identity.session.as_ref())?;
+        shared.hinted(bearer, &session, identity.beside_token.as_ref(), || {
+            shared.store.inbox(&session)
+        })
     });
+    let routes = notices(routes);
     let routes = trust(routes);
     let routes = retire(routes);
     let routes = block(routes);
     let shared = Arc::clone(&waiting.shared);
+    let listening = waiting.clone();
+    let routes = routes.route(
+        Listen::PATH,
+        post(
+            move |bearer: Option<Extension<Bearer>>,
+                  headers: HeaderMap,
+                  Json(request): Json<Listen>| async move {
+                let bearer = bearer.map(|Extension(bearer)| bearer);
+                match tokens::caller(bearer.as_ref(), &request.identity) {
+                    Ok(caller) => listening.listen(request, caller, tokens::token_of(&headers)),
+                    Err(failure) => Refusal(failure).into_response(),
+                }
+            },
+        ),
+    );
     let routes = routes.route(
         Wait::PATH,
         post(
@@ -105,6 +140,34 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
 /// that cannot be read and the token layer.
 pub(super) fn checked(routes: Router, build: Arc<Build>) -> Router {
     routes.layer(middleware::from_fn_with_state(build, check_protocol))
+}
+
+/// What a harness adapter asks for, except listening.
+fn notices(routes: Router<Arc<Shared>>) -> Router<Arc<Shared>> {
+    let routes = add_as(routes, |shared, request: &StopListening, bearer| {
+        let caller = tokens::caller(bearer, &request.identity)?;
+        shared.listeners.stop(caller, request.begun, clock::now()?);
+        Ok(())
+    });
+    let routes = add_as(routes, |shared, request: &MarkNoticed, bearer| {
+        let caller = tokens::caller(bearer, &request.identity)?;
+        shared.store.mark_noticed(request, &caller)
+    });
+    routes.route(
+        Notices::PATH,
+        post(
+            |State(shared): State<Arc<Shared>>,
+             bearer: Option<Extension<Bearer>>,
+             Json(request): Json<Notices>| async move {
+                let bearer = bearer.map(|Extension(bearer)| bearer);
+                let due = match tokens::caller(bearer.as_ref(), &request.identity) {
+                    Ok(caller) => shared.notices(request, caller).await,
+                    Err(failure) => Err(failure),
+                };
+                answer::<Notices>(Ok(due), None)
+            },
+        ),
+    )
 }
 
 /// The Operator's commands on the Issuers broker trusts.

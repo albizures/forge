@@ -3,6 +3,7 @@
 
 mod block;
 mod calls;
+mod claude_plugin;
 mod contract;
 mod conversations;
 mod daemon;
@@ -14,6 +15,9 @@ mod inbox;
 mod lost_answers;
 mod no_herdr;
 mod no_session;
+mod notice_hints;
+mod notices;
+mod notices_wait;
 mod output;
 mod participants;
 mod read;
@@ -29,6 +33,7 @@ mod send;
 mod storage;
 mod support;
 mod takeover;
+mod taking_notices;
 mod token_messaging;
 mod token_register;
 mod transport;

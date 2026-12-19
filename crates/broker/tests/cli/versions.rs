@@ -73,7 +73,7 @@ fn the_protocol_is_checked_before_the_path_and_the_body() {
             "{head}host: broker\r\nconnection: close\r\ncontent-length: 8\r\n\r\nnot json"
         ));
         assert!(answer.starts_with("HTTP/1.1 426 "), "{head}: {answer}");
-        assert!(answer.contains("x-broker-protocol: 4\r\n"), "{answer}");
+        assert!(answer.contains("x-broker-protocol: 5\r\n"), "{answer}");
     }
 }
 
@@ -83,7 +83,7 @@ fn the_protocol_is_checked_before_the_path_and_the_body() {
 fn a_client_of_the_release_before_spawn_left_is_refused() {
     let world = World::new();
     let current = Build::current();
-    assert_eq!(current.protocol, 4);
+    assert_eq!(current.protocol, 5);
     let ran = world.claude("s1").run_build(
         short(),
         build("aaaaaaaaaaaa", 3),
@@ -92,7 +92,7 @@ fn a_client_of_the_release_before_spawn_left_is_refused() {
     let refused = ran.failed(6);
     assert!(
         refused.starts_with("version mismatch: this broker is aaaaaaa (protocol 3), the daemon ")
-            && refused.contains(" (protocol 4).\nnext: run the command again.\n"),
+            && refused.contains(" (protocol 5).\nnext: run the command again.\n"),
         "{refused}"
     );
 }

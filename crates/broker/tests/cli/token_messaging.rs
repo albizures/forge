@@ -33,7 +33,7 @@ fn a_token_holder_sends_reads_replies_and_waits_as_its_participant() {
     assert_eq!(
         child.run_input(&["reply", "c1.1"], "Done.").ok(),
         "replied c1.2 to c1.1 (ok); this is final\n\
-         parent is not waiting right now; it will see this when it next checks.\n\
+         parent is not waiting and takes no Notices; it will see this only when it next checks.\n\
          next: forge-broker inbox\n"
     );
     let waited = parent.run(&["wait", "c1.1", "--timeout", "5s"]).ok();
@@ -42,7 +42,7 @@ fn a_token_holder_sends_reads_replies_and_waits_as_its_participant() {
     assert_eq!(
         child.run_input(&["send", "c1", "--request"], "Next?").ok(),
         "sent c1.3 to parent as a Request\n\
-         parent is not waiting right now; it will see this when it next checks.\n\
+         parent is not waiting and takes no Notices; it will see this only when it next checks.\n\
          next: forge-broker wait c1.3 --timeout 30m (in the background if you can)\n"
     );
     parent.run(&["read", "c1"]).ok();

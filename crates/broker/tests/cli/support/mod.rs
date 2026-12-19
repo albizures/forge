@@ -13,13 +13,33 @@ pub use recorder::{body, post, record, refused_as_other_content};
 use forge_broker::{Build, Daemon, DaemonConfig, Failure, Invocation, Limits};
 use std::{
     collections::BTreeMap,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     io::{Cursor, Write},
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     time::{Duration, Instant},
 };
+
+/// Asks for the Notices of the Claude Session that [`World::participant`] registers as planner, as
+/// an adapter does, which has no identity of its own.
+pub const NOTICES: [&str; 3] = ["notices", "--session", "claude:session-of-planner"];
+
+/// Listens for them.
+pub const LISTEN: [&str; 4] = [NOTICES[0], NOTICES[1], NOTICES[2], "--wait"];
+
+/// Ends what listens for them.
+pub const STOP: [&str; 4] = [NOTICES[0], NOTICES[1], NOTICES[2], "--stop"];
+
+/// Returns once this finds nothing amiss any more.
+#[track_caller]
+pub fn until(mut check: impl FnMut() -> Result<(), String>) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while let Err(amiss) = check() {
+        assert!(Instant::now() < deadline, "{amiss}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
 
 /// A daemon, its directory and a home directory, all temporary.
 pub struct World {
@@ -117,6 +137,11 @@ impl World {
             .env("FORGE_IDENTITY", token)
     }
 
+    /// The only directory on a caller's `PATH`, empty until a test puts something there.
+    pub fn bin(&self) -> PathBuf {
+        self.root.path().join("bin")
+    }
+
     pub fn stop(&mut self) {
         self.daemon.take().expect("a running daemon").stop();
     }
@@ -132,20 +157,30 @@ impl World {
     /// Returns once `participants` shows whether this Participant has a pending wait as expected.
     #[track_caller]
     pub fn until_waiting(&self, name: &str, expected: bool) {
-        let deadline = Instant::now() + Duration::from_secs(30);
+        self.until_shown(name, 2, expected);
+    }
+
+    /// Returns once `participants` shows whether this Participant takes Notices as expected.
+    #[track_caller]
+    pub fn until_taking_notices(&self, name: &str, expected: bool) {
+        self.until_shown(name, 1, expected);
+    }
+
+    /// Returns once `participants` shows this in a Participant's column, counted from the last.
+    #[track_caller]
+    fn until_shown(&self, name: &str, column: usize, expected: bool) {
         let expected = if expected { "yes" } else { "no" };
-        loop {
+        until(|| {
             let listed = self.person().run(&["participants"]).ok();
             let shown = listed.lines().find_map(|line| {
                 let mut cells = line.split_whitespace();
-                (cells.next() == Some(name)).then(|| cells.nth_back(1).unwrap())
+                (cells.next() == Some(name)).then(|| cells.nth_back(column).unwrap())
             });
             if shown == Some(expected) {
-                return;
+                return Ok(());
             }
-            assert!(Instant::now() < deadline, "not {expected}: {listed}");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+            Err(format!("not {expected}: {listed}"))
+        });
     }
 
     pub fn socket(&self) -> PathBuf {
@@ -160,6 +195,19 @@ impl World {
         directory.join("broker.sock")
     }
 
+    /// A way to a daemon's socket that shows when a `notices --wait` is listening.
+    pub fn way_to(&self, daemon: &Path) -> (PathBuf, Proxy) {
+        let socket = self.side_socket("watched");
+        let proxy = Proxy::start(&socket, daemon, 0);
+        (socket, proxy)
+    }
+
+    /// An adapter that goes such a way to this daemon.
+    pub fn watched(&self) -> (Caller, Proxy) {
+        let (socket, proxy) = self.way_to(&self.socket());
+        (self.person().through(&socket), proxy)
+    }
+
     /// Starts the daemon as its own process instead, with the real time limits.
     pub fn daemon_process(&self) -> DaemonProcess {
         let directory = self.daemon_directory();
@@ -172,7 +220,7 @@ impl World {
             env: BTreeMap::from([
                 ("HOME".into(), self.root.path().into()),
                 // Holds nothing that a test does not put there, so no test reaches a real program.
-                ("PATH".into(), self.root.path().join("bin").into()),
+                ("PATH".into(), self.bin().into()),
                 ("FORGE_BROKER_DIR".into(), self.daemon_directory().into()),
                 ("TZ".into(), "UTC".into()),
             ]),
@@ -237,9 +285,15 @@ impl Caller {
 
     /// The real binary, ready to run as this caller.
     pub fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_forge-broker"));
+        let mut command = self.program(env!("CARGO_BIN_EXE_forge-broker"));
+        command.args(args);
         command
-            .args(args)
+    }
+
+    /// Another program, ready to run as this caller.
+    pub fn program(&self, program: impl AsRef<OsStr>) -> Command {
+        let mut command = Command::new(program);
+        command
             .env_clear()
             .envs(&self.env)
             .current_dir(&self.directory)
@@ -325,6 +379,7 @@ impl Caller {
                 env: self.env.clone(),
                 directory: Some(self.directory.clone()),
                 stdin: Box::new(Cursor::new(input.to_owned())),
+                output: None,
                 limits,
                 build,
             },

@@ -58,11 +58,15 @@ pub(crate) enum Arrival {
         reply: MessageRef,
         outcome: Outcome,
     },
-    Unread {
-        message: MessageRef,
-        kind: Kind,
-        sender: String,
-    },
+    Unread(Unread),
+}
+
+/// A Message that its Recipient has yet to read, without its Body.
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub(crate) struct Unread {
+    pub(crate) message: MessageRef,
+    pub(crate) kind: Kind,
+    pub(crate) sender: String,
 }
 
 /// A Request that its Recipient cannot answer now.

@@ -441,8 +441,8 @@ fn a_stored_reply_is_returned_again_and_refused_with_other_content() {
 
 /// An answer whose repetition knows nothing of a wait, which is not stored.
 fn without_wait(answer: &str) -> String {
-    assert!(answer.contains("\"not_waiting\""), "{answer}");
-    answer.replace("\"not_waiting\"", "\"unknown\"")
+    assert!(answer.contains("\"no_notices\""), "{answer}");
+    answer.replace("\"no_notices\"", "\"unknown\"")
 }
 
 #[test]

@@ -1,15 +1,11 @@
-use super::Operation;
-use crate::{
-    identity::Session,
-    reference::{ConversationRef, MessageRef},
-};
+use super::{Hinted, Operation, notices::Identity};
+use crate::reference::{ConversationRef, MessageRef};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Inbox {
-    /// The caller's Session, unless it holds an Identity Token, which says who it is instead.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) session: Option<Session>,
+    #[serde(flatten)]
+    pub(crate) identity: Identity,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -49,5 +45,5 @@ pub(crate) struct OpenCall {
 
 impl Operation for Inbox {
     const PATH: &'static str = "/inbox";
-    type Answer = Listed;
+    type Answer = Hinted<Listed>;
 }

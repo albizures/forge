@@ -1,10 +1,9 @@
 //! Looking Participants up.
-use super::{Abort, Store};
+use super::{Abort, Attending, Store};
 use crate::{
     clock,
     failure::{Failure, Word},
-    identity::{Session, SessionKind},
-    waits::Waits,
+    identity::{Session, SessionId, SessionKind},
     wire::participants::{HowBegan, HowClosed, ParticipantRow, SessionRow},
 };
 use forge_identity::Principal;
@@ -56,6 +55,35 @@ pub(super) fn current(
             },
         )
         .optional()
+}
+
+/// The same as [`current`], recording nothing: what asks was not the agent.
+fn unseen(
+    transaction: &Transaction<'_>,
+    session: &Session,
+) -> rusqlite::Result<Option<(String, String)>> {
+    transaction
+        .query_row(
+            "SELECT participants.id, name FROM sessions JOIN participants ON participants.id = participant_id
+             WHERE vendor = ?1 AND session_id = ?2 AND closed_at IS NULL",
+            (session.vendor.as_str(), session.id.as_str()),
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+}
+
+/// Finds the UUID of the Participant a Session acts as, and fails as [`registered`] does. Records
+/// nothing.
+pub(super) fn registered_unseen(
+    transaction: &Transaction<'_>,
+    session: &Session,
+) -> Result<String, Abort> {
+    match unseen(transaction, session)? {
+        Some((participant, _)) => Ok(participant),
+        None => Err(displaced(transaction, session)?
+            .unwrap_or_else(not_registered)
+            .into()),
+    }
 }
 
 /// What to tell a Session that lost its Participant to another Session and has not acted since. Once
@@ -124,15 +152,7 @@ pub(super) fn still_acting(
     session: &Session,
     participant: &str,
 ) -> Result<(), Abort> {
-    let acts_as: Option<(String, String)> = transaction
-        .query_row(
-            "SELECT participants.id, name FROM sessions JOIN participants ON participants.id = participant_id
-             WHERE vendor = ?1 AND session_id = ?2 AND closed_at IS NULL",
-            (session.vendor.as_str(), session.id.as_str()),
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    let moved_to = match acts_as {
+    let moved_to = match unseen(transaction, session)? {
         Some((id, _)) if id == participant => return Ok(()),
         Some((_, name)) => Some(name),
         None => None,
@@ -183,7 +203,8 @@ pub(super) struct Recipient {
     /// The Participant's UUID.
     pub(super) participant: String,
     pub(super) name: String,
-    pub(super) has_session: bool,
+    /// The one that acts as it now.
+    pub(super) session: Option<Session>,
 }
 
 /// Looks a Participant up in order to send to it, and refuses one that is Retired.
@@ -191,12 +212,10 @@ pub(super) fn recipient(
     transaction: &Transaction<'_>,
     participant: String,
 ) -> Result<Recipient, Abort> {
-    let (name, retired, has_session): (String, Option<i64>, bool) = transaction.query_row(
-        "SELECT name, retired_at,
-             EXISTS (SELECT 1 FROM sessions WHERE participant_id = participants.id AND closed_at IS NULL)
-         FROM participants WHERE id = ?1",
+    let (name, retired): (String, Option<i64>) = transaction.query_row(
+        "SELECT name, retired_at FROM participants WHERE id = ?1",
         [&participant],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
     match retired {
         Some(retired) => Err(Failure::new(
@@ -205,11 +224,30 @@ pub(super) fn recipient(
         )
         .into()),
         None => Ok(Recipient {
+            session: session_of(transaction, &participant)?,
             participant,
             name,
-            has_session,
         }),
     }
+}
+
+/// The Session that acts as a Participant now.
+fn session_of(
+    transaction: &Transaction<'_>,
+    participant: &str,
+) -> rusqlite::Result<Option<Session>> {
+    transaction
+        .query_row(
+            "SELECT vendor, session_id FROM sessions WHERE participant_id = ?1 AND closed_at IS NULL",
+            [participant],
+            |row| {
+                Ok(Session {
+                    vendor: parsed(row, 0, SessionKind::parse)?,
+                    id: parsed(row, 1, SessionId::parse)?,
+                })
+            },
+        )
+        .optional()
 }
 
 /// The Participant that holds a Name.
@@ -230,12 +268,12 @@ impl Store {
         &self,
         name: Option<&str>,
         retired: bool,
-        waits: &Waits,
+        attending: &Attending<'_>,
     ) -> Result<Vec<ParticipantRow>, Failure> {
         self.read(|transaction| {
             let mut statement = transaction.prepare(
                 "SELECT participants.id, participants.name, sessions.vendor, sessions.directory, last_seen_at,
-                     participants.retired_at, closed_at IS NULL, participants.principal
+                     participants.retired_at, closed_at IS NULL, participants.principal, sessions.session_id
                  FROM participants
                  JOIN sessions ON sessions.id =
                      (SELECT id FROM sessions AS latest WHERE latest.participant_id = participants.id
@@ -246,36 +284,44 @@ impl Store {
             let mut rows = statement
                 .query_map((name, retired), participant_row)?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            for (participant, row) in &mut rows {
-                row.waiting = waits.any(participant);
+            for (participant, session, row) in &mut rows {
+                row.waiting = attending.waits.any(participant);
+                row.takes_notices =
+                    row.has_session && attending.listeners.taking(session).is_some();
             }
             if let Some(name) = name {
                 if rows.is_empty() {
                     return Err(nobody(name).into());
                 }
-                for (participant, row) in &mut rows {
+                for (participant, _, row) in &mut rows {
                     row.sessions = history(transaction, participant)?;
                 }
             }
-            Ok(rows.into_iter().map(|(_, row)| row).collect())
+            Ok(rows.into_iter().map(|(_, _, row)| row).collect())
         })
     }
 }
 
-/// Reads a Participant's ID and Name, and what is known of its current or latest Session.
-fn participant_row(row: &Row<'_>) -> rusqlite::Result<(String, ParticipantRow)> {
+/// Reads a Participant's UUID, its current or latest Session, and what is known of both.
+fn participant_row(row: &Row<'_>) -> rusqlite::Result<(String, Session, ParticipantRow)> {
+    let vendor = parsed(row, 2, SessionKind::parse)?;
+    let session = Session {
+        vendor,
+        id: parsed(row, 8, SessionId::parse)?,
+    };
     let participant = ParticipantRow {
         name: row.get(1)?,
-        vendor: parsed(row, 2, SessionKind::parse)?,
+        vendor,
         directory: row.get(3)?,
         last_seen: row.get(4)?,
         retired: row.get(5)?,
         has_session: row.get(6)?,
         waiting: false,
+        takes_notices: false,
         principal: row.get(7)?,
         sessions: Vec::new(),
     };
-    Ok((row.get(0)?, participant))
+    Ok((row.get(0)?, session, participant))
 }
 
 fn history(transaction: &Transaction<'_>, participant: &str) -> rusqlite::Result<Vec<SessionRow>> {

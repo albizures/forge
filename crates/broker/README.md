@@ -41,7 +41,8 @@ forge-broker daemon status
   `forge-broker daemon status` shows the build of the command and of the daemon, or why none is
   reached. `forgeup status` shows the same for every Tool.
 
-To give agents the skill, copy `skills/forge-broker` to the skill directories of their accounts.
+To give agents the skill, copy `skills/forge-broker` to the skill directories of their accounts. To
+have them told of their mail, install the [adapters](#adapters).
 
 The log goes to the service manager, and holds IDs, Names, sizes and results, never Bodies or
 environment values:
@@ -79,6 +80,98 @@ forge-broker read c4 --from 20 --operator
 - Reading as the Operator moves no Read Position. Conversations are not listed for the Operator, so
   it takes a reference such as `c4`.
 
+## Notices
+
+```sh
+forge-broker notices --session claude:0b5c1f9e-7a52-4c0e-9d0c-2f1f6d1f8a11
+forge-broker notices --session claude:0b5c1f9e-7a52-4c0e-9d0c-2f1f6d1f8a11 --wait
+forge-broker notices --session claude:0b5c1f9e-7a52-4c0e-9d0c-2f1f6d1f8a11 --stop
+```
+
+- This is for harness adapters, which hand what it prints to the session they run in. Agents use
+  `forge-broker inbox` and `forge-broker wait`. One that runs it uses up its own Notices.
+- It prints who wrote, where and of what kind, never a Body, and exits 0. It exits 3, printing
+  nothing, when there is nothing that this session was not told of yet. It marks nothing read, and
+  does not count as the Participant being seen.
+- `--wait` blocks until a Notice is due, for as long as that takes or until `--timeout` is over, and
+  then also exits 3. It goes on while the session is not registered, and while the daemon is stopped
+  or older than the command. It ends with exit 4, printing nothing, when a newer call for the same
+  session, with or without `--wait`, takes its place; with exit 5 when its Identity Token is refused;
+  with exit 6 when the daemon is newer and speaks another protocol; and with exit 7 when nobody
+  holds the other end of its output any more.
+- If `--timeout` is over and the last try to reach a daemon failed, stderr says why. The exit code is
+  still 3.
+- Without `--wait`, it does not wait for a daemon: if none answers, it fails at once with exit 6. It
+  exits 5 when the session is not registered or was displaced.
+- Exit 7 means that the Notice could not be printed, so it will be given again. If only confirming it
+  failed, it exits 0, says so on stderr, and the Notice may be given again.
+- `--stop` ends the session's blocked `--wait`, if there is one, and exits 0, printing nothing.
+- A pending `notices --wait` is no `wait`: others do not see the Participant as waiting.
+- `--session` takes `claude:<id>` or `pi:<id>`. Beside an Identity Token, which says who the caller
+  is, it only says which of that Participant's sessions is told.
+
+## Adapters
+
+An adapter runs inside the agent's harness, asks the broker for Notices and hands them to the agent.
+An idle agent is woken by its mail, and a working one is told of it between tool calls. Install each
+once per account, and every session of that account has it, in any folder.
+
+Install or upgrade the broker first. An adapter that finds no `forge-broker`, or one that does not
+know `notices`, does nothing and says nothing. So check afterwards that it works: start a session,
+have it register, and look for `yes` in its row of the `NOTICES` column:
+
+```sh
+forge-broker participants
+```
+
+With any adapter:
+
+- A headless run, such as `claude -p` or pi's `print` and `json` modes, is given no Notices, and
+  neither is a subagent.
+- An agent stopped with Esc is told at its next prompt, not before.
+- `forge-broker` must be on the `PATH` that the harness was started with.
+- Each idle session keeps one sleeping `forge-broker` process, which ends with the session.
+- While the broker is stopped, its agents are told nothing and lose no time. While it hangs, each
+  prompt and each batch of tool calls takes up to 2 s longer.
+
+### Claude Code
+
+The plugin `broker-notices` comes from this repository on GitHub:
+
+```sh
+claude plugin marketplace add albizures/forge
+claude plugin install broker-notices@forge
+```
+
+For an account folder other than the default one, set `CLAUDE_CONFIG_DIR` to it for both. To update
+the plugin, after the broker:
+
+```sh
+claude plugin update broker-notices@forge
+```
+
+- Sessions that are already open have the new version once they are started again.
+- Its hooks need a POSIX shell.
+- Claude Code may show that a hook timed out while the broker hangs.
+
+### pi
+
+The extension comes from this repository on GitHub, as a pi package. It needs pi 1.2.0 or newer:
+
+```sh
+pi install git:github.com/albizures/forge
+```
+
+For an account folder other than the default one, set `PI_CODING_AGENT_DIR` to it. To update the
+extension, after the broker:
+
+```sh
+pi update git:github.com/albizures/forge
+```
+
+- Sessions that are already open have the new version after `/reload`, or once they are started
+  again.
+
 ## Restricted Socket
 
 On `broker.sock`, the broker believes the Session that a caller of this user names. Agents that
@@ -97,7 +190,7 @@ enabled = true
 - With it on and no Issuer trusted, the daemon refuses to start, since no token could be accepted.
   Trust an Issuer first, as below, then turn it on and restart.
 - A caller sends its token from `FORGE_IDENTITY`, on either socket. The token alone says who it
-  is: a Session named in the request is refused, and so is `--operator`.
+  is: a Session named in the request to say so is refused, and so is `--operator`.
 - A token is refused if it is not a PASETO `v4.public` token signed by a trusted Issuer, if it has
   expired, or if its Principal is Blocked or its Participant Retired. Both identity failures exit 5:
   a missing token on `restricted.sock` is `no identity`, and a token that is refused is
@@ -183,9 +276,11 @@ forgeup restart broker
   `version mismatch` if the protocol numbers differ.
 - A pending `wait` goes on through a restart. If the new version has another protocol number, the
   wait ends with `version mismatch`, and the agent runs it again.
+- An [adapter](#adapters) goes on through a restart too. If the new version has another protocol
+  number, an agent that is idle during the upgrade hears nothing until its next prompt.
 - A newer daemon moves an older database to its schema at start, forward only, after a checked copy
   in `backups/`. The broker never deletes a backup.
-- Copy the skill again if agents have it installed.
+- Copy the skill again if agents have it installed, and then update the [adapters](#adapters).
 
 ## Stop and remove
 
@@ -194,8 +289,9 @@ forgeup stop broker
 forgeup start broker
 ```
 
-While it is stopped, commands fail after 5 s, and a pending `wait` after 30 s, with exit code 6. Mail
-stays. A stopped broker does not start again at login.
+While it is stopped, commands fail after 5 s, and a pending `wait` after 30 s, with exit code 6.
+`notices` fails at once, and `notices --wait` goes on. Mail stays. A stopped broker does not start
+again at login.
 
 To remove it, stop and unpin it, then remove each build that `forgeup list` shows:
 
@@ -207,8 +303,9 @@ forgeup remove broker 0.1.0+3333333
 ```
 
 Then remove what you want of the rest: a `FORGE_BROKER_LOG` line in
-`~/.config/environment.d/forge.conf`, the copies of the skill, and the broker's directory, which
-holds all mail and its backups. A later `pin` picks that directory up again.
+`~/.config/environment.d/forge.conf`, the copies of the skill, the [adapters](#adapters), and the
+broker's directory, which holds all mail and its backups. A later `pin` picks that directory up
+again.
 
 ## Standalone
 
@@ -342,7 +439,8 @@ the build can open, to `broker.sqlite3`, or move the set-aside database back.
 - **No proof of identity for host Sessions.** On `broker.sock`, any process of this user can read
   the mail of a Participant not bound to a token, advance its Read Position or reply in its name.
   Unsetting `AI_AGENT` gets around the refusals meant for agents. Keep secrets out of Messages.
-- **An idle Participant with no pending `wait` sees its mail only when it next checks.**
+- **An idle Participant that takes no Notices and has no pending `wait` sees its mail only when it
+  next checks.**
 - **The broker cannot tell that a Participant has stopped.** A `wait` for its Reply runs to its
   timeout, and the waiter checks on it by other means.
 - **A rollback across a migration loses all mail since it. Losing the disk loses all mail.**

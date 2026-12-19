@@ -1,8 +1,7 @@
-use super::Operation;
+use super::{Hinted, Operation, notices::Identity};
 use crate::{
     body::Body,
     call::Kind,
-    identity::Session,
     reference::{ConversationRef, MessageRef},
 };
 use serde::{Deserialize, Serialize};
@@ -11,9 +10,8 @@ use serde::{Deserialize, Serialize};
 pub(crate) struct Send {
     /// The Message's UUID, the same on every attempt.
     pub(crate) id: String,
-    /// The caller's Session, unless it holds an Identity Token, which says who it is instead.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) session: Option<Session>,
+    #[serde(flatten)]
+    pub(crate) identity: Identity,
     pub(crate) target: Target,
     /// Whether it asks for a Reply.
     pub(crate) request: bool,
@@ -48,8 +46,13 @@ pub(crate) enum Attention {
     NoSession,
     /// It had a pending wait that covers the Message.
     Waiting,
-    NotWaiting,
-    /// An earlier attempt stored the Message, and no wait is remembered.
+    /// It takes Notices and listens for one, which the Message ends.
+    Listening,
+    /// It takes Notices and does not listen. This is when it was last answered.
+    Busy { last_checked: i64 },
+    /// It has no wait for the Message and takes no Notices.
+    NoNotices,
+    /// An earlier attempt stored the Message, and nothing of this is remembered.
     Unknown,
 }
 
@@ -65,7 +68,7 @@ impl Send {
 
 impl Operation for Send {
     const PATH: &'static str = "/send";
-    type Answer = Sent;
+    type Answer = Hinted<Sent>;
 
     fn check_if_lost(&self) -> Option<String> {
         Some(super::check_if_stored(&self.id, "sending"))

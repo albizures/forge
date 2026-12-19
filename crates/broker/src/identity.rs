@@ -49,7 +49,7 @@ impl From<Vendor> for SessionKind {
 
 /// Whose a Session is: a vendor's, or that of an Identity Token's holder, whose one Session has
 /// its Principal for an ID.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum SessionKind {
     Claude,
@@ -84,13 +84,17 @@ impl SessionKind {
 }
 
 /// A vendor's own identifier of one of its sessions.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(try_from = "String")]
 pub(crate) struct SessionId(String);
 
 impl SessionId {
     pub(crate) fn as_str(&self) -> &str {
         &self.0
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        Self::try_from(text.to_owned()).ok()
     }
 }
 
@@ -115,7 +119,7 @@ impl fmt::Display for SessionId {
 
 /// The Session a caller says it is, which the daemon accepts without proof; or the one Session of
 /// a token holder, which only the daemon makes, from a token it accepted.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub(crate) struct Session {
     /// A request names a vendor's Session only: a token holder's is never taken from a body.
     #[serde(deserialize_with = "vendor_only")]
@@ -183,6 +187,26 @@ impl Session {
             Some(_) => Ok(None),
             None => Self::from_env(env).map(Some),
         }
+    }
+
+    /// The vendor's Session that a holder of an Identity Token runs in, if the environment names
+    /// one. Only hints depend on it, so anything missing or unfamiliar is no failure.
+    pub(crate) fn beside_token(env: &Env) -> Option<Self> {
+        token(env).and_then(|_| Self::from_env(env).ok())
+    }
+
+    /// Reads a Session as an argument names it: `claude:<id>` or `pi:<id>`.
+    pub(crate) fn parse(text: &str) -> Result<Self, &'static str> {
+        text.split_once(':')
+            .and_then(|(vendor, id)| {
+                let vendor = [Vendor::Claude, Vendor::Pi]
+                    .into_iter()
+                    .map(SessionKind::from)
+                    .find(|kind| kind.as_str() == vendor)?;
+                let id = SessionId::try_from(id.to_owned()).ok()?;
+                Some(Self { vendor, id })
+            })
+            .ok_or("use claude:<id> or pi:<id>, with the ID that the vendor gave the session")
     }
 
     /// Of what kind a caller's Session is, if it names none because it holds a token.

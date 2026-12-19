@@ -1,11 +1,15 @@
 use super::{Caller, ROWS, Stopped, text::Source, wait};
 use crate::{
-    body,
+    body, clock,
     failure::Failure,
     identity::Session,
     ids,
     reference::{ConversationRef, Reference},
-    wire::send::{Attention, Send, Target},
+    wire::{
+        Hinted,
+        notices::Identity,
+        send::{Attention, Send, Target},
+    },
 };
 use std::io::{self, Write};
 
@@ -23,8 +27,8 @@ pub(super) struct Args {
 }
 
 pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
-    let session = Session::unless_token(caller.env)?;
-    let vendor = Session::kind(session.as_ref());
+    let identity = Identity::from_env(caller.env)?;
+    let vendor = Session::kind(identity.session.as_ref());
     let target = match Reference::find(&args.to) {
         Some(Reference::Conversation(conversation)) => Target::Conversation(conversation),
         Some(Reference::Message(message)) => {
@@ -37,9 +41,12 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         None => Target::Name(args.to),
     };
     let body = args.text.read(body::BODY, caller)?;
-    let sent = caller.client()?.call(&Send {
+    let Hinted {
+        takes_notices,
+        answer: sent,
+    } = caller.client()?.call(&Send {
         id: ids::make()?,
-        session,
+        identity,
         target,
         request: args.request,
         body,
@@ -72,14 +79,22 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         ));
     }
     if args.request && sent.attention != Attention::NoSession {
-        next.push(wait::long(
-            vendor,
-            &sent.message.to_string(),
-            wait::SUGGESTED,
-        ));
+        let wait = wait::long(vendor, &sent.message.to_string(), wait::SUGGESTED);
+        next.push(if takes_notices {
+            format!(
+                "nothing to wait for; you will be given Notice of the Reply. To hear also if none comes: {wait}"
+            )
+        } else {
+            wait
+        });
     }
     if !next.is_empty() {
-        writeln!(caller.stdout, "next: {}", next.join(", then "))?;
+        let between = if takes_notices {
+            ". Beyond that, "
+        } else {
+            ", then "
+        };
+        writeln!(caller.stdout, "next: {}", next.join(between))?;
     }
     Ok(())
 }
@@ -96,9 +111,15 @@ pub(super) fn print_recipient(
             "note: {name} has no current Session; this is stored for one that continues {name}."
         ),
         Attention::Waiting => writeln!(out, "{name} is waiting for this."),
-        Attention::NotWaiting => writeln!(
+        Attention::Listening => writeln!(out, "{name} is being given Notice of this now."),
+        Attention::Busy { last_checked } => writeln!(
             out,
-            "{name} is not waiting right now; it will see this when it next checks."
+            "{name} is probably busy: it last checked for Notices at {}, and should be given Notice of this when it next does.",
+            clock::local(last_checked)
+        ),
+        Attention::NoNotices => writeln!(
+            out,
+            "{name} is not waiting and takes no Notices; it will see this only when it next checks."
         ),
         Attention::Unknown => writeln!(out, "unknown whether {name} was waiting for this."),
     }

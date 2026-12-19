@@ -87,6 +87,51 @@ and must not say: among others, how an agent finds and registers a Project, what
 stays the Operator's, when the drift check runs, and when an agent writes,
 confirms and reviews Memories without being asked.
 
+## Testing the broker's adapters
+
+The adapters in `crates/broker/adapters/` hand the broker's Notices to the agents' harnesses. They
+hold as little logic as they can: what a Notice is and when it is due is tested with the broker.
+
+### Claude Code plugin
+
+```sh
+cargo test -p forge-broker --test cli claude_plugin
+claude plugin validate .
+claude plugin validate crates/broker/adapters/claude
+```
+
+The tests copy the plugin's folder away from the repository, take the commands from its own
+`hooks/hooks.json`, and run them as Claude Code does, with the hook input on stdin and the built
+`forge-broker`. They do so in `sh`, `dash` and `bash`, as far as they are in `/bin`, with nothing
+else on the `PATH`, so a hook that needs another program fails. A stand-in takes the place of
+`forge-broker` where one fails or hangs, or where only the call matters. They cover each event's
+call, exit code and output, subagents and headless runs.
+
+They don't cover Claude Code itself: that exit 2 wakes a session, that the context reaches the
+model, and that `timeout` is kept. Try those by hand in an interactive session, with
+`claude --plugin-dir crates/broker/adapters/claude`, when Claude Code or the hooks change. A
+version is missing from the plugin on purpose, whatever `validate` says: Claude Code then uses the
+commit.
+
+### pi extension
+
+```sh
+cargo build -p forge-broker
+node --test crates/broker/adapters/pi/*.test.ts
+```
+
+These need Node 22.18 or newer, which runs TypeScript as it is, and no packages. `cargo test` does
+not run them. They load the extension with a stand-in for pi's API, in `support.ts`, which behaves as
+pi 1.6.0's documentation, types and source say. `extension.test.ts` puts a stand-in `forge-broker`
+on the `PATH` and covers each event's call, how a Notice is handed over while idle and during a run,
+aborted and headless runs, a session replaced while a listener runs, and a `forge-broker` that is
+missing, too old or hanging. `real-broker.test.ts` runs the built `forge-broker` against a daemon on
+a directory of its own, and fails if it is not built.
+
+They don't cover pi itself: that what `turn_end` returns reaches the model, and that Esc does not
+lose it. Try those by hand in an interactive session, with `pi -e .` from the repository root, when
+pi or the extension changes.
+
 ## Verification
 
 Run from the repository root:
@@ -95,11 +140,14 @@ Run from the repository root:
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+cargo build -p forge-broker
+node --test crates/broker/adapters/pi/*.test.ts
 git diff --check
 ```
 
 `cargo test --workspace` needs `python3`: the Tool Contract's tests run stand-in Tools written in
-Python, and forge-memory's run its session-start script.
+Python, and forge-memory's run its session-start script. `node` must be 22.18 or newer, for the
+tests of the broker's [pi extension](#pi-extension).
 
 A serial run can help diagnose a failure under parallel tests, but does not substitute for a
 passing default-parallel gate:

@@ -1,5 +1,5 @@
 //! Giving a Session a Name.
-use super::{Abort, Store, no_randomness, participants, registrations};
+use super::{Abort, Store, no_randomness, notices, participants, registrations};
 use crate::{
     clock,
     failure::Failure,
@@ -262,6 +262,7 @@ pub(super) fn retire(
         "UPDATE participants SET retired_at = ?2 WHERE id = ?1",
         (participant, now),
     )?;
+    notices::forget(transaction, participant)?;
     Ok(previous)
 }
 

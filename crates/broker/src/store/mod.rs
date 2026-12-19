@@ -7,6 +7,7 @@ mod inbox;
 mod issuers;
 mod messages;
 mod migration;
+mod notices;
 mod open;
 mod participants;
 mod reading;
@@ -25,10 +26,19 @@ pub(crate) use restore::{Restored, restore};
 use crate::{
     failure::{Failure, Word},
     identity::Session,
+    listeners::Listeners,
+    waits::Waits,
 };
 use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
 use std::sync::{Mutex, PoisonError};
 use tokio::sync::watch;
+
+/// What the daemon's memory knows of who is about to see a Message.
+#[derive(Clone, Copy)]
+pub(crate) struct Attending<'a> {
+    pub(crate) waits: &'a Waits,
+    pub(crate) listeners: &'a Listeners,
+}
 
 pub(crate) struct Store {
     connection: Mutex<Connection>,

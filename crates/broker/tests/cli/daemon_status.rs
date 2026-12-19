@@ -16,18 +16,18 @@ fn it_shows_both_builds_with_their_versions_the_directory_and_the_uptime_without
     let mut world = World::without_daemon();
     let daemon = Build {
         version: "0.2.0".into(),
-        ..build("bbbbbbbbbbbb", 4)
+        ..build("bbbbbbbbbbbb", 5)
     };
     world.start_build(Limits::default(), daemon);
     let shown = world
         .person()
-        .run_build(short(), build("aaaaaaaaaaaa", 4), &["daemon", "status"])
+        .run_build(short(), build("aaaaaaaaaaaa", 5), &["daemon", "status"])
         .ok();
     let lines: Vec<&str> = shown.lines().collect();
-    assert_eq!(lines[0], "cli     0.1.0  aaaaaaa  protocol 4  schema 3");
+    assert_eq!(lines[0], "cli     0.1.0  aaaaaaa  protocol 5  schema 4");
     let (start, rest) =
-        lines[1].split_at("daemon  0.2.0  bbbbbbb  protocol 4  schema 3  up ".len());
-    assert_eq!(start, "daemon  0.2.0  bbbbbbb  protocol 4  schema 3  up ");
+        lines[1].split_at("daemon  0.2.0  bbbbbbb  protocol 5  schema 4  up ".len());
+    assert_eq!(start, "daemon  0.2.0  bbbbbbb  protocol 5  schema 4  up ");
     let (uptime, directory) = rest.split_once("  ").unwrap();
     assert!(
         uptime.strip_suffix('s').unwrap().parse::<u8>().unwrap() < 60,

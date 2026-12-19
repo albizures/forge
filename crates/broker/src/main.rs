@@ -3,7 +3,10 @@ use std::process::ExitCode;
 
 #[cfg(unix)]
 fn main() -> ExitCode {
-    use std::io::{IsTerminal, Read};
+    use std::{
+        io::{IsTerminal, Read},
+        os::fd::AsFd,
+    };
 
     // A terminal gives no text, so a command that wants some says so instead of waiting for it.
     let stdin: Box<dyn Read> = if std::io::stdin().is_terminal() {
@@ -16,6 +19,8 @@ fn main() -> ExitCode {
         env: std::env::vars_os().collect(),
         directory: std::env::current_dir().ok(),
         stdin,
+        // Only `notices --wait` looks at it, and goes on without.
+        output: std::io::stdout().as_fd().try_clone_to_owned().ok(),
         limits: forge_broker::Limits::default(),
         build: forge_broker::Build::current(),
     };

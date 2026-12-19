@@ -9,7 +9,7 @@ fn participants_shows_whether_a_participant_waits() {
     world.until_waiting("planner", false);
     let head = world.person().run(&["participants"]).ok();
     assert!(
-        head.starts_with("NAME      VENDOR  SEEN   SESSION  WAITING  DIRECTORY\n"),
+        head.starts_with("NAME      VENDOR  SEEN   SESSION  WAITING  NOTICES  DIRECTORY\n"),
         "{head}"
     );
     let first = planner.start(&["wait"]);
@@ -31,7 +31,7 @@ fn senders_are_told_whether_the_recipient_waits_for_it() {
     let planner = world.participant("planner");
     let reviewer = world.participant("reviewer");
     let waiting = "reviewer is waiting for this.\n";
-    let not = "reviewer is not waiting right now; it will see this when it next checks.\n";
+    let not = "reviewer is not waiting and takes no Notices; it will see this only when it next checks.\n";
     let send = |target: &str| {
         let sent = planner.run_input(&["send", target], "Hello.").ok();
         sent.split_once('\n').unwrap().1.to_owned()

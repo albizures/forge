@@ -11,9 +11,9 @@ use crate::{
     failure::Failure,
     identity::Session,
     reference::{ConversationRef, MessageRef, Reference},
-    wire::wait::{Arrival, Awaited, Problem, Waited, WhatProblem},
+    wire::wait::{Arrival, Awaited, Problem, Unread, Waited, WhatProblem},
 };
-use rusqlite::{OptionalExtension, Transaction};
+use rusqlite::{OptionalExtension, Row, Transaction};
 
 impl Store {
     /// Finds the Participant that begins to wait, and refuses what it cannot wait on. Only this counts
@@ -193,17 +193,22 @@ fn unread(
              ORDER BY messages.conversation, number"
         ))?
         .query_map((participant, conversation.map(|found| found.0)), |row| {
-            let conversation = ConversationRef(row.get(0)?);
-            Ok(Arrival::Unread {
-                message: MessageRef {
-                    conversation,
-                    number: row.get(1)?,
-                },
-                sender: row.get(2)?,
-                kind: messages::kind(row, 3, conversation)?,
-            })
+            unread_row(row).map(Arrival::Unread)
         })?
         .collect()
+}
+
+/// Reads a Message's Conversation, number, sender's Name and [`KIND`].
+pub(super) fn unread_row(row: &Row<'_>) -> rusqlite::Result<Unread> {
+    let conversation = ConversationRef(row.get(0)?);
+    Ok(Unread {
+        message: MessageRef {
+            conversation,
+            number: row.get(1)?,
+        },
+        sender: row.get(2)?,
+        kind: messages::kind(row, 3, conversation)?,
+    })
 }
 
 /// The Reply that settled a Request.

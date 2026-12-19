@@ -24,6 +24,7 @@ const TABLES: &[&str] = &[
     include_str!("schema/registrations.sql"),
     include_str!("schema/messages.sql"),
     include_str!("schema/trust.sql"),
+    include_str!("schema/notices.sql"),
 ];
 
 const CURRENT: Schema = Schema {
@@ -31,6 +32,7 @@ const CURRENT: Schema = Schema {
     migrations: &[
         include_str!("migration/to-schema-2.sql"),
         include_str!("migration/to-schema-3.sql"),
+        include_str!("migration/to-schema-4.sql"),
     ],
 };
 
