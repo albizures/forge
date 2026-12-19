@@ -41,8 +41,8 @@ forge-broker daemon status
   `forge-broker daemon status` shows the build of the command and of the daemon, or why none is
   reached. `forgeup status` shows the same for every Tool.
 
-To give agents the skill, copy `skills/forge-broker` to the skill directories of their accounts. To have them told of their mail, install the
-[adapters](#adapters).
+To give agents the skill, copy `skills/forge-broker` to the skill directories of their accounts. To
+have them told of their mail, install the [adapters](#adapters).
 
 The log goes to the service manager, and holds IDs, Names, sizes and results, never Bodies or
 environment values:
@@ -120,8 +120,13 @@ forge-broker participants
 
 With any adapter:
 
-- A headless run is given no Notices, and neither is a subagent.
+- A headless run, such as `claude -p` or pi's `print` and `json` modes, is given no Notices, and
+  neither is a subagent.
 - An agent stopped with Esc is told at its next prompt, not before.
+- `forge-broker` must be on the `PATH` that the harness was started with.
+- Each idle session keeps one sleeping `forge-broker` process, which ends with the session.
+- While the broker is stopped or hangs, each prompt and each batch of tool calls takes up to 2 s
+  longer.
 
 ### Claude Code
 
@@ -140,10 +145,26 @@ claude plugin update broker-notices@forge
 ```
 
 - Sessions that are already open have the new version once they are started again.
-- Its hooks need `forge-broker` on the `PATH` that Claude Code was started with, and a POSIX shell.
-- Each idle session keeps one sleeping `forge-broker` process.
-- While the broker is stopped or hangs, each prompt and each batch of tool calls takes up to 2 s
-  longer, and Claude Code may show that a hook timed out.
+- Its hooks need a POSIX shell.
+- Claude Code may show that a hook timed out while the broker is stopped or hangs.
+
+### pi
+
+The extension comes from this repository on GitHub, as a pi package. It needs pi 1.2.0 or newer:
+
+```sh
+pi install git:github.com/albizures/forge
+```
+
+For an account folder other than the default one, set `PI_CODING_AGENT_DIR` to it. To update the
+extension, after the broker:
+
+```sh
+pi update git:github.com/albizures/forge
+```
+
+- Sessions that are already open have the new version after `/reload`, or once they are started
+  again.
 
 ## Restricted Socket
 
@@ -275,9 +296,9 @@ forgeup remove broker 0.1.0+3333333
 ```
 
 Then remove what you want of the rest: a `FORGE_BROKER_LOG` line in
-`~/.config/environment.d/forge.conf`, the copies of the skill, the [adapters](#adapters),
-and the broker's directory, which holds all mail and its backups. A later `pin` picks that directory
-up again.
+`~/.config/environment.d/forge.conf`, the copies of the skill, the [adapters](#adapters), and the
+broker's directory, which holds all mail and its backups. A later `pin` picks that directory up
+again.
 
 ## Standalone
 
@@ -411,7 +432,8 @@ the build can open, to `broker.sqlite3`, or move the set-aside database back.
 - **No proof of identity for host Sessions.** On `broker.sock`, any process of this user can read
   the mail of a Participant not bound to a token, advance its Read Position or reply in its name.
   Unsetting `AI_AGENT` gets around the refusals meant for agents. Keep secrets out of Messages.
-- **An idle Participant with no pending `wait` sees its mail only when it next checks.**
+- **An idle Participant that takes no Notices and has no pending `wait` sees its mail only when it
+  next checks.**
 - **The broker cannot tell that a Participant has stopped.** A `wait` for its Reply runs to its
   timeout, and the waiter checks on it by other means.
 - **A rollback across a migration loses all mail since it. Losing the disk loses all mail.**

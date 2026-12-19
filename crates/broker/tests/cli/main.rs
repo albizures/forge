@@ -32,6 +32,7 @@ mod send;
 mod storage;
 mod support;
 mod takeover;
+mod taking_notices;
 mod token_messaging;
 mod token_register;
 mod transport;

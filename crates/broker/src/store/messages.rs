@@ -1,14 +1,14 @@
 //! Messages as they are stored, whatever they are to a Call.
 use super::{
-    Abort,
+    Abort, Attending,
     participants::{Acting, Recipient, parsed, unknown_value},
 };
 use crate::{
     body::Body,
     call::{Kind, Outcome},
     failure::Failure,
+    listeners::Taking,
     reference::{ConversationRef, MessageRef},
-    waits::Waits,
     wire::send::Attention,
 };
 use rusqlite::{OptionalExtension, Row, Transaction};
@@ -53,14 +53,19 @@ pub(super) struct New<'a> {
 
 impl New<'_> {
     /// Whether the Recipient is about to see it. This is for before the Message is committed, as
-    /// that ends the waits for it.
-    pub(super) fn attention(&self, waits: &Waits) -> Attention {
-        if !self.recipient.has_session {
-            Attention::NoSession
-        } else if waits.cover(&self.recipient.participant, self.message.conversation) {
-            Attention::Waiting
-        } else {
-            Attention::NotWaiting
+    /// that ends the waits for it, and the listening.
+    pub(super) fn attention(&self, attending: &Attending<'_>) -> Attention {
+        let Some(session) = &self.recipient.session else {
+            return Attention::NoSession;
+        };
+        let recipient = &self.recipient.participant;
+        if attending.waits.cover(recipient, self.message.conversation) {
+            return Attention::Waiting;
+        }
+        match attending.listeners.taking(session) {
+            Some(Taking::Listening) => Attention::Listening,
+            Some(Taking::Since(last_checked)) => Attention::Busy { last_checked },
+            None => Attention::NoNotices,
         }
     }
 
@@ -101,7 +106,7 @@ impl New<'_> {
                 self.id,
                 conversation.0,
                 &self.recipient.participant,
-                self.recipient.has_session,
+                self.recipient.session.is_some(),
             ),
         )?;
         Ok(())

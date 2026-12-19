@@ -48,8 +48,13 @@ pub(crate) enum Attention {
     NoSession,
     /// It had a pending wait that covers the Message.
     Waiting,
-    NotWaiting,
-    /// An earlier attempt stored the Message, and no wait is remembered.
+    /// It takes Notices and listens for one, which the Message ends.
+    Listening,
+    /// It takes Notices and does not listen. This is when it was last answered.
+    Busy { last_checked: i64 },
+    /// It has no wait for the Message and takes no Notices.
+    NoNotices,
+    /// An earlier attempt stored the Message, and nothing of this is remembered.
     Unknown,
 }
 

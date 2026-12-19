@@ -11,7 +11,7 @@ fn a_request_is_marked_and_may_open_or_continue_a_conversation() {
             .run_input(&["send", "reviewer", "--request"], "Review it.")
             .ok(),
         "sent c1.1 to reviewer as a Request, opening Conversation c1\n\
-         reviewer is not waiting right now; it will see this when it next checks.\n\
+         reviewer is not waiting and takes no Notices; it will see this only when it next checks.\n\
          next: forge-broker wait c1.1 --timeout 30m (run in the background)\n"
     );
     assert_eq!(
@@ -19,7 +19,7 @@ fn a_request_is_marked_and_may_open_or_continue_a_conversation() {
             .run_input(&["send", "c1", "--request"], "And this.")
             .ok(),
         "sent c1.2 to reviewer as a Request\n\
-         reviewer is not waiting right now; it will see this when it next checks.\n\
+         reviewer is not waiting and takes no Notices; it will see this only when it next checks.\n\
          next: forge-broker wait c1.2 --timeout 30m (run in the background)\n"
     );
     reviewer.send("c1", "Both?");
@@ -28,7 +28,7 @@ fn a_request_is_marked_and_may_open_or_continue_a_conversation() {
             .run_input(&["send", "c1", "--request"], "Where is it?")
             .ok(),
         "sent c1.4 to planner as a Request\n\
-         planner is not waiting right now; it will see this when it next checks.\n\
+         planner is not waiting and takes no Notices; it will see this only when it next checks.\n\
          next: forge-broker read c1 (2 unread), then forge-broker wait c1.4 --timeout 30m (run in the background)\n"
     );
     let printed = untimed(&world.person().run(&["read", "c1", "--operator"]).ok());
@@ -53,7 +53,7 @@ fn a_reply_settles_its_call_with_an_outcome() {
     assert_eq!(
         reviewer.run_input(&["reply", "c1.1"], "None found.").ok(),
         "replied c1.3 to c1.1 (ok); this is final\n\
-         planner is not waiting right now; it will see this when it next checks.\n\
+         planner is not waiting and takes no Notices; it will see this only when it next checks.\n\
          next: forge-broker inbox\n"
     );
     std::fs::write(world.root().join("work/why.md"), "No access.\n").unwrap();
@@ -62,7 +62,7 @@ fn a_reply_settles_its_call_with_an_outcome() {
             .run(&["reply", "c1.2", "--failed", "--file", "why.md"])
             .ok(),
         "replied c1.4 to c1.2 (failed); this is final\n\
-         planner is not waiting right now; it will see this when it next checks.\n\
+         planner is not waiting and takes no Notices; it will see this only when it next checks.\n\
          next: forge-broker inbox\n"
     );
     assert_eq!(

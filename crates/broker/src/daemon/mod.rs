@@ -18,7 +18,7 @@ use crate::{
     limits::Limits,
     listeners::Listeners,
     paths::{RESTRICTED_SOCKET, SOCKET},
-    store::Store,
+    store::{Attending, Store},
     waits::Waits,
     wire::status::DaemonStatus,
 };
@@ -75,6 +75,14 @@ struct Shared {
 }
 
 impl Shared {
+    /// Who is about to see a Message.
+    fn attending(&self) -> Attending<'_> {
+        Attending {
+            waits: &self.waits,
+            listeners: &self.listeners,
+        }
+    }
+
     /// Runs something that blocks on the store.
     async fn on_store<T: Send + 'static>(
         self: &Arc<Self>,

@@ -1,6 +1,6 @@
 //! Storing Messages.
 use super::{
-    Abort, Store, conversations,
+    Abort, Attending, Store, conversations,
     messages::{self, New, Stored},
     participants::{self, Acting, Recipient},
 };
@@ -9,7 +9,6 @@ use crate::{
     failure::Failure,
     identity::Session,
     reference::{ConversationRef, MessageRef},
-    waits::Waits,
     wire::send::{Send, Sent, Target},
 };
 use rusqlite::Transaction;
@@ -19,7 +18,7 @@ impl Store {
         &self,
         request: &Send,
         session: &Session,
-        waits: &Waits,
+        attending: &Attending<'_>,
     ) -> Result<Sent, Failure> {
         let now = clock::now()?;
         let sent = self.command(session, now, |transaction| {
@@ -44,7 +43,7 @@ impl Store {
                 unread: to.unread,
             };
             new.insert(transaction)?;
-            let attention = new.attention(waits);
+            let attention = new.attention(attending);
             Ok(Sent {
                 message: to.message,
                 recipient: to.recipient.name,

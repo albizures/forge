@@ -1,6 +1,6 @@
 use super::{Caller, ROWS, Stopped, text::Source, wait};
 use crate::{
-    body,
+    body, clock,
     failure::Failure,
     identity::Session,
     ids,
@@ -96,9 +96,15 @@ pub(super) fn print_recipient(
             "note: {name} has no current Session; this is stored for one that continues {name}."
         ),
         Attention::Waiting => writeln!(out, "{name} is waiting for this."),
-        Attention::NotWaiting => writeln!(
+        Attention::Listening => writeln!(out, "{name} is being given Notice of this now."),
+        Attention::Busy { last_checked } => writeln!(
             out,
-            "{name} is not waiting right now; it will see this when it next checks."
+            "{name} is probably busy: it last checked for Notices at {}, and should be given Notice of this when it next does.",
+            clock::local(last_checked)
+        ),
+        Attention::NoNotices => writeln!(
+            out,
+            "{name} is not waiting and takes no Notices; it will see this only when it next checks."
         ),
         Attention::Unknown => writeln!(out, "unknown whether {name} was waiting for this."),
     }

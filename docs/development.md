@@ -113,6 +113,25 @@ model, and that `timeout` is kept. Try those by hand in an interactive session, 
 version is missing from the plugin on purpose, whatever `validate` says: Claude Code then uses the
 commit.
 
+### pi extension
+
+```sh
+cargo build -p forge-broker
+node --test crates/broker/adapters/pi/*.test.ts
+```
+
+These need Node 22.18 or newer, which runs TypeScript as it is, and no packages. `cargo test` does
+not run them. They load the extension with a stand-in for pi's API, in `support.ts`, which behaves as
+pi 1.6.0's documentation, types and source say. `extension.test.ts` puts a stand-in `forge-broker`
+on the `PATH` and covers each event's call, how a Notice is handed over while idle and during a run,
+aborted and headless runs, a session replaced while a listener runs, and a `forge-broker` that is
+missing, too old or hanging. `real-broker.test.ts` runs the built `forge-broker` against a daemon on
+a directory of its own, and fails if it is not built.
+
+They don't cover pi itself: that what `turn_end` returns reaches the model, and that Esc does not
+lose it. Try those by hand in an interactive session, with `pi -e .` from the repository root, when
+pi or the extension changes.
+
 ## Verification
 
 Run from the repository root:

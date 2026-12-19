@@ -92,6 +92,10 @@ impl SessionId {
     pub(crate) fn as_str(&self) -> &str {
         &self.0
     }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        Self::try_from(text.to_owned()).ok()
+    }
 }
 
 impl TryFrom<String> for SessionId {

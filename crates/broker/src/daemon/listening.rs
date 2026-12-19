@@ -1,18 +1,40 @@
-//! Pending `notices --wait`. They are no waits: nobody is told that the Participant waits.
+//! Asking for Notices, and pending `notices --wait`. Those are no waits: nobody is told that the
+//! Participant waits.
 use super::{
+    Shared,
     events::{self, Teller},
     tokens,
     waiting::Waiting,
 };
 use crate::{
+    clock,
     failure::{Failure, Word},
     identity::Session,
     listeners::Caller,
-    wire::notices::{Due, Heard, Listen, Listened},
+    wire::notices::{Due, Heard, Listen, Listened, Notices},
 };
 use axum::response::Response;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
+
+impl Shared {
+    /// Finds what is due, and ends an older call that listens. Dropped unfinished if its caller goes.
+    pub(super) async fn notices(
+        self: &Arc<Self>,
+        request: Notices,
+        acting: Session,
+        told: Session,
+    ) -> Result<Due, Failure> {
+        let caller = Caller::new(&acting, &told);
+        // Before it looks, so that the older one gives no Notice of the same.
+        let call = self.listeners.ask(caller, request.begun, clock::now()?);
+        let due = self
+            .on_store(move |store| store.notices(&acting, &told))
+            .await;
+        call.answered(clock::now()?);
+        due
+    }
+}
 
 impl Waiting {
     /// Answers with events until a Notice is due to the Session that is told, as whichever
@@ -25,21 +47,36 @@ impl Waiting {
         token: Option<String>,
     ) -> Response {
         events::answer(self.stopping.clone(), move |teller| async move {
-            let caller = Caller::new(&acting, &told);
-            let listeners = &self.shared.listeners;
-            let heard = match listeners.begin(caller, request.begun) {
-                Some(mut listening) => tokio::select! {
-                    biased;
-                    () = listening.ended() => Ok(Heard::Ended),
-                    heard = self.until_due(&request, &acting, &told, token.as_deref(), &teller) => heard,
-                },
-                None => Ok(Heard::Ended),
-            };
+            let heard = self
+                .listening(&request, &acting, &told, token.as_deref(), &teller)
+                .await;
             if let Err(failure) = &heard {
                 tracing::info!(operation = Listen::PATH, result = failure.word.text());
             }
             Listened::Returned(heard)
         })
+    }
+
+    async fn listening(
+        &self,
+        request: &Listen,
+        acting: &Session,
+        told: &Session,
+        token: Option<&str>,
+        teller: &Teller,
+    ) -> Result<Heard, Failure> {
+        let caller = Caller::new(acting, told);
+        let listeners = &self.shared.listeners;
+        let Some(mut listening) = listeners.listen(caller, request.begun, clock::now()?) else {
+            return Ok(Heard::Ended);
+        };
+        let heard = tokio::select! {
+            biased;
+            () = listening.ended() => Ok(Heard::Ended),
+            heard = self.until_due(request, acting, told, token, teller) => heard,
+        };
+        listening.answered(clock::now()?);
+        heard
     }
 
     async fn until_due(
