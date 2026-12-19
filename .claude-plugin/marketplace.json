@@ -1,0 +1,14 @@
+{
+  "name": "forge",
+  "description": "Plugins for the Tools of Forge",
+  "owner": {
+    "name": "albizures"
+  },
+  "plugins": [
+    {
+      "name": "broker-notices",
+      "source": "./crates/broker/adapters/claude",
+      "description": "Tells Claude Code of mail that waits in forge-broker: wakes an idle session, and tells a working one between tool calls"
+    }
+  ]
+}

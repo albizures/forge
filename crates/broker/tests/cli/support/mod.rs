@@ -13,7 +13,7 @@ pub use recorder::{body, post, record, refused_as_other_content};
 use forge_broker::{Build, Daemon, DaemonConfig, Failure, Invocation, Limits};
 use std::{
     collections::BTreeMap,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     io::{Cursor, Write},
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
@@ -117,6 +117,11 @@ impl World {
             .env("FORGE_IDENTITY", token)
     }
 
+    /// The only directory on a caller's `PATH`, empty until a test puts something there.
+    pub fn bin(&self) -> PathBuf {
+        self.root.path().join("bin")
+    }
+
     pub fn stop(&mut self) {
         self.daemon.take().expect("a running daemon").stop();
     }
@@ -184,7 +189,7 @@ impl World {
             env: BTreeMap::from([
                 ("HOME".into(), self.root.path().into()),
                 // Holds nothing that a test does not put there, so no test reaches a real program.
-                ("PATH".into(), self.root.path().join("bin").into()),
+                ("PATH".into(), self.bin().into()),
                 ("FORGE_BROKER_DIR".into(), self.daemon_directory().into()),
                 ("TZ".into(), "UTC".into()),
             ]),
@@ -249,9 +254,15 @@ impl Caller {
 
     /// The real binary, ready to run as this caller.
     pub fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_forge-broker"));
+        let mut command = self.program(env!("CARGO_BIN_EXE_forge-broker"));
+        command.args(args);
         command
-            .args(args)
+    }
+
+    /// Another program, ready to run as this caller.
+    pub fn program(&self, program: impl AsRef<OsStr>) -> Command {
+        let mut command = Command::new(program);
+        command
             .env_clear()
             .envs(&self.env)
             .current_dir(&self.directory)

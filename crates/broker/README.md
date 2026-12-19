@@ -41,7 +41,8 @@ forge-broker daemon status
   `forge-broker daemon status` shows the build of the command and of the daemon, or why none is
   reached. `forgeup status` shows the same for every Tool.
 
-To give agents the skill, copy `skills/forge-broker` to the skill directories of their accounts.
+To give agents the skill, copy `skills/forge-broker` to the skill directories of their accounts. To
+have them told of their mail, install the [adapters](#adapters).
 
 The log goes to the service manager, and holds IDs, Names, sizes and results, never Bodies or
 environment values:
@@ -103,6 +104,50 @@ forge-broker notices --session claude:0b5c1f9e-7a52-4c0e-9d0c-2f1f6d1f8a11 --sto
 - `--session` takes `claude:<id>` or `pi:<id>`. Beside an Identity Token, which says who the caller
   is, it only says which of that Participant's sessions is told.
 
+## Adapters
+
+An adapter runs inside the agent's harness, asks the broker for Notices and hands them to the agent.
+An idle agent is woken by its mail, and a working one is told of it between tool calls. Install each
+once per account, and every session of that account has it, in any folder.
+
+Install or upgrade the broker first. An adapter that finds no `forge-broker`, or one that does not
+know `notices`, does nothing and says nothing. So check afterwards that it works: start a session,
+have it register, and look for `yes` in its row of the `NOTICES` column:
+
+```sh
+forge-broker participants
+```
+
+With any adapter:
+
+- A headless run, such as `claude -p` or pi's `print` and `json` modes, is given no Notices, and
+  neither is a subagent.
+- An agent stopped with Esc is told at its next prompt, not before.
+- `forge-broker` must be on the `PATH` that the harness was started with.
+- Each idle session keeps one sleeping `forge-broker` process, which ends with the session.
+- While the broker is stopped or hangs, each prompt and each batch of tool calls takes up to 2 s
+  longer.
+
+### Claude Code
+
+The plugin `broker-notices` comes from this repository on GitHub:
+
+```sh
+claude plugin marketplace add albizures/forge
+claude plugin install broker-notices@forge
+```
+
+For an account folder other than the default one, set `CLAUDE_CONFIG_DIR` to it for both. To update
+the plugin, after the broker:
+
+```sh
+claude plugin update broker-notices@forge
+```
+
+- Sessions that are already open have the new version once they are started again.
+- Its hooks need a POSIX shell.
+- Claude Code may show that a hook timed out while the broker is stopped or hangs.
+
 ### pi
 
 The extension comes from this repository on GitHub, as a pi package. It needs pi 1.2.0 or newer:
@@ -120,11 +165,6 @@ pi update git:github.com/albizures/forge
 
 - Sessions that are already open have the new version after `/reload`, or once they are started
   again.
-- It needs `forge-broker` on the `PATH` that pi was started with.
-- Each idle session keeps one sleeping `forge-broker` process, which ends with the session.
-- While the broker is stopped or hangs, each prompt and each batch of tool calls takes up to 2 s
-  longer.
-- It does nothing in pi's `print` and `json` modes.
 
 ## Restricted Socket
 
@@ -230,9 +270,11 @@ forgeup restart broker
   `version mismatch` if the protocol numbers differ.
 - A pending `wait` goes on through a restart. If the new version has another protocol number, the
   wait ends with `version mismatch`, and the agent runs it again.
+- An [adapter](#adapters) goes on through a restart too. If the new version has another protocol
+  number, an agent that is idle during the upgrade hears nothing until its next prompt.
 - A newer daemon moves an older database to its schema at start, forward only, after a checked copy
   in `backups/`. The broker never deletes a backup.
-- Copy the skill again if agents have it installed.
+- Copy the skill again if agents have it installed, and then update the [adapters](#adapters).
 
 ## Stop and remove
 
@@ -254,8 +296,9 @@ forgeup remove broker 0.1.0+3333333
 ```
 
 Then remove what you want of the rest: a `FORGE_BROKER_LOG` line in
-`~/.config/environment.d/forge.conf`, the copies of the skill, and the broker's directory, which
-holds all mail and its backups. A later `pin` picks that directory up again.
+`~/.config/environment.d/forge.conf`, the copies of the skill, the [adapters](#adapters), and the
+broker's directory, which holds all mail and its backups. A later `pin` picks that directory up
+again.
 
 ## Standalone
 

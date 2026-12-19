@@ -87,6 +87,32 @@ and must not say: among others, how an agent finds and registers a Project, what
 stays the Operator's, when the drift check runs, and when an agent writes,
 confirms and reviews Memories without being asked.
 
+## Testing the broker's adapters
+
+The adapters in `crates/broker/adapters/` hand the broker's Notices to the agents' harnesses. They
+hold as little logic as they can: what a Notice is and when it is due is tested with the broker.
+
+### Claude Code plugin
+
+```sh
+cargo test -p forge-broker --test cli claude_plugin
+claude plugin validate .
+claude plugin validate crates/broker/adapters/claude
+```
+
+The tests copy the plugin's folder away from the repository, take the commands from its own
+`hooks/hooks.json`, and run them as Claude Code does, with the hook input on stdin and the built
+`forge-broker`. They do so in `sh`, `dash` and `bash`, as far as they are in `/bin`, with nothing
+else on the `PATH`, so a hook that needs another program fails. A stand-in takes the place of
+`forge-broker` where one fails or hangs, or where only the call matters. They cover each event's
+call, exit code and output, subagents and headless runs.
+
+They don't cover Claude Code itself: that exit 2 wakes a session, that the context reaches the
+model, and that `timeout` is kept. Try those by hand in an interactive session, with
+`claude --plugin-dir crates/broker/adapters/claude`, when Claude Code or the hooks change. A
+version is missing from the plugin on purpose, whatever `validate` says: Claude Code then uses the
+commit.
+
 ### pi extension
 
 ```sh

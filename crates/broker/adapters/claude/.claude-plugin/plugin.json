@@ -1,0 +1,5 @@
+{
+  "name": "broker-notices",
+  "description": "Tells Claude Code of mail that waits in forge-broker: wakes an idle session, and tells a working one between tool calls",
+  "repository": "https://github.com/albizures/forge"
+}
