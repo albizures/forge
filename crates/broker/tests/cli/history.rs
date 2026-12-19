@@ -117,12 +117,13 @@ fn retired_participants_are_shown_only_when_asked_for() {
             "SEEN",
             "SESSION",
             "WAITING",
+            "NOTICES",
             "RETIRED",
             "DIRECTORY"
         ]
     );
-    assert_eq!(rows[1][3..6], ["yes", "no", "-"]);
-    assert!(is_time(rows[2][5]), "{listed}");
+    assert_eq!(rows[1][3..7], ["yes", "no", "no", "-"]);
+    assert!(is_time(rows[2][6]), "{listed}");
 
     let listed = world
         .person()

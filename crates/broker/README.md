@@ -366,7 +366,8 @@ the build can open, to `broker.sqlite3`, or move the set-aside database back.
 - **No proof of identity for host Sessions.** On `broker.sock`, any process of this user can read
   the mail of a Participant not bound to a token, advance its Read Position or reply in its name.
   Unsetting `AI_AGENT` gets around the refusals meant for agents. Keep secrets out of Messages.
-- **An idle Participant with no pending `wait` sees its mail only when it next checks.**
+- **An idle Participant that takes no Notices and has no pending `wait` sees its mail only when it
+  next checks.**
 - **The broker cannot tell that a Participant has stopped.** A `wait` for its Reply runs to its
   timeout, and the waiter checks on it by other means.
 - **A rollback across a migration loses all mail since it. Losing the disk loses all mail.**

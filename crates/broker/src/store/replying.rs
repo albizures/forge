@@ -1,6 +1,6 @@
 //! Settling Calls.
 use super::{
-    Abort, Store, conversations,
+    Abort, Attending, Store, conversations,
     inbox::preview,
     messages::{self, New},
     participants,
@@ -12,7 +12,6 @@ use crate::{
     identity::Session,
     paths::printable,
     reference::MessageRef,
-    waits::Waits,
     wire::reply::{Replied, Reply},
 };
 use rusqlite::{OptionalExtension, Transaction};
@@ -22,7 +21,7 @@ impl Store {
         &self,
         request: &Reply,
         session: &Session,
-        waits: &Waits,
+        attending: &Attending<'_>,
     ) -> Result<Replied, Failure> {
         let now = clock::now()?;
         let kind = Kind::Reply {
@@ -68,7 +67,7 @@ impl Store {
                 unread,
             };
             new.insert(transaction)?;
-            let attention = new.attention(waits);
+            let attention = new.attention(attending);
             Ok(Replied {
                 message,
                 recipient: recipient.name,

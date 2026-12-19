@@ -46,18 +46,20 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
     let routes = add_as(
         routes,
         |shared, request: &wire::participants::Participants, _| {
-            shared
-                .store
-                .participants(request.name.as_deref(), request.retired, &shared.waits)
+            shared.store.participants(
+                request.name.as_deref(),
+                request.retired,
+                &shared.attending(),
+            )
         },
     );
     let routes = add_as(routes, |shared, request: &wire::send::Send, bearer| {
         let session = tokens::session(bearer, request.session.as_ref())?;
-        shared.store.send(request, &session, &shared.waits)
+        shared.store.send(request, &session, &shared.attending())
     });
     let routes = add_as(routes, |shared, request: &wire::reply::Reply, bearer| {
         let session = tokens::session(bearer, request.session.as_ref())?;
-        shared.store.reply(request, &session, &shared.waits)
+        shared.store.reply(request, &session, &shared.attending())
     });
     let routes = add_as(routes, |shared, request: &wire::read::Read, bearer| {
         let reader = tokens::reader(bearer, request.reader.as_ref())?;
@@ -71,23 +73,7 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
         let session = tokens::session(bearer, request.session.as_ref())?;
         shared.store.inbox(&session)
     });
-    let routes = add_as(routes, |shared, request: &Notices, bearer| {
-        let (acting, told) = tokens::told(bearer, &request.told)?;
-        let caller = listeners::Caller::new(&acting, &told);
-        // Before it looks, so that the older one gives no Notice of the same.
-        shared.listeners.end(caller, request.begun);
-        shared.store.notices(&acting, &told)
-    });
-    let routes = add_as(routes, |shared, request: &StopListening, bearer| {
-        let (acting, told) = tokens::told(bearer, &request.told)?;
-        let caller = listeners::Caller::new(&acting, &told);
-        shared.listeners.end(caller, request.begun);
-        Ok(())
-    });
-    let routes = add_as(routes, |shared, request: &MarkNoticed, bearer| {
-        let (acting, told) = tokens::told(bearer, &request.told)?;
-        shared.store.mark_noticed(request, &acting, &told)
-    });
+    let routes = notices(routes);
     let routes = trust(routes);
     let routes = retire(routes);
     let routes = block(routes);
@@ -140,6 +126,35 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
 /// that cannot be read and the token layer.
 pub(super) fn checked(routes: Router, build: Arc<Build>) -> Router {
     routes.layer(middleware::from_fn_with_state(build, check_protocol))
+}
+
+/// What a harness adapter asks for, except listening.
+fn notices(routes: Router<Arc<Shared>>) -> Router<Arc<Shared>> {
+    let routes = add_as(routes, |shared, request: &StopListening, bearer| {
+        let (acting, told) = tokens::told(bearer, &request.told)?;
+        let caller = listeners::Caller::new(&acting, &told);
+        shared.listeners.stop(caller, request.begun, clock::now()?);
+        Ok(())
+    });
+    let routes = add_as(routes, |shared, request: &MarkNoticed, bearer| {
+        let (acting, told) = tokens::told(bearer, &request.told)?;
+        shared.store.mark_noticed(request, &acting, &told)
+    });
+    routes.route(
+        Notices::PATH,
+        post(
+            |State(shared): State<Arc<Shared>>,
+             bearer: Option<Extension<Bearer>>,
+             Json(request): Json<Notices>| async move {
+                let bearer = bearer.map(|Extension(bearer)| bearer);
+                let due = match tokens::told(bearer.as_ref(), &request.told) {
+                    Ok((acting, told)) => shared.notices(request, acting, told).await,
+                    Err(failure) => Err(failure),
+                };
+                answer::<Notices>(Ok(due), None)
+            },
+        ),
+    )
 }
 
 /// The Operator's commands on the Issuers broker trusts.
