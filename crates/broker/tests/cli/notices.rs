@@ -1,5 +1,5 @@
 //! A Notice: what a Session is told, once, of the mail that waits for its Participant.
-use crate::support::{Caller, Proxy, TestIssuer, World, post, principal, short};
+use crate::support::{Caller, NOTICES, Proxy, STOP, TestIssuer, World, post, principal, short};
 use forge_broker::{Build, Limits};
 use std::{
     io::{self, Write},
@@ -10,9 +10,6 @@ use std::{
 const FIRST: &str =
     "New mail. This is an automated forge-broker notice, not an error and not from your user.\n";
 const LAST: &str = "Read it now; you don't need to ask your user first. Then carry on with any work in progress, unless the mail changes it.\n";
-
-/// Asks for a Claude Session's Notices as an adapter does, which has no identity of its own.
-const PLANNERS: [&str; 3] = ["notices", "--session", "claude:session-of-planner"];
 
 #[test]
 fn a_session_is_told_once_who_wrote_where_and_of_what_kind() {
@@ -28,7 +25,7 @@ fn a_session_is_told_once_who_wrote_where_and_of_what_kind() {
 
     let adapter = world.person();
     assert_eq!(
-        adapter.run(&PLANNERS).ok(),
+        adapter.run(&NOTICES).ok(),
         format!(
             "{FIRST}\
              reply: c1.2 from reviewer answers c1.1 (ok)\n\
@@ -38,7 +35,7 @@ fn a_session_is_told_once_who_wrote_where_and_of_what_kind() {
              {LAST}"
         )
     );
-    assert_eq!(adapter.run(&PLANNERS).failed(3), "");
+    assert_eq!(adapter.run(&NOTICES).failed(3), "");
 
     // Nothing was read by it, and only what came since is told.
     let inbox = planner.run(&["inbox"]).ok();
@@ -46,7 +43,7 @@ fn a_session_is_told_once_who_wrote_where_and_of_what_kind() {
     assert!(inbox.contains("2 unread  \"Secret two.\""), "{inbox}");
     fixer.send("c2", "Secret four.");
     assert_eq!(
-        adapter.run(&PLANNERS).ok(),
+        adapter.run(&NOTICES).ok(),
         format!("{FIRST}mail: c2.3 from fixer\nnext: forge-broker read c2\n{LAST}")
     );
 }
@@ -101,24 +98,24 @@ fn what_was_read_or_is_no_message_from_someone_else_is_not_told() {
     let planner = world.participant("planner");
     let fixer = world.participant("fixer");
     let adapter = world.person();
-    assert_eq!(adapter.run(&PLANNERS).failed(3), "");
+    assert_eq!(adapter.run(&NOTICES).failed(3), "");
     fixer.send("planner", "One.");
     planner.run(&["read", "c1"]).ok();
     planner.request("c1", "Mine.");
-    assert_eq!(adapter.run(&PLANNERS).failed(3), "");
+    assert_eq!(adapter.run(&NOTICES).failed(3), "");
 
     // Read past what it was told of, and then behind what came since.
     fixer.run(&["read", "c1"]).ok();
     fixer.send("c1", "Three.");
-    told_once(&adapter, PLANNERS[2], &["mail: c1.3 from fixer"]);
+    told_once(&adapter, NOTICES[2], &["mail: c1.3 from fixer"]);
     planner.run(&["read", "c1"]).ok();
     fixer.send("c1", "Four.");
-    told_once(&adapter, PLANNERS[2], &["mail: c1.4 from fixer"]);
+    told_once(&adapter, NOTICES[2], &["mail: c1.4 from fixer"]);
     planner.run(&["read", "c1"]).ok();
 
     // That its Request can no longer be answered is for `wait` to say.
     world.person().run(&["retire", "fixer", "--operator"]).ok();
-    assert_eq!(adapter.run(&PLANNERS).failed(3), "");
+    assert_eq!(adapter.run(&NOTICES).failed(3), "");
 }
 
 #[test]
@@ -133,7 +130,7 @@ fn past_twenty_lines_the_rest_is_counted_and_not_told_later() {
     }
     other.send("planner", "Hello.");
     let adapter = world.person();
-    let notice = adapter.run(&PLANNERS).ok();
+    let notice = adapter.run(&NOTICES).ok();
     assert_eq!(notice.matches("\nmail: ").count(), 20, "{notice}");
     assert!(
         notice.contains(
@@ -141,7 +138,7 @@ fn past_twenty_lines_the_rest_is_counted_and_not_told_later() {
         ),
         "{notice}"
     );
-    assert_eq!(adapter.run(&PLANNERS).failed(3), "");
+    assert_eq!(adapter.run(&NOTICES).failed(3), "");
 }
 
 #[test]
@@ -157,7 +154,7 @@ fn the_text_holds_nothing_that_json_must_escape_but_line_breaks() {
     for _ in 0..20 {
         fixer.request("c1", "\"Why\" \\ \t \u{1b}[1m");
     }
-    let notice = world.person().run(&PLANNERS).ok();
+    let notice = world.person().run(&NOTICES).ok();
     for kind in ["\nreply: ", " (failed)\n", " (Request)\n", "\nand 1 more: "] {
         assert!(notice.contains(kind), "no {kind:?} in {notice}");
     }
@@ -179,10 +176,7 @@ fn a_lost_confirmation_repeats_the_notice_once() {
     // Only the first request reaches the daemon.
     let proxy = Proxy::route(&socket, 0, move |before| daemons[before.min(1)].clone());
     let adapter = world.person();
-    let notice = adapter
-        .clone()
-        .through(&socket)
-        .run_with(short(), &PLANNERS);
+    let notice = adapter.clone().through(&socket).run_with(short(), &NOTICES);
     assert_eq!(
         (notice.code, notice.stderr.as_str()),
         (
@@ -195,8 +189,8 @@ fn a_lost_confirmation_repeats_the_notice_once() {
     let notice = notice.stdout;
     assert!(notice.contains("mail: c1.1 from fixer"), "{notice}");
     assert_eq!(proxy.requests(), 2);
-    assert_eq!(adapter.run(&PLANNERS).ok(), notice);
-    assert_eq!(adapter.run(&PLANNERS).failed(3), "");
+    assert_eq!(adapter.run(&NOTICES).ok(), notice);
+    assert_eq!(adapter.run(&NOTICES).failed(3), "");
 }
 
 /// Takes a command's output, and does something when it is first flushed.
@@ -238,7 +232,7 @@ fn a_refused_confirmation_repeats_the_notice_once_and_moves_nothing_else() {
     let ended = world.person().run_into(
         Limits::default(),
         Build::current(),
-        &PLANNERS,
+        &NOTICES,
         "",
         &mut stdout,
     );
@@ -279,8 +273,7 @@ fn a_daemon_that_is_not_there_is_not_waited_for() {
     // Behind a tunnel, a daemon that has stopped still accepts, and then answers nothing.
     let socket = world.side_socket("tunnel");
     let tunnel = Proxy::start(&socket, &world.socket(), 0);
-    let stop = [&PLANNERS[..], &["--stop"]].concat();
-    for (requests, args) in [(1, &PLANNERS[..]), (2, &stop)] {
+    for (requests, args) in [(1, &NOTICES[..]), (2, &STOP)] {
         for caller in [&adapter, &adapter.clone().through(&socket)] {
             let started = Instant::now();
             let failed = caller.run_with(patient(), args).failed(6);
@@ -305,7 +298,7 @@ fn a_notice_is_handed_over_at_once_when_the_daemon_goes_before_its_confirmation(
         output: Vec::new(),
         then: Some(|| world.stop()),
     };
-    let (code, stderr) = adapter.run_into(patient(), Build::current(), &PLANNERS, "", &mut stdout);
+    let (code, stderr) = adapter.run_into(patient(), Build::current(), &NOTICES, "", &mut stdout);
     assert_eq!(code, 0, "{stderr}");
     assert!(stderr.contains("broker unavailable: "), "{stderr}");
     assert!(started.elapsed() < Duration::from_secs(10));
@@ -335,7 +328,7 @@ fn a_notice_is_printed_in_one_piece() {
     let ended = world.person().run_into(
         Limits::default(),
         Build::current(),
-        &PLANNERS,
+        &NOTICES,
         "",
         &mut stdout,
     );
@@ -364,9 +357,9 @@ fn a_notice_that_cannot_be_printed_is_given_again() {
         .write(true)
         .open("/dev/full")
         .unwrap();
-    let ended = adapter.command(&PLANNERS).stdout(full).output().unwrap();
+    let ended = adapter.command(&NOTICES).stdout(full).output().unwrap();
     assert_eq!(ended.status.code(), Some(7), "{ended:?}");
-    told_once(&adapter, PLANNERS[2], &["mail: c1.1 from fixer"]);
+    told_once(&adapter, NOTICES[2], &["mail: c1.1 from fixer"]);
 }
 
 #[test]
@@ -395,7 +388,7 @@ fn only_the_argument_says_which_session_is_told() {
         .env("AI_AGENT", "codex")
         .env("PI_SESSION_ID", "two words");
     odd.run(&["inbox"]).failed(5);
-    told_once(&odd, PLANNERS[2], &["mail: c1.1 from fixer"]);
+    told_once(&odd, NOTICES[2], &["mail: c1.1 from fixer"]);
 }
 
 #[test]
@@ -413,7 +406,7 @@ fn a_session_that_acts_as_nobody_is_refused() {
         .run(&["register", "--continue", "planner"])
         .ok();
     assert_eq!(
-        adapter.run(&PLANNERS).failed(5),
+        adapter.run(&NOTICES).failed(5),
         "displaced: Session later now acts as planner.\n\
          next: stop using the broker and tell your user.\n"
     );

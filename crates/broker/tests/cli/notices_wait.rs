@@ -1,5 +1,7 @@
 //! `notices --wait`: it listens until a Notice is due, or something else ends it.
-use crate::support::{Caller, Proxy, Ran, TestIssuer, World, principal, short};
+use crate::support::{
+    Caller, LISTEN, NOTICES, Proxy, Ran, STOP, TestIssuer, World, principal, short,
+};
 use forge_broker::{Build, Limits};
 use std::{
     fs::File,
@@ -18,22 +20,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PLAIN: [&str; 3] = ["notices", "--session", "claude:session-of-planner"];
-const WAIT: [&str; 4] = [PLAIN[0], PLAIN[1], PLAIN[2], "--wait"];
-
-const STOP: [&str; 4] = [PLAIN[0], PLAIN[1], PLAIN[2], "--stop"];
-
-/// A way to the daemon that shows when a `notices --wait` is listening.
-fn watched(world: &World) -> (Caller, Proxy) {
-    let socket = world.side_socket("watched");
-    let proxy = Proxy::start(&socket, &world.socket(), 0);
-    (world.person().through(&socket), proxy)
-}
-
 /// Runs a `notices --wait` with limits of its own.
 fn start(caller: &Caller, limits: Limits) -> JoinHandle<Ran> {
     let caller = caller.clone();
-    thread::spawn(move || caller.run_with(limits, &WAIT))
+    thread::spawn(move || caller.run_with(limits, &LISTEN))
 }
 
 /// Limits with which it soon asks for a daemon again.
@@ -49,8 +39,8 @@ fn it_gives_notice_of_mail_as_it_arrives_and_of_what_is_already_there() {
     let world = World::without_signs();
     let planner = world.participant("planner");
     let fixer = world.participant("fixer");
-    let (adapter, proxy) = watched(&world);
-    let listening = adapter.start(&WAIT);
+    let (adapter, proxy) = world.watched();
+    let listening = adapter.start(&LISTEN);
     proxy.until_listening(1);
     fixer.request("planner", "Secret.");
     let notice = listening.end().ok();
@@ -59,11 +49,11 @@ fn it_gives_notice_of_mail_as_it_arrives_and_of_what_is_already_there() {
         "{notice}"
     );
     // It was counted as told, and as nothing more.
-    assert_eq!(adapter.run(&PLAIN).failed(3), "");
+    assert_eq!(adapter.run(&NOTICES).failed(3), "");
     let inbox = planner.run(&["inbox"]).ok();
     assert!(inbox.contains("1 unread  \"Secret.\""), "{inbox}");
     fixer.send("c1", "More.");
-    let notice = adapter.run(&WAIT).ok();
+    let notice = adapter.run(&LISTEN).ok();
     assert!(notice.contains("\nmail: c1.2 from fixer\n"), "{notice}");
     assert!(!notice.contains("c1.1"), "{notice}");
 }
@@ -74,7 +64,7 @@ fn it_ends_by_itself_only_after_a_timeout_that_was_given() {
     world.participant("planner");
     let adapter = world.person();
     let started = Instant::now();
-    let ran = adapter.run(&[&WAIT[..], &["--timeout", "1s"]].concat());
+    let ran = adapter.run(&[&LISTEN[..], &["--timeout", "1s"]].concat());
     assert_eq!(ran.failed(3), "");
     assert!(started.elapsed() >= Duration::from_secs(1));
     let help = adapter.run(&["notices", "--help"]).ok();
@@ -88,7 +78,7 @@ fn it_ends_by_itself_only_after_a_timeout_that_was_given() {
         &["--wait", "--stop"],
         &["--stop", "--timeout", "1s"],
     ] {
-        let failed = adapter.run(&[&PLAIN[..], args].concat()).failed(2);
+        let failed = adapter.run(&[&NOTICES[..], args].concat()).failed(2);
         assert!(failed.starts_with("usage: "), "{args:?}: {failed}");
     }
 }
@@ -97,8 +87,8 @@ fn it_ends_by_itself_only_after_a_timeout_that_was_given() {
 fn it_waits_for_its_session_to_register_and_follows_it() {
     let world = World::without_signs();
     let sender = world.participant("sender");
-    let (adapter, proxy) = watched(&world);
-    let listening = adapter.start(&WAIT);
+    let (adapter, proxy) = world.watched();
+    let listening = adapter.start(&LISTEN);
     proxy.until_listening(1);
     let planner = world.participant("planner");
     // Another takes the Participant over, whose mail is then not this Session's.
@@ -115,7 +105,7 @@ fn it_waits_for_its_session_to_register_and_follows_it() {
     );
     // One that starts when its Session is displaced waits as well.
     other.run(&["register", "--continue", "second"]).ok();
-    let listening = adapter.start(&WAIT);
+    let listening = adapter.start(&LISTEN);
     proxy.until_listening(2);
     planner.run(&["register", "--continue", "planner"]).ok();
     let notice = listening.end().ok();
@@ -127,26 +117,26 @@ fn a_newer_call_for_its_session_or_a_stop_ends_it() {
     let world = World::without_signs();
     world.participant("planner");
     let fixer = world.participant("fixer");
-    let (adapter, proxy) = watched(&world);
-    let first = adapter.start(&WAIT);
+    let (adapter, proxy) = world.watched();
+    let first = adapter.start(&LISTEN);
     proxy.until_listening(1);
     let elsewhere = adapter.start(&["notices", "--session", "pi:session-of-planner", "--wait"]);
     proxy.until_listening(2);
 
-    let second = adapter.start(&WAIT);
+    let second = adapter.start(&LISTEN);
     assert_eq!(first.end().failed(4), "");
     proxy.until_listening(3);
-    assert_eq!(adapter.run(&PLAIN).failed(3), "");
+    assert_eq!(adapter.run(&NOTICES).failed(3), "");
     assert_eq!(second.end().failed(4), "");
 
-    let third = adapter.start(&WAIT);
+    let third = adapter.start(&LISTEN);
     proxy.until_listening(4);
     assert_eq!(adapter.run(&STOP).ok(), "");
     assert_eq!(third.end().failed(4), "");
     // Nobody is listening, and what is due stays due.
     fixer.send("planner", "Hello.");
     assert_eq!(adapter.run(&STOP).ok(), "");
-    let notice = adapter.run(&PLAIN).ok();
+    let notice = adapter.run(&NOTICES).ok();
     assert!(notice.contains("\nmail: c1.1 from fixer\n"), "{notice}");
 
     // Another Session's was left alone, even by those.
@@ -171,8 +161,7 @@ fn only_the_same_session_of_the_same_token_holder_ends_it() {
         holder.run(&["register", "--name", name]).ok();
         token
     });
-    let socket = world.side_socket("watched");
-    let proxy = Proxy::start(&socket, &world.restricted_socket(), 0);
+    let (socket, proxy) = world.way_to(&world.restricted_socket());
     let holder = |token: &str| world.person().env("FORGE_IDENTITY", token).through(&socket);
     let one = ["notices", "--session", "claude:one", "--wait"];
     let two = ["notices", "--session", "claude:two", "--wait"];
@@ -202,7 +191,7 @@ fn only_the_same_session_of_the_same_token_holder_ends_it() {
 fn one_that_finds_the_daemon_only_after_a_newer_call_gives_way_to_it() {
     let world = World::without_signs();
     world.participant("planner");
-    let (adapter, proxy) = watched(&world);
+    let (adapter, proxy) = world.watched();
     // Each starts first, and reaches the daemon last.
     let late = |name: &str| {
         let open = Arc::new(AtomicBool::new(false));
@@ -218,20 +207,20 @@ fn one_that_finds_the_daemon_only_after_a_newer_call_gives_way_to_it() {
         (older, open)
     };
     let (before_wait, open) = late("before-wait");
-    let newer = adapter.start(&WAIT);
+    let newer = adapter.start(&LISTEN);
     proxy.until_listening(1);
     open.store(true, Ordering::SeqCst);
     assert_eq!(before_wait.join().unwrap().failed(4), "");
     world.participant("fixer").send("planner", "Hello.");
     assert!(newer.end().ok().contains("\nmail: c1.1 from fixer\n"));
 
-    for (name, newer, code) in [("before-plain", &PLAIN[..], 3), ("before-stop", &STOP, 0)] {
+    for (name, newer, code) in [("before-plain", &NOTICES[..], 3), ("before-stop", &STOP, 0)] {
         let (older, open) = late(name);
         assert_eq!(adapter.run(newer).code, code);
         open.store(true, Ordering::SeqCst);
         assert_eq!(older.join().unwrap().failed(4), "", "{name}");
         // What came late changes nothing in whether its Session is remembered.
-        world.until_taking_notices("planner", newer == PLAIN);
+        world.until_taking_notices("planner", newer == NOTICES);
     }
 }
 
@@ -239,7 +228,7 @@ fn one_that_finds_the_daemon_only_after_a_newer_call_gives_way_to_it() {
 fn it_goes_on_through_a_daemon_that_is_away_for_longer_than_a_wait_would() {
     let mut world = World::new();
     let planner = world.participant("planner");
-    let (adapter, proxy) = watched(&world);
+    let (adapter, proxy) = world.watched();
     let limits = Limits {
         silence: Duration::from_millis(300),
         ..eager()
@@ -261,14 +250,14 @@ fn it_listens_before_any_daemon_runs_and_times_out_without_one() {
     let mut world = World::without_daemon();
     let timed = world
         .person()
-        .run(&[&WAIT[..], &["--timeout", "1s"]].concat());
+        .run(&[&LISTEN[..], &["--timeout", "1s"]].concat());
     assert_eq!(
         timed.failed(3),
         "note: the time is over, and the last try to listen failed.\n\
          broker unavailable: no answer on ~/broker/broker.sock.\n\
          next: tell your user. Do not start a daemon.\n"
     );
-    let (adapter, proxy) = watched(&world);
+    let (adapter, proxy) = world.watched();
     let listening = start(&adapter, eager());
     proxy.until_requests(2);
     world.start(Limits::default());
@@ -287,7 +276,7 @@ fn a_daemon_that_hangs_does_not_hold_it_past_its_timeout() {
         .person()
         .through(&world.root().join("hanging/broker.sock"));
     let started = Instant::now();
-    let ran = adapter.run(&[&WAIT[..], &["--timeout", "1s"]].concat());
+    let ran = adapter.run(&[&LISTEN[..], &["--timeout", "1s"]].concat());
     let took = started.elapsed();
     let failed = ran.failed(3);
     assert!(
@@ -307,7 +296,7 @@ fn a_session_whose_wait_timed_out_still_takes_notices() {
     world.participant("planner");
     let timed = world
         .person()
-        .run(&[&WAIT[..], &["--timeout", "1s"]].concat());
+        .run(&[&LISTEN[..], &["--timeout", "1s"]].concat());
     assert_eq!(timed.failed(3), "");
     world.until_taking_notices("planner", true);
 }
@@ -322,7 +311,7 @@ fn it_waits_out_an_older_daemon_and_ends_at_a_newer_one() {
     };
     let mut world = World::without_daemon();
     world.start_build(Limits::default(), build(current - 1));
-    let (adapter, proxy) = watched(&world);
+    let (adapter, proxy) = world.watched();
     let listening = start(&adapter, eager());
     proxy.until_requests(3);
     world.stop();
@@ -349,7 +338,7 @@ fn it_waits_out_a_database_that_is_locked() {
     let other =
         rusqlite::Connection::open(world.daemon_directory().join("broker.sqlite3")).unwrap();
     other.execute_batch("BEGIN EXCLUSIVE").unwrap();
-    let (adapter, proxy) = watched(&world);
+    let (adapter, proxy) = world.watched();
     let listening = start(&adapter, eager());
     proxy.until_requests(2);
     other.execute_batch("ROLLBACK").unwrap();
@@ -359,7 +348,7 @@ fn it_waits_out_a_database_that_is_locked() {
 
 /// Starts a `notices --wait` that prints into this.
 fn printing_into(adapter: &Caller, stdout: impl Into<Stdio>) -> std::process::Child {
-    let mut command = adapter.command(&WAIT);
+    let mut command = adapter.command(&LISTEN);
     command
         .stdout(stdout)
         .stderr(Stdio::null())
@@ -371,7 +360,7 @@ fn printing_into(adapter: &Caller, stdout: impl Into<Stdio>) -> std::process::Ch
 fn it_ends_when_nobody_holds_the_other_end_of_its_output() {
     let world = World::without_signs();
     world.participant("planner");
-    let (adapter, proxy) = watched(&world);
+    let (adapter, proxy) = world.watched();
     let mut piped = printing_into(&adapter, Stdio::piped());
     proxy.until_listening(1);
     drop(piped.stdout.take());
@@ -393,7 +382,7 @@ fn it_ends_when_nobody_holds_the_other_end_of_its_output() {
 
     // What came since was not counted as told.
     world.participant("fixer").send("planner", "Hello.");
-    let notice = adapter.run(&PLAIN).ok();
+    let notice = adapter.run(&NOTICES).ok();
     assert!(notice.contains("\nmail: c1.1 from fixer\n"), "{notice}");
 }
 
@@ -402,7 +391,7 @@ fn it_goes_on_while_its_output_can_still_be_read() {
     let world = World::without_signs();
     world.participant("planner");
     let fixer = world.participant("fixer");
-    let (adapter, proxy) = watched(&world);
+    let (adapter, proxy) = world.watched();
 
     let path = world.root().join("output");
     let mut to_file = printing_into(&adapter, File::create(&path).unwrap());
@@ -433,8 +422,7 @@ fn a_token_that_is_refused_ends_it_at_once_or_while_it_listens() {
     let failed = expired.run(&wait).failed(5);
     assert!(failed.starts_with("token refused: "), "{failed}");
 
-    let socket = world.side_socket("watched");
-    let proxy = Proxy::start(&socket, &world.restricted_socket(), 0);
+    let (socket, proxy) = world.way_to(&world.restricted_socket());
     let operator = world.person();
     let key = issuer.key_id();
     let [retired, blocked, distrusted] = [principal(), principal(), principal()];
@@ -502,8 +490,8 @@ fn it_is_no_wait_and_does_not_count_as_being_seen() {
     // Seen last first.
     let expected = ["last", "planner", "child"].map(|name| (name.to_owned(), "no".to_owned()));
     assert_eq!(listed(), expected);
-    let (adapter, proxy) = watched(&world);
-    let host = adapter.start(&WAIT);
+    let (adapter, proxy) = world.watched();
+    let host = adapter.start(&LISTEN);
     let holder = adapter.env("FORGE_IDENTITY", &token);
     let child = holder.start(&["notices", "--session", "claude:one", "--wait"]);
     proxy.until_listening(2);

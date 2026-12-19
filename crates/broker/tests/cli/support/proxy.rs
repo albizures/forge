@@ -10,7 +10,6 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
     thread,
-    time::{Duration, Instant},
 };
 
 /// What passed through the proxy.
@@ -58,27 +57,29 @@ impl Proxy {
     /// Returns once this many requests came.
     #[track_caller]
     pub fn until_requests(&self, expected: usize) {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while self.requests() < expected {
-            assert!(Instant::now() < deadline, "not {expected} requests came");
-            thread::sleep(Duration::from_millis(5));
-        }
+        until_reached(&self.requests, expected, "requests came");
     }
 
     /// Returns once the daemon has said to this many `notices --wait` that it listens for them.
     #[track_caller]
     pub fn until_listening(&self, expected: usize) {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while self.listening.load(Ordering::SeqCst) < expected {
-            assert!(Instant::now() < deadline, "not {expected} are listening");
-            thread::sleep(Duration::from_millis(5));
-        }
+        until_reached(&self.listening, expected, "are listening");
     }
 
     /// How many requests came.
     pub fn requests(&self) -> usize {
         self.requests.load(Ordering::SeqCst)
     }
+}
+
+#[track_caller]
+fn until_reached(count: &AtomicUsize, expected: usize, what: &str) {
+    super::until(|| {
+        if count.load(Ordering::SeqCst) < expected {
+            return Err(format!("not {expected} {what}"));
+        }
+        Ok(())
+    });
 }
 
 /// The CLI opens a connection for each request, so one answer is all there is to pass.

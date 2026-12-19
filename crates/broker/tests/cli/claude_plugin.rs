@@ -1,7 +1,7 @@
 //! The Claude Code plugin's hooks, run as Claude Code runs them: the commands of the plugin's own
 //! `hooks.json`, in a shell, with the hook input on stdin. Each behavior is tried in every shell
 //! found here, with nothing on the `PATH` but that shell, as `sh`, and `forge-broker`.
-use crate::support::{Caller, Proxy, Ran, World};
+use crate::support::{Caller, Proxy, Ran, World, until};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -9,8 +9,6 @@ use std::{
     os::unix::{fs::symlink, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    thread,
-    time::{Duration, Instant},
 };
 
 const PLUGIN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/adapters/claude");
@@ -165,8 +163,7 @@ fn silent(ran: Ran) {
 /// An idle Session, and a proxy that shows when it listens.
 fn watched(world: &World, shell: &Path) -> (Session, Proxy) {
     let mut session = Session::new(world, shell);
-    let socket = world.side_socket("watched");
-    let proxy = Proxy::start(&socket, &world.socket(), 0);
+    let (socket, proxy) = world.way_to(&world.socket());
     session.caller = session.caller.through(&socket);
     (session, proxy)
 }
@@ -431,11 +428,12 @@ fn a_broker_that_hangs_has_printed_nothing_when_its_time_is_over() {
         session.stand_in("exec /bin/sleep 600");
         for event in WORKING.into_iter().chain(["SessionEnd"]) {
             let hook = session.fire(event, &json!({}));
-            let deadline = Instant::now() + Duration::from_secs(30);
-            while session.calls().is_empty() {
-                assert!(Instant::now() < deadline, "{event} makes no call");
-                thread::sleep(Duration::from_millis(5));
-            }
+            until(|| {
+                if session.calls().is_empty() {
+                    return Err(format!("{event} makes no call"));
+                }
+                Ok(())
+            });
             let group = rustix::process::Pid::from_child(&hook);
             rustix::process::kill_process_group(group, rustix::process::Signal::TERM).unwrap();
             let output = hook.wait_with_output().unwrap();

@@ -21,6 +21,26 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Asks for the Notices of the Claude Session that [`World::participant`] registers as planner, as
+/// an adapter does, which has no identity of its own.
+pub const NOTICES: [&str; 3] = ["notices", "--session", "claude:session-of-planner"];
+
+/// Listens for them.
+pub const LISTEN: [&str; 4] = [NOTICES[0], NOTICES[1], NOTICES[2], "--wait"];
+
+/// Ends what listens for them.
+pub const STOP: [&str; 4] = [NOTICES[0], NOTICES[1], NOTICES[2], "--stop"];
+
+/// Returns once this finds nothing amiss any more.
+#[track_caller]
+pub fn until(mut check: impl FnMut() -> Result<(), String>) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while let Err(amiss) = check() {
+        assert!(Instant::now() < deadline, "{amiss}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// A daemon, its directory and a home directory, all temporary.
 pub struct World {
     daemon: Option<Daemon>,
@@ -149,20 +169,18 @@ impl World {
     /// Returns once `participants` shows this in a Participant's column, counted from the last.
     #[track_caller]
     fn until_shown(&self, name: &str, column: usize, expected: bool) {
-        let deadline = Instant::now() + Duration::from_secs(30);
         let expected = if expected { "yes" } else { "no" };
-        loop {
+        until(|| {
             let listed = self.person().run(&["participants"]).ok();
             let shown = listed.lines().find_map(|line| {
                 let mut cells = line.split_whitespace();
                 (cells.next() == Some(name)).then(|| cells.nth_back(column).unwrap())
             });
             if shown == Some(expected) {
-                return;
+                return Ok(());
             }
-            assert!(Instant::now() < deadline, "not {expected}: {listed}");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+            Err(format!("not {expected}: {listed}"))
+        });
     }
 
     pub fn socket(&self) -> PathBuf {
@@ -175,6 +193,19 @@ impl World {
         let directory = self.root.path().join(name);
         std::fs::create_dir(&directory).unwrap();
         directory.join("broker.sock")
+    }
+
+    /// A way to a daemon's socket that shows when a `notices --wait` is listening.
+    pub fn way_to(&self, daemon: &Path) -> (PathBuf, Proxy) {
+        let socket = self.side_socket("watched");
+        let proxy = Proxy::start(&socket, daemon, 0);
+        (socket, proxy)
+    }
+
+    /// An adapter that goes such a way to this daemon.
+    pub fn watched(&self) -> (Caller, Proxy) {
+        let (socket, proxy) = self.way_to(&self.socket());
+        (self.person().through(&socket), proxy)
     }
 
     /// Starts the daemon as its own process instead, with the real time limits.

@@ -1,5 +1,5 @@
 //! What an agent whose Session takes Notices is told instead of to `wait`.
-use crate::support::{Caller, Proxy, TestIssuer, World, principal};
+use crate::support::{Caller, LISTEN, STOP, TestIssuer, World, principal};
 
 const TAKEN: &str = "you are planner, and take Notices: new mail will wake you\n\n";
 
@@ -145,17 +145,13 @@ fn a_session_is_hinted_as_long_as_the_broker_remembers_it() {
     let planner = world.participant("planner");
     world.participant("fixer").request("planner", "Review it.");
     assert_hints(&planner, false);
-    let [listen, stop] = ["--wait", "--stop"]
-        .map(|flag| ["notices", "--session", "claude:session-of-planner", flag]);
-    let socket = world.side_socket("watched");
-    let proxy = Proxy::start(&socket, &world.socket(), 0);
-    let adapter = world.person().through(&socket);
+    let (adapter, proxy) = world.watched();
     planner.run(&["read", "c1"]).ok();
     // Never answered yet, it is remembered because it listens.
-    let listening = adapter.start(&listen);
+    let listening = adapter.start(&LISTEN);
     proxy.until_listening(1);
     assert_hints(&planner, true);
-    adapter.run(&stop).ok();
+    adapter.run(&STOP).ok();
     assert_eq!(listening.end().failed(4), "");
     assert_hints(&planner, false);
 }
