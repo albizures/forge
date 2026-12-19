@@ -523,6 +523,28 @@ For Claude, give the account folder herdr's SessionStart hook once, from the hos
 CLAUDE_CONFIG_DIR=/home/you/.workshop-accounts/claude herdr integration install claude
 ```
 
+#### Notices of broker mail
+
+An Agent is woken by its broker mail, or told of it while it works, if its account folder has the
+broker's adapter for its Kind (forge-broker's README, "Adapters"). crew installs none. Give it once
+to the Workshop account folder, and to any other folder you pass as `--account`, from the host and
+after the broker there and the `forge-broker` inside are new enough.
+
+For Claude:
+
+```sh
+CLAUDE_CONFIG_DIR=/home/you/.workshop-accounts/claude claude plugin marketplace add albizures/forge
+CLAUDE_CONFIG_DIR=/home/you/.workshop-accounts/claude claude plugin install broker-notices@forge
+```
+
+To update it later:
+
+```sh
+CLAUDE_CONFIG_DIR=/home/you/.workshop-accounts/claude claude plugin update broker-notices@forge
+```
+
+A headless Agent is given no Notices.
+
 ### Crew's config for the template
 
 crew's `config.toml`, in crew's directory, gives every Workshop Agent the broker's folder inside and
