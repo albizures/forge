@@ -140,11 +140,14 @@ Run from the repository root:
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+cargo build -p forge-broker
+node --test crates/broker/adapters/pi/*.test.ts
 git diff --check
 ```
 
 `cargo test --workspace` needs `python3`: the Tool Contract's tests run stand-in Tools written in
-Python, and forge-memory's run its session-start script.
+Python, and forge-memory's run its session-start script. `node` must be 22.18 or newer, for the
+tests of the broker's [pi extension](#pi-extension).
 
 A serial run can help diagnose a failure under parallel tests, but does not substitute for a
 passing default-parallel gate:

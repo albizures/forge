@@ -6,7 +6,7 @@ Status: accepted
 
 An idle agent with no pending `wait` sees its mail only when it next checks, so mail can sit unread until a person prompts the agent. The first release accepted that, and left mail hooks and extensions out of scope. This ADR brings them in. The broker ships two adapters, a Claude Code plugin and a pi extension, which run inside the harness, ask the broker for a **Notice** with `forge-broker notices`, and hand it to the **Session** through the harness's own means: a hook's exit code or context, or an extension's message. An idle Session is woken by it; a working one is told between tool calls.
 
-The broker still reaches for nobody. It never starts an agent, types into a pane or calls a harness: it answers a command that an adapter runs. All the logic is in the broker, which keeps a **Notice Position** per Session so that each Session is told of a **Message** once. The adapters hold no state of their own beyond the process they started.
+The broker still reaches for nobody. It never starts an agent, types into a pane or calls a harness: it answers a command that an adapter runs. All the logic is in the broker, which keeps a **Notice Position** per Session so that each Session is told of a **Message** once. The adapters keep no record of what was announced. Beyond the process they started, the pi extension holds only a Notice that it was given and could not hand over yet, in memory, until the next chance or the end of the session.
 
 A Notice says who wrote, where and whether it is a Request or a Reply, never the Body. It enters an agent's context unasked, so it carries only what the broker itself knows, and the agent chooses to read.
 
