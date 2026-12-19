@@ -19,7 +19,15 @@ fn a_registered_participant_is_listed() {
         .collect();
     assert_eq!(
         rows[0],
-        ["NAME", "VENDOR", "SEEN", "SESSION", "WAITING", "DIRECTORY"]
+        [
+            "NAME",
+            "VENDOR",
+            "SEEN",
+            "SESSION",
+            "WAITING",
+            "NOTICES",
+            "DIRECTORY"
+        ]
     );
     assert_eq!(rows.len(), 2, "{listed}");
     assert_eq!(rows[1][..2], ["planner", "claude"]);
@@ -28,7 +36,7 @@ fn a_registered_participant_is_listed() {
         Some(&world.root().join("work").to_str().unwrap())
     );
     // The time it was last seen, after a date if that was not today.
-    let seen = rows[1][rows[1].len() - 4];
+    let seen = rows[1][rows[1].len() - 5];
     assert!(seen.len() == 5 && seen.as_bytes()[2] == b':', "{seen}");
 }
 

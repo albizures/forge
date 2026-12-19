@@ -58,7 +58,7 @@ fn nobody_sends_or_replies_to_a_retired_participant() {
     assert_eq!(
         planner.run_input(&["send", "reviewer"], "Hello.").ok(),
         "sent c2.1 to reviewer, opening Conversation c2\n\
-         reviewer is not waiting right now; it will see this when it next checks.\n"
+         reviewer is not waiting and takes no Notices; it will see this only when it next checks.\n"
     );
 }
 

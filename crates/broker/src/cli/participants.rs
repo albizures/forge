@@ -47,7 +47,7 @@ fn print_participants(
     out: &mut dyn Write,
 ) -> io::Result<()> {
     let (shown, rest) = rows.split_at(limit.min(rows.len()));
-    let mut head = vec!["NAME", "VENDOR", "SEEN", "SESSION", "WAITING"];
+    let mut head = vec!["NAME", "VENDOR", "SEEN", "SESSION", "WAITING", "NOTICES"];
     if retired {
         head.push("RETIRED");
     }
@@ -58,6 +58,7 @@ fn print_participants(
             clock::local(row.last_seen),
             yes_or_no(row.has_session),
             yes_or_no(row.waiting),
+            yes_or_no(row.takes_notices),
         ];
         if retired {
             cells.push(row.retired.map_or_else(|| "-".to_owned(), clock::local));

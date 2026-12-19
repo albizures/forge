@@ -227,6 +227,8 @@ fn one_that_finds_the_daemon_only_after_a_newer_call_gives_way_to_it() {
         assert_eq!(adapter.run(newer).code, code);
         open.store(true, Ordering::SeqCst);
         assert_eq!(older.join().unwrap().failed(4), "", "{name}");
+        // What came late changes nothing in whether its Session is remembered.
+        world.until_taking_notices("planner", newer == PLAIN);
     }
 }
 
@@ -451,7 +453,7 @@ fn it_is_no_wait_and_does_not_count_as_being_seen() {
         let listed = world.person().run(&["participants"]).ok();
         let rows = listed.lines().skip(1).map(|line| {
             let cells: Vec<&str> = line.split_whitespace().collect();
-            (cells[0].to_owned(), cells[cells.len() - 2].to_owned())
+            (cells[0].to_owned(), cells[cells.len() - 3].to_owned())
         });
         rows.collect()
     };

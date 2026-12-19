@@ -47,7 +47,7 @@ fn a_new_process_with_the_principals_token_takes_its_participant_back() {
     assert_eq!(periods(&world).len(), 1, "{:?}", periods(&world));
     assert_eq!(
         planner.run_input(&["send", "c1"], "Any news?").ok(),
-        "sent c1.2 to child\nchild is not waiting right now; it will see this when it next checks.\n"
+        "sent c1.2 to child\nchild is not waiting and takes no Notices; it will see this only when it next checks.\n"
     );
 }
 

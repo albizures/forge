@@ -20,6 +20,8 @@ pub(crate) struct ParticipantRow {
     pub(crate) has_session: bool,
     /// Whether it has a pending wait.
     pub(crate) waiting: bool,
+    /// Whether a Session that acts as it takes Notices, listening for them or not.
+    pub(crate) takes_notices: bool,
     /// The Principal it is bound to, if a token holder registered it.
     #[serde(default)]
     pub(crate) principal: Option<String>,

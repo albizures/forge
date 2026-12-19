@@ -1,5 +1,5 @@
-//! Which Sessions have a `notices --wait` listening, and whose call is the newest. Only memory
-//! knows. Apart from [`Waits`](crate::waits::Waits), since nobody chose to wait.
+//! Which Sessions take Notices, which of them have a `notices --wait` listening, and whose call is
+//! the newest. Only memory knows. Apart from [`Waits`](crate::waits::Waits), since nobody chose to wait.
 use crate::identity::{Session, SessionId, SessionKind};
 use std::{
     collections::HashMap,
@@ -26,60 +26,161 @@ impl Caller {
 }
 
 #[derive(Default)]
-pub(crate) struct Listeners(Mutex<HashMap<Caller, Calls>>);
+pub(crate) struct Listeners(Mutex<Numbered>);
+
+#[derive(Default)]
+struct Numbered {
+    last: u64,
+    callers: HashMap<Caller, Calls>,
+}
+
+/// What is known of a Participant that takes Notices.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Taking {
+    Listening,
+    /// None of its Sessions listens. This is when the last call was answered.
+    Since(i64),
+}
 
 /// The calls of one caller for one Session.
 struct Calls {
     /// When the newest began. Kept when it has ended, for an older one that comes back later.
     newest: u64,
+    /// Tells the newest from the same call that lost its answer and asked again.
+    number: u64,
     /// Dropped to end the newest, if it listens.
     listening: Option<oneshot::Sender<()>>,
+    /// When a call was last answered. Without it the Session takes Notices only while it listens.
+    answered: Option<i64>,
+}
+
+/// A call from when it began until this is dropped. Unless it was answered by then, it was cut off,
+/// and its Session is forgotten. What becomes of it counts only while it is the newest.
+pub(crate) struct Call {
+    listeners: Arc<Listeners>,
+    caller: Caller,
+    number: u64,
+    answered: Option<i64>,
 }
 
 /// A call that listens until this is dropped.
 pub(crate) struct Listening {
-    listeners: Arc<Listeners>,
-    caller: Caller,
+    call: Call,
     end: oneshot::Receiver<()>,
 }
 
 impl Listeners {
     /// Begins to listen, and ends an older call. Returns nothing if a newer one came before. A call
     /// that lost its answer and asks again is no older than itself.
-    pub(crate) fn begin(self: &Arc<Self>, caller: Caller, begun: u64) -> Option<Listening> {
+    pub(crate) fn listen(
+        self: &Arc<Self>,
+        caller: Caller,
+        begun: u64,
+        now: i64,
+    ) -> Option<Listening> {
         let (listening, end) = oneshot::channel();
-        self.newest(caller.clone(), begun, Some(listening))
-            .then(|| Listening {
+        let (number, is_newest) = self.newest(&caller, begun, Some(listening), now);
+        is_newest.then(|| Listening {
+            call: Call {
                 listeners: Arc::clone(self),
                 caller,
-                end,
-            })
+                number,
+                answered: None,
+            },
+            end,
+        })
     }
 
-    /// Ends an older call, if one listens.
-    pub(crate) fn end(&self, caller: Caller, begun: u64) {
-        self.newest(caller, begun, None);
-    }
-
-    /// Puts this call in the place of an older one, and returns whether it is the newest.
-    fn newest(&self, caller: Caller, begun: u64, listening: Option<oneshot::Sender<()>>) -> bool {
-        let mut listeners = self.lock();
-        let is_newest = listeners
-            .get(&caller)
-            .is_none_or(|calls| calls.newest <= begun);
-        if is_newest {
-            let calls = Calls {
-                newest: begun,
-                listening,
-            };
-            listeners.insert(caller, calls);
+    /// Begins a call that does not listen, and ends an older one that does.
+    pub(crate) fn ask(self: &Arc<Self>, caller: Caller, begun: u64, now: i64) -> Call {
+        let (number, _) = self.newest(&caller, begun, None, now);
+        Call {
+            listeners: Arc::clone(self),
+            caller,
+            number,
+            answered: None,
         }
-        is_newest
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<Caller, Calls>> {
+    /// Forgets a Session, and ends its call if one listens. A newer one that came before goes on.
+    pub(crate) fn stop(self: &Arc<Self>, caller: Caller, begun: u64, now: i64) {
+        // As a call that is never answered.
+        drop(self.ask(caller, begun, now));
+    }
+
+    /// What is known of the Participant that this Session acts as.
+    pub(crate) fn taking(&self, acting: &Session) -> Option<Taking> {
+        let listeners = self.lock();
+        let calls = || {
+            let of_it =
+                |caller: &Caller| caller.acting.0 == acting.vendor && caller.acting.1 == acting.id;
+            listeners
+                .callers
+                .iter()
+                .filter(move |(caller, _)| of_it(caller))
+                .map(|(_, calls)| calls)
+        };
+        if calls().any(|calls| calls.listening.is_some()) {
+            return Some(Taking::Listening);
+        }
+        calls()
+            .filter_map(|calls| calls.answered)
+            .max()
+            .map(Taking::Since)
+    }
+
+    /// Puts this call in the place of an older one. Returns its number, and whether it is the newest.
+    fn newest(
+        &self,
+        caller: &Caller,
+        begun: u64,
+        listening: Option<oneshot::Sender<()>>,
+        now: i64,
+    ) -> (u64, bool) {
+        let mut listeners = self.lock();
+        listeners.last += 1;
+        let number = listeners.last;
+        let older = listeners.callers.get(caller);
+        if older.is_some_and(|calls| calls.newest > begun) {
+            return (number, false);
+        }
+        let answered = older.and_then(|calls| match calls.listening {
+            // This ends it, which is its answer.
+            Some(_) => Some(now),
+            None => calls.answered,
+        });
+        let calls = Calls {
+            newest: begun,
+            number,
+            listening,
+            answered,
+        };
+        listeners.callers.insert(caller.clone(), calls);
+        (number, true)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Numbered> {
         // Whoever panicked, each entry is whole.
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Call {
+    /// Remembers that the broker answered it at this time, whatever the answer.
+    pub(crate) fn answered(mut self, now: i64) {
+        self.answered = Some(now);
+    }
+}
+
+impl Drop for Call {
+    fn drop(&mut self) {
+        let mut listeners = self.listeners.lock();
+        if let Some(calls) = listeners.callers.get_mut(&self.caller)
+            && calls.number == self.number
+        {
+            calls.listening = None;
+            calls.answered = self.answered;
+        }
     }
 }
 
@@ -89,15 +190,8 @@ impl Listening {
         // Nothing is ever sent: the other end is dropped.
         let _ = (&mut self.end).await;
     }
-}
 
-impl Drop for Listening {
-    fn drop(&mut self) {
-        let mut listeners = self.listeners.lock();
-        if let Some(calls) = listeners.get_mut(&self.caller) {
-            // Its own has this receiver, which is closed now. A newer one's is open.
-            self.end.close();
-            calls.listening.take_if(|listening| listening.is_closed());
-        }
+    pub(crate) fn answered(self, now: i64) {
+        self.call.answered(now);
     }
 }

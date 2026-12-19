@@ -132,13 +132,25 @@ impl World {
     /// Returns once `participants` shows whether this Participant has a pending wait as expected.
     #[track_caller]
     pub fn until_waiting(&self, name: &str, expected: bool) {
+        self.until_shown(name, 2, expected);
+    }
+
+    /// Returns once `participants` shows whether this Participant takes Notices as expected.
+    #[track_caller]
+    pub fn until_taking_notices(&self, name: &str, expected: bool) {
+        self.until_shown(name, 1, expected);
+    }
+
+    /// Returns once `participants` shows this in a Participant's column, counted from the last.
+    #[track_caller]
+    fn until_shown(&self, name: &str, column: usize, expected: bool) {
         let deadline = Instant::now() + Duration::from_secs(30);
         let expected = if expected { "yes" } else { "no" };
         loop {
             let listed = self.person().run(&["participants"]).ok();
             let shown = listed.lines().find_map(|line| {
                 let mut cells = line.split_whitespace();
-                (cells.next() == Some(name)).then(|| cells.nth_back(1).unwrap())
+                (cells.next() == Some(name)).then(|| cells.nth_back(column).unwrap())
             });
             if shown == Some(expected) {
                 return;
