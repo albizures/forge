@@ -103,6 +103,29 @@ forge-broker notices --session claude:0b5c1f9e-7a52-4c0e-9d0c-2f1f6d1f8a11 --sto
 - `--session` takes `claude:<id>` or `pi:<id>`. Beside an Identity Token, which says who the caller
   is, it only says which of that Participant's sessions is told.
 
+### pi
+
+The extension comes from this repository on GitHub, as a pi package. It needs pi 1.2.0 or newer:
+
+```sh
+pi install git:github.com/albizures/forge
+```
+
+For an account folder other than the default one, set `PI_CODING_AGENT_DIR` to it. To update the
+extension, after the broker:
+
+```sh
+pi update git:github.com/albizures/forge
+```
+
+- Sessions that are already open have the new version after `/reload`, or once they are started
+  again.
+- It needs `forge-broker` on the `PATH` that pi was started with.
+- Each idle session keeps one sleeping `forge-broker` process, which ends with the session.
+- While the broker is stopped or hangs, each prompt and each batch of tool calls takes up to 2 s
+  longer.
+- It does nothing in pi's `print` and `json` modes.
+
 ## Restricted Socket
 
 On `broker.sock`, the broker believes the Session that a caller of this user names. Agents that

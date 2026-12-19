@@ -523,6 +523,25 @@ For Claude, give the account folder herdr's SessionStart hook once, from the hos
 CLAUDE_CONFIG_DIR=/home/you/.workshop-accounts/claude herdr integration install claude
 ```
 
+#### Broker Notices for Pi
+
+A Pi Agent hears of its broker mail by itself if its account folder has the broker's pi extension
+(forge-broker's README, "Adapters"). crew installs none. Give it once, from the host, to the
+Workshop account folder and to any other folder you pass as `--account`:
+
+```sh
+PI_CODING_AGENT_DIR=/home/you/.workshop-accounts/pi pi install git:github.com/albizures/forge
+```
+
+To update it later:
+
+```sh
+PI_CODING_AGENT_DIR=/home/you/.workshop-accounts/pi pi update git:github.com/albizures/forge
+```
+
+The extension needs pi 1.2.0 or newer inside. The template's `@mariozechner/pi-coding-agent` stopped
+at 0.73.1, so install its successor `@earendil-works/pi-coding-agent` there instead.
+
 ### Crew's config for the template
 
 crew's `config.toml`, in crew's directory, gives every Workshop Agent the broker's folder inside and

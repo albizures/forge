@@ -1,6 +1,7 @@
 {
   "name": "forge",
   "private": true,
+  "type": "module",
   "pi": {
     "extensions": ["./crates/broker/adapters/pi/extension.ts"]
   }
