@@ -4,6 +4,7 @@ use forge_broker::{Build, Limits};
 use std::{
     io::{self, Write},
     path::Path,
+    time::{Duration, Instant},
 };
 
 const FIRST: &str =
@@ -181,10 +182,19 @@ fn a_lost_confirmation_repeats_the_notice_once() {
     let notice = adapter
         .clone()
         .through(&socket)
-        .run_with(short(), &PLANNERS)
-        .ok();
+        .run_with(short(), &PLANNERS);
+    assert_eq!(
+        (notice.code, notice.stderr.as_str()),
+        (
+            0,
+            "note: this Notice may be given again, since confirming it failed.\n\
+             broker unavailable: no answer on ~/proxy/broker.sock.\n\
+             next: tell your user. Do not start a daemon.\n"
+        )
+    );
+    let notice = notice.stdout;
     assert!(notice.contains("mail: c1.1 from fixer"), "{notice}");
-    assert!(proxy.requests() > 1);
+    assert_eq!(proxy.requests(), 2);
     assert_eq!(adapter.run(&PLANNERS).ok(), notice);
     assert_eq!(adapter.run(&PLANNERS).failed(3), "");
 }
@@ -232,7 +242,14 @@ fn a_refused_confirmation_repeats_the_notice_once_and_moves_nothing_else() {
         "",
         &mut stdout,
     );
-    assert_eq!(ended, (0, String::new()));
+    let (code, stderr) = ended;
+    assert_eq!(code, 0, "{stderr}");
+    assert!(
+        stderr.starts_with(
+            "note: this Notice may be given again, since confirming it failed.\ndisplaced: "
+        ),
+        "{stderr}"
+    );
     let notice = String::from_utf8(stdout.output).unwrap();
     assert!(notice.contains("mail: c1.3 from fixer"), "{notice}");
 
@@ -244,6 +261,96 @@ fn a_refused_confirmation_repeats_the_notice_once_and_moves_nothing_else() {
         &adapter,
         session,
         &["mail: c1.1 from fixer", "mail: c1.3 from fixer"],
+    );
+}
+
+/// Limits with which a command that keeps trying to reach a daemon is told from one that does not.
+fn patient() -> Limits {
+    Limits {
+        unavailable: Duration::from_secs(20),
+        ..Limits::default()
+    }
+}
+
+#[test]
+fn a_daemon_that_is_not_there_is_not_waited_for() {
+    let world = World::without_daemon();
+    let adapter = world.person();
+    // Behind a tunnel, a daemon that has stopped still accepts, and then answers nothing.
+    let socket = world.side_socket("tunnel");
+    let tunnel = Proxy::start(&socket, &world.socket(), 0);
+    let stop = [&PLANNERS[..], &["--stop"]].concat();
+    for (requests, args) in [(1, &PLANNERS[..]), (2, &stop)] {
+        for caller in [&adapter, &adapter.clone().through(&socket)] {
+            let started = Instant::now();
+            let failed = caller.run_with(patient(), args).failed(6);
+            assert!(
+                failed.starts_with("broker unavailable: no answer on "),
+                "{failed}"
+            );
+            assert!(started.elapsed() < Duration::from_secs(10), "{args:?}");
+        }
+        assert_eq!(tunnel.requests(), requests);
+    }
+}
+
+#[test]
+fn a_notice_is_handed_over_at_once_when_the_daemon_goes_before_its_confirmation() {
+    let mut world = World::new();
+    world.participant("planner");
+    world.participant("fixer").send("planner", "Hello.");
+    let adapter = world.person();
+    let started = Instant::now();
+    let mut stdout = Flushed {
+        output: Vec::new(),
+        then: Some(|| world.stop()),
+    };
+    let (code, stderr) = adapter.run_into(patient(), Build::current(), &PLANNERS, "", &mut stdout);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stderr.contains("broker unavailable: "), "{stderr}");
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+/// Notes each piece that a command writes, as a pipe's reader could get it.
+struct Pieces(Vec<Vec<u8>>);
+
+impl Write for Pieces {
+    fn write(&mut self, text: &[u8]) -> io::Result<usize> {
+        self.0.push(text.to_owned());
+        Ok(text.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// So that an adapter that kills the command has the whole Notice or nothing.
+#[test]
+fn a_notice_is_printed_in_one_piece() {
+    let world = World::new();
+    world.participant("planner");
+    world.participant("fixer").send("planner", "Hello.");
+    let mut stdout = Pieces(Vec::new());
+    let ended = world.person().run_into(
+        Limits::default(),
+        Build::current(),
+        &PLANNERS,
+        "",
+        &mut stdout,
+    );
+    assert_eq!(ended, (0, String::new()));
+    let pieces: Vec<String> = stdout
+        .0
+        .into_iter()
+        .map(|piece| String::from_utf8(piece).unwrap())
+        .collect();
+    let [notice] = &pieces[..] else {
+        panic!("{pieces:?}")
+    };
+    assert!(
+        notice.starts_with(FIRST) && notice.ends_with(LAST),
+        "{notice}"
     );
 }
 

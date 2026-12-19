@@ -3,6 +3,8 @@ mod events;
 mod listening;
 mod waiting;
 
+pub(crate) use listening::Listening;
+
 use crate::{
     build::{self, Build},
     failure::{Failure, Word},
@@ -202,13 +204,29 @@ impl Client {
         })
     }
 
-    /// Says that nothing answered for so long, and why, if there is more to say.
+    /// Says that nothing answered, for how long if it was tried for longer than once, and why, if
+    /// there is more to say.
     fn no_answer(&self, waited: Duration, reason: Option<String>) -> Failure {
+        let waited = if waited.is_zero() {
+            String::new()
+        } else {
+            format!(" for {waited:?}")
+        };
         let reason = reason.map_or_else(String::new, |reason| format!(" ({reason})"));
         unavailable(&format!(
-            "no answer on {} for {waited:?}{reason}.",
+            "no answer on {}{waited}{reason}.",
             self.shown_socket
         ))
+    }
+
+    /// Says how this one attempt went wrong.
+    fn failed_attempt(&self, attempt: Attempt) -> Failure {
+        match attempt {
+            Attempt::Definite(failure) | Attempt::Older(failure) => failure,
+            Attempt::Foreign => unavailable("what answered is not a broker daemon."),
+            Attempt::NotSent(reason) => self.no_answer(Duration::ZERO, reason),
+            Attempt::Lost | Attempt::Silent => self.no_answer(Duration::ZERO, None),
+        }
     }
 
     /// Compares protocols before looking at anything else in the answer.

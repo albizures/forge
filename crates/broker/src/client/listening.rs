@@ -10,19 +10,28 @@ use tokio::{
     time::Instant,
 };
 
+/// How listening ended.
+pub(crate) enum Listening {
+    Heard(Heard),
+    /// The time was over, and the last daemon that was tried did not listen, for this reason.
+    OutOfReach(Failure),
+    /// Nobody could read a Notice any more.
+    Unread,
+}
+
 impl Client {
-    /// Returns once a Notice is due, or after this long if it has a limit. Returns nothing once
-    /// nobody could read the Notice, if this is the output it would go to.
+    /// Returns once a Notice is due, or after this long if it has a limit, or once nobody could
+    /// read the Notice, if this is the output it would go to.
     pub(crate) fn listen(
         &self,
         listen: Listen,
         time: Option<Duration>,
         output: Option<OwnedFd>,
-    ) -> Result<Option<Heard>, Failure> {
+    ) -> Result<Listening, Failure> {
         runtime()?.block_on(async {
             tokio::select! {
-                heard = self.listen_on(listen, time) => heard.map(Some),
-                () = nobody_reads(output) => Ok(None),
+                heard = self.listen_on(listen, time) => heard,
+                () = nobody_reads(output) => Ok(Listening::Unread),
             }
         })
     }
@@ -32,26 +41,29 @@ impl Client {
         &self,
         mut listen: Listen,
         time: Option<Duration>,
-    ) -> Result<Heard, Failure> {
+    ) -> Result<Listening, Failure> {
         let deadline = time.map(|time| Instant::now() + time);
         loop {
-            match self.listen_once(&mut listen, deadline).await {
+            let failure = match self.listen_once(&mut listen, deadline).await {
                 // The daemon is there and in trouble, which may pass.
                 Ok(Err(failure))
-                    if matches!(failure.word, Word::StorageError | Word::BrokerUnavailable) => {}
-                Ok(heard) => return heard,
+                    if matches!(failure.word, Word::StorageError | Word::BrokerUnavailable) =>
+                {
+                    failure
+                }
+                Ok(heard) => return heard.map(Listening::Heard),
                 Err(Attempt::Definite(failure)) => return Err(failure),
                 Err(
-                    Attempt::NotSent(_)
+                    attempt @ (Attempt::NotSent(_)
                     | Attempt::Lost
                     | Attempt::Silent
                     | Attempt::Foreign
-                    | Attempt::Older(_),
-                ) => {}
-            }
+                    | Attempt::Older(_)),
+                ) => self.failed_attempt(attempt),
+            };
             let now = Instant::now();
             if deadline.is_some_and(|deadline| now >= deadline) {
-                return Ok(Heard::TimedOut);
+                return Ok(Listening::OutOfReach(failure));
             }
             let again = now + self.limits.again;
             tokio::time::sleep_until(deadline.map_or(again, |deadline| deadline.min(again))).await;
@@ -70,7 +82,11 @@ impl Client {
         });
         let body = serde_json::to_vec(listen)
             .map_err(|error| Attempt::Definite(unavailable(&error.to_string())))?;
-        let silent_at = || Instant::now() + self.limits.silence;
+        let over = deadline.map(|deadline| deadline + self.limits.grace);
+        let silent_at = || {
+            let silent_at = Instant::now() + self.limits.silence;
+            over.map_or(silent_at, |over| silent_at.min(over))
+        };
         let mut events = match self.events(Listen::PATH, body, silent_at()).await? {
             Ok(events) => events,
             Err(refused) => return Ok(Err(refused)),

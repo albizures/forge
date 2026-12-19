@@ -3,15 +3,20 @@ use super::{
     wait::{Timeout, print_reads, print_unread},
 };
 use crate::{
+    client::Listening,
     clock,
     identity::{self, Session},
+    limits::Limits,
     reference::{ConversationRef, MessageRef},
     wire::{
         notices::{Heard, Listen, MarkNoticed, Notices, StopListening, Told},
         wait::Unread,
     },
 };
-use std::io::{self, Write};
+use std::{
+    io::{self, Write},
+    time::Duration,
+};
 
 /// The exit code when there is nothing to tell.
 const NOTHING_DUE: u8 = 3;
@@ -49,7 +54,11 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         beside_token,
     };
     let begun = clock::since_boot();
-    let client = caller.client()?;
+    // A plain call holds the agent up, so it tries once. `--wait` tries again by itself.
+    let client = caller.client_with(Limits {
+        unavailable: Duration::ZERO,
+        ..caller.limits
+    })?;
     if args.stop {
         client.call(&StopListening { told, begun })?;
         return Ok(());
@@ -61,9 +70,17 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
             milliseconds: None,
         };
         let time = args.timeout.map(|timeout| timeout.time);
-        client
-            .listen(listen, time, caller.output.take())?
-            .ok_or_else(|| io::Error::from(io::ErrorKind::BrokenPipe))?
+        match client.listen(listen, time, caller.output.take())? {
+            Listening::Heard(heard) => heard,
+            Listening::OutOfReach(failure) => {
+                caller.note(
+                    "the time is over, and the last try to listen failed.",
+                    &failure,
+                );
+                Heard::TimedOut
+            }
+            Listening::Unread => return Err(io::Error::from(io::ErrorKind::BrokenPipe).into()),
+        }
     } else {
         Heard::Due(client.call(&Notices {
             told: told.clone(),
@@ -75,15 +92,24 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         Heard::Due(_) | Heard::TimedOut => return Err(Stopped::Printed(NOTHING_DUE)),
         Heard::Ended => return Err(Stopped::Printed(ENDED)),
     };
-    print_notice(&due.messages, caller.stdout)?;
+    // In one piece, so that an adapter that kills this command has the whole Notice or nothing.
+    let mut notice = Vec::new();
+    print_notice(&due.messages, &mut notice)?;
+    caller.stdout.write_all(&notice)?;
     // Printed first, so that a failure gives this Notice again rather than losing it.
     caller.stdout.flush()?;
-    // The Notice was given whatever becomes of this. A refusal is in the daemon's log.
-    let _ = client.call(&MarkNoticed {
+    let confirmed = client.call(&MarkNoticed {
         told,
         participant: due.participant,
         through: last_of_each(&due.messages),
     });
+    // The Notice was given whatever became of that.
+    if let Err(failure) = confirmed {
+        caller.note(
+            "this Notice may be given again, since confirming it failed.",
+            &failure,
+        );
+    }
     Ok(())
 }
 

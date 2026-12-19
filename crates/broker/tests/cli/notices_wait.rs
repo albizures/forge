@@ -5,7 +5,10 @@ use std::{
     fs::File,
     io::Read,
     net::Shutdown,
-    os::{fd::OwnedFd, unix::net::UnixStream},
+    os::{
+        fd::OwnedFd,
+        unix::net::{UnixListener, UnixStream},
+    },
     process::Stdio,
     sync::{
         Arc,
@@ -259,7 +262,12 @@ fn it_listens_before_any_daemon_runs_and_times_out_without_one() {
     let timed = world
         .person()
         .run(&[&WAIT[..], &["--timeout", "1s"]].concat());
-    assert_eq!(timed.failed(3), "");
+    assert_eq!(
+        timed.failed(3),
+        "note: the time is over, and the last try to listen failed.\n\
+         broker unavailable: no answer on ~/broker/broker.sock.\n\
+         next: tell your user. Do not start a daemon.\n"
+    );
     let (adapter, proxy) = watched(&world);
     let listening = start(&adapter, eager());
     proxy.until_requests(2);
@@ -268,6 +276,40 @@ fn it_listens_before_any_daemon_runs_and_times_out_without_one() {
     world.participant("fixer").send("planner", "Hello.");
     let notice = listening.join().unwrap().ok();
     assert!(notice.contains("\nmail: c1.1 from fixer\n"), "{notice}");
+}
+
+#[test]
+fn a_daemon_that_hangs_does_not_hold_it_past_its_timeout() {
+    let world = World::without_daemon();
+    // As a stopped process does, it accepts nothing, though a connection can be made.
+    let _hanging = UnixListener::bind(world.side_socket("hanging")).unwrap();
+    let adapter = world
+        .person()
+        .through(&world.root().join("hanging/broker.sock"));
+    let started = Instant::now();
+    let ran = adapter.run(&[&WAIT[..], &["--timeout", "1s"]].concat());
+    let took = started.elapsed();
+    let failed = ran.failed(3);
+    assert!(
+        failed.contains("\nbroker unavailable: no answer on ~/hanging/broker.sock."),
+        "{failed}"
+    );
+    // Far from the 30 s for which it bears silence otherwise.
+    assert!(
+        (Duration::from_secs(1)..Duration::from_secs(10)).contains(&took),
+        "{took:?}"
+    );
+}
+
+#[test]
+fn a_session_whose_wait_timed_out_still_takes_notices() {
+    let world = World::without_signs();
+    world.participant("planner");
+    let timed = world
+        .person()
+        .run(&[&WAIT[..], &["--timeout", "1s"]].concat());
+    assert_eq!(timed.failed(3), "");
+    world.until_taking_notices("planner", true);
 }
 
 #[test]

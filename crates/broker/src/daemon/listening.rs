@@ -26,7 +26,9 @@ impl Shared {
         told: Session,
     ) -> Result<Due, Failure> {
         let caller = Caller::new(&acting, &told);
-        // Before it looks, so that the older one gives no Notice of the same.
+        // Before it looks, so that an older one that still listens gives no Notice of the same. One
+        // that has its answer listens no more, and until it confirms it, this call finds the same due:
+        // that Notice is then given twice, which is better than not at all.
         let call = self.listeners.ask(caller, request.begun, clock::now()?);
         let due = self
             .on_store(move |store| store.notices(&acting, &told))

@@ -89,7 +89,12 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         });
     }
     if !next.is_empty() {
-        writeln!(caller.stdout, "next: {}", next.join(", then "))?;
+        let between = if takes_notices {
+            ". Beyond that, "
+        } else {
+            ", then "
+        };
+        writeln!(caller.stdout, "next: {}", next.join(between))?;
     }
     Ok(())
 }

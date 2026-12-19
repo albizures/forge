@@ -64,7 +64,7 @@ fn send_says_that_a_session_that_takes_notices_need_not_wait() {
         assert_eq!(
             request(caller, conversation),
             format!(
-                "next: forge-broker read {conversation} (1 unread), then {}",
+                "next: forge-broker read {conversation} (1 unread). Beyond that, {}",
                 hint(4)
             )
         );

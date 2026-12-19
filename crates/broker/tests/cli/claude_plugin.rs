@@ -407,6 +407,21 @@ fn a_call_that_fails_says_and_does_nothing() {
     }
 }
 
+#[test]
+fn what_goes_wrong_beside_a_notice_is_not_said() {
+    for shell in shells() {
+        let world = World::without_daemon();
+        let session = Session::new(&world, shell);
+        session.stand_in("echo Told.; echo 'note: not confirmed' >&2");
+        for event in IDLE {
+            assert_eq!(session.run(event).failed(2), "Told.\n", "{event}");
+        }
+        for event in WORKING {
+            assert_eq!(context(event, session.run(event)), "Told.\n", "{event}");
+        }
+    }
+}
+
 /// Claude Code ends a hook at its time limit, and takes nothing from it.
 #[test]
 fn a_broker_that_hangs_has_printed_nothing_when_its_time_is_over() {

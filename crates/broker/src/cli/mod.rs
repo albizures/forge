@@ -89,6 +89,12 @@ enum Command {
     /// With --wait it blocks until one is due, also while the session is not registered or no daemon
     /// runs. It prints nothing and exits 3 after --timeout, and 4 if a newer call for the session, or
     /// one with --stop, ends it.
+    ///
+    /// On a failure it exits 2 for wrong arguments; 5 if the session is not registered or acts as
+    /// nobody any more, which --wait waits out, or if its Identity Token is refused; 6 if no daemon
+    /// answers, which --wait waits out too, or if the daemon speaks another protocol, of which
+    /// --wait waits out an older one; and 7 if the output could not be written or, with --wait, if
+    /// nobody reads it any more.
     Notices(notices::Args),
     /// List Participants
     Participants(participants::Args),
@@ -137,6 +143,7 @@ struct Caller<'a> {
     limits: Limits,
     build: &'a Build,
     stdout: &'a mut dyn Write,
+    stderr: &'a mut dyn Write,
 }
 
 impl Caller<'_> {
@@ -146,6 +153,12 @@ impl Caller<'_> {
 
     fn client_with(&self, limits: Limits) -> Result<Client, Failure> {
         Client::new(self.env, limits, self.build)
+    }
+
+    /// Says what went wrong without keeping the command from its result.
+    fn note(&mut self, what: &str, failure: &Failure) {
+        // Nowhere is left to report that standard error cannot be written.
+        let _ = writeln!(self.stderr, "note: {what}\n{failure}");
     }
 
     /// A directory given with `--dir`: a relative one is inside the working directory.
@@ -179,6 +192,7 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
                 limits,
                 build: &build,
                 stdout: &mut *stdout,
+                stderr: &mut *stderr,
             };
             let done = match command {
                 Command::Guide(args) => guide::run(&args, &mut caller),

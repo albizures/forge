@@ -97,8 +97,14 @@ forge-broker notices --session claude:0b5c1f9e-7a52-4c0e-9d0c-2f1f6d1f8a11 --sto
   then also exits 3. It goes on while the session is not registered, and while the daemon is stopped
   or older than the command. It ends with exit 4, printing nothing, when a newer call for the same
   session, with or without `--wait`, takes its place; with exit 5 when its Identity Token is refused;
-  with exit 6 when the daemon is newer and speaks another protocol; and when nobody holds the other
-  end of its output any more.
+  with exit 6 when the daemon is newer and speaks another protocol; and with exit 7 when nobody
+  holds the other end of its output any more.
+- If `--timeout` is over and the last try to reach a daemon failed, stderr says why. The exit code is
+  still 3.
+- Without `--wait`, it does not wait for a daemon: if none answers, it fails at once with exit 6. It
+  exits 5 when the session is not registered or was displaced.
+- Exit 7 means that the Notice could not be printed, so it will be given again. If only confirming it
+  failed, it exits 0, says so on stderr, and the Notice may be given again.
 - `--stop` ends the session's blocked `--wait`, if there is one, and exits 0, printing nothing.
 - A pending `notices --wait` is no `wait`: others do not see the Participant as waiting.
 - `--session` takes `claude:<id>` or `pi:<id>`. Beside an Identity Token, which says who the caller
@@ -125,8 +131,8 @@ With any adapter:
 - An agent stopped with Esc is told at its next prompt, not before.
 - `forge-broker` must be on the `PATH` that the harness was started with.
 - Each idle session keeps one sleeping `forge-broker` process, which ends with the session.
-- While the broker is stopped or hangs, each prompt and each batch of tool calls takes up to 2 s
-  longer.
+- While the broker is stopped, its agents are told nothing and lose no time. While it hangs, each
+  prompt and each batch of tool calls takes up to 2 s longer.
 
 ### Claude Code
 
@@ -146,7 +152,7 @@ claude plugin update broker-notices@forge
 
 - Sessions that are already open have the new version once they are started again.
 - Its hooks need a POSIX shell.
-- Claude Code may show that a hook timed out while the broker is stopped or hangs.
+- Claude Code may show that a hook timed out while the broker hangs.
 
 ### pi
 
@@ -283,8 +289,9 @@ forgeup stop broker
 forgeup start broker
 ```
 
-While it is stopped, commands fail after 5 s, and a pending `wait` after 30 s, with exit code 6. Mail
-stays. A stopped broker does not start again at login.
+While it is stopped, commands fail after 5 s, and a pending `wait` after 30 s, with exit code 6.
+`notices` fails at once, and `notices --wait` goes on. Mail stays. A stopped broker does not start
+again at login.
 
 To remove it, stop and unpin it, then remove each build that `forgeup list` shows:
 
