@@ -3,6 +3,7 @@
 
 mod block;
 mod calls;
+mod claude_plugin;
 mod contract;
 mod conversations;
 mod daemon;
