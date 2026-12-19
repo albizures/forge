@@ -7,7 +7,7 @@ use crate::{
     reference::{ConversationRef, Reference},
     wire::{
         Hinted,
-        notices::Told,
+        notices::Identity,
         send::{Attention, Send, Target},
     },
 };
@@ -27,8 +27,8 @@ pub(super) struct Args {
 }
 
 pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
-    let told = Told::from_env(caller.env)?;
-    let vendor = Session::kind(told.session.as_ref());
+    let identity = Identity::from_env(caller.env)?;
+    let vendor = Session::kind(identity.session.as_ref());
     let target = match Reference::find(&args.to) {
         Some(Reference::Conversation(conversation)) => Target::Conversation(conversation),
         Some(Reference::Message(message)) => {
@@ -46,7 +46,7 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         answer: sent,
     } = caller.client()?.call(&Send {
         id: ids::make()?,
-        told,
+        identity,
         target,
         request: args.request,
         body,

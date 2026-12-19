@@ -9,7 +9,7 @@ use crate::{
     limits::Limits,
     reference::{ConversationRef, MessageRef},
     wire::{
-        notices::{Heard, Listen, MarkNoticed, Notices, StopListening, Told},
+        notices::{Heard, Identity, Listen, MarkNoticed, Notices, StopListening},
         wait::Unread,
     },
 };
@@ -49,7 +49,7 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         None => (Some(args.session), None),
         Some(_) => (None, Some(args.session)),
     };
-    let told = Told {
+    let identity = Identity {
         session,
         beside_token,
     };
@@ -60,12 +60,12 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         ..caller.limits
     })?;
     if args.stop {
-        client.call(&StopListening { told, begun })?;
+        client.call(&StopListening { identity, begun })?;
         return Ok(());
     }
     let heard = if args.wait {
         let listen = Listen {
-            told: told.clone(),
+            identity: identity.clone(),
             begun,
             milliseconds: None,
         };
@@ -83,7 +83,7 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         }
     } else {
         Heard::Due(client.call(&Notices {
-            told: told.clone(),
+            identity: identity.clone(),
             begun,
         })?)
     };
@@ -99,7 +99,7 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     // Printed first, so that a failure gives this Notice again rather than losing it.
     caller.stdout.flush()?;
     let confirmed = client.call(&MarkNoticed {
-        told,
+        identity,
         participant: due.participant,
         through: last_of_each(&due.messages),
     });

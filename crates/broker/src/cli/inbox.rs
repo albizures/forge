@@ -6,7 +6,7 @@ use crate::{
     wire::{
         Hinted,
         inbox::{Inbox, Listed, OpenCall, UnreadConversation},
-        notices::Told,
+        notices::Identity,
     },
 };
 use std::io::{self, Write};
@@ -23,12 +23,12 @@ pub(super) struct Args {
 }
 
 pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
-    let told = Told::from_env(caller.env)?;
-    let vendor = Session::kind(told.session.as_ref());
+    let identity = Identity::from_env(caller.env)?;
+    let vendor = Session::kind(identity.session.as_ref());
     let Hinted {
         takes_notices,
         answer: listed,
-    } = caller.client()?.call(&Inbox { told })?;
+    } = caller.client()?.call(&Inbox { identity })?;
     let Listed {
         name,
         unread,

@@ -1,11 +1,11 @@
-use super::{Hinted, Operation, notices::Told};
+use super::{Hinted, Operation, notices::Identity};
 use crate::reference::{ConversationRef, MessageRef};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Inbox {
     #[serde(flatten)]
-    pub(crate) told: Told,
+    pub(crate) identity: Identity,
 }
 
 #[derive(Deserialize, Serialize)]

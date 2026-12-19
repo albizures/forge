@@ -4,9 +4,9 @@ use super::{Operation, wait::Unread};
 use crate::{failure::Failure, identity::Session, paths::Env, reference::MessageRef};
 use serde::{Deserialize, Serialize};
 
-/// The caller, and the Session that is told.
+/// Who a request says its caller is, and which Session is told or asks.
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub(crate) struct Told {
+pub(crate) struct Identity {
     /// The Session that is told, unless the caller holds an Identity Token, which says who it is
     /// instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -17,7 +17,7 @@ pub(crate) struct Told {
     pub(crate) beside_token: Option<Session>,
 }
 
-impl Told {
+impl Identity {
     /// Takes both from the environment, for a command whose hints depend on whether its Session
     /// takes Notices. Fails only without any identity.
     pub(crate) fn from_env(env: &Env) -> Result<Self, Failure> {
@@ -32,7 +32,7 @@ impl Told {
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Notices {
     #[serde(flatten)]
-    pub(crate) told: Told,
+    pub(crate) identity: Identity,
     /// When the command began, by [`clock::since_boot`](crate::clock::since_boot). The newest call
     /// for a Session owns its Notices, in whatever order calls reach a daemon that was away.
     pub(crate) begun: u64,
@@ -55,7 +55,7 @@ impl Operation for Notices {
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct MarkNoticed {
     #[serde(flatten)]
-    pub(crate) told: Told,
+    pub(crate) identity: Identity,
     /// Whose Messages they were. The Session may act as another by now.
     pub(crate) participant: String,
     /// The last Message it was told of in each Conversation.
@@ -72,7 +72,7 @@ impl Operation for MarkNoticed {
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Listen {
     #[serde(flatten)]
-    pub(crate) told: Told,
+    pub(crate) identity: Identity,
     /// As in [`Notices`]. The same each time it is sent.
     pub(crate) begun: u64,
     /// How much of the caller's time is left, if it set a limit.
@@ -108,7 +108,7 @@ pub(crate) enum Heard {
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct StopListening {
     #[serde(flatten)]
-    pub(crate) told: Told,
+    pub(crate) identity: Identity,
     /// As in [`Notices`].
     pub(crate) begun: u64,
 }

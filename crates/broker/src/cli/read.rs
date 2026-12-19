@@ -8,7 +8,7 @@ use crate::{
     reference::{MessageRef, Reference},
     wire::{
         Hinted,
-        notices::Told,
+        notices::Identity,
         read::{MarkRead, Message, PAGE, Page, Read, What},
     },
 };
@@ -34,10 +34,10 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         check_operator(caller.env)?;
         (Some(Reader::Operator), None)
     } else {
-        let Told {
+        let Identity {
             session,
             beside_token,
-        } = Told::from_env(caller.env)?;
+        } = Identity::from_env(caller.env)?;
         (session.map(Reader::Session), beside_token)
     };
     let what = what(args)?;

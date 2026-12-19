@@ -1,4 +1,4 @@
-use super::{Hinted, Operation, notices::Told};
+use super::{Hinted, Operation, notices::Identity};
 use crate::{
     body::Body,
     call::Kind,
@@ -11,7 +11,7 @@ pub(crate) struct Send {
     /// The Message's UUID, the same on every attempt.
     pub(crate) id: String,
     #[serde(flatten)]
-    pub(crate) told: Told,
+    pub(crate) identity: Identity,
     pub(crate) target: Target,
     /// Whether it asks for a Reply.
     pub(crate) request: bool,

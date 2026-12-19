@@ -9,7 +9,6 @@ use super::{
 use crate::{
     clock,
     failure::{Failure, Word},
-    identity::Session,
     listeners::Caller,
     wire::notices::{Due, Heard, Listen, Listened, Notices},
 };
@@ -22,17 +21,15 @@ impl Shared {
     pub(super) async fn notices(
         self: &Arc<Self>,
         request: Notices,
-        acting: Session,
-        told: Session,
+        caller: Caller,
     ) -> Result<Due, Failure> {
-        let caller = Caller::new(&acting, &told);
         // Before it looks, so that an older one that still listens gives no Notice of the same. One
         // that has its answer listens no more, and until it confirms it, this call finds the same due:
         // that Notice is then given twice, which is better than not at all.
-        let call = self.listeners.ask(caller, request.begun, clock::now()?);
-        let due = self
-            .on_store(move |store| store.notices(&acting, &told))
-            .await;
+        let call = self
+            .listeners
+            .ask(caller.clone(), request.begun, clock::now()?);
+        let due = self.on_store(move |store| store.notices(&caller)).await;
         call.answered(clock::now()?);
         due
     }
@@ -40,17 +37,11 @@ impl Shared {
 
 impl Waiting {
     /// Answers with events until a Notice is due to the Session that is told, as whichever
-    /// Participant the acting one is by then.
-    pub(super) fn listen(
-        self,
-        request: Listen,
-        acting: Session,
-        told: Session,
-        token: Option<String>,
-    ) -> Response {
+    /// Participant the acting one is by then. The token is the caller's, if it has one.
+    pub(super) fn listen(self, request: Listen, caller: Caller, token: Option<String>) -> Response {
         events::answer(self.stopping.clone(), move |teller| async move {
             let heard = self
-                .listening(&request, &acting, &told, token.as_deref(), &teller)
+                .listening(&request, &caller, token.as_deref(), &teller)
                 .await;
             if let Err(failure) = &heard {
                 tracing::info!(operation = Listen::PATH, result = failure.word.text());
@@ -62,20 +53,19 @@ impl Waiting {
     async fn listening(
         &self,
         request: &Listen,
-        acting: &Session,
-        told: &Session,
+        caller: &Caller,
         token: Option<&str>,
         teller: &Teller,
     ) -> Result<Heard, Failure> {
-        let caller = Caller::new(acting, told);
         let listeners = &self.shared.listeners;
-        let Some(mut listening) = listeners.listen(caller, request.begun, clock::now()?) else {
+        let Some(mut listening) = listeners.listen(caller.clone(), request.begun, clock::now()?)
+        else {
             return Ok(Heard::Ended);
         };
         let heard = tokio::select! {
             biased;
             () = listening.ended() => Ok(Heard::Ended),
-            heard = self.until_due(request, acting, told, token, teller) => heard,
+            heard = self.until_due(request, caller, token, teller) => heard,
         };
         listening.answered(clock::now()?);
         heard
@@ -84,8 +74,7 @@ impl Waiting {
     async fn until_due(
         &self,
         request: &Listen,
-        acting: &Session,
-        told: &Session,
+        caller: &Caller,
         token: Option<&str>,
         teller: &Teller,
     ) -> Result<Heard, Failure> {
@@ -97,7 +86,7 @@ impl Waiting {
         loop {
             changes.mark_unchanged();
             let now = Instant::now();
-            if let Some(due) = self.look(acting, told, token).await? {
+            if let Some(due) = self.look(caller, token).await? {
                 return Ok(Heard::Due(due));
             }
             if deadline.is_some_and(|deadline| now >= deadline) {
@@ -115,20 +104,15 @@ impl Waiting {
 
     /// Looks whether a Notice is due. None is to a Session that acts as nobody, which may yet
     /// register. A token may be refused by now, as once its Participant is Retired.
-    async fn look(
-        &self,
-        acting: &Session,
-        told: &Session,
-        token: Option<&str>,
-    ) -> Result<Option<Due>, Failure> {
-        let (acting, told, token) = (acting.clone(), told.clone(), token.map(str::to_owned));
+    async fn look(&self, caller: &Caller, token: Option<&str>) -> Result<Option<Due>, Failure> {
+        let (caller, token) = (caller.clone(), token.map(str::to_owned));
         let found = self
             .shared
             .on_store(move |store| {
                 if let Some(token) = token {
                     tokens::check_token(store, &token)?;
                 }
-                store.notices(&acting, &told)
+                store.notices(&caller)
             })
             .await;
         match found {

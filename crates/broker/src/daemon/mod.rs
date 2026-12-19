@@ -15,8 +15,9 @@ use crate::{
     build::Build,
     clock,
     failure::{Failure, Word},
+    identity::Session,
     limits::Limits,
-    listeners::{Caller, Listeners},
+    listeners::Listeners,
     paths::{RESTRICTED_SOCKET, SOCKET},
     store::{Attending, Store},
     waits::Waits,
@@ -26,6 +27,7 @@ use config::Config;
 pub(crate) use directory::Lock;
 use directory::LockedDirectory;
 use std::{path::PathBuf, sync::Arc};
+use tokens::Bearer;
 use tokio::{
     net::UnixListener,
     runtime::Runtime,
@@ -83,13 +85,22 @@ impl Shared {
         }
     }
 
-    /// Adds whether the Session that asks takes Notices. One that is not known does not: a `wait`
-    /// too many is harmless, and an agent that goes idle unwoken is not.
-    fn hinted<T>(&self, asking: Option<&Caller>, answer: T) -> Hinted<T> {
-        Hinted {
-            takes_notices: asking.is_some_and(|caller| self.listeners.takes(caller)),
+    /// Answers a caller that acts through this Session, and adds whether the Session it runs in takes
+    /// Notices. One that is not known does not: a `wait` too many is harmless, and an agent that goes
+    /// idle unwoken is not.
+    fn hinted<T>(
+        &self,
+        bearer: Option<&Bearer>,
+        acting: &Session,
+        beside_token: Option<&Session>,
+        answer: impl FnOnce() -> Result<T, Failure>,
+    ) -> Result<Hinted<T>, Failure> {
+        let asking = tokens::asking(bearer, acting, beside_token)?;
+        let answer = answer()?;
+        Ok(Hinted {
+            takes_notices: asking.is_some_and(|caller| self.listeners.takes(&caller)),
             answer,
-        }
+        })
     }
 
     /// Runs something that blocks on the store.

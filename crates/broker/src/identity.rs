@@ -119,7 +119,7 @@ impl fmt::Display for SessionId {
 
 /// The Session a caller says it is, which the daemon accepts without proof; or the one Session of
 /// a token holder, which only the daemon makes, from a token it accepted.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub(crate) struct Session {
     /// A request names a vendor's Session only: a token holder's is never taken from a body.
     #[serde(deserialize_with = "vendor_only")]

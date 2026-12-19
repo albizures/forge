@@ -1,6 +1,6 @@
 //! Which Sessions take Notices, which of them have a `notices --wait` listening, and whose call is
 //! the newest. Only memory knows. Apart from [`Waits`](crate::waits::Waits), since nobody chose to wait.
-use crate::identity::{Session, SessionId, SessionKind};
+use crate::identity::Session;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -11,18 +11,8 @@ use tokio::sync::oneshot;
 /// differ beside an Identity Token, so that nobody ends a call of another Principal.
 #[derive(Clone, Eq, Hash, PartialEq)]
 pub(crate) struct Caller {
-    acting: (SessionKind, SessionId),
-    told: (SessionKind, SessionId),
-}
-
-impl Caller {
-    pub(crate) fn new(acting: &Session, told: &Session) -> Self {
-        let key = |session: &Session| (session.vendor, session.id.clone());
-        Self {
-            acting: key(acting),
-            told: key(told),
-        }
-    }
+    pub(crate) acting: Session,
+    pub(crate) told: Session,
 }
 
 #[derive(Default)]
@@ -112,12 +102,10 @@ impl Listeners {
     pub(crate) fn taking(&self, acting: &Session) -> Option<Taking> {
         let listeners = self.lock();
         let calls = || {
-            let of_it =
-                |caller: &Caller| caller.acting.0 == acting.vendor && caller.acting.1 == acting.id;
             listeners
                 .callers
                 .iter()
-                .filter(move |(caller, _)| of_it(caller))
+                .filter(move |(caller, _)| caller.acting == *acting)
                 .map(|(_, calls)| calls)
         };
         if calls().any(|calls| calls.listening.is_some()) {

@@ -10,7 +10,7 @@ use crate::{
     store::{Standing, Store},
     wire::{
         Operation,
-        notices::{Listen, MarkNoticed, Notices, StopListening, Told},
+        notices::{Identity, Listen, MarkNoticed, Notices, StopListening},
     },
 };
 use axum::{
@@ -113,7 +113,7 @@ fn bearer_token(header: &HeaderValue) -> String {
 
 /// The token that a request was accepted with, for what goes on for so long that it may be refused
 /// meanwhile.
-pub(super) fn sent(headers: &HeaderMap) -> Option<String> {
+pub(super) fn token_of(headers: &HeaderMap) -> Option<String> {
     headers.get(AUTHORIZATION).map(bearer_token)
 }
 
@@ -182,41 +182,35 @@ pub(super) fn session(
 /// Whose Notices a request is for: the Session its caller acts through, and the vendor's Session
 /// that is told. Without a token they are one. With one, the token alone says who the caller is, and
 /// the Session beside it only picks among that Participant's own Notice Positions.
-pub(super) fn told(bearer: Option<&Bearer>, told: &Told) -> Result<(Session, Session), Failure> {
-    let acting = session(bearer, told.session.as_ref())?;
-    let told = told_as(bearer, &acting, told.beside_token.as_ref())?.ok_or_else(|| {
+pub(super) fn caller(bearer: Option<&Bearer>, identity: &Identity) -> Result<Caller, Failure> {
+    let acting = session(bearer, identity.session.as_ref())?;
+    asking(bearer, &acting, identity.beside_token.as_ref())?.ok_or_else(|| {
         Failure::refused(
             "this request does not say which Session beside its Identity Token is to be told.",
         )
-    })?;
-    Ok((acting, told))
+    })
 }
 
-/// Whose Notices the hints of an answer depend on, or nothing if a token holder does not say which
+/// The same for a caller whose own Session is known, or nothing if a token holder does not say which
 /// Session it runs in.
 pub(super) fn asking(
     bearer: Option<&Bearer>,
     acting: &Session,
     beside_token: Option<&Session>,
 ) -> Result<Option<Caller>, Failure> {
-    let told = told_as(bearer, acting, beside_token)?;
-    Ok(told.map(|told| Caller::new(acting, &told)))
-}
-
-/// The vendor's Session that is told what is for the one its caller acts through, or nothing if a
-/// token holder does not say which.
-fn told_as(
-    bearer: Option<&Bearer>,
-    acting: &Session,
-    beside_token: Option<&Session>,
-) -> Result<Option<Session>, Failure> {
-    match (bearer, beside_token) {
-        (Some(_), told) => Ok(told.cloned()),
-        (None, None) => Ok(Some(acting.clone())),
-        (None, Some(_)) => Err(Failure::refused(
-            "this request names a Session beside an Identity Token and carries no token.",
-        )),
-    }
+    let told = match (bearer, beside_token) {
+        (Some(_), told) => told,
+        (None, None) => Some(acting),
+        (None, Some(_)) => {
+            return Err(Failure::refused(
+                "this request names a Session beside an Identity Token and carries no token.",
+            ));
+        }
+    };
+    Ok(told.map(|told| Caller {
+        acting: acting.clone(),
+        told: told.clone(),
+    }))
 }
 
 /// Who reads: the token's holder, or whom the body names. A token holder is never the Operator.

@@ -9,6 +9,7 @@ use super::{
 use crate::{
     failure::Failure,
     identity::Session,
+    listeners::Caller,
     reference::ConversationRef,
     wire::{
         notices::{Due, MarkNoticed},
@@ -19,7 +20,7 @@ use rusqlite::Transaction;
 
 impl Store {
     /// Finds what is due to the Session that is told, as the Participant of the one that acts.
-    pub(crate) fn notices(&self, acting: &Session, told: &Session) -> Result<Due, Failure> {
+    pub(crate) fn notices(&self, Caller { acting, told }: &Caller) -> Result<Due, Failure> {
         self.read(|transaction| {
             let participant = participants::registered_unseen(transaction, acting)?;
             Ok(Due {
@@ -32,8 +33,7 @@ impl Store {
     pub(crate) fn mark_noticed(
         &self,
         request: &MarkNoticed,
-        acting: &Session,
-        told: &Session,
+        Caller { acting, told }: &Caller,
     ) -> Result<(), Failure> {
         let participant = &request.participant;
         self.write(|transaction| {

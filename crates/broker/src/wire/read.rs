@@ -16,7 +16,7 @@ pub(crate) struct Read {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) reader: Option<Reader>,
     /// The vendor's Session of a caller who holds an Identity Token, as in
-    /// [`Told`](super::notices::Told).
+    /// [`Identity`](super::notices::Identity).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) beside_token: Option<Session>,
     pub(crate) what: What,
