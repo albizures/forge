@@ -2,6 +2,7 @@
 //! is no public contract; an incompatible change raises the protocol number.
 pub(crate) mod block;
 pub(crate) mod inbox;
+pub(crate) mod notices;
 pub(crate) mod participants;
 pub(crate) mod read;
 pub(crate) mod register;

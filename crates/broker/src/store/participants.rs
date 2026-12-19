@@ -58,6 +58,35 @@ pub(super) fn current(
         .optional()
 }
 
+/// The same as [`current`], recording nothing: what asks was not the agent.
+fn unseen(
+    transaction: &Transaction<'_>,
+    session: &Session,
+) -> rusqlite::Result<Option<(String, String)>> {
+    transaction
+        .query_row(
+            "SELECT participants.id, name FROM sessions JOIN participants ON participants.id = participant_id
+             WHERE vendor = ?1 AND session_id = ?2 AND closed_at IS NULL",
+            (session.vendor.as_str(), session.id.as_str()),
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+}
+
+/// Finds the UUID of the Participant a Session acts as, and fails as [`registered`] does. Records
+/// nothing.
+pub(super) fn registered_unseen(
+    transaction: &Transaction<'_>,
+    session: &Session,
+) -> Result<String, Abort> {
+    match unseen(transaction, session)? {
+        Some((participant, _)) => Ok(participant),
+        None => Err(displaced(transaction, session)?
+            .unwrap_or_else(not_registered)
+            .into()),
+    }
+}
+
 /// What to tell a Session that lost its Participant to another Session and has not acted since. Once
 /// that Participant is Retired, the Session is merely unregistered.
 fn displaced(
@@ -124,15 +153,7 @@ pub(super) fn still_acting(
     session: &Session,
     participant: &str,
 ) -> Result<(), Abort> {
-    let acts_as: Option<(String, String)> = transaction
-        .query_row(
-            "SELECT participants.id, name FROM sessions JOIN participants ON participants.id = participant_id
-             WHERE vendor = ?1 AND session_id = ?2 AND closed_at IS NULL",
-            (session.vendor.as_str(), session.id.as_str()),
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    let moved_to = match acts_as {
+    let moved_to = match unseen(transaction, session)? {
         Some((id, _)) if id == participant => return Ok(()),
         Some((_, name)) => Some(name),
         None => None,

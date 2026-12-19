@@ -6,6 +6,8 @@ mod tests;
 mod to_schema_2;
 #[cfg(test)]
 mod to_schema_3;
+#[cfg(test)]
+mod to_schema_4;
 
 use super::{
     checks::{self, APPLICATION_ID},

@@ -14,6 +14,7 @@ mod inbox;
 mod lost_answers;
 mod no_herdr;
 mod no_session;
+mod notices;
 mod output;
 mod participants;
 mod read;

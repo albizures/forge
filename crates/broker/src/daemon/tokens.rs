@@ -7,6 +7,10 @@ use crate::{
     failure::{Failure, Word},
     identity::{Reader, Session},
     store::Standing,
+    wire::{
+        Operation,
+        notices::{MarkNoticed, Notices},
+    },
 };
 use axum::{
     Router,
@@ -71,7 +75,8 @@ async fn check(State(gate): State<Gate>, mut request: Request, next: Next) -> Re
         .map(str::trim)
         .unwrap_or_default()
         .to_owned();
-    let principal = match accept(&gate.shared, token).await {
+    let seen = is_agents_doing(request.uri().path());
+    let principal = match accept(&gate.shared, token, seen).await {
         Ok(principal) => principal,
         Err(failure) => return refuse(failure),
     };
@@ -91,8 +96,15 @@ pub(super) async fn not_for_token_holders(request: Request, next: Next) -> Respo
     next.run(request).await
 }
 
-/// Checks a token, and its Principal's standing.
-async fn accept(shared: &Arc<Shared>, token: String) -> Result<Principal, Failure> {
+/// Whether the agent itself asks for this, so that its Participant counts as seen. A harness adapter
+/// asks for Notices, whether or not the agent does anything.
+fn is_agents_doing(path: &str) -> bool {
+    !matches!(path, Notices::PATH | MarkNoticed::PATH)
+}
+
+/// Checks a token, and its Principal's standing, and records that its Participant was seen if this
+/// shows it.
+async fn accept(shared: &Arc<Shared>, token: String, seen: bool) -> Result<Principal, Failure> {
     shared
         .on_store(move |store| {
             let trusted = store.trusted_keys()?;
@@ -119,7 +131,9 @@ async fn accept(shared: &Arc<Shared>, token: String) -> Result<Principal, Failur
                     .next("stop using the broker and tell your user."))
                 }
                 Standing::Usable => {
-                    store.token_seen(&principal, clock::now()?)?;
+                    if seen {
+                        store.token_seen(&principal, clock::now()?)?;
+                    }
                     Ok(principal)
                 }
             }
@@ -144,6 +158,32 @@ pub(super) fn session(
             "this request names no Session and carries no Identity Token.",
         )),
     }
+}
+
+/// Whose Notices a request is for: the Session its caller acts through, and the vendor's Session
+/// that is told. Without a token they are one. With one, the token alone says who the caller is, and
+/// the Session beside it only picks among that Participant's own Notice Positions.
+pub(super) fn told(
+    bearer: Option<&Bearer>,
+    named: Option<&Session>,
+    beside_token: Option<&Session>,
+) -> Result<(Session, Session), Failure> {
+    let acting = session(bearer, named)?;
+    let told = match (bearer, beside_token) {
+        (Some(_), Some(told)) => told.clone(),
+        (Some(_), None) => {
+            return Err(Failure::refused(
+                "this request does not say which Session beside its Identity Token is to be told.",
+            ));
+        }
+        (None, None) => acting.clone(),
+        (None, Some(_)) => {
+            return Err(Failure::refused(
+                "this request names a Session beside an Identity Token and carries no token.",
+            ));
+        }
+    };
+    Ok((acting, told))
 }
 
 /// Who reads: the token's holder, or whom the body names. A token holder is never the Operator.

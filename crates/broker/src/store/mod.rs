@@ -7,6 +7,7 @@ mod inbox;
 mod issuers;
 mod messages;
 mod migration;
+mod notices;
 mod open;
 mod participants;
 mod reading;

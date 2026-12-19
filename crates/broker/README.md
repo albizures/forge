@@ -79,6 +79,20 @@ forge-broker read c4 --from 20 --operator
 - Reading as the Operator moves no Read Position. Conversations are not listed for the Operator, so
   it takes a reference such as `c4`.
 
+## Notices
+
+```sh
+forge-broker notices --session claude:0b5c1f9e-7a52-4c0e-9d0c-2f1f6d1f8a11
+```
+
+- This is for harness adapters, which hand what it prints to the session they run in. Agents use
+  `forge-broker inbox` and `forge-broker wait`. One that runs it uses up its own Notices.
+- It prints who wrote, where and of what kind, never a Body, and exits 0. It exits 3, printing
+  nothing, when there is nothing that this session was not told of yet. It marks nothing read, and
+  does not count as the Participant being seen.
+- `--session` takes `claude:<id>` or `pi:<id>`. Beside an Identity Token, which says who the caller
+  is, it only says which of that Participant's sessions is told.
+
 ## Restricted Socket
 
 On `broker.sock`, the broker believes the Session that a caller of this user names. Agents that
@@ -97,7 +111,7 @@ enabled = true
 - With it on and no Issuer trusted, the daemon refuses to start, since no token could be accepted.
   Trust an Issuer first, as below, then turn it on and restart.
 - A caller sends its token from `FORGE_IDENTITY`, on either socket. The token alone says who it
-  is: a Session named in the request is refused, and so is `--operator`.
+  is: a Session named in the request to say so is refused, and so is `--operator`.
 - A token is refused if it is not a PASETO `v4.public` token signed by a trusted Issuer, if it has
   expired, or if its Principal is Blocked or its Participant Retired. Both identity failures exit 5:
   a missing token on `restricted.sock` is `no identity`, and a token that is refused is

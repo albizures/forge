@@ -185,6 +185,20 @@ impl Session {
         }
     }
 
+    /// Reads a Session as an argument names it: `claude:<id>` or `pi:<id>`.
+    pub(crate) fn parse(text: &str) -> Result<Self, &'static str> {
+        text.split_once(':')
+            .and_then(|(vendor, id)| {
+                let vendor = [Vendor::Claude, Vendor::Pi]
+                    .into_iter()
+                    .map(SessionKind::from)
+                    .find(|kind| kind.as_str() == vendor)?;
+                let id = SessionId::try_from(id.to_owned()).ok()?;
+                Some(Self { vendor, id })
+            })
+            .ok_or("use claude:<id> or pi:<id>, with the ID that the vendor gave the session")
+    }
+
     /// Of what kind a caller's Session is, if it names none because it holds a token.
     pub(crate) fn kind(session: Option<&Self>) -> SessionKind {
         session.map_or(SessionKind::Token, |session| session.vendor)

@@ -3,8 +3,8 @@ use crate::{
     call::Kind,
     clock,
     identity::{Session, SessionKind},
-    reference::Reference,
-    wire::wait::{Arrival, Problem, Wait, Waited, WhatProblem},
+    reference::{ConversationRef, Reference},
+    wire::wait::{Arrival, Problem, Unread, Wait, Waited, WhatProblem},
 };
 use std::{
     io::{self, Write},
@@ -143,22 +143,11 @@ fn print_arrivals(arrivals: &[Arrival], out: &mut dyn Write) -> io::Result<()> {
                 out,
                 "settled: {request} was answered by {reply} ({outcome}), already read"
             )?,
-            Arrival::Unread {
-                message,
-                kind,
-                sender,
-            } => {
-                match kind {
-                    Kind::Reply { to, outcome } => writeln!(
-                        out,
-                        "reply: {message} from {sender} answers {to} ({outcome})"
-                    )?,
-                    Kind::Request => writeln!(out, "mail: {message} from {sender} (Request)")?,
-                    Kind::Message => writeln!(out, "mail: {message} from {sender}")?,
-                }
-                let read = format!("forge-broker read {}", message.conversation);
-                if !reads.contains(&read) {
-                    reads.push(read);
+            Arrival::Unread(unread) => {
+                print_unread(unread, out)?;
+                let conversation = unread.message.conversation;
+                if !reads.contains(&conversation) {
+                    reads.push(conversation);
                 }
             }
         }
@@ -167,9 +156,38 @@ fn print_arrivals(arrivals: &[Arrival], out: &mut dyn Write) -> io::Result<()> {
         writeln!(out, "and {} more", arrivals.len() - ROWS)?;
     }
     if !reads.is_empty() {
-        writeln!(out, "next: {}", reads.join(", then "))?;
+        print_reads(&reads, out)?;
     }
     Ok(())
+}
+
+/// Prints who sent a Message, where and of what kind.
+pub(super) fn print_unread(unread: &Unread, out: &mut dyn Write) -> io::Result<()> {
+    let Unread {
+        message,
+        kind,
+        sender,
+    } = unread;
+    match kind {
+        Kind::Reply { to, outcome } => writeln!(
+            out,
+            "reply: {message} from {sender} answers {to} ({outcome})"
+        ),
+        Kind::Request => writeln!(out, "mail: {message} from {sender} (Request)"),
+        Kind::Message => writeln!(out, "mail: {message} from {sender}"),
+    }
+}
+
+/// Prints how to read these Conversations, one after another.
+pub(super) fn print_reads(
+    conversations: &[ConversationRef],
+    out: &mut dyn Write,
+) -> io::Result<()> {
+    let reads: Vec<String> = conversations
+        .iter()
+        .map(|conversation| format!("forge-broker read {conversation}"))
+        .collect();
+    writeln!(out, "next: {}", reads.join(", then "))
 }
 
 /// Prints each Request that cannot be answered, since each would end another wait.

@@ -6,6 +6,7 @@ mod daemon;
 mod documents;
 mod guide;
 mod inbox;
+mod notices;
 mod participants;
 mod read;
 mod register;
@@ -74,6 +75,14 @@ enum Command {
     Reply(reply::Args),
     /// Block until mail, a Reply or a problem; marks nothing read
     Wait(wait::Args),
+    /// For harness adapters: give a Session Notice of its mail, once (you want inbox or wait)
+    ///
+    /// This is for harness adapters, such as the Claude Code plugin and the pi extension, which hand
+    /// the Notice to the Session they run in. Agents: use forge-broker inbox and forge-broker wait
+    /// instead. An agent that runs this uses up its own Notices.
+    ///
+    /// Prints the Notice that is due and exits 0, or prints nothing and exits 3. Marks nothing read.
+    Notices(notices::Args),
     /// List Participants
     Participants(participants::Args),
     /// Manage the Issuers whose Identity Tokens broker accepts (Operator only)
@@ -169,6 +178,7 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
                 Command::Read(args) => read::run(args, &mut caller),
                 Command::Reply(args) => reply::run(&args, &mut caller),
                 Command::Wait(args) => wait::run(&args, &mut caller),
+                Command::Notices(args) => notices::run(args, &mut caller),
                 Command::Participants(args) => participants::run(args, &mut caller),
                 Command::Trust(args) => trust::run(args, &mut caller),
                 Command::Block(args) => block::run(args, &mut caller),

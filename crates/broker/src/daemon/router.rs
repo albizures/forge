@@ -14,6 +14,7 @@ use crate::{
     wire::{
         self, COMMIT_HEADER, Operation, PROTOCOL_HEADER,
         block::{BlockAdd, BlockList, BlockRemove},
+        notices::{MarkNoticed, Notices},
         retire::Retire,
         status::{DaemonStatus, Status},
         trust::{TrustAdd, TrustList, TrustRemove},
@@ -69,6 +70,22 @@ pub(super) fn router(status: DaemonStatus, waiting: Waiting) -> Router {
     let routes = add_as(routes, |shared, request: &wire::inbox::Inbox, bearer| {
         let session = tokens::session(bearer, request.session.as_ref())?;
         shared.store.inbox(&session)
+    });
+    let routes = add_as(routes, |shared, request: &Notices, bearer| {
+        let (acting, told) = tokens::told(
+            bearer,
+            request.session.as_ref(),
+            request.beside_token.as_ref(),
+        )?;
+        shared.store.notices(&acting, &told)
+    });
+    let routes = add_as(routes, |shared, request: &MarkNoticed, bearer| {
+        let (acting, told) = tokens::told(
+            bearer,
+            request.session.as_ref(),
+            request.beside_token.as_ref(),
+        )?;
+        shared.store.mark_noticed(request, &acting, &told)
     });
     let routes = trust(routes);
     let routes = retire(routes);

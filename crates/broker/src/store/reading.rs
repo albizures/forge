@@ -2,7 +2,7 @@
 use super::{
     Abort, Store, calls, conversations,
     messages::{self, KIND, no_message},
-    participants,
+    notices, participants,
 };
 use crate::{
     clock,
@@ -43,6 +43,7 @@ impl Store {
                  WHERE conversation = ?1 AND participant_id = ?2",
                 (conversation.0, &reader.participant, number),
             )?;
+            notices::forget_read(transaction, conversation, &reader.participant)?;
             Ok(())
         })?;
         tracing::info!(through = %request.through, "marked read");

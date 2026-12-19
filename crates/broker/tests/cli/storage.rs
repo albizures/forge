@@ -178,13 +178,13 @@ fn a_database_that_is_not_the_brokers_own_is_refused_untouched() {
         ("foreign", sql("CREATE TABLE records (id)")),
         (
             "foreign with the broker's schema number",
-            sql("PRAGMA user_version = 3; CREATE TABLE records (id)"),
+            sql("PRAGMA user_version = 4; CREATE TABLE records (id)"),
         ),
         (
             "foreign with a write-ahead log",
             sql("PRAGMA journal_mode = WAL; CREATE TABLE records (id)"),
         ),
-        ("newer", with_schema(4)),
+        ("newer", with_schema(5)),
         ("without a schema", with_schema(0)),
         ("with an impossible schema", with_schema(u32::MAX)),
         ("with a write-ahead log", own_changed(18..20, 2)),
