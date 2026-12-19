@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import extension from "./extension.ts";
-import { Broker, Pi, blockUntilExited, isRunning, scratch, setEnvironment, settled, until } from "./support.ts";
+import { Broker, Pi, blockUntilExited, closed, isRunning, scratch, setEnvironment, until } from "./support.ts";
 
 const NOTICE = "New mail. This is an automated notice.\nmail: c2.1 from fixer (Request)";
 const OTHER = "New mail. This is an automated notice.\nmail: c3.1 from reviewer";
@@ -91,7 +91,6 @@ test("a Notice that comes as a run starts waits for the end of the turn", async 
   const listener = await broker.listener();
   await pi.prompt();
   await broker.end(listener, 0, NOTICE);
-  await settled();
 
   broker.plainGives(OTHER);
   const result = await pi.endTurn();
@@ -109,7 +108,6 @@ test("a Notice kept until the last turn has the model called again", async (t) =
   const listener = await broker.listener();
   await pi.prompt();
   await broker.end(listener, 0, NOTICE);
-  await settled();
 
   const result = await pi.endTurn({ tools: 0 });
   assert.deepEqual(result?.entries?.map(({ content }) => content), [NOTICE]);
@@ -124,7 +122,6 @@ test("a Notice kept through a failed run starts one once it settles", async (t) 
   const listener = await broker.listener();
   await pi.prompt();
   await broker.end(listener, 0, NOTICE);
-  await settled();
 
   assert.equal(await pi.endTurn({ tools: 0, outcome: "error" }), undefined);
   await pi.settle();
@@ -139,7 +136,6 @@ test("a Notice kept through an aborted run goes with the next prompt", async (t)
   const listener = await broker.listener();
   await pi.prompt();
   await broker.end(listener, 0, NOTICE);
-  await settled();
 
   pi.escape();
   assert.equal(await pi.endTurn({ tools: 0, outcome: "aborted" }), undefined);
@@ -155,7 +151,6 @@ test("a Notice that comes while pi compacts starts a run once it is done", async
   await pi.start();
   pi.compacting = true;
   await broker.end(await broker.listener(), 0, NOTICE);
-  await settled();
   t.mock.timers.tick(1000);
   assert.deepEqual([pi.woken, pi.queued], [[], []]);
   pi.compacting = false;
@@ -170,9 +165,46 @@ test("a Notice still kept when the session is replaced is dropped without an err
   await pi.start();
   pi.compacting = true;
   await broker.end(await broker.listener(), 0, NOTICE);
-  await settled();
   await pi.shutdown("new");
   t.mock.timers.tick(1000);
+  assert.deepEqual([pi.woken, pi.queued], [[], []]);
+});
+
+test("a Notice printed by a listener that an abort ends goes with the next prompt", async (t) => {
+  const broker = new Broker(t);
+  const pi = new Pi(t, extension);
+  await pi.start();
+  const listener = await broker.listener();
+  await pi.prompt();
+  await broker.hangAfter(listener, NOTICE);
+  pi.escape();
+  await pi.settle();
+  await closed(listener);
+  assert.deepEqual([pi.woken, pi.queued], [[], []]);
+  assert.equal((await pi.prompt())?.content, NOTICE);
+});
+
+test("a Notice printed by a listener that a new one replaces starts a run", async (t) => {
+  const broker = new Broker(t);
+  const pi = new Pi(t, extension);
+  await pi.start();
+  const listener = await broker.listener();
+  await pi.prompt();
+  await broker.hangAfter(listener, NOTICE);
+  await pi.settle();
+  await closed(listener);
+  assert.deepEqual(pi.woken.map(({ content }) => content), [NOTICE]);
+  assert.deepEqual(pi.queued, []);
+});
+
+test("a Notice printed by a listener that the end of the session kills is dropped", async (t) => {
+  const broker = new Broker(t);
+  const pi = new Pi(t, extension);
+  await pi.start();
+  const listener = await broker.listener();
+  await broker.hangAfter(listener, NOTICE);
+  await pi.shutdown("new");
+  await closed(listener);
   assert.deepEqual([pi.woken, pi.queued], [[], []]);
 });
 
@@ -195,7 +227,7 @@ test("what arrives after the session was replaced is ignored", async (t) => {
   blockUntilExited(listener);
   await pi.shutdown("resume");
   // An error in a callback would fail this test as an uncaught exception.
-  await settled();
+  await closed(listener);
   assert.deepEqual([pi.woken, pi.queued], [[], []]);
 });
 
@@ -231,7 +263,7 @@ async function undisturbed(pi: Pi) {
   assert.equal(await pi.prompt(), undefined);
   assert.equal(await pi.endTurn(), undefined);
   await pi.settle();
-  await settled();
+  await closed();
   assert.deepEqual([pi.woken, pi.queued], [[], []]);
 }
 
@@ -257,7 +289,8 @@ test("a hanging forge-broker holds the agent up for 2 s", async (t) => {
   const prompt = pi.prompt().finally(() => (done = true));
   await broker.called(1);
   t.mock.timers.tick(1999);
-  await settled();
+  // Every promise that the tick resolved has had its callbacks run by then.
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(done, false);
   t.mock.timers.tick(1);
   assert.equal(await prompt, undefined);

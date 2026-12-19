@@ -1,7 +1,9 @@
 // What the tests stand in for: pi, as its 1.6.0 documentation, types and source describe it, and
 // the `forge-broker` on the PATH.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { subscribe } from "node:diagnostics_channel";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,9 +34,21 @@ export function isRunning(pid: number): boolean {
   }
 }
 
-/** Lets the callbacks run for what children that ended left behind. */
-export async function settled() {
-  for (let round = 0; round < 20; round += 1) await new Promise((resolve) => setImmediate(resolve));
+/** The children of this process that have yet to tell it that they ended. */
+const open = new Set<ChildProcess>();
+
+// Told of each child as it is made, whoever makes it.
+subscribe("child_process", (message) => {
+  const { process: child } = message as { process: ChildProcess };
+  open.add(child);
+  child.once("close", () => open.delete(child));
+});
+
+/** Waits until the callbacks have run for the output and the exit of a child, or of every child. */
+export async function closed(pid?: number) {
+  await until("the callbacks of a child that ended", () =>
+    [...open].every((child) => pid !== undefined && child.pid !== pid),
+  );
 }
 
 /** Blocks this process, so that none of its callbacks run, until a child of it has exited. */
@@ -223,6 +237,10 @@ case " $* " in
     echo "$$ $*" >> "$dir/calls"
     read -r code < "$dir/$$"
     cat "$dir/$$.text"
+    if [ "$code" = hang ]; then
+        echo "$$" >> "$dir/hanging"
+        exec sleep 1000
+    fi
     exit "$code"
     ;;
 esac
@@ -274,14 +292,23 @@ echo "$$ $*" >> "$dir/calls"
     return listener.pid;
   }
 
-  /** Ends a blocked `--wait` with this exit code and output, and waits until it has ended. */
+  /** Ends a blocked `--wait` with this exit code and output, and waits until the extension knows. */
   async end(pid: number, code: number, text = "") {
     await this.release(pid, code, text);
-    await until("the listener to end", () => !isRunning(pid));
+    await closed(pid);
+  }
+
+  /** Has a blocked `--wait` print this Notice and then hang, as while it confirms it. */
+  async hangAfter(pid: number, notice: string) {
+    await this.release(pid, "hang", notice);
+    const file = join(this.directory, "hanging");
+    await until("the listener to print", () => {
+      return fs.existsSync(file) && fs.readFileSync(file, "utf8").split("\n").includes(`${pid}`);
+    });
   }
 
   /** Lets a blocked `--wait` go on to this exit code and output. */
-  async release(pid: number, code: number, text = "") {
+  async release(pid: number, code: number | "hang", text = "") {
     fs.writeFileSync(join(this.directory, `${pid}.text`), text && `${text}\n`);
     const pipe = await until("the listener to read", () => {
       try {

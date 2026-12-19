@@ -134,8 +134,8 @@ function askNow(ctx: ExtensionContext): Promise<string | undefined> {
 }
 
 /**
- * Runs `forge-broker notices` and hands `answer` the Notice it gave, or undefined for anything but
- * success: nothing due, a newer call, or a `forge-broker` that is missing, too old or failing.
+ * Runs `forge-broker notices` and hands `answer` the Notice it gave, also if it was killed after
+ * that, or undefined for anything else: nothing due, a newer call, or a `forge-broker` that is missing, too old or failing.
  */
 function ask(
   ctx: ExtensionContext,
@@ -159,6 +159,11 @@ function ask(
     output += text;
   });
   child.on("error", () => answer(undefined));
-  child.on("close", (code) => answer(code === 0 ? output.trimEnd() || undefined : undefined));
+  child.on("close", (code, signal) => {
+    // One that was killed may have printed its Notice, in one piece, and confirmed it. A Notice told
+    // twice is better than one that is lost.
+    const given = code === 0 || (signal === "SIGKILL" && output.endsWith("\n"));
+    answer(given ? output.trimEnd() || undefined : undefined);
+  });
   return child;
 }
