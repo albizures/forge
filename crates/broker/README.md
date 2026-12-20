@@ -153,6 +153,9 @@ claude plugin update broker-notices@forge
 - Sessions that are already open have the new version once they are started again.
 - Its hooks need a POSIX shell.
 - Claude Code may show that a hook timed out while the broker hangs.
+- An agent whose last turn ended on an API error may stay quiet until its next prompt. Its
+  `StopFailure` hook listens as `Stop` does, but whether Claude Code lets that hook wake the
+  session has not been checked.
 
 ### pi
 
