@@ -44,6 +44,10 @@ pub(crate) struct Page {
     /// The Requests in this Conversation that the reader has yet to answer, unless only one
     /// Message was asked for.
     pub(crate) owed: Vec<MessageRef>,
+    /// How many Messages of this Conversation the reader has unread, unless it is the Operator.
+    /// Missing from an older daemon's answer.
+    #[serde(default)]
+    pub(crate) unread: usize,
 }
 
 #[derive(Deserialize, Serialize)]

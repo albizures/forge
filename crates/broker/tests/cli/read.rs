@@ -225,6 +225,40 @@ fn reprinting_never_advances() {
 }
 
 #[test]
+fn a_reprint_says_what_it_left_unread_and_how_to_read_it() {
+    let world = World::new();
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
+    planner.send("reviewer", "One.");
+    planner.send("c1", "Two.");
+    let left = "note: this marked nothing read, and you have 2 unread in c1\n\
+                next: forge-broker read c1\n";
+    assert_eq!(
+        untimed(&reviewer.run(&["read", "c1.2"]).ok()),
+        format!("--- c1.2  Message from planner  TIME\n  Two.\n\n{left}")
+    );
+    assert_eq!(
+        untimed(&reviewer.run(&["read", "c1", "--from", "2"]).ok()),
+        format!("--- c1.2  Message from planner  TIME\n  Two.\n\n{left}")
+    );
+    // Once it is read, a reprint is only that.
+    reviewer.run(&["read", "c1"]).ok();
+    assert_eq!(
+        untimed(&reviewer.run(&["read", "c1.2"]).ok()),
+        "--- c1.2  Message from planner  TIME\n  Two.\n\n"
+    );
+    assert_eq!(
+        untimed(&reviewer.run(&["read", "c1", "--from", "2"]).ok()),
+        "--- c1.2  Message from planner  TIME\n  Two.\n\n"
+    );
+    // Its own Messages are never unread for a Participant.
+    assert_eq!(
+        untimed(&planner.run(&["read", "c1.1"]).ok()),
+        "--- c1.1  Message from planner  TIME\n  One.\n\n"
+    );
+}
+
+#[test]
 fn a_long_reprint_says_how_to_go_on() {
     let world = World::new();
     let planner = world.participant("planner");

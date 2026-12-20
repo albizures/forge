@@ -5,7 +5,7 @@ use crate::{
     identity::{Reader, Session, check_operator},
     ids,
     paths::printable,
-    reference::{MessageRef, Reference},
+    reference::{ConversationRef, MessageRef, Reference},
     wire::{
         Hinted,
         notices::Identity,
@@ -82,6 +82,13 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         }
     }
     if rest == 0 {
+        print_left_unread(
+            &what,
+            found.unread,
+            reader.as_ref(),
+            conversation,
+            caller.stdout,
+        )?;
         print_owed(&found.owed, reader.as_ref(), takes_notices, caller.stdout)?;
     }
     let session = match reader {
@@ -141,6 +148,26 @@ fn print_page(found: &Page, out: &mut dyn Write) -> io::Result<Option<(MessageRe
         last = Some((message.reference, found.total.saturating_sub(before + 1)));
     }
     Ok(last)
+}
+
+/// Says that a reprint left the reader's unread Messages unread, and how to read them, lest it
+/// take them for read: it is not given Notice of them again.
+fn print_left_unread(
+    what: &What,
+    unread: usize,
+    reader: Option<&Reader>,
+    conversation: ConversationRef,
+    out: &mut dyn Write,
+) -> io::Result<()> {
+    let reprinted = matches!(what, What::From(_) | What::Message(_) | What::Stored(_));
+    if !reprinted || unread == 0 || matches!(reader, Some(Reader::Operator)) {
+        return Ok(());
+    }
+    writeln!(
+        out,
+        "note: this marked nothing read, and you have {unread} unread in {conversation}\n\
+         next: forge-broker read {conversation}"
+    )
 }
 
 /// Prints which Requests the reader owes a Reply, and what to do about the first.

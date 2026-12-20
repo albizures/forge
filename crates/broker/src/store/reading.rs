@@ -82,12 +82,16 @@ fn find(transaction: &Transaction<'_>, what: &What, reader: Option<&str>) -> Res
             "WHERE conversation = ?1 AND number >= ?2 ORDER BY number",
             (conversation.0, first.number),
         )?,
-        What::Message(reference) => return Ok(single(one(transaction, *reference)?)),
-        What::Stored(id) => return Ok(single(with_id(transaction, id)?)),
+        What::Message(reference) => single(one(transaction, *reference)?),
+        What::Stored(id) => single(with_id(transaction, id)?),
     };
     if let Some(participant) = reader {
-        let owed = calls::owed(transaction, participant, Some(conversation))?;
-        found.owed = owed.into_iter().map(|call| call.request).collect();
+        if let What::Unread(_) | What::From(_) = what {
+            let owed = calls::owed(transaction, participant, Some(conversation))?;
+            found.owed = owed.into_iter().map(|call| call.request).collect();
+        }
+        let unread = conversations::unread(transaction, conversation, participant)?;
+        found.unread = usize::try_from(unread).unwrap_or_default();
     }
     Ok(found)
 }
@@ -97,6 +101,7 @@ fn single(message: Message) -> Page {
         messages: vec![message],
         total: 1,
         owed: Vec::new(),
+        unread: 0,
     }
 }
 
@@ -145,6 +150,7 @@ fn page(
         messages,
         total: usize::try_from(total).unwrap_or_default(),
         owed: Vec::new(),
+        unread: 0,
     })
 }
 

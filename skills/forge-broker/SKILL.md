@@ -45,7 +45,7 @@ None found. Checked error paths and the migration.
 EOF
 ```
 
-- `read` prints what is unread and marks it read. If it says more is unread, run it again.
+- `read c4` prints what is unread and marks it read. If it says more is unread, run it again. `read c4.2` only reprints, and marks nothing read.
 - A Reply is **final**: send it once the work is done. Questions and progress go by `forge-broker send c4`.
 - `--failed` for a Request you could not do or decline, with the reason.
 - After replying, run `forge-broker inbox` once. If nothing is owed, stop, unless you were told to wait for more.

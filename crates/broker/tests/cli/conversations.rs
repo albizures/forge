@@ -38,8 +38,13 @@ fn messages_are_numbered_in_stored_order_under_concurrent_senders() {
     let expected: Vec<String> = (2..=13).map(|number| format!("c1.{number}")).collect();
     assert_eq!(references, expected);
     // Both sides see the same sequence, which is the one the senders were told.
-    let seen = planner.run(&["read", "c1", "--from", "2"]).ok();
-    assert_eq!(seen, reviewer.run(&["read", "c1", "--from", "2"]).ok());
+    // Only what each has unread, said after them, differs.
+    let messages = |output: String| output.split("note: ").next().unwrap().to_owned();
+    let seen = messages(planner.run(&["read", "c1", "--from", "2"]).ok());
+    assert_eq!(
+        seen,
+        messages(reviewer.run(&["read", "c1", "--from", "2"]).ok())
+    );
     let bodies: Vec<&str> = seen
         .lines()
         .filter_map(|line| line.strip_prefix("  "))
