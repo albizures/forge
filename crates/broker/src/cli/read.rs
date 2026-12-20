@@ -5,8 +5,12 @@ use crate::{
     identity::{Reader, Session, check_operator},
     ids,
     paths::printable,
-    reference::{MessageRef, Reference},
-    wire::read::{MarkRead, Message, PAGE, Page, Read, What},
+    reference::{ConversationRef, MessageRef, Reference},
+    wire::{
+        Hinted,
+        notices::Identity,
+        read::{MarkRead, Message, PAGE, Page, Read, What},
+    },
 };
 use std::io::{self, Write};
 
@@ -26,16 +30,24 @@ pub(super) struct Args {
 
 pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     // None for a token holder, who is who its token says.
-    let reader = if args.operator {
+    let (reader, beside_token) = if args.operator {
         check_operator(caller.env)?;
-        Some(Reader::Operator)
+        (Some(Reader::Operator), None)
     } else {
-        Session::unless_token(caller.env)?.map(Reader::Session)
+        let Identity {
+            session,
+            beside_token,
+        } = Identity::from_env(caller.env)?;
+        (session.map(Reader::Session), beside_token)
     };
     let what = what(args)?;
     let client = caller.client()?;
-    let found = client.call(&Read {
+    let Hinted {
+        takes_notices,
+        answer: found,
+    } = client.call(&Read {
         reader: reader.clone(),
+        beside_token,
         what: what.clone(),
     })?;
     let Some((last, rest)) = print_page(&found, caller.stdout)? else {
@@ -45,7 +57,7 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
                 "nothing unread in {conversation} (forge-broker read {conversation} --from 1 reprints all)"
             )?;
         }
-        print_owed(&found.owed, reader.as_ref(), caller.stdout)?;
+        print_owed(&found.owed, reader.as_ref(), takes_notices, caller.stdout)?;
         return Ok(());
     };
     let MessageRef {
@@ -70,7 +82,14 @@ pub(super) fn run(args: Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
         }
     }
     if rest == 0 {
-        print_owed(&found.owed, reader.as_ref(), caller.stdout)?;
+        print_left_unread(
+            &what,
+            found.unread,
+            reader.as_ref(),
+            conversation,
+            caller.stdout,
+        )?;
+        print_owed(&found.owed, reader.as_ref(), takes_notices, caller.stdout)?;
     }
     let session = match reader {
         Some(Reader::Operator) => return Ok(()),
@@ -131,7 +150,33 @@ fn print_page(found: &Page, out: &mut dyn Write) -> io::Result<Option<(MessageRe
     Ok(last)
 }
 
-fn print_owed(owed: &[MessageRef], reader: Option<&Reader>, out: &mut dyn Write) -> io::Result<()> {
+/// Says that a reprint left the reader's unread Messages unread, and how to read them, lest it
+/// take them for read: it is not given Notice of them again.
+fn print_left_unread(
+    what: &What,
+    unread: usize,
+    reader: Option<&Reader>,
+    conversation: ConversationRef,
+    out: &mut dyn Write,
+) -> io::Result<()> {
+    let reprinted = matches!(what, What::From(_) | What::Message(_) | What::Stored(_));
+    if !reprinted || unread == 0 || matches!(reader, Some(Reader::Operator)) {
+        return Ok(());
+    }
+    writeln!(
+        out,
+        "note: this marked nothing read, and you have {unread} unread in {conversation}\n\
+         next: forge-broker read {conversation}"
+    )
+}
+
+/// Prints which Requests the reader owes a Reply, and what to do about the first.
+fn print_owed(
+    owed: &[MessageRef],
+    reader: Option<&Reader>,
+    takes_notices: bool,
+    out: &mut dyn Write,
+) -> io::Result<()> {
     let vendor = match reader {
         // The Operator owes none.
         Some(Reader::Operator) => return Ok(()),
@@ -147,11 +192,16 @@ fn print_owed(owed: &[MessageRef], reader: Option<&Reader>, out: &mut dyn Write)
     if shown.len() < owed.len() {
         write!(out, " and {} more", owed.len() - shown.len())?;
     }
+    let conversation = first.conversation;
+    let answered = if takes_notices {
+        "; you will be given Notice of the answer".to_owned()
+    } else {
+        let wait = wait::long(vendor, &conversation.to_string(), wait::SUGGESTED);
+        format!(", then {wait}")
+    };
     writeln!(
         out,
-        "\nnext: do it, then forge-broker reply {first}; to ask first, forge-broker send {}, then {}",
-        first.conversation,
-        wait::long(vendor, &first.conversation.to_string(), wait::SUGGESTED)
+        "\nnext: do it, then forge-broker reply {first}; to ask first, forge-broker send {conversation}{answered}"
     )
 }
 

@@ -2,7 +2,9 @@
 //! nothing that no command asks for.
 mod config;
 mod directory;
+mod events;
 mod listener;
+mod listening;
 pub(crate) mod log;
 mod peer;
 mod router;
@@ -13,16 +15,19 @@ use crate::{
     build::Build,
     clock,
     failure::{Failure, Word},
+    identity::Session,
     limits::Limits,
+    listeners::Listeners,
     paths::{RESTRICTED_SOCKET, SOCKET},
-    store::Store,
+    store::{Attending, Store},
     waits::Waits,
-    wire::status::DaemonStatus,
+    wire::{Hinted, status::DaemonStatus},
 };
 use config::Config;
 pub(crate) use directory::Lock;
 use directory::LockedDirectory;
 use std::{path::PathBuf, sync::Arc};
+use tokens::Bearer;
 use tokio::{
     net::UnixListener,
     runtime::Runtime,
@@ -66,11 +71,38 @@ const UNFINISHED: &str = "the daemon failed while doing this.";
 struct Shared {
     store: Store,
     waits: Arc<Waits>,
+    listeners: Arc<Listeners>,
     /// Whether the Restricted Socket is on, which needs a trusted Issuer.
     restricted: bool,
 }
 
 impl Shared {
+    /// Who is about to see a Message.
+    fn attending(&self) -> Attending<'_> {
+        Attending {
+            waits: &self.waits,
+            listeners: &self.listeners,
+        }
+    }
+
+    /// Answers a caller that acts through this Session, and adds whether the Session it runs in takes
+    /// Notices. One that is not known does not: a `wait` too many is harmless, and an agent that goes
+    /// idle unwoken is not.
+    fn hinted<T>(
+        &self,
+        bearer: Option<&Bearer>,
+        acting: &Session,
+        beside_token: Option<&Session>,
+        answer: impl FnOnce() -> Result<T, Failure>,
+    ) -> Result<Hinted<T>, Failure> {
+        let asking = tokens::asking(bearer, acting, beside_token)?;
+        let answer = answer()?;
+        Ok(Hinted {
+            takes_notices: asking.is_some_and(|caller| self.listeners.takes(&caller)),
+            answer,
+        })
+    }
+
     /// Runs something that blocks on the store.
     async fn on_store<T: Send + 'static>(
         self: &Arc<Self>,
@@ -153,6 +185,7 @@ impl Daemon {
         let shared = Arc::new(Shared {
             store,
             waits: Arc::default(),
+            listeners: Arc::default(),
             restricted: config.restricted,
         });
         let waiting = Waiting {

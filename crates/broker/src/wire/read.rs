@@ -1,4 +1,4 @@
-use super::Operation;
+use super::{Hinted, Operation};
 use crate::{
     call::Kind,
     identity::{Reader, Session},
@@ -15,6 +15,10 @@ pub(crate) struct Read {
     /// Who reads, unless the caller holds an Identity Token, which says who it is instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) reader: Option<Reader>,
+    /// The vendor's Session of a caller who holds an Identity Token, as in
+    /// [`Identity`](super::notices::Identity).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) beside_token: Option<Session>,
     pub(crate) what: What,
 }
 
@@ -40,6 +44,10 @@ pub(crate) struct Page {
     /// The Requests in this Conversation that the reader has yet to answer, unless only one
     /// Message was asked for.
     pub(crate) owed: Vec<MessageRef>,
+    /// How many Messages of this Conversation the reader has unread, unless it is the Operator.
+    /// Missing from an older daemon's answer.
+    #[serde(default)]
+    pub(crate) unread: usize,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -53,7 +61,7 @@ pub(crate) struct Message {
 
 impl Operation for Read {
     const PATH: &'static str = "/read";
-    type Answer = Page;
+    type Answer = Hinted<Page>;
 }
 
 /// Moves the reader's Read Position forward to a Message it has printed.

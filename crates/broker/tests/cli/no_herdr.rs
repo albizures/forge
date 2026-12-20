@@ -89,10 +89,18 @@ fn participants_lists_a_participant_in_herdr_like_any_other() {
         .collect();
     assert_eq!(
         rows[0],
-        ["NAME", "VENDOR", "SEEN", "SESSION", "WAITING", "DIRECTORY"]
+        [
+            "NAME",
+            "VENDOR",
+            "SEEN",
+            "SESSION",
+            "WAITING",
+            "NOTICES",
+            "DIRECTORY"
+        ]
     );
     assert_eq!(rows[1][..2], ["reviewer", "claude"]);
-    assert_eq!(rows[1][3..5], ["yes", "no"]);
+    assert_eq!(rows[1][3..6], ["yes", "no", "no"]);
     let one = world.person().run(&["participants", "reviewer"]).ok();
     assert!(!one.contains("herdr"), "{one}");
     herdr.assert_unasked();

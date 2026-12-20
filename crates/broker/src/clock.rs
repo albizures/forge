@@ -19,6 +19,17 @@ fn milliseconds(time: SystemTime) -> Result<i64, Failure> {
         })
 }
 
+/// The nanoseconds since this machine started. Unlike [`now`] it never goes back, so it orders what
+/// different processes of one machine did.
+pub(crate) fn since_boot() -> u64 {
+    let time = rustix::time::clock_gettime(rustix::time::ClockId::Boottime);
+    // Neither part is negative, and they fit for centuries.
+    let part = |part: i64| u64::try_from(part).unwrap_or_default();
+    part(time.tv_sec)
+        .saturating_mul(1_000_000_000)
+        .saturating_add(part(time.tv_nsec))
+}
+
 /// Shows a time as `14:02`, with its date if that is not today.
 ///
 /// `SQLite` converts it, because the standard library knows no time zones.

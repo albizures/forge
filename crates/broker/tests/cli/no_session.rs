@@ -57,7 +57,7 @@ fn mail_to_a_participant_with_no_current_session_is_stored_and_the_sender_told()
     assert!(new.run(&["read", "c2"]).ok().contains("  Fix it.\n"));
     assert_eq!(
         planner.run_input(&["send", "c2"], "Now.").ok(),
-        "sent c2.3 to fixer\nfixer is not waiting right now; it will see this when it next checks.\n"
+        "sent c2.3 to fixer\nfixer is not waiting and takes no Notices; it will see this only when it next checks.\n"
     );
 }
 

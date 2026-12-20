@@ -3,7 +3,11 @@ use crate::{
     clock,
     identity::Session,
     paths::printable,
-    wire::inbox::{Inbox, Listed, OpenCall, UnreadConversation},
+    wire::{
+        Hinted,
+        inbox::{Inbox, Listed, OpenCall, UnreadConversation},
+        notices::Identity,
+    },
 };
 use std::io::{self, Write};
 
@@ -19,17 +23,27 @@ pub(super) struct Args {
 }
 
 pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
-    let session = Session::unless_token(caller.env)?;
-    let vendor = Session::kind(session.as_ref());
-    let listed = caller.client()?.call(&Inbox { session })?;
-    writeln!(caller.stdout, "you are {}\n", listed.name)?;
+    let identity = Identity::from_env(caller.env)?;
+    let vendor = Session::kind(identity.session.as_ref());
+    let Hinted {
+        takes_notices,
+        answer: listed,
+    } = caller.client()?.call(&Inbox { identity })?;
     let Listed {
+        name,
         unread,
         owed,
         awaited,
-        ..
     } = listed;
     let out = &mut *caller.stdout;
+    if takes_notices {
+        writeln!(
+            out,
+            "you are {name}, and take Notices: new mail will wake you\n"
+        )?;
+    } else {
+        writeln!(out, "you are {name}\n")?;
+    }
     let rows: Vec<Cells> = unread.iter().map(unread_row).collect();
     print(
         "unread",
@@ -51,10 +65,14 @@ pub(super) fn run(args: &Args, caller: &mut Caller<'_>) -> Result<(), Stopped> {
     let (unanswerable, awaited): (Vec<_>, Vec<_>) =
         awaited.into_iter().partition(|call| call.other_retired);
     let rows: Vec<Cells> = awaited.iter().map(call_row).collect();
-    let what_to_do = format!(
-        ", with: {}",
-        wait::long(vendor, "<request>", wait::SUGGESTED)
-    );
+    let what_to_do = if takes_notices {
+        ": you will be given Notice of it".to_owned()
+    } else {
+        format!(
+            ", with: {}",
+            wait::long(vendor, "<request>", wait::SUGGESTED)
+        )
+    };
     print("you await a Reply", &what_to_do, &rows, args.all, out)?;
     if !unanswerable.is_empty() && !args.retired {
         writeln!(

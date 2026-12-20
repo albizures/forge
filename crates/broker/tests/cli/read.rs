@@ -19,7 +19,7 @@ fn unread_messages_are_printed_once_and_answered_in_the_same_conversation() {
     );
     assert_eq!(
         reviewer.run_input(&["send", "c1"], "Almost.").ok(),
-        "sent c1.2 to planner\nplanner is not waiting right now; it will see this when it next checks.\n"
+        "sent c1.2 to planner\nplanner is not waiting and takes no Notices; it will see this only when it next checks.\n"
     );
     // Its own Messages are never unread for a Participant.
     assert_eq!(
@@ -44,7 +44,7 @@ fn sending_moves_no_position_past_anothers_message_and_reports_the_unread() {
     assert_eq!(
         reviewer.run_input(&["send", "c1"], "Three.").ok(),
         "sent c1.3 to planner\n\
-         planner is not waiting right now; it will see this when it next checks.\n\
+         planner is not waiting and takes no Notices; it will see this only when it next checks.\n\
          next: forge-broker read c1 (2 unread)\n"
     );
     assert_eq!(
@@ -222,6 +222,40 @@ fn reprinting_never_advances() {
         let usage = reviewer.run(args).failed(2);
         assert!(usage.starts_with("usage: "), "{args:?}: {usage}");
     }
+}
+
+#[test]
+fn a_reprint_says_what_it_left_unread_and_how_to_read_it() {
+    let world = World::new();
+    let planner = world.participant("planner");
+    let reviewer = world.participant("reviewer");
+    planner.send("reviewer", "One.");
+    planner.send("c1", "Two.");
+    let left = "note: this marked nothing read, and you have 2 unread in c1\n\
+                next: forge-broker read c1\n";
+    assert_eq!(
+        untimed(&reviewer.run(&["read", "c1.2"]).ok()),
+        format!("--- c1.2  Message from planner  TIME\n  Two.\n\n{left}")
+    );
+    assert_eq!(
+        untimed(&reviewer.run(&["read", "c1", "--from", "2"]).ok()),
+        format!("--- c1.2  Message from planner  TIME\n  Two.\n\n{left}")
+    );
+    // Once it is read, a reprint is only that.
+    reviewer.run(&["read", "c1"]).ok();
+    assert_eq!(
+        untimed(&reviewer.run(&["read", "c1.2"]).ok()),
+        "--- c1.2  Message from planner  TIME\n  Two.\n\n"
+    );
+    assert_eq!(
+        untimed(&reviewer.run(&["read", "c1", "--from", "2"]).ok()),
+        "--- c1.2  Message from planner  TIME\n  Two.\n\n"
+    );
+    // Its own Messages are never unread for a Participant.
+    assert_eq!(
+        untimed(&planner.run(&["read", "c1.1"]).ok()),
+        "--- c1.1  Message from planner  TIME\n  One.\n\n"
+    );
 }
 
 #[test]

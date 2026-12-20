@@ -1,5 +1,9 @@
 //! The CLI's side of the socket.
+mod events;
+mod listening;
 mod waiting;
+
+pub(crate) use listening::Listening;
 
 use crate::{
     build::{self, Build},
@@ -42,6 +46,8 @@ enum Attempt {
     Silent,
     /// Something answered that cannot be a broker.
     Foreign,
+    /// It speaks an older protocol, so that one of this build's may yet take its place.
+    Older(Failure),
     /// Definite, and not worth another attempt.
     Definite(Failure),
 }
@@ -107,7 +113,7 @@ impl Client {
             let reason = match self.attempt::<O>(body.clone()).await {
                 Ok(Err(failure)) if lost && failure.word.is_of_one_attempt() => break failure,
                 Ok(result) => return result,
-                Err(Attempt::Definite(failure)) => break failure,
+                Err(Attempt::Definite(failure) | Attempt::Older(failure)) => break failure,
                 Err(Attempt::Foreign) => {
                     lost = true;
                     break unavailable("what answered is not a broker daemon.");
@@ -198,13 +204,29 @@ impl Client {
         })
     }
 
-    /// Says that nothing answered for so long, and why, if there is more to say.
+    /// Says that nothing answered, for how long if it was tried for longer than once, and why, if
+    /// there is more to say.
     fn no_answer(&self, waited: Duration, reason: Option<String>) -> Failure {
+        let waited = if waited.is_zero() {
+            String::new()
+        } else {
+            format!(" for {waited:?}")
+        };
         let reason = reason.map_or_else(String::new, |reason| format!(" ({reason})"));
         unavailable(&format!(
-            "no answer on {} for {waited:?}{reason}.",
+            "no answer on {}{waited}{reason}.",
             self.shown_socket
         ))
+    }
+
+    /// Says how this one attempt went wrong.
+    fn failed_attempt(&self, attempt: Attempt) -> Failure {
+        match attempt {
+            Attempt::Definite(failure) | Attempt::Older(failure) => failure,
+            Attempt::Foreign => unavailable("what answered is not a broker daemon."),
+            Attempt::NotSent(reason) => self.no_answer(Duration::ZERO, reason),
+            Attempt::Lost | Attempt::Silent => self.no_answer(Duration::ZERO, None),
+        }
     }
 
     /// Compares protocols before looking at anything else in the answer.
@@ -222,13 +244,12 @@ impl Client {
             self.build.short_commit(),
             paths::printable(build::short(header(COMMIT_HEADER).unwrap_or("unknown"))),
         );
-        Err(Attempt::Definite(
-            Failure::new(Word::VersionMismatch, message).next(if ours > theirs {
-                "tell your user to restart the daemon."
-            } else {
-                "run the command again."
-            }),
-        ))
+        let failure = Failure::new(Word::VersionMismatch, message);
+        Err(if ours > theirs {
+            Attempt::Older(failure.next("tell your user to restart the daemon."))
+        } else {
+            Attempt::Definite(failure.next("run the command again."))
+        })
     }
 }
 

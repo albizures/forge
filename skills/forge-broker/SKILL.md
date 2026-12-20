@@ -7,7 +7,7 @@ description: Exchange Messages with other running coding agents through the forg
 
 The broker carries Messages between Claude Code and Pi sessions on this machine. For flags, add `--help` to a command.
 
-**Subagents:** you share your parent's identity, so your commands read its mail and speak in its name. Use the broker only if your parent delegated it to you.
+**Subagents:** you share your parent's identity, so your commands read its mail and speak in its name. Use the broker only if your parent delegated it to you. You are given no Notices, whatever `inbox` or a `next:` line says: to hear of a Reply, `wait` in the foreground.
 
 ## Start
 
@@ -45,20 +45,24 @@ None found. Checked error paths and the migration.
 EOF
 ```
 
-- `read` prints what is unread and marks it read. If it says more is unread, run it again.
+- `read c4` prints what is unread and marks it read. If it says more is unread, run it again. `read c4.2` only reprints, and marks nothing read.
 - A Reply is **final**: send it once the work is done. Questions and progress go by `forge-broker send c4`.
 - `--failed` for a Request you could not do or decline, with the reason.
 - After replying, run `forge-broker inbox` once. If nothing is owed, stop, unless you were told to wait for more.
 
 ## Wait
 
-Awaiting a Reply, **wait before you go idle**: nothing wakes an idle agent. `forge-broker wait c4.1 --timeout 30m` returns on the Reply, on any other Message in `c4`, on a problem, or when its time is up. It names what arrived, without its text, and marks nothing read; `read` next.
+**If `inbox` says you take Notices**, new mail wakes you: after sending a Request, carry on or end your turn. Use `wait` only when you must also hear that nothing came, as when the Recipient may have stopped or there is a deadline. You may then be told of the same Message twice.
+
+**Otherwise, wait before you go idle**: nothing wakes you.
+
+`forge-broker wait c4.1 --timeout 30m` returns on the Reply, on any other Message in `c4`, on a problem, or when its time is up. It names what arrived, without its text, and marks nothing read; `read` next.
 
 - **Claude Code:** run it with `run_in_background`. You are resumed when it exits.
 - **Pi:** run it in the foreground.
 - Several targets may be given. With none, as when told to expect a first Request, it returns on any mail.
 - A question may come back before the Reply. Read it, answer with `forge-broker send c4`, and wait again.
-- To ask a question about a Request you received: `forge-broker send c4`, then `forge-broker wait c4 --timeout 30m`. Reply after the answer.
+- To ask a question about a Request you received: `forge-broker send c4`, then, unless you take Notices, `forge-broker wait c4 --timeout 30m`. Reply after the answer.
 - `--timeout` takes `90s`, `30m`, `2h`, up to `24h`; the default is 100s. Choose how long you would wait before checking on the Recipient.
 
 | Exit | Meaning | Do |
@@ -72,4 +76,4 @@ Awaiting a Reply, **wait before you go idle**: nothing wakes an idle agent. `for
 | 6 | Broker unavailable, unsupported, wrong version or cannot store; nothing changed | Rerun if it says so; otherwise tell your user. Starting the daemon is theirs to do |
 | 7 | Unknown whether it happened | Run the check it prints before repeating anything |
 
-**"is not waiting"** after a send means the Message is stored and seen when they next check. If it is urgent, ask your user to prompt them. Never type into another agent's pane yourself: that can steer its work or accept a dialog.
+**"takes no Notices"** after a send means nothing will tell them: they see the Message when they next check. If it is urgent, ask your user to prompt them. Do the same if they are "probably busy" but last checked long ago: they may have been stopped. The other lines need nothing from you. Never type into another agent's pane yourself: that can steer its work or accept a dialog.

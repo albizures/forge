@@ -10,18 +10,18 @@ fn sending_to_a_name_opens_a_conversation_each_time() {
     assert_eq!(
         planner.run_input(&["send", "reviewer"], "Hello.\n").ok(),
         "sent c1.1 to reviewer, opening Conversation c1\n\
-         reviewer is not waiting right now; it will see this when it next checks.\n"
+         reviewer is not waiting and takes no Notices; it will see this only when it next checks.\n"
     );
     assert_eq!(
         planner.run_input(&["send", "other"], "Hello.\n").ok(),
         "sent c2.1 to other, opening Conversation c2\n\
-         other is not waiting right now; it will see this when it next checks.\n"
+         other is not waiting and takes no Notices; it will see this only when it next checks.\n"
     );
     assert_eq!(
         planner.run_input(&["send", "reviewer"], "Hello.\n").ok(),
         "sent c3.1 to reviewer, opening Conversation c3\n\
          note: you also share c1 with reviewer; to continue one, send to it instead of the Name.\n\
-         reviewer is not waiting right now; it will see this when it next checks.\n"
+         reviewer is not waiting and takes no Notices; it will see this only when it next checks.\n"
     );
     // Whoever opened them.
     assert_eq!(
@@ -31,7 +31,7 @@ fn sending_to_a_name_opens_a_conversation_each_time() {
             .ok(),
         "sent c4.1 to planner, opening Conversation c4\n\
          note: you also share c1, c3 with planner; to continue one, send to it instead of the Name.\n\
-         planner is not waiting right now; it will see this when it next checks.\n"
+         planner is not waiting and takes no Notices; it will see this only when it next checks.\n"
     );
 }
 

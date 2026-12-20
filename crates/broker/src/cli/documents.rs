@@ -188,6 +188,30 @@ fn the_skill_names_no_tool_that_starts_agents() {
 }
 
 #[test]
+fn the_skill_says_who_need_not_wait_and_hides_the_adapters_command() {
+    let skill = DOCUMENTS[0].1;
+    let place = |text: &str| {
+        skill
+            .find(text)
+            .unwrap_or_else(|| panic!("the skill lost: {text}"))
+    };
+    // Before how to wait, so that nobody waits out of habit.
+    let opening = [
+        "\n## Wait\n",
+        "**If `inbox` says you take Notices**, new mail wakes you",
+        "**Otherwise, wait before you go idle**: nothing wakes you.",
+        "`forge-broker wait c4.1 --timeout 30m` returns",
+    ]
+    .map(place);
+    assert!(opening.is_sorted(), "{opening:?}");
+    let subagents = place("\n**Subagents:**")..place("\n## Start\n");
+    assert!(subagents.contains(&place("You are given no Notices")));
+    place("**\"takes no Notices\"** after a send means nothing will tell them");
+    // An agent that runs it uses up its own Notices.
+    assert!(!skill.contains("forge-broker notices"));
+}
+
+#[test]
 fn commands_are_found_and_a_document_that_hides_some_is_refused() {
     let found = examples(
         "Run `forge-broker inbox`, or `forge-broker read c4`.\n```sh\nforge-broker send a --request <<'EOF'\n\

@@ -6,6 +6,7 @@ mod daemon;
 mod documents;
 mod guide;
 mod inbox;
+mod notices;
 mod participants;
 mod read;
 mod register;
@@ -28,6 +29,7 @@ use std::{
     collections::BTreeMap,
     ffi::OsString,
     io::{self, Read, Write},
+    os::fd::OwnedFd,
     path::PathBuf,
 };
 
@@ -41,6 +43,9 @@ pub struct Invocation {
     pub directory: Option<PathBuf>,
     /// Where a command's text comes from, unless it names a file.
     pub stdin: Box<dyn Read>,
+    /// The file that standard output is, if it is one of the process's own, to see when nobody reads
+    /// it any more.
+    pub output: Option<OwnedFd>,
     /// Time limits. The binary always uses the defaults.
     pub limits: Limits,
     /// Which broker to be. The binary is always its own build.
@@ -74,6 +79,23 @@ enum Command {
     Reply(reply::Args),
     /// Block until mail, a Reply or a problem; marks nothing read
     Wait(wait::Args),
+    /// For harness adapters: give a Session Notice of its mail, once (you want inbox or wait)
+    ///
+    /// This is for harness adapters, such as the Claude Code plugin and the pi extension, which hand
+    /// the Notice to the Session they run in. Agents: use forge-broker inbox and forge-broker wait
+    /// instead. An agent that runs this uses up its own Notices.
+    ///
+    /// Prints the Notice that is due and exits 0, or prints nothing and exits 3. Marks nothing read.
+    /// With --wait it blocks until one is due, also while the session is not registered or no daemon
+    /// runs. It prints nothing and exits 3 after --timeout, and 4 if a newer call for the session, or
+    /// one with --stop, ends it.
+    ///
+    /// On a failure it exits 2 for wrong arguments; 5 if the session is not registered or acts as
+    /// nobody any more, which --wait waits out, or if its Identity Token is refused; 6 if no daemon
+    /// answers, which --wait waits out too, or if the daemon speaks another protocol, of which
+    /// --wait waits out an older one; and 7 if the output could not be written or, with --wait, if
+    /// nobody reads it any more.
+    Notices(notices::Args),
     /// List Participants
     Participants(participants::Args),
     /// Manage the Issuers whose Identity Tokens broker accepts (Operator only)
@@ -117,9 +139,11 @@ struct Caller<'a> {
     env: &'a Env,
     directory: Option<PathBuf>,
     stdin: Box<dyn Read>,
+    output: Option<OwnedFd>,
     limits: Limits,
     build: &'a Build,
     stdout: &'a mut dyn Write,
+    stderr: &'a mut dyn Write,
 }
 
 impl Caller<'_> {
@@ -129,6 +153,12 @@ impl Caller<'_> {
 
     fn client_with(&self, limits: Limits) -> Result<Client, Failure> {
         Client::new(self.env, limits, self.build)
+    }
+
+    /// Says what went wrong without keeping the command from its result.
+    fn note(&mut self, what: &str, failure: &Failure) {
+        // Nowhere is left to report that standard error cannot be written.
+        let _ = writeln!(self.stderr, "note: {what}\n{failure}");
     }
 
     /// A directory given with `--dir`: a relative one is inside the working directory.
@@ -148,6 +178,7 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
         env,
         directory,
         stdin,
+        output,
         limits,
         build,
     } = invocation;
@@ -157,9 +188,11 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
                 env: &env,
                 directory,
                 stdin,
+                output,
                 limits,
                 build: &build,
                 stdout: &mut *stdout,
+                stderr: &mut *stderr,
             };
             let done = match command {
                 Command::Guide(args) => guide::run(&args, &mut caller),
@@ -169,6 +202,7 @@ pub fn run(invocation: Invocation, stdout: &mut dyn Write, stderr: &mut dyn Writ
                 Command::Read(args) => read::run(args, &mut caller),
                 Command::Reply(args) => reply::run(&args, &mut caller),
                 Command::Wait(args) => wait::run(&args, &mut caller),
+                Command::Notices(args) => notices::run(args, &mut caller),
                 Command::Participants(args) => participants::run(args, &mut caller),
                 Command::Trust(args) => trust::run(args, &mut caller),
                 Command::Block(args) => block::run(args, &mut caller),
