@@ -6,6 +6,12 @@ use forge_records_app::{
 };
 use forge_records_store::SqliteStore;
 
+/// A Kind by name. Changed by "How do the CLI and RPC open and show custom types?" (issue 08):
+/// a Kind is any name the deciding Scheme Version declares, no longer an enum.
+fn link(name: &str) -> RecordRelationshipKind {
+    RecordRelationshipKind::new(name).unwrap()
+}
+
 /// A store with the Projects `api` and `web`.
 fn store() -> SqliteStore {
     let store = SqliteStore::in_memory().unwrap();
@@ -43,12 +49,12 @@ fn open(store: &SqliteStore, record_type: &str, projects: &[&str]) -> Record {
 
 #[test]
 fn waits_for_spec_completion_unblocks_without_starting_and_lifecycle_edits_fail() {
-    use forge_records_app::{RecordRelationshipKind::WaitsFor, RecordStatus};
+    use forge_records_app::RecordStatus;
     let store = store();
     let blocked = open(&store, "spec", &["api"]);
     let prerequisite = open(&store, "spec", &["api"]);
     store
-        .relate_records(blocked.id, prerequisite.id, WaitsFor)
+        .relate_records(blocked.id, prerequisite.id, link("waits-for"))
         .unwrap();
     assert!(store.start_record(blocked.id).is_err());
     store.start_record(prerequisite.id).unwrap();
@@ -62,7 +68,7 @@ fn waits_for_spec_completion_unblocks_without_starting_and_lifecycle_edits_fail(
     let updates = store.list_record_updates(blocked.id).unwrap();
     assert!(
         store
-            .unrelate_records(blocked.id, prerequisite.id, WaitsFor)
+            .unrelate_records(blocked.id, prerequisite.id, link("waits-for"))
             .is_err()
     );
     assert_eq!(store.show_record(blocked.id).unwrap(), before);
@@ -70,7 +76,7 @@ fn waits_for_spec_completion_unblocks_without_starting_and_lifecycle_edits_fail(
     store.done_record(blocked.id, None).unwrap();
     assert!(
         store
-            .relate_records(blocked.id, prerequisite.id, WaitsFor)
+            .relate_records(blocked.id, prerequisite.id, link("waits-for"))
             .is_err()
     );
 }
@@ -80,7 +86,6 @@ fn waits_for_preserves_endpoint_and_project_scope_eligibility() {
     // Changed by ADR-0018 (Record Types come from a versioned Record Scheme): a Record Type is a
     // validated name, no longer an enum, and a Record carries its type as its version declares it.
 
-    use forge_records_app::RecordRelationshipKind::WaitsFor;
     let store = store();
     let open = |kind, scope: &[&str]| {
         let scope = scope.iter().map(|id| id.parse().unwrap()).collect();
@@ -134,7 +139,9 @@ fn waits_for_preserves_endpoint_and_project_scope_eligibility() {
         let to = open(to_kind, &to_scope);
         let updates = store.list_record_updates(from.id).unwrap();
         assert_eq!(
-            store.relate_records(from.id, to.id, WaitsFor).is_ok(),
+            store
+                .relate_records(from.id, to.id, link("waits-for"))
+                .is_ok(),
             allowed,
             "{from_kind:?} {from_scope:?} -> {to_kind:?} {to_scope:?}"
         );
@@ -148,9 +155,11 @@ fn waits_for_preserves_endpoint_and_project_scope_eligibility() {
                     .find(|r| r.to_id == to.id)
                     .unwrap()
                     .kind,
-                WaitsFor
+                link("waits-for")
             );
-            store.unrelate_records(from.id, to.id, WaitsFor).unwrap();
+            store
+                .unrelate_records(from.id, to.id, link("waits-for"))
+                .unwrap();
         } else {
             assert_eq!(store.show_record(from.id).unwrap(), from);
             assert_eq!(store.list_record_updates(from.id).unwrap(), updates);
@@ -174,7 +183,7 @@ fn every_record_kind_takes_its_scope_and_links_locally_and_across_projects() {
     let other = open(&store, "task", &["web"]);
     for to in [grilling.id, other.id] {
         store
-            .relate_records(task.id, to, RecordRelationshipKind::WaitsFor)
+            .relate_records(task.id, to, link("waits-for"))
             .unwrap();
     }
     assert_eq!(
@@ -196,23 +205,25 @@ fn a_record_belongs_to_at_most_one_initiative_whatever_their_projects() {
     let spec = open(&store, "spec", &["api"]);
     for member in [&spec, &map] {
         store
-            .relate_records(member.id, initiative.id, RecordRelationshipKind::PartOf)
+            .relate_records(member.id, initiative.id, link("part-of"))
             .unwrap();
     }
     let updates = store.list_record_updates(spec.id).unwrap();
+    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08):
+    // `initiative-already-attached` becomes `group-already-set`.
     assert_eq!(
         store
-            .relate_records(spec.id, alternative.id, RecordRelationshipKind::PartOf)
+            .relate_records(spec.id, alternative.id, link("part-of"))
             .unwrap_err()
             .code,
-        "initiative-already-attached"
+        "group-already-set"
     );
     assert_eq!(store.list_record_updates(spec.id).unwrap(), updates);
     store
-        .unrelate_records(map.id, initiative.id, RecordRelationshipKind::PartOf)
+        .unrelate_records(map.id, initiative.id, link("part-of"))
         .unwrap();
     store
-        .relate_records(map.id, alternative.id, RecordRelationshipKind::PartOf)
+        .relate_records(map.id, alternative.id, link("part-of"))
         .unwrap();
 }
 
@@ -232,7 +243,7 @@ fn readiness_and_planning_cover_the_whole_board() {
     let other = app
         .open_task("another Project", Some("web".parse().unwrap()))
         .unwrap();
-    app.relate_records(task.id, decision.id, RecordRelationshipKind::WaitsFor)
+    app.relate_records(task.id, decision.id, link("waits-for"))
         .unwrap();
     let ids = |planning, hitl, blocked| -> Vec<u64> {
         app.ready_records(None, planning, hitl, blocked)
@@ -307,7 +318,7 @@ fn a_records_scope_and_a_relationships_ends_never_change() {
     let first = open(&store, "task", &["api"]);
     let second = open(&store, "task", &["api"]);
     store
-        .relate_records(first.id, second.id, RecordRelationshipKind::WaitsFor)
+        .relate_records(first.id, second.id, link("waits-for"))
         .unwrap();
     drop(store);
     let connection = rusqlite::Connection::open(&path).unwrap();
@@ -334,7 +345,7 @@ fn a_new_record_is_pinned_to_default_1_and_its_links_carry_their_behaviour() {
     let spec = open(&store, "spec", &["api"]);
     let task = store.open_task_under_spec("task", spec.id, vec![]).unwrap();
     store
-        .relate_records(spec.id, initiative.id, RecordRelationshipKind::PartOf)
+        .relate_records(spec.id, initiative.id, link("part-of"))
         .unwrap();
 
     let spec = store.show_record(spec.id).unwrap();
@@ -345,13 +356,13 @@ fn a_new_record_is_pinned_to_default_1_and_its_links_carry_their_behaviour() {
         spec.relationships,
         [
             RecordRelationship {
-                kind: RecordRelationshipKind::PartOf,
+                kind: link("part-of"),
                 behaviour: Behaviour::Group,
                 from_id: spec.id,
                 to_id: initiative.id,
             },
             RecordRelationship {
-                kind: RecordRelationshipKind::ChildOf,
+                kind: link("child-of"),
                 behaviour: Behaviour::Tree,
                 from_id: task.id,
                 to_id: spec.id,

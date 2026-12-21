@@ -405,23 +405,9 @@ fn record_type(record_type: &str) -> RpcResult<RecordType> {
     RecordType::new(record_type).map_err(rpc_error)
 }
 
+/// A Kind name; the deciding Scheme Version judges whether it is declared.
 fn relationship_kind(kind: &str) -> RpcResult<forge_records_app::RecordRelationshipKind> {
-    match kind {
-        "child-of" => Ok(forge_records_app::RecordRelationshipKind::ChildOf),
-        "waits-for" => Ok(forge_records_app::RecordRelationshipKind::WaitsFor),
-        "builds-on" | "depends-on" | "ordering-only-depends-on" => {
-            Err(rpc_error(RegistrationError::new(
-                "unsupported-relationship-kind",
-                format!("{kind} is no longer a Relationship kind; use waits-for"),
-            )))
-        }
-        "generated-by" => Ok(forge_records_app::RecordRelationshipKind::GeneratedBy),
-        "part-of" => Ok(forge_records_app::RecordRelationshipKind::PartOf),
-        _ => Err(rpc_error(RegistrationError::new(
-            "unsupported-relationship-kind",
-            "Relationship kind must be child-of, waits-for, generated-by, or part-of",
-        ))),
-    }
+    forge_records_app::RecordRelationshipKind::new(kind).map_err(rpc_error)
 }
 
 #[async_trait]

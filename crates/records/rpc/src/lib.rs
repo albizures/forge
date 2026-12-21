@@ -10,8 +10,8 @@ pub use forge_records_app::findings::{
     Finding, FindingAction, FindingActivity, FindingNote, FindingState, RecordNotes,
 };
 use forge_records_app::{
-    Project, ProjectAdded, Record, RecordComment, RecordRelationshipKind, RecordStatus,
-    RecordUpdate, RecordUpdateKind, RegistrationError,
+    Project, ProjectAdded, Record, RecordComment, RecordStatus, RecordUpdate, RecordUpdateKind,
+    RegistrationError,
 };
 use jsonrpsee::{core::RpcResult, proc_macros::rpc};
 use serde::{Deserialize, Serialize};
@@ -425,7 +425,7 @@ impl From<RecordUpdate> for RecordUpdateResponse {
                 relationship_kind,
             } => {
                 response.related_record_id = Some(related_record_id);
-                response.relationship_kind = Some(record_relationship_kind_name(relationship_kind));
+                response.relationship_kind = Some(relationship_kind.as_str().to_owned());
                 "relationship-added"
             }
             RecordUpdateKind::RelationshipRemoved {
@@ -433,7 +433,7 @@ impl From<RecordUpdate> for RecordUpdateResponse {
                 relationship_kind,
             } => {
                 response.related_record_id = Some(related_record_id);
-                response.relationship_kind = Some(record_relationship_kind_name(relationship_kind));
+                response.relationship_kind = Some(relationship_kind.as_str().to_owned());
                 "relationship-removed"
             }
             RecordUpdateKind::CommentAdded { comment_id } => {
@@ -472,9 +472,6 @@ fn note_ids(kind: &RecordUpdateKind) -> (Option<u64>, Option<u64>) {
         _ => (None, None),
     }
 }
-fn record_relationship_kind_name(kind: RecordRelationshipKind) -> String {
-    kind.as_str().into()
-}
 
 fn record_status_name(status: RecordStatus) -> String {
     match status {
@@ -505,8 +502,7 @@ pub struct ReopenRecordRequest {
     pub message: String,
 }
 /// Links or unlinks a typed directional Record Relationship.
-/// `waits-for` is the only prerequisite kind; `builds-on`, `depends-on` and
-/// `ordering-only-depends-on` are refused with an error naming `waits-for`.
+/// `kind` is any Kind name; the deciding Scheme Version judges it.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RelateRecordRequest {
@@ -584,7 +580,7 @@ impl From<Record> for RecordResponse {
                 .relationships
                 .into_iter()
                 .map(|relationship| RecordRelationshipResponse {
-                    kind: record_relationship_kind_name(relationship.kind),
+                    kind: relationship.kind.as_str().to_owned(),
                     behaviour: relationship.behaviour.as_str().into(),
                     from_id: relationship.from_id,
                     to_id: relationship.to_id,

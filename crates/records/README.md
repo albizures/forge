@@ -192,16 +192,24 @@ forge-records record relate 42 --kind part-of --to 40
 forge-records record unrelate 42 --kind part-of --to 40
 ```
 
-- `waits-for` points from the waiting Record to its prerequisite, and is the only prerequisite
-  link. It joins Tasks to Tasks and Specs to Specs, across Projects too, and a Task to a Grilling
-  that holds its Project. It can change only while the waiting Record is Open. Cycles, self-links
-  and duplicates are refused.
-- `generated-by` records provenance, and orders nothing. It can change only while the generated
-  Record is Open.
-- `child-of` nests generic Records under a generic Record or a Task of the same scope. A child has
-  one parent. A Task's or Grilling's parent is chosen when it is opened, and never changes.
-- `part-of` attaches a Spec or Wayfinder to one Initiative. It nests and orders nothing.
-- Any two Records may be linked whatever their Projects, unless a rule above says otherwise.
+`--kind` takes any Kind the deciding Scheme Version declares: the version both Records are on, or
+the later of the two. Any other name is refused with `unknown-kind`, which lists that version's
+Kinds, and a pair of types the Kind does not allow with `pair-not-allowed`. A link reads from its
+dependent side, and its Kind's Behaviour fixes its rules. On `default@1`:
+
+- `waits-for` (prerequisite) points from the waiting Record to its prerequisite, and is the only
+  prerequisite Kind. It joins Tasks to Tasks and Specs to Specs, across Projects too, and a Task
+  to a Grilling that holds its Project. It can change only while the waiting Record is Open.
+- `generated-by` (origin) records provenance, and orders nothing. It can change only while the
+  generated Record is Open.
+- `child-of` (tree) nests a generic Record under a generic Record or a Task whose Project Scope
+  holds its own; these pairs are `relink`, so they can be related and unrelated at any time. A
+  child has one parent, and a Done Record gains no child (`parent-done`). A Task's or Grilling's
+  parent is chosen when it is opened, and never changes (`link-at-open-only`).
+- `part-of` (group) attaches a Spec or Wayfinder to one Initiative, at any status. It nests and
+  orders nothing.
+- Cycles, self-links and duplicates are refused. Any two Records may be linked whatever their
+  Projects, unless a rule above says otherwise.
 
 ### Lifecycle
 
@@ -334,19 +342,21 @@ The failure words are stable, and skills may test for them:
 | `project-count` | 1 | the Project Scope has the wrong number of Projects for its type's Project Count, such as a Task under a Wayfinder of several Projects that names none |
 | `empty-project-scope` | 1 | a Grilling of a scoped Wayfinder with no Project |
 | `duplicate-project` | 1 | a Project named twice in one Project Scope |
-| `scope-mismatch` | 1 | the Project Scope is not part of the parent's |
+| `scope-mismatch` | 1 | the Project Scope is not part of the parent's, or, for a `scope = "within"` prerequisite pair, the waiting Record's is not part of the prerequisite's |
 | `parent-required` | 1 | opening a Parent Required type without a parent |
 | `invalid-parent-type` | 1 | the parent or other end has a Record Type that can't take this link |
 | `spec-done` | 1 | a new Task under a Done Spec |
-| `invalid-relationship` | 1 | a link to itself, or one this pair of Records can't have |
-| `unsupported-relationship-kind` | 1 | a kind other than `child-of`, `waits-for`, `generated-by` and `part-of` |
+| `invalid-relationship` | 1 | a Record named as its own generator at open |
+| `unknown-kind` | 1 | the deciding Scheme Version declares no such Kind; the message lists its Kinds |
+| `pair-not-allowed` | 1 | the Kind does not allow this pair of Record Types on the deciding Scheme Version |
+| `link-at-open-only` | 1 | `relate` or `unrelate` of a `tree` pair that is not `relink`, such as a Task `child-of` a Spec |
 | `duplicate-relationship` | 1 | the link exists already |
 | `relationship-not-found` | 1 | `unrelate` of a link that does not exist |
-| `relationship-cycle` | 1 | the link would close a cycle |
+| `relationship-cycle` | 1 | the link would close a cycle, or link a Record to itself |
 | `child-already-related` | 1 | the child has a parent already |
-| `initiative-already-attached` | 1 | the Record belongs to another Initiative already |
-| `blocked-record-not-open` | 1 | a `waits-for` change while the waiting Record is not Open |
-| `generated-record-not-open` | 1 | a `generated-by` change while the generated Record is not Open |
+| `group-already-set` | 1 | the Record is in a group of this Kind already, such as another Initiative through `part-of` |
+| `blocked-record-not-open` | 1 | a prerequisite (`waits-for`) change while the waiting Record is not Open |
+| `generated-record-not-open` | 1 | an origin (`generated-by`) change while the generated Record is not Open |
 | `invalid-status-transition` | 1 | the Record is not in a status the move starts from |
 | `dependencies-not-done` | 1 | `start` while a Record it waits for is not Done |
 | `parent-draft-open` | 1 | `start` of a Record whose parent is of a Draft Type, such as a Spec, and still Open |
@@ -354,7 +364,7 @@ The failure words are stable, and skills may test for them:
 | `resolution-required` | 1 | `done` from Open without `--message` |
 | `invalid-resolution` | 1 | the Completion Resolution is blank |
 | `invalid-message` | 1 | `reopen` without a nonblank `--message` |
-| `parent-done` | 1 | `reopen` of a Done Record whose parent is Done |
+| `parent-done` | 1 | `reopen` of a Done Record whose parent is Done, or `relate` of a child to a Done Record |
 | `invalid-comment` | 1 | the Comment is blank |
 | `invalid-comment-author` | 1 | the author is blank |
 | `comment-not-found` | 1 | no Comment has this id |
@@ -482,6 +492,10 @@ Protocol 3 comes with it:
 | a relationship's `"kind":"parent-child"` and `"kind":"initiative"` | `child-of` and `part-of`, also in the Update Log |
 | a relationship's `parent_id` and `child_id` | gone; `behaviour`, and `from_id` is the dependent side |
 | a Record's header `task 44 (open)` | `task 44 (open, default@1)`, and `scheme` in its JSON |
+| `unsupported-relationship-kind`, and the pointer from `builds-on`, `depends-on` and `ordering-only-depends-on` to `waits-for` | `unknown-kind`, listing the deciding version's Kinds |
+| `invalid-relationship` from `relate` and `unrelate` | `pair-not-allowed`; `link-at-open-only` for a Task's or Grilling's parent; `scope-mismatch` for a Task waiting for a Grilling outside its Project; `relationship-cycle` for a link to itself |
+| `initiative-already-attached` | `group-already-set` |
+| a Generic attached to a Task could not be detached, and a Generic child needed its parent's exact Project Scope | it can be detached, and its scope may be any part of its parent's that is not empty when the parent's is not; a Done Record gains no child (`parent-done`) |
 
 ## Stop and remove
 
