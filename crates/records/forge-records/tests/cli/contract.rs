@@ -115,8 +115,7 @@ fn every_other_request_without_the_protocol_header_is_refused() {
     ] {
         let answer = exchange(&world.socket(), head, "", call);
         assert!(answer.starts_with("HTTP/1.1 426 "), "{head}: {answer}");
-        // Changed by "How do existing Records and skills move to default@1?" (issue 09): Record payloads
-        // changed shape, so the protocol is 3.
+        // Changed: Record payloads changed shape, so the protocol is 3.
         assert!(answer.contains("x-records-protocol: 3\r\n"), "{answer}");
     }
     // With the header, the same call is answered.

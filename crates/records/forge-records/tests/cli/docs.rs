@@ -33,8 +33,8 @@ fn commands() -> Vec<Vec<String>> {
     lines
         .iter()
         .filter_map(|line| shlex::split(line))
-        // Changed by "Registering and inspecting Schemes" (issue 15): `scheme show default@1 >
-        // board.toml` is how a Scheme file starts, so a redirection or pipe ends the command.
+        // Changed: `scheme show default@1 > board.toml` is how a Scheme file starts, so a
+        // redirection or pipe ends the command.
         .map(|mut words| {
             if let Some(end) = words
                 .iter()

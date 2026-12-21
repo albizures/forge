@@ -41,8 +41,7 @@ impl Board {
         id(&self.anywhere.json(args))
     }
 
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type
-    // opens with `record open --type`.
+    // Changed: every type opens with `record open --type`.
     fn task(&self) -> String {
         self.open(&[
             "record",
@@ -121,8 +120,7 @@ fn every_command_on_a_record_runs_from_any_folder() {
     }
 }
 
-// Changed by "How do the CLI and RPC open and show custom types?" (issue 08): a child opens with
-// `record open --type X --under ID`.
+// Changed: a child opens with `record open --type X --under ID`.
 #[test]
 fn opening_under_a_parent_inherits_or_selects_its_projects() {
     let board = Board::new();

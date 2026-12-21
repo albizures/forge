@@ -23,12 +23,9 @@ const SCHEMA_1: [&str; 5] = [
 const BOARD: &str = include_str!("migration/board.sql");
 
 /// What the release of schema 1 showed of that board, by command.
-// Changed by "How do existing Records and skills move to default@1?" (issue 09) and the
-// coordinator's Comment on issue 10: every Record names `default@1`, links are
+// Changed: every Record names `default@1` and carries the `capabilities` of its type, links are
 // `{kind, behaviour, from_id, to_id}` without `parent_id` and `child_id`, and `parent-child` and
 // `initiative` are `child-of` and `part-of`, in links and in the Update Log.
-// Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every Record's JSON
-// carries the `capabilities` of its type.
 const SHOWN: &str = include_str!("migration/board.json");
 
 /// A World with no daemon yet, whose store is of schema 1 and holds `rows`.
@@ -155,8 +152,7 @@ fn numbering_goes_on_after_the_migration() {
 
     let note = ["--message", "New"];
     let numbered = |command: &[&str]| person.json(command)["id"].clone();
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type opens with
-    // `record open --type`.
+    // Changed: every type opens with `record open --type`.
     let task = [
         "record",
         "open",
@@ -212,8 +208,7 @@ fn slugs_in_several_workspaces_refuse_the_migration_and_are_all_named() {
         .find_map(|line| line.strip_prefix("forge-records: migration-failed: "))
         .unwrap_or_else(|| panic!("{message:?}"));
     let expected = format!(
-        // Changed by "How do existing Records and skills move to default@1?" (issue 09): the
-        // migration now goes on to schema 3.
+        // Changed: the migration now goes on to schema 3.
         "records.sqlite3 could not be moved from schema 1 to schema 3 (a Slug becomes a Project Id, \
          and these Slugs are each in several Workspaces: \
          api in factory with Remote URL \"git@example.test:api.git\" \

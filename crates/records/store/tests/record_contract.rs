@@ -103,9 +103,9 @@ fn columns(connection: &Connection, table: &str) -> Vec<String> {
         .unwrap()
 }
 
-// Changed by "How do existing Records and skills move to default@1?" (issue 09): the CHECK that
-// kept a Checkout on Tasks only is dropped, since the Record's Scheme Version decides which types
-// hold one, and Rust enforces it. The database still keeps a Checkout whole.
+// Changed: the CHECK that kept a Checkout on Tasks only is dropped, since the Record's Scheme
+// Version decides which types hold one, and Rust enforces it. The database still keeps a Checkout
+// whole.
 #[test]
 fn the_database_keeps_a_checkout_whole() {
     let directory = tempfile::tempdir().unwrap();

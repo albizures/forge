@@ -92,8 +92,8 @@ fn a_fresh_store_is_a_records_database_at_the_current_schema() {
     assert_eq!(names, ["records.sqlite3"]);
 }
 
-// Changed by "How do existing Records and skills move to default@1?" (issue 09): a new database
-// gets `default@1`, the one Scheme Version every Board has, and nothing else.
+// Changed: a new database gets `default@1`, the one Scheme Version every Board has, and nothing
+// else.
 #[test]
 fn opening_a_fresh_store_seeds_only_default_1() {
     let directory = Directory::with_store();
@@ -126,8 +126,7 @@ fn a_reopened_store_keeps_its_record_history() {
             // Changed by ADR-0018: a Record Type is a validated name, no longer an enum.
             record_type: RecordType::new("task").unwrap(),
             body: "Durable record history".into(),
-            // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): one
-            // open for every type, with an optional scope and an optional parent.
+            // Changed: one open for every type, with an optional scope and an optional parent.
             project_scope: Some(vec![]),
             parent: None,
         })

@@ -5,8 +5,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 /// The types opened with a scope of the caller's choosing.
-// Changed by "How do the CLI and RPC open and show custom types?" (issue 08): one `record open
-// --type` opens every type.
+// Changed: one `record open --type` opens every type.
 const OPENING: [&str; 4] = ["generic", "task", "wayfinder", "initiative"];
 
 impl Board {
@@ -64,8 +63,8 @@ fn opening_by_scope_requires_a_project_or_no_projects_and_never_both() {
 fn a_task_takes_at_most_one_project_and_a_spec_exactly_one() {
     let board = Board::new();
     board.json(&["project", "add", "web"]);
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): the CLI no
-    // longer knows each type's Project Count, so the daemon refuses it with `project-count`.
+    // Changed: the CLI no longer knows each type's Project Count, so the daemon refuses it with
+    // `project-count`.
     for kind in ["task", "spec"] {
         Ran::from(board.forge(&[
             "record",
@@ -92,8 +91,7 @@ fn a_task_takes_at_most_one_project_and_a_spec_exactly_one() {
 fn an_unregistered_project_is_refused_on_opening_and_on_filtering() {
     let board = Board::new();
     board.task("Work");
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type
-    // opens with `record open --type`.
+    // Changed: every type opens with `record open --type`.
     for command in [
         &["record", "open", "--type", "generic", "--body", "x"][..],
         &["record", "open", "--type", "task", "--body", "x"],
@@ -115,8 +113,7 @@ fn an_unregistered_project_is_refused_on_opening_and_on_filtering() {
 fn record_list_filters_by_project_or_to_projectless_records_with_its_other_flags() {
     let board = Board::new();
     board.json(&["project", "add", "web"]);
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type
-    // opens with `record open --type`, and a child with `--under`.
+    // Changed: every type opens with `record open --type`, and a child with `--under`.
     let open = |kind: &str, scope: &[&str]| {
         board.open(&[&["record", "open", "--type", kind, "--body", "Work"], scope].concat())
     };
@@ -162,8 +159,7 @@ fn record_list_filters_by_project_or_to_projectless_records_with_its_other_flags
 fn ready_filters_by_project_or_to_projectless_records_with_its_other_flags() {
     let board = Board::new();
     board.json(&["project", "add", "web"]);
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type
-    // opens with `record open --type`, and a child with `--under`.
+    // Changed: every type opens with `record open --type`, and a child with `--under`.
     let open = |kind: &str, scope: &[&str]| {
         board.open(&[&["record", "open", "--type", kind, "--body", "Work"], scope].concat())
     };

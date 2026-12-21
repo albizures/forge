@@ -270,8 +270,8 @@ fn registered(connection: &Connection) -> Result<Vec<String>, RegistrationError>
         .collect())
 }
 
-// Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type opens
-// through one `open_record`, whose `NewRecord` has an optional scope and an optional parent.
+// Changed: every type opens through one `open_record`, whose `NewRecord` has an optional scope and
+// an optional parent.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -326,8 +326,7 @@ pairs = [{ from = "bug", to = "epic" }, { from = "step", to = "epic" }]
         store
     }
 
-    // Changed by "Registering and inspecting Schemes" (issue 15): registered through the
-    // store's own registration, no longer an SQL insert.
+    // Changed: registered through the store's own registration, no longer an SQL insert.
     /// Registers `text` as the next version, as `scheme register` does.
     fn register(store: &SqliteStore, text: &str) {
         store
@@ -496,8 +495,7 @@ pairs = [{ from = "bug", to = "epic" }, { from = "step", to = "epic" }]
         let store = store();
         register(&store, DEFAULT_2);
         let epic = open(&store, "epic", &[]);
-        // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): the bug
-        // opens under its epic, no longer linked behind the store's back.
+        // Changed: the bug opens under its epic, no longer linked behind the store's back.
         let bug = store
             .open_record(&NewRecord {
                 record_type: RecordType::new("bug").unwrap(),

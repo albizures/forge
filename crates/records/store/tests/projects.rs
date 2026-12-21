@@ -53,8 +53,8 @@ fn removal_is_refused_while_a_record_has_the_project_in_its_scope() {
     }
     store
         .open_record(&NewRecord {
-            // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): one
-            // open for every type, with its type, an optional scope and an optional parent.
+            // Changed: one open for every type, with its type, an optional scope and an optional
+            // parent.
             record_type: RecordType::new("generic").unwrap(),
             body: "Kept".into(),
             project_scope: Some(vec!["api".parse().unwrap()]),

@@ -1033,10 +1033,9 @@ fn storage_error(error: rusqlite::Error) -> RegistrationError {
     RegistrationError::new("storage", format!("could not persist Forge data: {error}"))
 }
 
-// Changed by ADR-0018 (Record Types come from a versioned Record Scheme): a Record Type is a
-// validated name, no longer an enum, and a Record carries its type as its version declares it.
-// Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type opens
-// through one `open_record`, whose `NewRecord` has an optional scope and an optional parent.
+// Changed by ADR-0018: a Record Type is a validated name, no longer an enum, and a Record carries
+// its type as its version declares it. Changed: every type opens through one `open_record`, whose
+// `NewRecord` has an optional scope and an optional parent.
 #[cfg(test)]
 mod tests {
     use super::SqliteStore;
@@ -1045,14 +1044,14 @@ mod tests {
         RecordRepository, RecordStatus, RecordType, RecordUpdateKind, ScopeFilter,
     };
 
-    /// A Kind by name. Changed by "How do the CLI and RPC open and show custom types?" (issue
-    /// 08): a Kind is any name the deciding Scheme Version declares, no longer an enum.
+    /// A Kind by name. Changed: a Kind is any name the deciding Scheme Version declares, no longer
+    /// an enum.
     fn link(name: &str) -> RecordRelationshipKind {
         RecordRelationshipKind::new(name).unwrap()
     }
 
-    /// A child of `record_type` under `parent`. Changed by "How do the CLI and RPC open and show custom types?" (issue 08):
-    /// every type opens through `open_record`, a child with a parent.
+    /// A child of `record_type` under `parent`. Changed: every type opens through `open_record`, a
+    /// child with a parent.
     fn under(
         record_type: &str,
         body: &str,
@@ -1135,8 +1134,7 @@ mod tests {
                 parent: None,
             })
             .unwrap();
-        // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): open takes no
-        // generators, so provenance is related after opening.
+        // Changed: open takes no generators, so provenance is related after opening.
         let generated = store
             .open_record(&NewRecord {
                 record_type: RecordType::new("generic").unwrap(),
@@ -1152,8 +1150,7 @@ mod tests {
             relationship.kind == link("generated-by")
                 && relationship.from_id == generated.id
                 && relationship.to_id == generator.id
-                // Changed by "How do existing Records and skills move to default@1?" (issue 09):
-                // `parent_id` and `child_id` are gone, and every link keeps its Behaviour.
+                // Changed: `parent_id` and `child_id` are gone, and every link keeps its Behaviour.
                 && relationship.behaviour == forge_records_app::scheme::Behaviour::Origin
         }));
         assert!(matches!(
@@ -1629,15 +1626,14 @@ mod tests {
                 parent: None,
             })
             .unwrap();
-        // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): a child opens with
-        // its parent, and a pair no `tree` Kind allows is `pair-not-allowed`.
+        // Changed: a child opens with its parent, and a pair no `tree` Kind allows is
+        // `pair-not-allowed`.
         let task = store
             .open_record(&under("task", "task", spec.id, None))
             .unwrap();
         assert_eq!(task.record_type, "task");
         assert_eq!(task.project_scope, ["alpha".parse().unwrap()]);
-        // Changed by "How do existing Records and skills move to default@1?" (issue 09): a
-        // Relationship is read from its dependent side, and `parent_id` is gone.
+        // Changed: a Relationship is read from its dependent side, and `parent_id` is gone.
         assert_eq!(task.relationships[0].to_id, spec.id);
         assert_eq!(
             store
@@ -1667,8 +1663,7 @@ mod tests {
                 .len(),
             2
         );
-        // Changed by "What are the relationship behaviours?" (issue 05): a `tree` pair without
-        // `relink` is linked only at open.
+        // Changed: a `tree` pair without `relink` is linked only at open.
         assert_eq!(
             store
                 .relate_records(task.id, spec.id, link("child-of"))
@@ -1689,8 +1684,7 @@ mod tests {
     fn opens_scoped_grillings_and_gates_tasks_on_them() {
         let store = SqliteStore::in_memory().unwrap();
         let (wayfinder, full_scope) = opens_scoped_grillings(&store);
-        // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): a child opens with
-        // its parent.
+        // Changed: a child opens with its parent.
         let alpha_task = store
             .open_record(&under(
                 "task",
@@ -1714,8 +1708,8 @@ mod tests {
                 parent: None,
             })
             .unwrap();
-        // Changed by "What are the relationship behaviours?" (issue 05): `scope = "within"` applies
-        // the subset rule, refused with `scope-mismatch` as every scope rule is.
+        // Changed: `scope = "within"` applies the subset rule, refused with `scope-mismatch` as
+        // every scope rule is.
         assert_eq!(
             store
                 .relate_records(gamma_task.id, full_scope.id, link("waits-for"),)
@@ -1748,8 +1742,8 @@ mod tests {
                 parent: None,
             })
             .unwrap();
-        // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): a child opens with
-        // its parent, and an empty scope under a parent with Projects is `scope-mismatch`.
+        // Changed: a child opens with its parent, and an empty scope under a parent with Projects
+        // is `scope-mismatch`.
         let full_scope = store
             .open_record(&under("grilling", "full", wayfinder.id, None))
             .unwrap();

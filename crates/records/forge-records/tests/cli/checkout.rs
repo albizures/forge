@@ -32,8 +32,7 @@ impl Checkouts {
     }
 
     /// Opens a Record of this type, returning its id.
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type
-    // opens with `record open --type`.
+    // Changed: every type opens with `record open --type`.
     fn open(&self, record_type: &str) -> String {
         let scope: &[&str] = if record_type == "spec" {
             self.caller.json(&["project", "add", "x"]);
@@ -188,8 +187,8 @@ fn a_leftover_marker_changes_nothing_about_a_checkout() {
     }
 }
 
-// Changed by "What can a record type configure?" (issue 04): Checkout is a Capability, so a type
-// without it is refused with `capability-not-enabled`, naming the type and its Scheme Version.
+// Changed: Checkout is a Capability, so a type without it is refused with `capability-not-enabled`,
+// naming the type and its Scheme Version.
 #[test]
 fn only_a_task_holds_a_checkout() {
     let checkouts = Checkouts::new();

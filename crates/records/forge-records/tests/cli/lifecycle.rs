@@ -1,11 +1,11 @@
-//! The lifecycle through the real daemon and CLI: only prerequisites and an Open parent
-//! Spec refuse `start`, only unfinished children refuse `done`, and `reopen` returns work
+//! The lifecycle through the real daemon and CLI: only prerequisites and an Open parent of a
+//! Draft Type refuse `start`, only unfinished children refuse `done`, and `reopen` returns work
 //! to Open.
 use crate::support::Board;
 use serde_json::{Value, json};
 
 #[test]
-fn start_is_refused_only_for_a_started_record_an_unfinished_prerequisite_or_an_open_parent_spec() {
+fn start_is_refused_only_for_a_started_record_an_unfinished_prerequisite_or_an_open_draft_parent() {
     let world = Board::new();
 
     let started = world.task("Already started");
@@ -27,8 +27,7 @@ fn start_is_refused_only_for_a_started_record_an_unfinished_prerequisite_or_an_o
     let spec = world.spec("Draft plan");
     let planned = world.under_spec(&spec, "Planned");
     let refused = world.refused(&["record", "start", &planned]);
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): the word is
-    // `parent-draft-open`, and the message names the Draft parent by its type.
+    // Changed: the word is `parent-draft-open`, and the message names the Draft parent by its type.
     assert!(
         refused.contains(&format!(
             "parent-draft-open: spec {spec} is a Draft Type and still Open"
@@ -93,9 +92,8 @@ fn done_needs_a_resolution_from_open_and_is_refused_only_by_unfinished_children(
     assert_eq!(done["status"], "done");
     assert_eq!(done["completion_resolution"], Value::Null);
 
-    // Every Record Type completes from Open with a resolution; children first.
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type opens with
-    // `record open --type`, and a child with `--under`.
+    // Every Record Type completes from Open with a resolution; children first. Changed: every type
+    // opens with `record open --type`, and a child with `--under`.
     let wayfinder = world.open(&[
         "record",
         "open",
@@ -197,8 +195,7 @@ fn reopen_returns_work_to_open_and_keeps_the_old_resolution_in_its_update() {
     assert!(refused.contains("parent-done"), "{refused}");
     assert_eq!(world.status(&child), "done");
 
-    // An In Progress child of a Done parent can be put down.
-    // Changed by "What are the relationship behaviours?" (issue 05): a Done Record never gains a
+    // An In Progress child of a Done parent can be put down. Changed: a Done Record never gains a
     // child, so the parent is made Done behind the daemon's back, as a legacy Board may hold.
     let parent = world.generic("Finished parent");
     let child = world.generic("Late child");
@@ -247,8 +244,7 @@ fn tasks_join_an_open_or_started_spec_but_not_a_done_one_and_spec_start_validate
         world.json(&["record", "done", record, "--message", "Done"]);
     }
     world.done(&spec);
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): a child opens with `--under`,
-    // and `spec-done` is `parent-done`.
+    // Changed: a child opens with `--under`, and `spec-done` is `parent-done`.
     let refused = world.refused(&[
         "record", "open", "--type", "task", "--under", &spec, "--body", "Late",
     ]);

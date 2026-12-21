@@ -3,8 +3,8 @@
 use crate::support::Board;
 use serde_json::{Value, json};
 
-// Changed by "Registering and inspecting Schemes" (issue 15): `default@2` is a Scheme file that
-// `scheme register` registers, no longer a row written behind the daemon's back.
+// Changed: `default@2` is a Scheme file that `scheme register` registers, no longer a row written
+// behind the daemon's back.
 /// `default@2`: a bare `generic`, which turns no Capability on.
 const BARE_GENERIC: &str = r#"
 scheme = "default"
@@ -30,8 +30,7 @@ fn every_record_carries_the_capabilities_of_its_type() {
     for record in listed["records"].as_array().unwrap() {
         assert!(record["capabilities"].is_array(), "{record}");
     }
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type opens with
-    // `record open --type`.
+    // Changed: every type opens with `record open --type`.
     let opened = world.json(&[
         "record",
         "open",
@@ -96,8 +95,7 @@ fn ready_lists_each_type_by_its_ready_group() {
     let world = Board::new();
     let task = world.task("Work");
     let spec = world.spec("Plan");
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type opens with
-    // `record open --type`, and a child with `--under`.
+    // Changed: every type opens with `record open --type`, and a child with `--under`.
     let open = |record_type: &str, flags: &[&str]| {
         world.open(
             &[

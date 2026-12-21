@@ -569,7 +569,7 @@ mod tests {
                     name: "default".into(),
                     version: 1,
                 },
-                // Changed by issue 08: every Record's JSON carries its `capabilities`.
+                // Changed: every Record's JSON carries its `capabilities`.
                 capabilities: vec!["checks".into(), "findings".into()],
                 body: "body".into(),
                 project_scope: vec![],
@@ -579,8 +579,7 @@ mod tests {
                 checkout: None,
             }],
         };
-        // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): the header
-        // names the Record's Scheme Version.
+        // Changed: the header names the Record's Scheme Version.
         assert_eq!(
             render_record_list(&records),
             "generic 4 (open, default@1)\n\nbody"
@@ -624,7 +623,7 @@ mod tests {
                     name: "default".into(),
                     version: 1,
                 },
-                // Changed by issue 08: every Record's JSON carries its `capabilities`.
+                // Changed: every Record's JSON carries its `capabilities`.
                 capabilities: vec!["checks".into(), "findings".into()],
                 body: "body".into(),
                 project_scope: vec![],
@@ -633,8 +632,7 @@ mod tests {
                 relationships: vec![],
                 checkout: None,
             }),
-            // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): opening
-            // names the Record's Scheme Version.
+            // Changed: opening names the Record's Scheme Version.
             "Opened generic 4 (open, default@1)"
         );
     }

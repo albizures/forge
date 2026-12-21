@@ -8,8 +8,7 @@ use std::{
 };
 
 /// Commands that need the daemon.
-// Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type opens with
-// `record open --type`.
+// Changed: every type opens with `record open --type`.
 const COMMANDS: [&[&str]; 5] = [
     &["record", "show", "1"],
     &[
@@ -117,8 +116,7 @@ fn a_connection_closed_before_the_answer_says_the_operation_may_have_completed()
         .person()
         .run_with(
             short(),
-            // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type opens
-            // with `record open --type`.
+            // Changed: every type opens with `record open --type`.
             &[
                 "record",
                 "open",

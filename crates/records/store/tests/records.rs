@@ -6,8 +6,8 @@ use forge_records_app::{
 };
 use forge_records_store::SqliteStore;
 
-/// A Kind by name. Changed by "How do the CLI and RPC open and show custom types?" (issue 08):
-/// a Kind is any name the deciding Scheme Version declares, no longer an enum.
+/// A Kind by name. Changed: a Kind is any name the deciding Scheme Version declares, no longer an
+/// enum.
 fn link(name: &str) -> RecordRelationshipKind {
     RecordRelationshipKind::new(name).unwrap()
 }
@@ -34,8 +34,8 @@ fn all() -> RecordListFilter {
     }
 }
 
-/// A child of `record_type` under `parent`, with its whole scope. Changed by "How do the CLI and RPC open and show custom types?" (issue 08):
-/// every type opens through `open_record`, a child with its parent.
+/// A child of `record_type` under `parent`, with its whole scope. Changed: every type opens through
+/// `open_record`, a child with its parent.
 fn under(store: &SqliteStore, record_type: &str, body: &str, parent: u64) -> Record {
     store
         .open_record(&NewRecord {
@@ -50,10 +50,9 @@ fn under(store: &SqliteStore, record_type: &str, body: &str, parent: u64) -> Rec
         .unwrap()
 }
 
-// Changed by ADR-0018 (Record Types come from a versioned Record Scheme): a Record Type is a
-// validated name, no longer an enum, and a Record carries its type as its version declares it.
-// Changed by "How do the CLI and RPC open and show custom types?" (issue 08): one open for every type, with an optional
-// scope and an optional parent.
+// Changed by ADR-0018: a Record Type is a validated name, no longer an enum, and a Record carries
+// its type as its version declares it. Changed: one open for every type, with an optional scope and
+// an optional parent.
 fn open(store: &SqliteStore, record_type: &str, projects: &[&str]) -> Record {
     store
         .open_record(&NewRecord {
@@ -101,8 +100,8 @@ fn waits_for_spec_completion_unblocks_without_starting_and_lifecycle_edits_fail(
 
 #[test]
 fn waits_for_preserves_endpoint_and_project_scope_eligibility() {
-    // Changed by ADR-0018 (Record Types come from a versioned Record Scheme): a Record Type is a
-    // validated name, no longer an enum, and a Record carries its type as its version declares it.
+    // Changed by ADR-0018: a Record Type is a validated name, no longer an enum, and a Record
+    // carries its type as its version declares it.
 
     let store = store();
     let open = |kind, scope: &[&str]| {
@@ -222,8 +221,7 @@ fn a_record_belongs_to_at_most_one_initiative_whatever_their_projects() {
             .unwrap();
     }
     let updates = store.list_record_updates(spec.id).unwrap();
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08):
-    // `initiative-already-attached` becomes `group-already-set`.
+    // Changed: `initiative-already-attached` becomes `group-already-set`.
     assert_eq!(
         store
             .relate_records(spec.id, alternative.id, link("part-of"))
@@ -244,8 +242,7 @@ fn a_record_belongs_to_at_most_one_initiative_whatever_their_projects() {
 fn readiness_and_planning_cover_the_whole_board() {
     let store = store();
     let app = Application::new(Box::new(store.clone()));
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type opens through
-    // one `open_record`.
+    // Changed: every type opens through one `open_record`.
     let new = |record_type: &str, body: &str, scope: Option<Vec<&str>>, parent: Option<u64>| {
         app.open_record(NewRecord {
             record_type: RecordType::new(record_type).unwrap(),
@@ -281,8 +278,8 @@ fn readiness_and_planning_cover_the_whole_board() {
 #[test]
 fn every_record_kind_rejects_unknown_scope_and_provenance_without_partial_writes() {
     let store = store();
-    // Changed by "What can a record type configure?" (issue 04): a Grilling is Parent Required
-    // on default@1, so it never opens alone; it is refused before its scope is read.
+    // Changed: a Grilling is Parent Required on default@1, so it never opens alone; it is refused
+    // before its scope is read.
     let refused = store.open_record(&NewRecord {
         record_type: RecordType::new("grilling").unwrap(),
         body: "work".into(),
@@ -290,8 +287,7 @@ fn every_record_kind_rejects_unknown_scope_and_provenance_without_partial_writes
         parent: None,
     });
     assert_eq!(refused.unwrap_err().code, "parent-required");
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): open takes no generators, so
-    // a missing parent stands in for a missing generator.
+    // Changed: open takes no generators, so a missing parent stands in for a missing generator.
     for record_type in ["spec", "task", "wayfinder", "initiative"] {
         open(&store, record_type, &["api"]);
         let before = store.list_records(&all()).unwrap();

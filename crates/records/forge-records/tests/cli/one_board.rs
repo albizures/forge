@@ -60,8 +60,7 @@ fn every_folder_shows_and_opens_on_the_same_board() {
             &["--project", "web"],
             &["--no-projects"],
         ] {
-            // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every
-            // type opens with `record open --type`.
+            // Changed: every type opens with `record open --type`.
             let open = ["record", "open", "--type", "task", "--body", "Work"];
             let task = caller.json(&[&open[..], scope].concat());
             assert_eq!(task.get("workspace_id"), None, "{task}");
@@ -87,8 +86,7 @@ fn every_folder_shows_and_opens_on_the_same_board() {
 fn records_of_different_projects_can_be_related_in_every_way() {
     let places = Places::new();
     let [caller, ..] = &places.callers;
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type
-    // opens with `record open --type`.
+    // Changed: every type opens with `record open --type`.
     let open = |kind: &str, scope: &[&str]| {
         let open = ["record", "open", "--type", kind, "--body", "Work"];
         id(&caller.json(&[&open[..], scope].concat()))
@@ -102,8 +100,7 @@ fn records_of_different_projects_can_be_related_in_every_way() {
         (&api, "waits-for", &web),
         (&web, "waits-for", &none),
         (&none, "generated-by", &api),
-        // Changed by the coordinator's Comment on issue 10: the `default@1` Kind `initiative` is
-        // renamed `part-of`.
+        // Changed: the `default@1` Kind `initiative` is renamed `part-of`.
         (&plan, "part-of", &aim),
     ] {
         let related = caller.json(&["record", "relate", from, "--kind", kind, "--to", to]);
@@ -120,8 +117,7 @@ fn records_of_different_projects_can_be_related_in_every_way() {
     caller
         .run(&["record", "start", &api])
         .refused(1, "dependencies-not-done");
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): `--generated-by`
-    // is gone from open, and provenance is related afterwards.
+    // Changed: `--generated-by` is gone from open, and provenance is related afterwards.
     let made = id(&caller.json(&[
         "record",
         "open",
@@ -154,8 +150,7 @@ fn records_of_different_projects_can_be_related_in_every_way() {
 fn a_project_named_with_a_workspace_is_refused_with_the_id_rule() {
     let places = Places::new();
     let [caller, ..] = &places.callers;
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type
-    // opens with `record open --type`.
+    // Changed: every type opens with `record open --type`.
     let map = id(&caller.json(&[
         "record",
         "open",

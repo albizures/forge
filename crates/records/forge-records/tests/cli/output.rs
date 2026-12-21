@@ -61,8 +61,8 @@ fn the_version_names_version_commit_protocol_and_schema() {
         [words[0], words[1], words[3], words[5]],
         ["forge-records", "0.1.0", "protocol", "schema"]
     );
-    // Changed by "How do existing Records and skills move to default@1?" (issue 09): schema 3 pins
-    // Records to a Scheme Version, and Record payloads changed shape, so the protocol is 3.
+    // Changed: schema 3 pins Records to a Scheme Version, and Record payloads changed shape, so the
+    // protocol is 3.
     assert_eq!([words[4], words[6]], ["3", "3"]);
     assert_eq!(words.len(), 7, "{version}");
     // Without Git the commit is unknown, which is not this repository's case.

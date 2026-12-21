@@ -42,8 +42,7 @@ fn requests_name_no_workspace_and_no_cwd() {
     refuses_old_selectors::<ListRecordsRequest>(&json!({}));
     refuses_old_selectors::<ReadyRecordsRequest>(&json!({}));
     refuses_old_selectors::<ProjectAddRequest>(&json!({"id": "forge"}));
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): one
-    // `record.open` replaces the typed opens, and takes no generators.
+    // Changed: one `record.open` replaces the typed opens, and takes no generators.
     refuses_old_selectors::<OpenRecordRequest>(
         &json!({"record_type": "task", "body": "Work", "project_scope": []}),
     );
@@ -109,8 +108,8 @@ fn a_checkout_names_its_record_not_a_task() {
 
 #[test]
 fn record_creation_and_discovery_reject_removed_classification_inputs() {
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): the typed
-    // open requests are gone, and `kind` of `record.open` is now the `tree` Kind of the link.
+    // Changed: the typed open requests are gone, and `kind` of `record.open` is now the `tree` Kind
+    // of the link.
     rejects_obsolete_fields::<OpenRecordRequest>(
         &json!({"record_type":"task", "body":"Describe any deliverable", "project_scope":[]}),
         &["task_kind"],
@@ -174,8 +173,7 @@ fn a_record_names_its_scheme_version_and_its_links_their_behaviour() {
         project_scope: vec![],
         status: RecordStatus::Open,
         completion_resolution: None,
-        // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): a Kind is a
-        // name, and a link carries its Behaviour.
+        // Changed: a Kind is a name, and a link carries its Behaviour.
         relationships: vec![RecordRelationship::new(
             RecordRelationshipKind::new("child-of").unwrap(),
             Behaviour::Tree,

@@ -208,8 +208,8 @@ fn a_generic_opens_under_a_generic_or_a_task_and_a_pair_no_kind_allows_is_refuse
     board.stop();
 }
 
-// Changed by "Registering and inspecting Schemes" (issue 15): the fixtures are Scheme files that
-// `scheme register` registers, no longer rows written behind the daemon's back.
+// Changed: the fixtures are Scheme files that `scheme register` registers, no longer rows written
+// behind the daemon's back.
 /// `default@2`: two `tree` Kinds allow a Task under an Epic.
 const TWO_TREE_KINDS: &str = r#"
 scheme = "default"

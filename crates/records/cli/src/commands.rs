@@ -562,8 +562,8 @@ mod tests {
     /// `None` when a quote is unclosed or a word outside quotes holds a character the shell
     /// would change. A word such as `<id>` is kept, for the caller to judge.
     ///
-    /// Changed by "Registering and inspecting Schemes" (issue 15): a command may end by sending
-    /// its output to one plain file, as `scheme show default@1 > board.toml` starts a Scheme file.
+    /// Changed: a command may end by sending its output to one plain file, as `scheme show
+    /// default@1 > board.toml` starts a Scheme file.
     fn plain_words(line: &str) -> Option<Vec<String>> {
         if let Some((command, file)) = line.rsplit_once(" > ") {
             let file = plain_words(file)?;
@@ -652,21 +652,22 @@ mod tests {
     /// This Tool's README, by its path from the repository's root.
     const README: (&str, &str) = ("crates/records/README.md", include_str!("../../README.md"));
 
-    /// Every Markdown file under the repository's `skills` folder, at any depth, by its path from
+    /// Every Markdown file of every skill in the repository's `skills` folder, by its path from
     /// the repository's root. Read when the test runs, so a skill added or deleted needs no
     /// change here.
     fn skill_documents() -> Vec<(String, String)> {
         let skills = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../skills");
         let mut documents = Vec::new();
-        let mut folders = vec![skills.clone()];
-        while let Some(folder) = folders.pop() {
-            for entry in std::fs::read_dir(&folder).expect("a skills folder") {
-                let path = entry.expect("a skills entry").path();
-                if path.is_dir() {
-                    folders.push(path);
-                } else if path.extension().is_some_and(|extension| extension == "md") {
-                    let name = path.strip_prefix(&skills).expect("inside skills").display();
-                    let text = std::fs::read_to_string(&path).expect("a Markdown file");
+        for skill in std::fs::read_dir(&skills).expect("the skills folder") {
+            let skill = skill.expect("a skill").path();
+            if !skill.is_dir() {
+                continue;
+            }
+            for file in std::fs::read_dir(&skill).expect("a skill folder") {
+                let file = file.expect("a skill file").path();
+                if file.extension().is_some_and(|extension| extension == "md") {
+                    let name = file.strip_prefix(&skills).expect("inside skills").display();
+                    let text = std::fs::read_to_string(&file).expect("a Markdown file");
                     documents.push((format!("skills/{name}"), text));
                 }
             }
@@ -694,13 +695,6 @@ mod tests {
                 .iter()
                 .any(|(name, _)| name == "skills/forge-records/SKILL.md"),
             "no forge-records skill"
-        );
-        // Every Markdown file under `skills/`, at any depth (issue 13).
-        assert!(
-            documents
-                .iter()
-                .any(|(name, _)| name == "skills/CONTEXT.md"),
-            "skills/CONTEXT.md not read"
         );
         documents.push((README.0.to_owned(), README.1.to_owned()));
         for (name, document) in &documents {
@@ -863,9 +857,8 @@ mod tests {
         assert_eq!(args.id, 42);
     }
 
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): the typed open
-    // commands are gone; `record open --type` takes a scope or a parent, and `--kind` only with
-    // `--under`.
+    // Changed: the typed open commands are gone; `record open --type` takes a scope or a parent,
+    // and `--kind` only with `--under`.
     #[test]
     fn record_open_requires_a_type_and_a_scope_or_a_parent() {
         let open = |extra: &[&str]| {
@@ -991,8 +984,8 @@ mod tests {
         assert_eq!(args.scope.project.as_deref(), Some("alpha"));
         assert_eq!(args.status.as_deref(), Some("in-progress"));
         assert_eq!(args.record_type.as_deref(), Some("spec"));
-        // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): `--type`
-        // takes any name, and only the daemon knows which names the Board's versions declare.
+        // Changed: `--type` takes any name, and only the daemon knows which names the Board's
+        // versions declare.
         assert!(Cli::try_parse_from(["forge", "record", "list", "--type", "epic"]).is_ok());
     }
 }

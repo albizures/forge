@@ -373,8 +373,7 @@ impl Board {
         self.json(args)["id"].as_u64().unwrap().to_string()
     }
 
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type
-    // opens with `record open --type`, and a child with `--under`.
+    // Changed: every type opens with `record open --type`, and a child with `--under`.
     pub fn task(&self, body: &str) -> String {
         self.open(&[
             "record",

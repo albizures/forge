@@ -155,8 +155,7 @@ fn remove_is_refused_while_a_record_has_the_project_in_its_scope() {
     caller
         .run(&["project", "remove", "web"])
         .refused(1, "project-not-found");
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type opens with
-    // `record open --type`.
+    // Changed: every type opens with `record open --type`.
     let task = caller.json(&[
         "record",
         "open",
@@ -191,8 +190,7 @@ fn a_project_is_never_found_from_the_current_folder() {
     let folder = world.root().join("api");
     std::fs::create_dir_all(folder.join(".git")).unwrap();
     let inside = caller.in_directory(&folder);
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type opens with
-    // `record open --type`.
+    // Changed: every type opens with `record open --type`.
     let task = ["record", "open", "--type", "task", "--body", "Work"];
     inside.run(&task).refused(2, "usage");
     let open = |scope: &[&str]| inside.json(&[&task[..], scope].concat())["project_scope"].clone();
@@ -204,8 +202,7 @@ fn a_project_is_never_found_from_the_current_folder() {
 fn a_project_named_twice_in_one_scope_is_refused() {
     let (_world, caller) = world();
     caller.json(&["project", "add", "api"]);
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type opens with
-    // `record open --type`.
+    // Changed: every type opens with `record open --type`.
     for kind in ["generic", "wayfinder", "initiative"] {
         let open = [
             "record",

@@ -878,16 +878,15 @@ impl Application {
     }
 }
 
-// Changed by ADR-0018 (Record Types come from a versioned Record Scheme): a Record Type is a
-// validated name, no longer an enum, and a Record carries its type as its version declares it.
+// Changed by ADR-0018: a Record Type is a validated name, no longer an enum, and a Record carries
+// its type as its version declares it.
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    /// A `default@1` type name.
-    /// A Kind by name. Changed by "How do the CLI and RPC open and show custom types?" (issue
-    /// 08): a Kind is any name the deciding Scheme Version declares, no longer an enum.
+    /// A Kind by name. Changed: a Kind is any name the deciding Scheme Version declares, no longer
+    /// an enum.
     fn link(name: &str) -> RecordRelationshipKind {
         RecordRelationshipKind::new(name).unwrap()
     }
@@ -1322,9 +1321,8 @@ mod tests {
         );
     }
 
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type
-    // opens through one `open_record`, a parent the pair does not allow is `pair-not-allowed`, and
-    // a child under a parent takes its whole scope or part of it.
+    // Changed: every type opens through one `open_record`, a parent the pair does not allow is
+    // `pair-not-allowed`, and a child under a parent takes its whole scope or part of it.
     #[test]
     fn typed_records_have_immutable_opening_rules_and_hierarchy() {
         let app = application();
@@ -1369,8 +1367,7 @@ mod tests {
         let task = app.open_under("task", "child", spec.id, None).unwrap();
         assert_eq!(task.record_type, named("task"));
         assert_eq!(task.project_scope, [alpha]);
-        // Changed by "How do existing Records and skills move to default@1?" (issue 09): a
-        // Relationship is read from its dependent side, and `parent_id` is gone.
+        // Changed: a Relationship is read from its dependent side, and `parent_id` is gone.
         assert_eq!(task.relationships[0].to_id, spec.id);
         assert_eq!(
             app.open_under("task", "invalid", standalone.id, None)
@@ -1378,8 +1375,7 @@ mod tests {
                 .code,
             "pair-not-allowed"
         );
-        // Changed by "What are the relationship behaviours?" (issue 05): a `tree` pair without
-        // `relink` is linked only at open.
+        // Changed: a `tree` pair without `relink` is linked only at open.
         assert_eq!(
             app.relate_records(task.id, spec.id, link("child-of"))
                 .unwrap_err()

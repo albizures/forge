@@ -31,8 +31,8 @@ fn method_not_found(error: &jsonrpsee::core::client::Error) -> bool {
         if error.code() == jsonrpsee::types::error::METHOD_NOT_FOUND_CODE)
 }
 
-// Changed by "How do the CLI and RPC open and show custom types?" (issue 08): the special message
-// for the old kinds is dropped, and they are ordinary `unknown-kind` errors.
+// Changed: the special message for the old kinds is dropped, and they are ordinary `unknown-kind`
+// errors.
 #[test]
 fn the_old_prerequisite_kinds_are_unknown_kinds() {
     let world = Board::new();
@@ -84,8 +84,8 @@ fn a_prerequisite_link_changes_only_while_the_waiting_record_is_open() {
     let second = world.task("Second");
     let other = world.task("Other");
 
-    // Changed by "What are the relationship behaviours?" (issue 05): every Behaviour refuses
-    // cycles with `relationship-cycle`, and a link to itself is one.
+    // Changed: every Behaviour refuses cycles with `relationship-cycle`, and a link to itself is
+    // one.
     let refused = world.refused_relate("relate", &second, &second);
     assert!(refused.contains("relationship-cycle"), "{refused}");
     world.relate(&second, &first);
@@ -94,8 +94,7 @@ fn a_prerequisite_link_changes_only_while_the_waiting_record_is_open() {
     let refused = world.refused_relate("relate", &first, &second);
     assert!(refused.contains("relationship-cycle"), "{refused}");
     let spec = world.spec("Spec");
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08):
-    // `invalid-relationship` becomes `pair-not-allowed`.
+    // Changed: `invalid-relationship` becomes `pair-not-allowed`.
     let refused = world.refused_relate("relate", &first, &spec);
     assert!(refused.contains("pair-not-allowed"), "{refused}");
 
@@ -244,8 +243,8 @@ fn ready_lists_exactly_what_start_accepts() {
     );
     assert_eq!(by_id(&after_done)["blocked_by"], json!([]));
     assert_eq!(by_id(&end)["blocked_by"], json!([]));
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): the open
-    // Draft parent replaces the parent Spec, as `open_draft_parent` with its type.
+    // Changed: the open Draft parent replaces the parent Spec, as `open_draft_parent` with its
+    // type.
     assert_eq!(
         by_id(&under_draft)["open_draft_parent"],
         json!({"id": draft.parse::<u64>().unwrap(), "record_type": "spec"})

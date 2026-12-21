@@ -86,15 +86,13 @@ fn a_tree_pair_without_relink_is_linked_only_at_open() {
     world.stop();
 }
 
-/// The intended loosening of "What are the relationship behaviours?" (issue 05): a Generic
-/// attached to a Task can be detached, and a Generic child's scope may be any subset of its
-/// parent's. The tightening: a Done Record never gains a child.
+/// An intended loosening: a Generic attached to a Task can be detached, and a Generic child's scope
+/// may be any subset of its parent's. The tightening: a Done Record never gains a child.
 #[test]
 fn a_relink_pair_relates_and_unrelates_under_the_tree_rules() {
     let world = Board::new();
     let task = world.task("Work");
-    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type
-    // opens with `record open --type`.
+    // Changed: every type opens with `record open --type`.
     let generic = world.open(&[
         "record",
         "open",
@@ -161,8 +159,8 @@ fn a_relink_pair_relates_and_unrelates_under_the_tree_rules() {
     world.stop();
 }
 
-// Changed by "Registering and inspecting Schemes" (issue 15): `default@2` is a Scheme file that
-// `scheme register` registers, no longer a row written behind the daemon's back.
+// Changed: `default@2` is a Scheme file that `scheme register` registers, no longer a row written
+// behind the daemon's back.
 /// `default@2`: `waits-for` and `generated-by` are dropped, and new Kinds take their Behaviours.
 const DEFAULT_2: &str = r#"
 scheme = "default"
