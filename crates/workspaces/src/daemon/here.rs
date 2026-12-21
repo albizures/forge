@@ -1,6 +1,6 @@
 //! Where a caller is: the Workspace whose root holds its working directory, then the Managed
 //! Worktree holding it, or else the Project whose Repository is the deepest one holding it.
-use super::{Shared, select};
+use super::{Shared, root_links::SourceSearch, select};
 use crate::{
     failure::{Failure, Word},
     layout, linked,
@@ -8,7 +8,7 @@ use crate::{
     repositories,
     store::ProjectLink,
     wire::{
-        here::{Here, Position, ProjectPosition, WorktreePosition},
+        here::{Here, Position, ProjectPosition, WorkspacePosition, WorktreePosition},
         workspace::Workspace,
     },
 };
@@ -25,7 +25,8 @@ pub(super) fn here(shared: &Shared, request: &Here) -> Result<Position, Failure>
         )
         .hint("forge-workspaces workspace list"));
     };
-    let root = Path::new(&workspace.root);
+    let workspace = with_source(shared, workspace)?;
+    let root = Path::new(&workspace.registered.root);
     let cwd = Path::new(&request.scope.cwd);
     // The Worktree Root holds only Managed Worktrees, never a Repository's own folders.
     let in_worktree_root = cwd.strip_prefix(root).is_ok_and(layout::in_a_worktree_root);
@@ -34,10 +35,10 @@ pub(super) fn here(shared: &Shared, request: &Here) -> Result<Position, Failure>
     }
     let project = shared
         .store
-        .projects(&workspace)?
+        .projects(&workspace.registered)?
         .into_iter()
         .map(|project| {
-            let path = repositories::absolute(&workspace.root, &project.repository);
+            let path = repositories::absolute(&workspace.registered.root, &project.repository);
             (project, path)
         })
         .filter(|(_, path)| cwd.starts_with(path))
@@ -51,10 +52,26 @@ pub(super) fn here(shared: &Shared, request: &Here) -> Result<Position, Failure>
     })
 }
 
+/// The Workspace with its Source Repository, if it has exactly one. Having none, or several
+/// candidates, is no failure here: only the Root Link commands refuse it.
+fn with_source(shared: &Shared, workspace: Workspace) -> Result<WorkspacePosition, Failure> {
+    let source_repository = SourceSearch::find(shared, &workspace)?
+        .project()
+        .map(position);
+    Ok(WorkspacePosition {
+        registered: workspace,
+        source_repository,
+    })
+}
+
 /// Inside the Worktree Root: the Managed Worktree whose fixed path holds the working directory,
 /// if the store has it, and else only the Workspace.
-fn in_a_worktree(shared: &Shared, workspace: Workspace, cwd: &Path) -> Result<Position, Failure> {
-    let found = match layout::locate(&workspace, cwd) {
+fn in_a_worktree(
+    shared: &Shared,
+    workspace: WorkspacePosition,
+    cwd: &Path,
+) -> Result<Position, Failure> {
+    let found = match layout::locate(&workspace.registered, cwd) {
         Some(key) => shared.store.worktree(&key)?.map(|state| (key, state)),
         None => None,
     };
@@ -66,7 +83,7 @@ fn in_a_worktree(shared: &Shared, workspace: Workspace, cwd: &Path) -> Result<Po
         });
     };
     let path = key.path();
-    let project = shared.store.project(&workspace, &key.project)?;
+    let project = shared.store.project(&workspace.registered, &key.project)?;
     Ok(Position {
         project: Some(position(project)),
         worktree: Some(WorktreePosition {

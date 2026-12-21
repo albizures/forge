@@ -1,7 +1,7 @@
 //! `here`: which Workspace, and which Project in it, the working directory is in.
 use crate::support::{World, arg, git, repository};
 use serde_json::{Value, json};
-use std::{fs, os::unix::fs::symlink};
+use std::{fs, os::unix::fs::symlink, path::PathBuf};
 
 #[test]
 fn inside_a_repository_here_reports_the_workspace_and_its_project() {
@@ -14,7 +14,7 @@ fn inside_a_repository_here_reports_the_workspace_and_its_project() {
         .run(&["project", "add", "forge", "forge"])
         .ok();
     let expected = json!({
-        "workspace": {"id": "factory", "root": arg(&root)},
+        "workspace": {"id": "factory", "root": arg(&root), "source_repository": null},
         "project": {
             "id": "forge",
             "repository": "forge",
@@ -33,10 +33,11 @@ fn inside_a_repository_here_reports_the_workspace_and_its_project() {
             .run(&["here"])
             .ok(),
         format!(
-            "workspace        factory\n\
-             root             {}\n\
-             project          forge\n\
-             repository path  {}\n",
+            "workspace         factory\n\
+             root              {}\n\
+             source repository none\n\
+             project           forge\n\
+             repository path   {}\n",
             arg(&root),
             arg(&forge)
         )
@@ -83,7 +84,8 @@ fn inside_a_root_but_outside_every_project_here_reports_only_the_workspace() {
     fs::create_dir_all(root.join("notes/old")).unwrap();
     let person = world.person().in_directory(&root);
     person.run(&["project", "add", "forge", "forge"]).ok();
-    let only = json!({"workspace": {"id": "factory", "root": arg(&root)}});
+    let only =
+        json!({"workspace": {"id": "factory", "root": arg(&root), "source_repository": null}});
     for directory in [root.clone(), root.join("notes/old")] {
         let person = world.person().in_directory(&directory);
         assert_eq!(person.json(&["here"]), only, "{}", directory.display());
@@ -95,7 +97,7 @@ fn inside_a_root_but_outside_every_project_here_reports_only_the_workspace() {
             .run(&["here"])
             .ok(),
         format!(
-            "workspace        factory\nroot             {}\n",
+            "workspace         factory\nroot              {}\nsource repository none\n",
             arg(&root)
         )
     );
@@ -117,7 +119,7 @@ fn inside_the_worktree_root_a_folder_of_no_managed_worktree_is_only_the_workspac
         let person = world.person().in_directory(&directory);
         assert_eq!(
             person.json(&["here"]),
-            json!({"workspace": {"id": "single", "root": arg(&root)}}),
+            json!({"workspace": {"id": "single", "root": arg(&root), "source_repository": null}}),
             "{}",
             directory.display()
         );
@@ -203,7 +205,7 @@ fn inside_a_managed_worktree_here_reports_it_before_any_repository_holding_it() 
     let worktree = root.join(".forge-workspaces/engine/t1");
     fs::create_dir_all(worktree.join("src/deep")).unwrap();
     let expected = json!({
-        "workspace": {"id": "single", "root": arg(&root)},
+        "workspace": {"id": "single", "root": arg(&root), "source_repository": null},
         "project": {
             "id": "engine",
             "repository": "libs/engine",
@@ -218,14 +220,15 @@ fn inside_a_managed_worktree_here_reports_it_before_any_repository_holding_it() 
     assert_eq!(
         world.person().in_directory(&worktree).run(&["here"]).ok(),
         format!(
-            "workspace        single\n\
-             root             {}\n\
-             project          engine\n\
-             repository path  {}\n\
-             worktree         t1\n\
-             worktree path    {}\n\
-             state            ready\n\
-             branch           t1\n",
+            "workspace         single\n\
+             root              {}\n\
+             source repository none\n\
+             project           engine\n\
+             repository path   {}\n\
+             worktree          t1\n\
+             worktree path     {}\n\
+             state             ready\n\
+             branch            t1\n",
             arg(&root),
             arg(&engine),
             arg(&worktree)
@@ -239,11 +242,12 @@ fn inside_a_managed_worktree_here_reports_it_before_any_repository_holding_it() 
         person
             .run(&["here"])
             .ok()
-            .ends_with("branch           (none)\n"),
+            .ends_with("branch            (none)\n"),
         "a detached HEAD"
     );
     // A folder beside it that no stored worktree has, and one of an unknown Project.
-    let only = json!({"workspace": {"id": "single", "root": arg(&root)}});
+    let only =
+        json!({"workspace": {"id": "single", "root": arg(&root), "source_repository": null}});
     for stray in [
         root.join(".forge-workspaces/engine/t2"),
         root.join(".forge-workspaces/nope/t1"),
@@ -252,5 +256,120 @@ fn inside_a_managed_worktree_here_reports_it_before_any_repository_holding_it() 
         fs::create_dir_all(&stray).unwrap();
         let person = world.person().in_directory(&stray);
         assert_eq!(person.json(&["here"]), only, "{}", stray.display());
+    }
+}
+
+/// A Workspace `factory` with the Projects `factory-workspace` (Repository `workspace`) and
+/// `forge` (Repository `forge`). Each Project named in `listing` holds a Root Link List at its
+/// Repository's top level.
+fn sourced(world: &World, listing: &[&str]) -> (PathBuf, PathBuf, PathBuf) {
+    let root = world.workspace("factory");
+    let workspace = repository(&root.join("workspace"));
+    let forge = repository(&root.join("forge"));
+    let person = world.person().in_directory(&root);
+    for (id, repository) in [("factory-workspace", &workspace), ("forge", &forge)] {
+        if listing.contains(&id) {
+            fs::write(repository.join("root-links.json"), "{}").unwrap();
+        }
+        let relative = repository.file_name().unwrap().to_str().unwrap();
+        person.run(&["project", "add", id, relative]).ok();
+    }
+    (root, workspace, forge)
+}
+
+#[test]
+fn here_names_the_source_repository_at_the_root_and_inside_a_repository() {
+    let world = World::new();
+    let (root, workspace, forge) = sourced(&world, &["factory-workspace"]);
+    let workspace_part = json!({
+        "id": "factory",
+        "root": arg(&root),
+        "source_repository": {
+            "id": "factory-workspace",
+            "repository": "workspace",
+            "repository_path": arg(&workspace),
+        },
+    });
+    let at_root = world.person().in_directory(&root);
+    assert_eq!(
+        at_root.json(&["here"]),
+        json!({"workspace": workspace_part})
+    );
+    assert_eq!(
+        at_root.run(&["here"]).ok(),
+        format!(
+            "workspace         factory\n\
+             root              {}\n\
+             source repository factory-workspace (workspace)\n",
+            arg(&root)
+        )
+    );
+    let in_forge = world.person().in_directory(&forge);
+    assert_eq!(
+        in_forge.json(&["here"]),
+        json!({
+            "workspace": workspace_part,
+            "project": {"id": "forge", "repository": "forge", "repository_path": arg(&forge)},
+        })
+    );
+    assert_eq!(
+        in_forge.run(&["here"]).ok(),
+        format!(
+            "workspace         factory\n\
+             root              {}\n\
+             source repository factory-workspace (workspace)\n\
+             project           forge\n\
+             repository path   {}\n",
+            arg(&root),
+            arg(&forge)
+        )
+    );
+}
+
+#[test]
+fn without_a_single_source_repository_here_reports_none_and_does_not_fail() {
+    for listing in [&[][..], &["factory-workspace", "forge"][..]] {
+        let world = World::new();
+        let (root, _, forge) = sourced(&world, listing);
+        let workspace_part =
+            json!({"id": "factory", "root": arg(&root), "source_repository": null});
+        let at_root = world.person().in_directory(&root);
+        assert_eq!(
+            at_root.json(&["here"]),
+            json!({"workspace": workspace_part}),
+            "{listing:?}"
+        );
+        assert_eq!(
+            at_root.run(&["here"]).ok(),
+            format!(
+                "workspace         factory\n\
+                 root              {}\n\
+                 source repository none\n",
+                arg(&root)
+            ),
+            "{listing:?}"
+        );
+        let in_forge = world.person().in_directory(&forge);
+        assert_eq!(
+            in_forge.json(&["here"]),
+            json!({
+                "workspace": workspace_part,
+                "project": {"id": "forge", "repository": "forge", "repository_path": arg(&forge)},
+            }),
+            "{listing:?}"
+        );
+        assert_eq!(
+            in_forge.run(&["here"]).ok(),
+            format!(
+                "workspace         factory\n\
+                 root              {}\n\
+                 source repository none\n\
+                 project           forge\n\
+                 repository path   {}\n",
+                arg(&root),
+                arg(&forge)
+            ),
+            "{listing:?}"
+        );
     }
 }

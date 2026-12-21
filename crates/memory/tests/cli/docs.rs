@@ -145,6 +145,7 @@ fn the_readme_names_the_glossary_and_the_adrs_that_exist() {
     for link in [
         "CONTEXT.md",
         "docs/adr/0001-memories-are-provisional.md",
+        "docs/adr/0002-root-sessions-load-the-source-repositorys-project.md",
         "../../docs/adr/0007-what-tools-may-share.md",
         "../../docs/adr/0008-project-ids-are-matched-across-tools-by-convention.md",
         "../../docs/tool-contract.md",

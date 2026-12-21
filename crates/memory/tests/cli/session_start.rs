@@ -20,11 +20,13 @@ const SCRIPT: &str = concat!(
 const HERE: &str = "here --json";
 const PROJECTS: &str = "project list --json";
 
+const PROJECT_IDS: [&str; 4] = ["factory-workspace", "forge", "life-engine", "pixelgen"];
+
 /// A World with the script installed alone, `forge-memory` on `PATH`, and one Memory for
-/// everywhere and one for each of three Projects.
+/// everywhere and one for each of four Projects.
 fn session() -> (World, Caller) {
-    let (world, person) = world_at(&TestClock::new(), &["forge", "life-engine", "pixelgen"]);
-    for project in ["forge", "life-engine", "pixelgen"] {
+    let (world, person) = world_at(&TestClock::new(), &PROJECT_IDS);
+    for project in PROJECT_IDS {
         let summary = format!("about {project}");
         person
             .run(&["add", "--summary", &summary, "--project", project])
@@ -66,8 +68,56 @@ fn index(person: &Caller, projects: &[&str]) -> String {
     person.run(&args).ok()
 }
 
+/// The `workspace` part of every `here` answer, which names this Source Repository.
+fn workspace_with(source_repository: &Value) -> Value {
+    json!({
+        "id": "factory",
+        "root": "/home/me/work/factory",
+        "source_repository": source_repository,
+    })
+}
+
 fn workspace() -> Value {
-    json!({"id": "factory", "root": "/home/me/work/factory"})
+    workspace_with(&json!({
+        "id": "factory-workspace",
+        "repository": "workspace",
+        "repository_path": "/home/me/work/factory/workspace",
+    }))
+}
+
+/// `here` at the Workspace Root, outside every Repository.
+fn at_root(workspace: &Value) -> String {
+    format!("{}\n", json!({"workspace": workspace}))
+}
+
+/// `project list --json` in the Workspace, with these Projects linked.
+fn linked(ids: &[&str]) -> String {
+    let projects: Vec<Value> = ids
+        .iter()
+        .map(|id| {
+            json!({
+                "id": id,
+                "workspace": "factory",
+                "repository": id,
+                "repository_path": format!("/home/me/work/factory/{id}"),
+                "setup_hook": null,
+                "facts": [],
+            })
+        })
+        .collect();
+    format!(
+        "{}\n",
+        json!({"workspace": "factory", "projects": projects})
+    )
+}
+
+/// The Index for these Projects, then the line that names the others.
+fn with_others(person: &Caller, projects: &[&str], others: &str) -> String {
+    let index = index(person, projects);
+    format!(
+        "{index}\nLoad another Project's Memories when you work on it: \
+         forge-memory index --project <id> ({others})\n"
+    )
 }
 
 /// `here` in this Project's Repository.
@@ -109,31 +159,78 @@ fn inside_a_repository_or_its_managed_worktree_it_loads_that_project() {
 }
 
 #[test]
-fn elsewhere_in_a_workspace_it_loads_every_project_linked_there() {
+fn at_the_root_it_loads_the_source_repositorys_project_and_names_the_others() {
     let (world, person) = session();
     let workspaces = StandIn::install(&world, "forge-workspaces");
-    let here = json!({"workspace": workspace()});
-    workspaces.answer(HERE, 0, &format!("{here}\n"), "");
-    for linked in [&["forge", "pixelgen", "unregistered"][..], &[]] {
-        let projects: Vec<Value> = linked
-            .iter()
-            .map(|id| {
-                json!({
-                    "id": id,
-                    "workspace": "factory",
-                    "repository": id,
-                    "repository_path": format!("/home/me/work/factory/{id}"),
-                    "setup_hook": null,
-                    "facts": [],
-                })
-            })
-            .collect();
-        let list = json!({"workspace": "factory", "projects": projects});
-        workspaces.answer(PROJECTS, 0, &format!("{list}\n"), "");
-        assert_eq!(start(&world, &person, &[]).ok(), index(&person, linked));
-    }
-    assert_eq!(workspaces.calls(), [HERE, PROJECTS, HERE, PROJECTS]);
+    workspaces.answer(HERE, 0, &at_root(&workspace()), "");
+    workspaces.answer(
+        PROJECTS,
+        0,
+        &linked(&["factory-workspace", "forge", "pixelgen"]),
+        "",
+    );
+    let shown = start(&world, &person, &[]).ok();
+    assert_eq!(
+        shown,
+        with_others(&person, &["factory-workspace"], "forge, pixelgen")
+    );
+    assert!(shown.contains("about factory-workspace") && !shown.contains("about forge"));
+    assert_eq!(workspaces.calls(), [HERE, PROJECTS]);
     assert_eq!(workspaces.directory(), world.root().join("work"));
+}
+
+#[test]
+fn at_the_root_of_a_workspace_without_a_source_repository_it_loads_only_what_applies_everywhere() {
+    let (world, person) = session();
+    let workspaces = StandIn::install(&world, "forge-workspaces");
+    workspaces.answer(HERE, 0, &at_root(&workspace_with(&Value::Null)), "");
+    workspaces.answer(PROJECTS, 0, &linked(&["forge", "pixelgen"]), "");
+    assert_eq!(
+        start(&world, &person, &[]).ok(),
+        with_others(&person, &[], "forge, pixelgen")
+    );
+}
+
+#[test]
+fn at_the_root_with_a_forge_workspaces_that_names_no_source_repository_it_asks_for_an_upgrade() {
+    let (world, person) = session();
+    let workspaces = StandIn::install(&world, "forge-workspaces");
+    // As forge-workspaces printed it before it named the Source Repository.
+    let older = json!({"id": "factory", "root": "/home/me/work/factory"});
+    workspaces.answer(HERE, 0, &at_root(&older), "");
+    workspaces.answer(PROJECTS, 0, &linked(&["forge", "pixelgen"]), "");
+    let upgrade = "Only Memories that apply everywhere are loaded: forge-workspaces doesn't name \
+                   the Source Repository; upgrade it\n\n";
+    assert_eq!(
+        start(&world, &person, &[]).ok(),
+        format!("{upgrade}{}", with_others(&person, &[], "forge, pixelgen"))
+    );
+}
+
+#[test]
+fn at_the_root_without_other_projects_or_their_list_it_adds_no_line() {
+    let (world, person) = session();
+    let workspaces = StandIn::install(&world, "forge-workspaces");
+    workspaces.answer(HERE, 0, &at_root(&workspace()), "");
+    let source_only = index(&person, &["factory-workspace"]);
+    for listed in [linked(&["factory-workspace"]), linked(&[])] {
+        workspaces.answer(PROJECTS, 0, &listed, "");
+        assert_eq!(start(&world, &person, &[]).ok(), source_only);
+    }
+    // A list that can't be read adds no notice either.
+    fail(
+        &workspaces,
+        PROJECTS,
+        6,
+        "daemon-unavailable",
+        "it stopped.",
+        "",
+    );
+    assert_eq!(start(&world, &person, &[]).ok(), source_only);
+    for answer in ["", "[]", r#"{"projects": [{"name": "forge"}]}"#] {
+        workspaces.answer(PROJECTS, 0, answer, "");
+        assert_eq!(start(&world, &person, &[]).ok(), source_only);
+    }
 }
 
 #[test]
@@ -188,11 +285,9 @@ fn when_forge_workspaces_fails_it_says_why_before_what_applies_everywhere() {
     fail(&workspaces, HERE, 6, "daemon-unavailable", unavailable, "");
     assert_eq!(start(&world, &person, &[]).ok(), expected);
 
-    let here = json!({"workspace": workspace()}).to_string();
-    workspaces.answer(HERE, 0, &here, "");
     fail(
         &workspaces,
-        PROJECTS,
+        HERE,
         6,
         "daemon-unavailable",
         unavailable,
@@ -206,7 +301,17 @@ fn when_forge_workspaces_fails_it_says_why_before_what_applies_everywhere() {
         start(&world, &person, &[]).ok(),
         only_everywhere(&person, "forge-workspaces: failed with exit code 7")
     );
-    for answer in ["", "no JSON", "[]", r#"{"project": "factory/forge"}"#] {
+    let strange_source = at_root(&workspace_with(&json!("factory-workspace")));
+    for answer in [
+        "",
+        "no JSON",
+        "[]",
+        r#"{"project": "factory/forge"}"#,
+        &strange_source,
+        // A `workspace` that is no object says nothing of the Source Repository.
+        r#"{"workspace": "factory"}"#,
+        r#"{"workspace": ["source_repository"]}"#,
+    ] {
         workspaces.answer(HERE, 0, answer, "");
         assert_eq!(
             start(&world, &person, &[]).ok(),
@@ -313,11 +418,23 @@ fn given_up(world: &World, person: &Caller) -> String {
 fn a_forge_workspaces_that_hangs_is_given_up_on() {
     let (world, person) = session();
     let workspaces = StandIn::install(&world, "forge-workspaces");
-    workspaces.answer(HERE, 0, &json!({"workspace": workspace()}).to_string(), "");
-    let hanging = workspaces.hang(PROJECTS);
+    let hanging = workspaces.hang(HERE);
     assert_eq!(
         given_up(&world, &person),
         only_everywhere(&person, "forge-workspaces: no answer within 10 seconds")
+    );
+    hanging.assert_gone();
+}
+
+#[test]
+fn a_project_list_that_hangs_is_given_up_on_without_a_line() {
+    let (world, person) = session();
+    let workspaces = StandIn::install(&world, "forge-workspaces");
+    workspaces.answer(HERE, 0, &at_root(&workspace()), "");
+    let hanging = workspaces.hang(PROJECTS);
+    assert_eq!(
+        given_up(&world, &person),
+        index(&person, &["factory-workspace"])
     );
     hanging.assert_gone();
 }

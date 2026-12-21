@@ -400,24 +400,59 @@ fn for_message(path: &Path) -> String {
     printable(&for_finding(path))
 }
 
-/// The Project Link whose Repository holds the Root Link List at its top level.
-/// With it, the Workspace's other Project Links.
+/// Which Project Links of a Workspace hold a Root Link List at their Repository's top level: the
+/// one rule that finds its Source Repository.
+pub(super) enum SourceSearch {
+    /// Exactly one does: the Source Repository's Project, with the Workspace's other Project Links.
+    Unique {
+        source: ProjectLink,
+        others: Vec<ProjectLink>,
+    },
+    /// None does: the Workspace has no Source Repository.
+    Absent { projects: Vec<ProjectLink> },
+    /// Several do, so none of them is the Source Repository.
+    Ambiguous { holders: Vec<ProjectLink> },
+}
+
+impl SourceSearch {
+    pub(super) fn find(shared: &Shared, workspace: &Workspace) -> Result<Self, Failure> {
+        let projects = shared.store.projects(workspace)?;
+        let (mut holders, others): (Vec<ProjectLink>, Vec<ProjectLink>) =
+            projects.into_iter().partition(|project| {
+                root_links::holds_list(Path::new(&repositories::absolute(
+                    &workspace.root,
+                    &project.repository,
+                )))
+            });
+        Ok(match holders.len() {
+            1 => Self::Unique {
+                source: holders.remove(0),
+                others,
+            },
+            0 => Self::Absent { projects: others },
+            _ => Self::Ambiguous { holders },
+        })
+    }
+
+    /// The Source Repository's Project Link, if there is exactly one.
+    pub(super) fn project(self) -> Option<ProjectLink> {
+        match self {
+            Self::Unique { source, .. } => Some(source),
+            Self::Absent { .. } | Self::Ambiguous { .. } => None,
+        }
+    }
+}
+
+/// The Source Repository's Project Link, with the Workspace's other Project Links, or the failure
+/// that says why there is none.
 fn source_and_other_projects(
     shared: &Shared,
     workspace: &Workspace,
 ) -> Result<(ProjectLink, Vec<ProjectLink>), Failure> {
-    let projects = shared.store.projects(workspace)?;
-    let (mut holders, others): (Vec<ProjectLink>, Vec<ProjectLink>) =
-        projects.into_iter().partition(|project| {
-            root_links::holds_list(Path::new(&repositories::absolute(
-                &workspace.root,
-                &project.repository,
-            )))
-        });
-    match holders.len() {
-        1 => Ok((holders.remove(0), others)),
-        0 => {
-            let gone: Vec<&Id> = others
+    match SourceSearch::find(shared, workspace)? {
+        SourceSearch::Unique { source, others } => Ok((source, others)),
+        SourceSearch::Absent { projects } => {
+            let gone: Vec<&Id> = projects
                 .iter()
                 .filter(|project| {
                     projects::present_repository(workspace, &project.repository).is_none()
@@ -441,7 +476,7 @@ fn source_and_other_projects(
             )
             .hint(suggest::in_workspace(&workspace.id, &["project", "list"])))
         }
-        _ => Err(Failure::new(
+        SourceSearch::Ambiguous { holders } => Err(Failure::new(
             Word::AmbiguousSourceRepository,
             format!(
                 "several Projects of Workspace {} have a {LIST} at their Repository's top level: {}. Only one may be its Source Repository.",

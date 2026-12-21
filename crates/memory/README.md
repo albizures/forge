@@ -2,7 +2,8 @@
 
 For the Operator: the person who runs forge-memory on a machine, and for whoever writes the agents'
 instructions for it. Terms are in its [glossary](CONTEXT.md); why no Memory is permanent is in
-[ADR-0001](docs/adr/0001-memories-are-provisional.md).
+[ADR-0001](docs/adr/0001-memories-are-provisional.md), and why a session at a Workspace Root loads one
+Project in [ADR-0002](docs/adr/0002-root-sessions-load-the-source-repositorys-project.md).
 
 forge-memory keeps Memories: provisional facts that agents learn in one session and need in later
 ones, until each reaches the docs or is dropped. A Memory has a one-line Summary, an optional Body in
@@ -224,15 +225,29 @@ the Index for them:
 | Where the session starts | Projects |
 | --- | --- |
 | in a linked Repository or one of its Managed Worktrees | that Project |
-| elsewhere under a Workspace Root | every Project of that Workspace |
+| elsewhere under a Workspace Root | the Project of its Source Repository |
+| there, when the Workspace has no Source Repository (`null`) | none |
+| there, when forge-workspaces doesn't name it (the field is missing) | none, with a line asking to upgrade forge-workspaces |
 | outside every Workspace, or with no forge-workspaces installed | none |
 | anywhere, when forge-workspaces fails | none, with a line saying why |
 
-With none, it still prints the Memories that apply everywhere. Project Ids given to the script as
-arguments are used instead, and forge-workspaces isn't asked: that is how to name your Projects
-without forge-workspaces. The script never keeps a session from starting: it always exits 0, gives up
-on a command that doesn't answer in 10 seconds, and prints one line, `No Memories are loaded: …`, when
-forge-memory is missing or fails.
+The Source Repository is the one `forge-workspaces here` names in `workspace.source_repository`: the
+Repository whose files the Workspace's sessions share. With no Projects, the script still prints the
+Memories that apply everywhere. Under a Workspace Root, outside every Repository, it never loads
+every Project. After the Index, it prints a line naming the Workspace's other Projects:
+
+```text
+Load another Project's Memories when you work on it: forge-memory index --project <id> (forge, pixelgen)
+```
+
+The line is left out when there are no other Projects, or when forge-workspaces can't list them. The
+`forge-memory` skill tells agents to run that command for a Project once their task involves it, and
+before their first change, build or command in its Repository; nothing loads it for them.
+
+Project Ids given to the script as arguments are used instead, with no line after the Index, and
+forge-workspaces isn't asked: that is how to name your Projects without forge-workspaces. The script
+never keeps a session from starting: it always exits 0, gives up on a command that doesn't answer in
+10 seconds, and prints one line, `No Memories are loaded: …`, when forge-memory is missing or fails.
 
 Neither forgeup nor forge-memory edits an agent's configuration, so add the hook yourself. It finds
 `forge-memory` and `forge-workspaces` on the agent's `PATH`, which must hold the Tool Shims.
@@ -591,6 +606,8 @@ without them.
 - **Nothing checks what a Memory says.** It may be wrong, hold a secret or repeat the docs. What to
   write, confirm and promote is up to the agents and their skill.
 - **There is no scope for "everything in this Workspace".** Name the Projects, or none.
+- **A session at a Workspace Root loads other Projects only when its agent follows the skill.**
+  Nothing checks that it runs `forge-memory index --project <id>` before working in one.
 - **Two Memories can't share a Summary**, even for different Projects.
 - **Project Ids are matched with other Tools by convention only.** A Project registered in one Tool
   and not another is noticed by neither, so one used in three Tools is registered three times. The

@@ -14,7 +14,7 @@ pub(crate) struct Here {
 /// is in none; a part added later is optional, so the existing ones keep their meaning.
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Position {
-    pub(crate) workspace: Workspace,
+    pub(crate) workspace: WorkspacePosition,
     /// The Project of the Managed Worktree holding the working directory, or else the Project
     /// whose Repository is the deepest one holding it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -24,7 +24,19 @@ pub(crate) struct Position {
     pub(crate) worktree: Option<WorktreePosition>,
 }
 
-/// The Project part of a [`Position`].
+/// The Workspace part of a [`Position`]: the Workspace as it is registered, and its Source
+/// Repository.
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct WorkspacePosition {
+    /// The Workspace as it is registered, its fields flattened into this part.
+    #[serde(flatten)]
+    pub(crate) registered: Workspace,
+    /// The Project whose Repository holds the Root Link List at its top level: `null` when no
+    /// Repository does, or more than one does. Always present, unlike the parts of [`Position`].
+    pub(crate) source_repository: Option<ProjectPosition>,
+}
+
+/// The Project part of a [`Position`], also the shape of a Source Repository.
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct ProjectPosition {
     /// The Project Id.

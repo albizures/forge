@@ -36,7 +36,7 @@ fn a_workspace_moves_with_its_tree_and_its_projects_follow() {
             .in_directory(new.join("libs/engine"))
             .json(&["here"]),
         json!({
-            "workspace": {"id": "factory", "root": arg(&new)},
+            "workspace": {"id": "factory", "root": arg(&new), "source_repository": null},
             "project": {
                 "id": "engine",
                 "repository": "libs/engine",
