@@ -16,6 +16,7 @@ forge-workspaces here --json
 ```
 
 - It names the `workspace`, plus the `project` inside a Repository and the `worktree` inside a Managed Worktree. `.project.id` is the Project Id and `.worktree.id` the Worktree Id.
+- `.workspace.source_repository` is the Project whose Repository holds the Root Link List, with the same fields as `project`; `null` when no Repository holds one, or several do.
 - No `project`: the folder is in the Workspace but in no linked Repository, as at its root. See [Choose the Project](#choose-the-project).
 - `not-in-workspace`: the folder is outside every Workspace Root. Ask which Workspace is meant; don't guess.
 - A Worktree Id means only what its caller chose. The `forge-records` skill uses a Task's Record Identifier as the Worktree Id, so follow that skill to get from a worktree to its Task.
