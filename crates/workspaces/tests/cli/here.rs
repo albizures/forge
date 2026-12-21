@@ -33,11 +33,11 @@ fn inside_a_repository_here_reports_the_workspace_and_its_project() {
             .run(&["here"])
             .ok(),
         format!(
-            "workspace        factory\n\
-             root             {}\n\
-             Source Repository: none\n\
-             project          forge\n\
-             repository path  {}\n",
+            "workspace         factory\n\
+             root              {}\n\
+             source repository none\n\
+             project           forge\n\
+             repository path   {}\n",
             arg(&root),
             arg(&forge)
         )
@@ -97,7 +97,7 @@ fn inside_a_root_but_outside_every_project_here_reports_only_the_workspace() {
             .run(&["here"])
             .ok(),
         format!(
-            "workspace        factory\nroot             {}\nSource Repository: none\n",
+            "workspace         factory\nroot              {}\nsource repository none\n",
             arg(&root)
         )
     );
@@ -220,15 +220,15 @@ fn inside_a_managed_worktree_here_reports_it_before_any_repository_holding_it() 
     assert_eq!(
         world.person().in_directory(&worktree).run(&["here"]).ok(),
         format!(
-            "workspace        single\n\
-             root             {}\n\
-             Source Repository: none\n\
-             project          engine\n\
-             repository path  {}\n\
-             worktree         t1\n\
-             worktree path    {}\n\
-             state            ready\n\
-             branch           t1\n",
+            "workspace         single\n\
+             root              {}\n\
+             source repository none\n\
+             project           engine\n\
+             repository path   {}\n\
+             worktree          t1\n\
+             worktree path     {}\n\
+             state             ready\n\
+             branch            t1\n",
             arg(&root),
             arg(&engine),
             arg(&worktree)
@@ -242,7 +242,7 @@ fn inside_a_managed_worktree_here_reports_it_before_any_repository_holding_it() 
         person
             .run(&["here"])
             .ok()
-            .ends_with("branch           (none)\n"),
+            .ends_with("branch            (none)\n"),
         "a detached HEAD"
     );
     // A folder beside it that no stored worktree has, and one of an unknown Project.
@@ -298,9 +298,9 @@ fn here_names_the_source_repository_at_the_root_and_inside_a_repository() {
     assert_eq!(
         at_root.run(&["here"]).ok(),
         format!(
-            "workspace        factory\n\
-             root             {}\n\
-             Source Repository: factory-workspace (workspace)\n",
+            "workspace         factory\n\
+             root              {}\n\
+             source repository factory-workspace (workspace)\n",
             arg(&root)
         )
     );
@@ -315,11 +315,11 @@ fn here_names_the_source_repository_at_the_root_and_inside_a_repository() {
     assert_eq!(
         in_forge.run(&["here"]).ok(),
         format!(
-            "workspace        factory\n\
-             root             {}\n\
-             Source Repository: factory-workspace (workspace)\n\
-             project          forge\n\
-             repository path  {}\n",
+            "workspace         factory\n\
+             root              {}\n\
+             source repository factory-workspace (workspace)\n\
+             project           forge\n\
+             repository path   {}\n",
             arg(&root),
             arg(&forge)
         )
@@ -342,9 +342,9 @@ fn without_a_single_source_repository_here_reports_none_and_does_not_fail() {
         assert_eq!(
             at_root.run(&["here"]).ok(),
             format!(
-                "workspace        factory\n\
-                 root             {}\n\
-                 Source Repository: none\n",
+                "workspace         factory\n\
+                 root              {}\n\
+                 source repository none\n",
                 arg(&root)
             ),
             "{listing:?}"
@@ -361,11 +361,11 @@ fn without_a_single_source_repository_here_reports_none_and_does_not_fail() {
         assert_eq!(
             in_forge.run(&["here"]).ok(),
             format!(
-                "workspace        factory\n\
-                 root             {}\n\
-                 Source Repository: none\n\
-                 project          forge\n\
-                 repository path  {}\n",
+                "workspace         factory\n\
+                 root              {}\n\
+                 source repository none\n\
+                 project           forge\n\
+                 repository path   {}\n",
                 arg(&root),
                 arg(&forge)
             ),

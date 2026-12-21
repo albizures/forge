@@ -215,13 +215,15 @@ forge-workspaces here --json
 ```
 
 `here` reports the Workspace Id and root of the current directory. Inside a Managed Worktree it adds
-its Project and the worktree's Worktree Id, path, state and branch. Elsewhere it adds the Project whose
-Repository holds the directory, the deepest one if Repositories are nested. In the Worktree Root
-outside every Managed Worktree, and in a root outside every Project, it reports only the Workspace.
-Outside every root it fails with `not-in-workspace`. Every answer also names the Workspace's
-Source Repository, the Repository whose top level holds the Root Link List (see [Root Links](#root-links)),
-or says it has none, on a line `Source Repository: <project id> (<repository>)` or
-`Source Repository: none`. With `--json`:
+its Project and the worktree's Worktree Id, path, state and branch. Elsewhere it adds the Project
+whose Repository holds the directory, the deepest one if Repositories are nested. In the Worktree
+Root outside every Managed Worktree, and in a root outside every Project, it reports only the
+Workspace. Outside every root it fails with `not-in-workspace`. Every answer also names the
+Workspace's Source Repository, the Repository whose top level holds the Root Link List (see
+[Root Links](#root-links)), on a line `source repository <project id> (<repository>)`, or
+`source repository none` when it has none. To find it, `here` reads the Workspace's Projects on
+every call, even inside a Managed Worktree, so a failure to read them from the store fails `here`.
+With `--json`:
 
 ```json
 {"workspace":{"id":"factory","root":"/home/me/work/factory","source_repository":{"id":"factory-workspace","repository":"workspace","repository_path":"/home/me/work/factory/workspace"}},"project":{"id":"forge","repository":"forge","repository_path":"/home/me/work/factory/forge"},"worktree":{"id":"t1","path":"/home/me/work/factory/.forge-workspaces/forge/t1","state":"ready","branch":"t1"}}
@@ -229,9 +231,10 @@ or says it has none, on a line `Source Repository: <project id> (<repository>)` 
 
 `source_repository` has the same fields as `project`. It is `null` when no Project's Repository
 holds a Root Link List, or when more than one does; `here` doesn't fail then, unlike the
-`root-link` commands. `project` and `worktree` are left out when there is none. `branch` is `null` when the worktree's
-HEAD is detached. A skill can find an agent's Task from the Worktree Id when it used the
-Record Identifier as Worktree Id; forge-workspaces gives the Worktree Id no meaning of its own.
+`root-link` commands. `project` and `worktree` are left out when there is none. `branch` is `null`
+when the worktree's HEAD is detached. A skill can find an agent's Task from the Worktree Id when it
+used the Record Identifier as Worktree Id; forge-workspaces gives the Worktree Id no meaning of its
+own.
 
 ## Managed Worktrees
 

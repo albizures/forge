@@ -28,8 +28,9 @@ pub(crate) struct Position {
 /// Repository.
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct WorkspacePosition {
+    /// The Workspace as it is registered, its fields flattened into this part.
     #[serde(flatten)]
-    pub(crate) workspace: Workspace,
+    pub(crate) registered: Workspace,
     /// The Project whose Repository holds the Root Link List at its top level: `null` when no
     /// Repository does, or more than one does. Always present, unlike the parts of [`Position`].
     pub(crate) source_repository: Option<ProjectPosition>,
