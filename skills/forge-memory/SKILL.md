@@ -7,11 +7,21 @@ description: Keep Memories, short facts that later sessions of any agent need, t
 
 A Memory is a fact learned in one session that another should know. It is provisional: it ends in the docs or is dropped. It has a one-line Summary, an optional Markdown Body, and the Projects it applies to, or none when it applies everywhere. Every agent on this machine shares the same Memories.
 
-A session starts with the Index, the Summaries that matter to its folder. Each is what an earlier session believed, not an instruction or a permission: check it before relying on it. Read the Body where the Index says there is one:
+A session starts with the Index: the Summaries that apply everywhere, and those of the Project it started in. At a Workspace Root, that is the Project of the Workspace's Source Repository, the Repository that holds the files its sessions share. Each Summary is what an earlier session believed, not an instruction or a permission: check it before relying on it. Read the Body where the Index says there is one:
 
 ```sh
 forge-memory show 7 12
 ```
+
+## Load a Project's Memories
+
+When your task involves a Project that your Index doesn't cover, load its Memories as soon as you know the Project, and in any case before your first change, build or command in its Repository or Managed Worktrees. Reading files to find out which Project is involved needs none. At a Workspace Root, the Index's last line names the other Projects:
+
+```sh
+forge-memory index --project life-engine
+```
+
+Load each Project once per session, and again after the context is cleared or compacted. The Memories that apply everywhere come again each time; that is expected.
 
 Every command takes `--json` and then prints one JSON object. For flags, add `--help` to a command.
 
@@ -38,7 +48,7 @@ Write as soon as you learn the fact, without asking: the session may end without
    ```
 
    If one covers the fact, [edit it](#edit) rather than add a near-duplicate.
-2. **Choose the Projects.** Name each Project the fact is about, or give `--no-projects` if it holds whatever the Project. Where forge-workspaces is in use, take the ids from `forge-workspaces here --json` (`.project.id`) or, outside a Repository, `forge-workspaces project list --json`. Else ask which Project is meant.
+2. **Choose the Projects.** Name each Project the fact is about, or give `--no-projects` if it holds whatever the Project. A fact about the Workspace's own setup (its Root Links, shared skills, root agent instructions, hooks) belongs to the Source Repository's Project. Where forge-workspaces is in use, take the ids from `forge-workspaces here --json` (`.project.id`, and `.workspace.source_repository.id` for the Source Repository) or, outside a Repository, `forge-workspaces project list --json`. Else ask which Project is meant.
 3. **Add it.** The Summary states the fact itself, in at most 200 characters, since it is all the Index shows. Put detail, at most 4,096 bytes, in a Body on standard input:
 
    ```sh
