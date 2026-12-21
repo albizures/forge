@@ -1,6 +1,8 @@
 //! Projects, and Project Scope's references to them, by Project Id.
 use super::{SqliteStore, storage_error};
-use forge_records_app::{Project, ProjectAdded, ProjectId, ProjectRepository, RegistrationError};
+use forge_records_app::{
+    Project, ProjectAdded, ProjectId, ProjectRepository, RegistrationError, project_not_found,
+};
 use rusqlite::{Connection, OptionalExtension, params, types::Type};
 
 /// A stored Project Id, parsed. Only a valid one is ever written, so another is damage.
@@ -30,14 +32,14 @@ fn find(connection: &Connection, id: &ProjectId) -> Result<Option<Project>, Regi
         .map_err(storage_error)
 }
 
+/// Whether a Project with this id is registered.
+pub(super) fn exists(connection: &Connection, id: &ProjectId) -> Result<bool, RegistrationError> {
+    Ok(find(connection, id)?.is_some())
+}
+
 /// The Project with this id, or `project-not-found`.
 pub(super) fn get(connection: &Connection, id: &ProjectId) -> Result<Project, RegistrationError> {
-    find(connection, id)?.ok_or_else(|| {
-        RegistrationError::new(
-            "project-not-found",
-            format!("Project `{id}` is not registered; use forge-records project list"),
-        )
-    })
+    find(connection, id)?.ok_or_else(|| project_not_found(id))
 }
 
 /// Puts a Project into a Record's Project Scope.

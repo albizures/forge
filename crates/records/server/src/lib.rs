@@ -14,7 +14,8 @@ pub use forge_records_store::{MIGRATION_FAILED, REFUSED, Restored, SCHEMA, needs
 use std::{path::Path, sync::Arc};
 
 use forge_records_app::{
-    Application, NewParent, NewRecord, ProjectId, RecordStatus, RecordType, scheme::Capability,
+    Application, NewParent, NewRecord, ProjectId, Record, RecordStatus, RecordType,
+    scheme::Capability,
 };
 use forge_records_rpc::{
     AddRecordCommentRequest, DaemonApiServer, DaemonStatus, DeleteRecordCommentRequest,
@@ -151,15 +152,13 @@ impl RecordApiServer for Service {
     }
 
     async fn open(&self, request: OpenRecordRequest) -> RpcResult<RecordResponse> {
+        let kind = request.kind.as_deref().map(relationship_kind).transpose()?;
         self.application
             .open_record(NewRecord {
                 record_type: record_type(&request.record_type)?,
                 body: request.body,
                 project_scope: request.project_scope.map(project_ids).transpose()?,
-                parent: request.parent_id.map(|id| NewParent {
-                    id,
-                    kind: request.kind,
-                }),
+                parent: request.parent_id.map(|id| NewParent { id, kind }),
             })
             .map(Into::into)
             .map_err(rpc_error)
@@ -170,12 +169,12 @@ impl RecordApiServer for Service {
             .application
             .show_record(request.id)
             .map_err(rpc_error)?;
-        let mut response = RecordResponse::from(record);
+        let mut response = with_notes(&self.application, record)?;
         response.forced_completion = self
             .application
             .forced_completion(request.id)
             .map_err(rpc_error)?;
-        with_notes(&self.application, response)
+        Ok(response)
     }
 
     async fn list(&self, request: ListRecordsRequest) -> RpcResult<ListRecordsResponse> {
@@ -223,7 +222,7 @@ impl RecordApiServer for Service {
             .application
             .done_record(request.id, request.completion_resolution.as_deref())
             .map_err(rpc_error)?;
-        with_notes(&self.application, record.into())
+        with_notes(&self.application, record)
     }
 
     async fn reopen(
@@ -368,19 +367,16 @@ impl ProjectApiServer for Service {
 /// Record's type turns that Capability on.
 fn with_notes(
     application: &forge_records_app::Application,
-    mut response: RecordResponse,
+    record: Record,
 ) -> RpcResult<RecordResponse> {
-    let notes = application.record_notes(response.id).map_err(rpc_error)?;
-    let has = |capability: Capability| {
-        response
-            .capabilities
-            .iter()
-            .any(|name| name == capability.as_str())
-    };
-    if has(Capability::Findings) {
+    let notes = application.record_notes(record.id).map_err(rpc_error)?;
+    let findings = record.type_def.has(Capability::Findings);
+    let checks = record.type_def.has(Capability::Checks);
+    let mut response = RecordResponse::from(record);
+    if findings {
         response.open_findings = Some(notes.open_findings);
     }
-    if has(Capability::Checks) {
+    if checks {
         response.checks = Some(notes.checks);
     }
     Ok(response)

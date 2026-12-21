@@ -25,8 +25,8 @@ pub(crate) async fn request_open_record(
 #[must_use]
 pub(crate) fn render_record_opened(record: &RecordResponse) -> String {
     format!(
-        "Opened {} {} ({}, {}@{})",
-        record.record_type, record.id, record.status, record.scheme.name, record.scheme.version
+        "Opened {} {} ({}, {})",
+        record.record_type, record.id, record.status, record.scheme
     )
 }
 
@@ -435,13 +435,8 @@ pub(crate) fn render_findings(findings: &[forge_records_rpc::Finding]) -> String
 pub(crate) fn render_record(record: &RecordResponse) -> String {
     use std::fmt::Write as _;
     let mut text = format!(
-        "{} {} ({}, {}@{})\n\n{}",
-        record.record_type,
-        record.id,
-        record.status,
-        record.scheme.name,
-        record.scheme.version,
-        record.body
+        "{} {} ({}, {})\n\n{}",
+        record.record_type, record.id, record.status, record.scheme, record.body
     );
     render_completion(record, &mut text);
     for relationship in &record.relationships {

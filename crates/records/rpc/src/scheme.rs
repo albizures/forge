@@ -1,11 +1,7 @@
 //! The Board's Scheme Versions: registering a Scheme file's text, checking it, listing the
 //! versions and showing one (ADR-0018).
 use crate::SchemeVersionResponse;
-/// How `scheme list` and `scheme show` mark and time a version, shared with the CLI.
-pub use forge_records_app::{
-    scheme::SCHEME_NAME,
-    scheme_versions::{markers, minutes},
-};
+pub use forge_records_app::scheme::SCHEME_NAME;
 use forge_records_app::{
     scheme::{Problems, SchemeDefinition, SchemeVersionId},
     scheme_versions::{SchemeVersionListing, StoredSchemeVersion},
@@ -76,6 +72,16 @@ pub struct SchemeListingResponse {
     /// Records pinned to it that are not Done.
     pub open_records: u64,
 }
+impl SchemeListingResponse {
+    /// The version it lists.
+    #[must_use]
+    pub fn id(&self) -> SchemeVersionResponse {
+        SchemeVersionResponse {
+            name: self.name.clone(),
+            version: self.version,
+        }
+    }
+}
 impl From<SchemeVersionListing> for SchemeListingResponse {
     fn from(listed: SchemeVersionListing) -> Self {
         Self {
@@ -102,14 +108,24 @@ pub struct SchemeShowResponse {
     pub current: bool,
     /// The stored canonical definition, with every default written out.
     pub definition: SchemeDefinition,
-    /// The same as a Scheme file, after a header comment.
+    /// The same as a Scheme file.
     pub canonical: String,
     /// The registered text word for word; `null` for a built-in version.
     pub source: Option<String>,
 }
+impl SchemeShowResponse {
+    /// The version it shows.
+    #[must_use]
+    pub fn id(&self) -> SchemeVersionResponse {
+        SchemeVersionResponse {
+            name: self.name.clone(),
+            version: self.version,
+        }
+    }
+}
 impl From<StoredSchemeVersion> for SchemeShowResponse {
     fn from(stored: StoredSchemeVersion) -> Self {
-        let canonical = stored.canonical_toml();
+        let canonical = stored.definition.to_canonical_toml();
         let built_in = stored.built_in();
         Self {
             name: stored.id.name,

@@ -31,7 +31,7 @@ fn start_is_refused_only_for_a_started_record_an_unfinished_prerequisite_or_an_o
     // `parent-draft-open`, and the message names the Draft parent by its type.
     assert!(
         refused.contains(&format!(
-            "parent-draft-open: spec {spec} is a Draft type and still Open"
+            "parent-draft-open: spec {spec} is a Draft Type and still Open"
         )),
         "{refused}"
     );

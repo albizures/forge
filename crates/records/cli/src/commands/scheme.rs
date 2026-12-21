@@ -4,8 +4,8 @@
 use crate::{Caller, client::answer, failure::Failure};
 use clap::{Args, Subcommand};
 use forge_records_rpc::{
-    SCHEME_NAME, SchemeApiClient, SchemeListingResponse, SchemeShowRequest, SchemeTextRequest,
-    markers, minutes,
+    SCHEME_NAME, SchemeApiClient, SchemeListingResponse, SchemeShowRequest, SchemeShowResponse,
+    SchemeTextRequest, SchemeVersionResponse,
 };
 use std::path::PathBuf;
 
@@ -36,7 +36,7 @@ enum SchemeCommand {
     Show {
         /// The version, such as default@1; the Current Scheme Version if left out.
         #[arg(value_name = "default@N", value_parser = parse_version)]
-        version: Option<(String, u32)>,
+        version: Option<SchemeVersionResponse>,
         /// Print the registered file word for word instead.
         #[arg(long)]
         source: bool,
@@ -44,10 +44,15 @@ enum SchemeCommand {
 }
 
 /// `default@3` as its name and number.
-fn parse_version(text: &str) -> Result<(String, u32), String> {
+fn parse_version(text: &str) -> Result<SchemeVersionResponse, String> {
     text.split_once('@')
-        .and_then(|(name, number)| Some((name.to_owned(), number.parse().ok()?)))
-        .filter(|(name, number)| !name.is_empty() && *number >= 1)
+        .and_then(|(name, number)| {
+            Some(SchemeVersionResponse {
+                name: name.to_owned(),
+                version: number.parse().ok()?,
+            })
+        })
+        .filter(|id| !id.name.is_empty() && id.version >= 1)
         .ok_or_else(|| format!("`{text}` is not a Scheme Version such as default@1"))
 }
 
@@ -57,16 +62,12 @@ pub(super) async fn run(args: SchemeArgs, caller: &mut Caller<'_>) -> Result<(),
         SchemeCommand::Register { path } => {
             let text = read(caller, &path)?;
             let registered = answer(client.register(SchemeTextRequest { text })).await?;
-            caller.show(&registered, || {
-                format!("Registered {}@{}", registered.name, registered.version)
-            })
+            caller.show(&registered, || format!("Registered {registered}"))
         }
         SchemeCommand::Check { path } => {
             let text = read(caller, &path)?;
             let checked = answer(client.check(SchemeTextRequest { text })).await?;
-            caller.show(&checked, || {
-                format!("Would register {}@{}", checked.name, checked.version)
-            })
+            caller.show(&checked, || format!("Would register {checked}"))
         }
         SchemeCommand::List => {
             let list = answer(SchemeApiClient::list(&client)).await?;
@@ -80,7 +81,7 @@ pub(super) async fn run(args: SchemeArgs, caller: &mut Caller<'_>) -> Result<(),
         }
         SchemeCommand::Show { version, source } => {
             let (name, version) = match version {
-                Some((name, number)) => (name, Some(number)),
+                Some(id) => (id.name, Some(id.version)),
                 None => (SCHEME_NAME.to_owned(), None),
             };
             let shown = answer(SchemeApiClient::show(
@@ -89,22 +90,22 @@ pub(super) async fn run(args: SchemeArgs, caller: &mut Caller<'_>) -> Result<(),
             ))
             .await?;
             if source && shown.source.is_none() {
+                let id = shown.id();
                 return Err(Failure::refused(
                     "no-source",
                     format!(
-                        "{}@{} is built in and was never registered from a file; `forge-records scheme show {}@{}` prints it as one",
-                        shown.name, shown.version, shown.name, shown.version
+                        "{id} is built in and was never registered from a file; `forge-records scheme show {id}` prints it as one"
                     ),
                 ));
             }
             // A Scheme file is printed as it is: the registered text word for word, or the
-            // canonical file, which ends its last line itself.
+            // canonical file after its header, which ends its last line itself.
             let text = if source {
-                shown.source.as_deref().unwrap_or_default()
+                shown.source.clone().unwrap_or_default()
             } else {
-                &shown.canonical
+                format!("# {}\n{}", header(&shown), shown.canonical)
             };
-            caller.show_text(&shown, text)
+            caller.show_text(&shown, &text)
         }
     }
 }
@@ -120,12 +121,39 @@ fn read(caller: &Caller<'_>, path: &std::path::Path) -> Result<String, Failure> 
     })
 }
 
+/// `default@2, registered 2026-12-22T14:30Z, current`: the comment `show` prints first.
+fn header(shown: &SchemeShowResponse) -> String {
+    let mut header = format!(
+        "{}, registered {}",
+        shown.id(),
+        minutes(&shown.registered_at)
+    );
+    for marker in markers(shown.built_in, shown.current) {
+        header.push_str(", ");
+        header.push_str(marker);
+    }
+    header
+}
+
+/// `built-in` and `current`, those that hold.
+fn markers(built_in: bool, current: bool) -> Vec<&'static str> {
+    [(built_in, "built-in"), (current, "current")]
+        .into_iter()
+        .filter_map(|(holds, marker)| holds.then_some(marker))
+        .collect()
+}
+
+/// A stored registration time to the minute: `2026-12-22T14:30Z`.
+fn minutes(registered_at: &str) -> String {
+    match registered_at.get(..16) {
+        Some(minute) if registered_at.ends_with('Z') => format!("{minute}Z"),
+        _ => registered_at.to_owned(),
+    }
+}
+
 /// `default@2  2026-12-22T14:30Z  current  7 open Records`.
 fn line(listed: &SchemeListingResponse) -> String {
-    let mut fields = vec![
-        format!("{}@{}", listed.name, listed.version),
-        minutes(&listed.registered_at),
-    ];
+    let mut fields = vec![listed.id().to_string(), minutes(&listed.registered_at)];
     let markers = markers(listed.built_in, listed.current);
     if !markers.is_empty() {
         fields.push(markers.join(", "));

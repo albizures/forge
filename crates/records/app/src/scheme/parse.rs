@@ -112,7 +112,7 @@ impl ReadKind {
         let named = self
             .pairs
             .iter()
-            .any(|(_, from, _)| from.as_ref().is_some_and(|from| from.matches(name)));
+            .any(|(_, from, _)| from.as_ref().is_some_and(|from| from.matches_name(name)));
         let open = !self.pairs_readable || self.pairs.iter().any(|(_, from, _)| from.is_none());
         match self.behaviour {
             Some(Behaviour::Tree) if named => Some(true),

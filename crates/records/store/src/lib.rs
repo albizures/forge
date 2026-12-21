@@ -24,7 +24,7 @@ mod lifecycle;
 mod projects;
 mod schemes;
 
-use schemes::{Schemes, check_no_parent_needed, check_project_count};
+use schemes::Schemes;
 
 pub use database::{
     BACKUPS, DAMAGED, MIGRATION_FAILED, MISSING, NOT_A_DATABASE, NOT_RECORDS, REFUSED, SCHEMA,
@@ -148,59 +148,40 @@ impl RecordRepository for SqliteStore {
 
     fn open_record(&self, record: &NewRecord) -> Result<Record, RegistrationError> {
         self.immediate_writer(|transaction| {
-            let (current, current_definition) = self.schemes.current(transaction)?;
+            let current = self.schemes.current(transaction)?;
             let parent = match &record.parent {
                 Some(asked) => {
                     let parent = load_record(transaction, &self.schemes, asked.id)?;
-                    if parent.status == RecordStatus::Done {
-                        return Err(RegistrationError::new(
-                            "parent-done",
-                            format!(
-                                "Record {} is Done; a Done Record never gains a child",
-                                parent.id
-                            ),
-                        ));
-                    }
-                    let parent_definition = self.schemes.definition(transaction, &parent.scheme)?;
-                    let pin = opening::pin_child(
-                        (&current, &current_definition),
-                        &parent,
-                        &parent_definition,
-                        &record.record_type,
-                        asked.kind.as_deref(),
-                    )?;
-                    Some((parent, pin))
+                    let version = self.schemes.version(transaction, &parent.scheme)?;
+                    Some((parent, version))
                 }
                 None => None,
             };
-            let (version, declared) = if let Some((_, pin)) = &parent {
-                (pin.version.clone(), pin.declared.clone())
-            } else {
-                let declared =
-                    opening::declared_type(&current, &current_definition, &record.record_type)?;
-                check_no_parent_needed(&record.record_type, &current, &declared)?;
-                (current, declared)
-            };
-            if let Some(asked) = &record.project_scope {
-                validate_projects(transaction, asked)?;
+            let mut unregistered = None;
+            for project in record.project_scope.iter().flatten() {
+                if !projects::exists(transaction, project)? {
+                    unregistered = Some(project);
+                    break;
+                }
             }
-            let project_scope = opening::project_scope(
-                parent.as_ref().map(|(parent, _)| parent),
-                record.project_scope.as_deref(),
+            let opening = opening::decide(
+                record,
+                &current,
+                parent.as_ref().map(|(parent, version)| (parent, version)),
+                unregistered,
             )?;
-            check_project_count(
+            let id = insert_record(
+                transaction,
                 &record.record_type,
-                &version,
-                &declared,
-                project_scope.len(),
+                &opening.version,
+                &record.body,
             )?;
-            let id = insert_record(transaction, &record.record_type, &version, &record.body)?;
-            for project in &project_scope {
+            for project in &opening.project_scope {
                 projects::add_to_scope(transaction, id, project)?;
             }
             insert_update(transaction, id, RecordUpdateKind::Created)?;
-            if let Some((parent, pin)) = &parent {
-                link_to_parent(transaction, id, parent.id, &pin.kind)?;
+            if let Some((parent, kind)) = &opening.parent {
+                link_to_parent(transaction, id, *parent, kind.as_str())?;
             }
             load_record(transaction, &self.schemes, id)
         })
@@ -431,14 +412,14 @@ impl RecordRepository for SqliteStore {
         &self,
         definition: &forge_records_app::scheme::SchemeDefinition,
         source: &str,
-        commit: bool,
+        registration: forge_records_app::scheme_versions::Registration,
     ) -> Result<forge_records_app::scheme::SchemeVersionId, RegistrationError> {
         let mut connection = self.lock()?;
         let transaction = connection
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .map_err(storage_error)?;
         let id = self.schemes.register(&transaction, definition, source)?;
-        if commit {
+        if registration == forge_records_app::scheme_versions::Registration::Commit {
             transaction.commit().map_err(storage_error)?;
         }
         // Without a commit, dropping the transaction rolls it back.
@@ -534,9 +515,10 @@ impl SqliteStore {
     ) -> Result<(Record, Record, Behaviour), RegistrationError> {
         let from = load_record(connection, &self.schemes, from_id)?;
         let to = load_record(connection, &self.schemes, to_id)?;
-        let version = relationships::deciding_version(&from, &to);
-        let definition = self.schemes.definition(connection, version)?;
-        let behaviour = relationships::judge(&definition, version, kind, &from, &to, change)?;
+        let version = self
+            .schemes
+            .version(connection, relationships::deciding_version(&from, &to))?;
+        let behaviour = relationships::judge(&version, kind, &from, &to, change)?;
         Ok((from, to, behaviour))
     }
 }
@@ -896,16 +878,6 @@ fn record_or_transition_error(
     }
 }
 
-fn validate_projects(
-    connection: &Connection,
-    project_scope: &[ProjectId],
-) -> Result<(), RegistrationError> {
-    for project in project_scope {
-        projects::get(connection, project)?;
-    }
-    Ok(())
-}
-
 /// Links a new child to its parent through the `tree` Kind `kind`, with an Update on each.
 fn link_to_parent(
     connection: &Connection,
@@ -1025,7 +997,7 @@ fn load_record(
         .map_err(|_| RegistrationError::new("storage", "stored Record has an invalid type"))?;
     let type_def = schemes
         .definition(connection, &scheme)?
-        .record_type(record_type.as_str())
+        .record_type(&record_type)
         .cloned()
         .ok_or_else(|| {
             RegistrationError::new(

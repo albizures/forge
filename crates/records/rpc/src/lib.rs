@@ -467,6 +467,13 @@ pub struct SchemeVersionResponse {
     pub name: String,
     pub version: u32,
 }
+
+/// `default@1`.
+impl std::fmt::Display for SchemeVersionResponse {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}@{}", self.name, self.version)
+    }
+}
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecordResponse {

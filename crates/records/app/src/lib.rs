@@ -10,7 +10,7 @@ pub mod scheme;
 pub mod scheme_versions;
 pub use ids::ProjectId;
 mod projects;
-pub use projects::{Project, ProjectAdded, ProjectRepository};
+pub use projects::{Project, ProjectAdded, ProjectRepository, project_not_found};
 pub mod opening;
 mod record_planning;
 pub use record_planning::{DraftParent, Readiness, RecordReadiness};
@@ -43,6 +43,11 @@ impl RecordRelationshipKind {
                 format!("{name:?} is no Kind name; a Kind name is lowercase kebab-case"),
             ))
         }
+    }
+
+    /// A Kind a Scheme Version declares, whose name the Scheme file's parse already checked.
+    pub(crate) fn declared(name: &str) -> Self {
+        Self(name.to_owned())
     }
 
     /// The name stored, sent and shown.
@@ -176,15 +181,10 @@ impl Record {
         if self.type_def.has(capability) {
             return Ok(());
         }
-        let name = match capability {
-            scheme::Capability::Checks => "Checks",
-            scheme::Capability::Findings => "Findings",
-            scheme::Capability::Checkout => "Checkout",
-        };
         Err(RegistrationError::new(
             "capability-not-enabled",
             format!(
-                "a {} on {} has no {name}, so Record {} takes none",
+                "a {} on {} has no {capability}, so Record {} takes none",
                 self.record_type, self.scheme, self.id
             ),
         ))
@@ -208,7 +208,7 @@ pub struct NewRecord {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NewParent {
     pub id: u64,
-    pub kind: Option<String>,
+    pub kind: Option<RecordRelationshipKind>,
 }
 
 /// Which Records a listing keeps, by their Project Scope.
@@ -418,8 +418,7 @@ pub trait RecordRepository: ProjectRepository {
     }
 
     /// Opens a Record of any type in one IMMEDIATE transaction that reads the Current Scheme
-    /// Version and pins the Record to it, or, under a parent, to the version that decides the link
-    /// (see [`opening::pin_child`]).
+    /// Version and the parent, and writes what [`opening::decide`] answers.
     ///
     /// # Errors
     ///
@@ -560,8 +559,9 @@ pub trait RecordRepository: ProjectRepository {
     ) -> Result<(), RegistrationError>;
 
     /// Registers `definition` as the next Scheme Version, in one transaction that reads the
-    /// earlier versions and checks that the definition follows them. With `commit` false it
-    /// rolls back: the version it would have become is the answer.
+    /// earlier versions and checks that the definition follows them. With
+    /// [`scheme_versions::Registration::CheckOnly`] it rolls back: the version it would have
+    /// become is the answer.
     ///
     /// # Errors
     ///
@@ -570,7 +570,7 @@ pub trait RecordRepository: ProjectRepository {
         &self,
         _definition: &scheme::SchemeDefinition,
         _source: &str,
-        _commit: bool,
+        _registration: scheme_versions::Registration,
     ) -> Result<scheme::SchemeVersionId, RegistrationError> {
         Err(RegistrationError::new(
             "unsupported",
@@ -899,7 +899,7 @@ mod tests {
     /// A `default@1` type as that version declares it.
     fn declared(name: &str) -> scheme::RecordTypeDef {
         scheme::SchemeDefinition::default_1()
-            .record_type(name)
+            .record_type(&named(name))
             .cloned()
             .unwrap()
     }
@@ -985,8 +985,7 @@ mod tests {
             };
             let (from, to) = (position(from_id)?, position(to_id)?);
             let behaviour = relationships::judge(
-                &scheme::SchemeDefinition::default_1(),
-                &scheme::SchemeVersionId::default_1(),
+                &scheme::SchemeVersion::default_1(),
                 kind,
                 &records[from],
                 &records[to],
@@ -997,38 +996,27 @@ mod tests {
     }
     impl ProjectRepository for Repository {}
     impl RecordRepository for Repository {
-        // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): one open
-        // for every type, deciding the parent link and scope by the rules of `opening`.
+        // Changed: one open for every type, decided by `opening::decide` as the store decides it.
         fn open_record(&self, record: &NewRecord) -> Result<Record, RegistrationError> {
-            let definition = scheme::SchemeDefinition::default_1();
-            let version = scheme::SchemeVersionId::default_1();
+            let version = scheme::SchemeVersion::default_1();
             let parent = record
                 .parent
                 .as_ref()
                 .map(|parent| self.show_record(parent.id))
                 .transpose()?;
-            let kind = match (&record.parent, &parent) {
-                (Some(asked), Some(parent)) => Some(
-                    opening::pin_child(
-                        (&version, &definition),
-                        parent,
-                        &definition,
-                        &record.record_type,
-                        asked.kind.as_deref(),
-                    )?
-                    .kind,
-                ),
-                _ => None,
-            };
-            let project_scope =
-                opening::project_scope(parent.as_ref(), record.project_scope.as_deref())?;
+            let opening = opening::decide(
+                record,
+                &version,
+                parent.as_ref().map(|p| (p, &version)),
+                None,
+            )?;
             let mut records = self.records.lock().unwrap();
             let id = (records.len() + 1) as u64;
-            let relationships: Vec<RecordRelationship> = parent
-                .iter()
-                .zip(kind)
+            let relationships: Vec<RecordRelationship> = opening
+                .parent
+                .into_iter()
                 .map(|(parent, kind)| {
-                    RecordRelationship::new(link(&kind), scheme::Behaviour::Tree, id, parent.id)
+                    RecordRelationship::new(kind, scheme::Behaviour::Tree, id, parent)
                 })
                 .collect();
             for relationship in &relationships {
@@ -1042,10 +1030,10 @@ mod tests {
             let opened = Record {
                 id,
                 record_type: record.record_type.clone(),
-                type_def: declared(record.record_type.as_str()),
-                scheme: version,
+                type_def: opening.declared,
+                scheme: opening.version,
                 body: record.body.clone(),
-                project_scope,
+                project_scope: opening.project_scope,
                 status: RecordStatus::Open,
                 completion_resolution: None,
                 relationships,

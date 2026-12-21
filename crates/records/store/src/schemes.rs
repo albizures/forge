@@ -8,10 +8,8 @@ use std::{
 
 use forge_records_app::{
     RecordType, RegistrationError,
-    scheme::{
-        ProblemWord, ProjectCount, RecordTypeDef, SCHEME_NAME, SchemeDefinition, SchemeVersionId,
-    },
-    scheme_versions::{self, SchemeVersionListing, StoredSchemeVersion},
+    scheme::{SCHEME_NAME, SchemeDefinition, SchemeVersion, SchemeVersionId},
+    scheme_versions::{SchemeVersionListing, StoredSchemeVersion},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -52,24 +50,32 @@ impl Schemes {
         Ok(definition)
     }
 
-    /// The Current Scheme Version, read now, and its definition.
+    /// A registered Scheme Version with its definition.
+    pub(crate) fn version(
+        &self,
+        connection: &Connection,
+        id: &SchemeVersionId,
+    ) -> Result<SchemeVersion, RegistrationError> {
+        Ok(SchemeVersion {
+            id: id.clone(),
+            definition: self.definition(connection, id)?,
+        })
+    }
+
+    /// The Current Scheme Version, read now.
     pub(crate) fn current(
         &self,
         connection: &Connection,
-    ) -> Result<(SchemeVersionId, Arc<SchemeDefinition>), RegistrationError> {
-        let version: u32 = connection
-            .query_row(
-                "SELECT max(version) FROM scheme_versions WHERE name = ?1",
-                [SCHEME_NAME],
-                |row| row.get(0),
-            )
-            .map_err(storage_error)?;
-        let id = SchemeVersionId {
-            name: SCHEME_NAME.into(),
-            version,
-        };
-        let definition = self.definition(connection, &id)?;
-        Ok((id, definition))
+    ) -> Result<SchemeVersion, RegistrationError> {
+        let version = latest(connection, SCHEME_NAME)?
+            .ok_or_else(|| RegistrationError::new("storage", "this Board has no Scheme Version"))?;
+        self.version(
+            connection,
+            &SchemeVersionId {
+                name: SCHEME_NAME.into(),
+                version,
+            },
+        )
     }
 
     /// Whether any Scheme Version on the Board declares `record_type`.
@@ -93,7 +99,7 @@ impl Schemes {
         for id in versions {
             if self
                 .definition(connection, &id)?
-                .record_type(record_type.as_str())
+                .record_type(record_type)
                 .is_some()
             {
                 return Ok(true);
@@ -131,16 +137,7 @@ impl Schemes {
             };
             earlier.push(SchemeDefinition::clone(&*self.definition(connection, &id)?));
         }
-        let problems = definition.check_follows(&earlier);
-        if let Some(unchanged) = problems
-            .iter()
-            .find(|problem| problem.word == ProblemWord::SchemeUnchanged)
-        {
-            return Err(scheme_versions::unchanged(&unchanged.message));
-        }
-        if !problems.is_empty() {
-            return Err(scheme_versions::refused(problems));
-        }
+        definition.check_follows(&earlier)?;
         let id = SchemeVersionId {
             name: name.to_owned(),
             version: count + 1,
@@ -167,25 +164,19 @@ impl Schemes {
         name: &str,
         version: Option<u32>,
     ) -> Result<StoredSchemeVersion, RegistrationError> {
-        let current: Option<u32> = connection
-            .query_row(
-                "SELECT max(version) FROM scheme_versions WHERE name = ?1",
-                [name],
-                |row| row.get(0),
-            )
-            .map_err(storage_error)?;
-        let unknown = || {
+        let current = latest(connection, name)?;
+        let unknown = || -> Result<StoredSchemeVersion, RegistrationError> {
             let asked = version.map_or_else(|| name.to_owned(), |v| format!("{name}@{v}"));
-            RegistrationError::new(
+            Err(RegistrationError::new(
                 "unknown-scheme-version",
                 format!(
                     "this Board has no Scheme Version {asked}; its versions are {}",
-                    registered(connection).unwrap_or_default().join(", ")
+                    registered(connection)?.join(", ")
                 ),
-            )
+            ))
         };
         let Some(current) = current else {
-            return Err(unknown());
+            return unknown();
         };
         let version = version.unwrap_or(current);
         let Some((registered_at, source)) = connection
@@ -197,7 +188,7 @@ impl Schemes {
             .optional()
             .map_err(storage_error)?
         else {
-            return Err(unknown());
+            return unknown();
         };
         let id = SchemeVersionId {
             name: name.to_owned(),
@@ -260,55 +251,23 @@ pub(crate) fn listing(
         .map_err(storage_error)
 }
 
+/// The latest version number of the Scheme `name`, if it has any.
+fn latest(connection: &Connection, name: &str) -> Result<Option<u32>, RegistrationError> {
+    connection
+        .query_row(
+            "SELECT max(version) FROM scheme_versions WHERE name = ?1",
+            [name],
+            |row| row.get(0),
+        )
+        .map_err(storage_error)
+}
+
 /// The registered versions as `default@1`, oldest first.
 fn registered(connection: &Connection) -> Result<Vec<String>, RegistrationError> {
     Ok(listing(connection)?
         .into_iter()
         .map(|listed| listed.id.to_string())
         .collect())
-}
-
-/// Refuses a Project Scope of the wrong size for its type's Project Count.
-///
-/// # Errors
-///
-/// `project-count`, naming the type and the deciding version.
-pub(crate) fn check_project_count(
-    record_type: &RecordType,
-    version: &SchemeVersionId,
-    declared: &RecordTypeDef,
-    projects: usize,
-) -> Result<(), RegistrationError> {
-    let takes = match declared.projects() {
-        ProjectCount::Any => return Ok(()),
-        ProjectCount::One if projects == 1 => return Ok(()),
-        ProjectCount::AtMostOne if projects <= 1 => return Ok(()),
-        ProjectCount::One => "exactly one Project",
-        ProjectCount::AtMostOne => "at most one Project",
-    };
-    Err(RegistrationError::new(
-        "project-count",
-        format!("a {record_type} on {version} takes {takes}; name it with --project"),
-    ))
-}
-
-/// Refuses opening a Parent Required type without a parent.
-///
-/// # Errors
-///
-/// `parent-required`, naming the type and the deciding version.
-pub(crate) fn check_no_parent_needed(
-    record_type: &RecordType,
-    version: &SchemeVersionId,
-    declared: &RecordTypeDef,
-) -> Result<(), RegistrationError> {
-    if declared.parent_required() {
-        return Err(RegistrationError::new(
-            "parent-required",
-            format!("a {record_type} on {version} opens only with --under"),
-        ));
-    }
-    Ok(())
 }
 
 // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type opens
@@ -324,6 +283,7 @@ mod tests {
         checks::{NewCheck, Verdict},
         findings::FindingNote,
         scheme::{Capability, parse},
+        scheme_versions::Registration,
     };
 
     /// `default@2`: a Task that takes Checks only and exactly one Project, and new types.
@@ -371,7 +331,7 @@ pairs = [{ from = "bug", to = "epic" }, { from = "step", to = "epic" }]
     /// Registers `text` as the next version, as `scheme register` does.
     fn register(store: &SqliteStore, text: &str) {
         store
-            .register_scheme(&parse(text).unwrap(), text, true)
+            .register_scheme(&parse(text).unwrap(), text, Registration::Commit)
             .unwrap();
     }
 
@@ -559,7 +519,7 @@ pairs = [{ from = "bug", to = "epic" }, { from = "step", to = "epic" }]
         assert_eq!(
             refused.message,
             format!(
-                "epic {} is a Draft type and still Open; start it first",
+                "epic {} is a Draft Type and still Open; start it first",
                 epic.id
             )
         );
@@ -586,17 +546,17 @@ pairs = [{ from = "bug", to = "epic" }, { from = "step", to = "epic" }]
         let store = store();
         let connection = store.connection.lock().unwrap();
         let schemes = Schemes::default();
-        let (first, definition) = schemes.current(&connection).unwrap();
-        let (_, again) = schemes.current(&connection).unwrap();
-        assert!(Arc::ptr_eq(&definition, &again));
+        let first = schemes.current(&connection).unwrap();
+        let again = schemes.current(&connection).unwrap();
+        assert!(Arc::ptr_eq(&first.definition, &again.definition));
         drop(connection);
         register(&store, DEFAULT_2);
         let connection = store.connection.lock().unwrap();
-        let (second, _) = schemes.current(&connection).unwrap();
-        assert_eq!((first.version, second.version), (1, 2));
+        let second = schemes.current(&connection).unwrap();
+        assert_eq!((first.id.version, second.id.version), (1, 2));
         assert!(Arc::ptr_eq(
-            &definition,
-            &schemes.definition(&connection, &first).unwrap()
+            &first.definition,
+            &schemes.definition(&connection, &first.id).unwrap()
         ));
     }
 }

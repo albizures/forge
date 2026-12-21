@@ -1,9 +1,20 @@
 //! The Record Scheme module, driven through its public interface: parsing Scheme files,
 //! checking a new version against the earlier ones, writing canonical forms and querying.
-use forge_records_app::scheme::{
-    Behaviour, Capability, DEFAULT_1_JSON, DEFAULT_1_TOML, PairScope, ProjectCount, ReadyGroup,
-    SchemeDefinition, parse,
+use forge_records_app::{
+    RecordRelationshipKind, RecordType,
+    scheme::{
+        Behaviour, Capability, DEFAULT_1_JSON, DEFAULT_1_TOML, PairScope, ProjectCount, ReadyGroup,
+        SchemeDefinition, parse,
+    },
 };
+
+fn named(name: &str) -> RecordType {
+    RecordType::new(name).unwrap()
+}
+
+fn kind(name: &str) -> RecordRelationshipKind {
+    RecordRelationshipKind::new(name).unwrap()
+}
 
 /// The (word, location) of every problem `text` has, in order.
 fn problems(text: &str) -> Vec<(String, String)> {
@@ -22,13 +33,13 @@ fn one(word: &str, location: &str) -> Vec<(String, String)> {
 fn a_bare_type_takes_every_default() {
     let scheme = parse("scheme = \"default\"\n[types.bug]\n").unwrap();
     assert_eq!(scheme.name(), "default");
-    let bug = scheme.record_type("bug").unwrap();
+    let bug = scheme.record_type(&named("bug")).unwrap();
     assert!(bug.capabilities().is_empty());
     assert_eq!(bug.projects(), ProjectCount::Any);
     assert_eq!(bug.ready(), ReadyGroup::Work);
     assert!(!bug.draft());
     assert!(!bug.parent_required());
-    assert!(scheme.record_type("task").is_none());
+    assert!(scheme.record_type(&named("task")).is_none());
 }
 
 #[test]
@@ -52,13 +63,13 @@ pairs = [{ from = "task", to = "spec" }]
 "#,
     )
     .unwrap();
-    let spec = scheme.record_type("spec").unwrap();
+    let spec = scheme.record_type(&named("spec")).unwrap();
     assert_eq!(spec.projects(), ProjectCount::One);
     assert_eq!(spec.ready(), ReadyGroup::Planning);
     assert!(spec.draft() && !spec.parent_required());
     assert!(spec.has(Capability::Checks) && spec.has(Capability::Findings));
     assert!(!spec.has(Capability::Checkout));
-    let task = scheme.record_type("task").unwrap();
+    let task = scheme.record_type(&named("task")).unwrap();
     assert_eq!(task.projects(), ProjectCount::AtMostOne);
     assert_eq!(task.ready(), ReadyGroup::Hitl);
     assert!(task.parent_required() && !task.draft());
@@ -138,7 +149,7 @@ pairs = [{ from = "bug", to = "bug", scope = "within" }]
 "#,
     )
     .unwrap();
-    let allowed = scheme.kinds_allowing("bug", "bug");
+    let allowed = scheme.kinds_allowing(&named("bug"), &named("bug"));
     let tree = allowed.iter().find(|k| k.name == "child-of").unwrap();
     assert!(tree.relink);
     let prerequisite = allowed.iter().find(|k| k.name == "waits-for").unwrap();
@@ -411,19 +422,20 @@ fn a_file_matching_the_current_version_is_unchanged() {
          behaviour = \"tree\"\n[types.bug]\nprojects = \"any\"\n",
     )
     .unwrap();
-    let problems: Vec<_> = same
+    let refused = same
         .check_follows(std::slice::from_ref(&first))
-        .iter()
-        .map(ToString::to_string)
-        .collect();
-    assert_eq!(problems, ["scheme-unchanged scheme matches default@1"]);
+        .unwrap_err();
+    assert_eq!(
+        (refused.code, refused.message.as_str()),
+        ("scheme-unchanged", "matches default@1")
+    );
 }
 
 #[test]
 fn an_older_versions_file_registers_again() {
     let first = parse(BUGS).unwrap();
     let second = parse(&BUGS.replace("[types.bug]", "[types.bug]\ndraft = true")).unwrap();
-    assert!(first.check_follows(&[first.clone(), second]).is_empty());
+    assert!(first.check_follows(&[first.clone(), second]).is_ok());
 }
 
 #[test]
@@ -431,11 +443,9 @@ fn a_kind_keeps_its_behaviour_across_every_earlier_version() {
     let first = parse(BUGS).unwrap();
     let second = parse("scheme = \"default\"\n[types.bug]\n").unwrap();
     let third = parse(&BUGS.replace("\"tree\"", "\"group\"")).unwrap();
-    let problems: Vec<_> = third
-        .check_follows(&[first, second])
-        .iter()
-        .map(ToString::to_string)
-        .collect();
+    let refused = third.check_follows(&[first, second]).unwrap_err();
+    assert_eq!(refused.code, "scheme-refused");
+    let problems: Vec<_> = refused.problems.iter().map(ToString::to_string).collect();
     assert_eq!(
         problems,
         [
@@ -463,14 +473,11 @@ pairs = [{ from = "*", to = "*" }]
 "#;
 
 #[test]
-fn the_canonical_toml_writes_every_default_after_a_header() {
-    let shown = parse(SMALL)
-        .unwrap()
-        .to_canonical_toml("default@2, registered 2026-12-20T10:14Z, current");
+fn the_canonical_toml_writes_every_default() {
+    let shown = parse(SMALL).unwrap().to_canonical_toml();
     assert_eq!(
         shown,
-        r#"# default@2, registered 2026-12-20T10:14Z, current
-scheme = "default"
+        r#"scheme = "default"
 
 [types.spec]
 capabilities = []
@@ -600,7 +607,7 @@ fn default_1_holds_todays_six_types() {
             false,
         ),
     ] {
-        let found = scheme.record_type(name).unwrap();
+        let found = scheme.record_type(&named(name)).unwrap();
         assert_eq!(found.projects(), projects, "{name}");
         assert_eq!(found.ready(), ready, "{name}");
         assert_eq!(found.draft(), draft, "{name}");
@@ -621,7 +628,7 @@ fn default_1_holds_todays_four_kinds() {
     );
     let allowed = |from: &str, to: &str| -> Vec<(String, Behaviour, bool, PairScope)> {
         scheme
-            .kinds_allowing(from, to)
+            .kinds_allowing(&named(from), &named(to))
             .into_iter()
             .map(|k| (k.name.to_owned(), k.behaviour, k.relink, k.scope))
             .collect()
@@ -681,10 +688,10 @@ fn default_1_holds_todays_four_kinds() {
     assert_eq!(allowed("wayfinder", "initiative"), [origin.clone(), group]);
     assert_eq!(allowed("initiative", "spec"), [origin]);
     assert_eq!(
-        scheme.kind("waits-for").unwrap().behaviour(),
+        scheme.kind(&kind("waits-for")).unwrap().behaviour(),
         Behaviour::Prerequisite
     );
-    assert!(scheme.kind("parent-child").is_none());
+    assert!(scheme.kind(&kind("parent-child")).is_none());
 }
 
 mod round_trip {
@@ -816,7 +823,7 @@ mod round_trip {
             let definition = parse(&text).unwrap_or_else(|problems| {
                 panic!("the generated file is valid: {problems:?}\n{text}")
             });
-            let shown = definition.to_canonical_toml("default@7, registered now, current");
+            let shown = definition.to_canonical_toml();
             prop_assert_eq!(parse(&shown).unwrap(), definition);
         }
     }

@@ -59,7 +59,7 @@ impl SqliteStore {
                 return Err(RegistrationError::new(
                     "parent-draft-open",
                     format!(
-                        "{} {} is a Draft type and still Open; start it first",
+                        "{} {} is a Draft Type and still Open; start it first",
                         parent.record_type, parent.id
                     ),
                 ));

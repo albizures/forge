@@ -39,36 +39,13 @@ impl StoredSchemeVersion {
     pub fn built_in(&self) -> bool {
         self.source.is_none()
     }
-
-    /// The canonical Scheme file, after a header line naming the version, when it was
-    /// registered, and whether it is built in or current.
-    #[must_use]
-    pub fn canonical_toml(&self) -> String {
-        let mut header = format!("{}, registered {}", self.id, minutes(&self.registered_at));
-        for marker in markers(self.built_in(), self.current) {
-            header.push_str(", ");
-            header.push_str(marker);
-        }
-        self.definition.to_canonical_toml(&header)
-    }
 }
 
-/// `built-in` and `current`, those that hold.
-#[must_use]
-pub fn markers(built_in: bool, current: bool) -> Vec<&'static str> {
-    [(built_in, "built-in"), (current, "current")]
-        .into_iter()
-        .filter_map(|(holds, marker)| holds.then_some(marker))
-        .collect()
-}
-
-/// A stored registration time to the minute: `2026-12-22T14:30Z`.
-#[must_use]
-pub fn minutes(registered_at: &str) -> String {
-    match registered_at.get(..16) {
-        Some(minute) if registered_at.ends_with('Z') => format!("{minute}Z"),
-        _ => registered_at.to_owned(),
-    }
+/// Whether a registration is kept, or only checked and rolled back.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Registration {
+    Commit,
+    CheckOnly,
 }
 
 /// The refusal of a Scheme file, carrying every Problem found.
@@ -83,26 +60,34 @@ pub fn refused(problems: Problems) -> RegistrationError {
     .with_problems(problems)
 }
 
-/// The refusal of a file whose definition matches the Current Scheme Version.
-#[must_use]
-pub fn unchanged(message: &str) -> RegistrationError {
-    RegistrationError::new("scheme-unchanged", message)
-}
-
 impl Application {
-    /// Registers a Scheme file's text as the next Scheme Version, or, with `commit` false, checks
-    /// it and says which version it would become.
+    /// Registers a Scheme file's text as the next Scheme Version.
     ///
     /// # Errors
     ///
     /// `scheme-refused` with every Problem, `scheme-unchanged`, or a storage error.
-    pub fn register_scheme(
+    pub fn register_scheme(&self, text: &str) -> Result<SchemeVersionId, RegistrationError> {
+        self.registration(text, Registration::Commit)
+    }
+
+    /// Runs every check [`Self::register_scheme`] runs, and says which version the text would
+    /// become, registering nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::register_scheme`].
+    pub fn check_scheme(&self, text: &str) -> Result<SchemeVersionId, RegistrationError> {
+        self.registration(text, Registration::CheckOnly)
+    }
+
+    fn registration(
         &self,
         text: &str,
-        commit: bool,
+        registration: Registration,
     ) -> Result<SchemeVersionId, RegistrationError> {
         let definition = scheme::parse(text).map_err(refused)?;
-        self.records.register_scheme(&definition, text, commit)
+        self.records
+            .register_scheme(&definition, text, registration)
     }
 
     /// Every registered Scheme Version, oldest first.

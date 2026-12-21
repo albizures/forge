@@ -6,10 +6,12 @@
 //!
 //! The Scheme only chooses from what Rust offers: the four [`Behaviour`]s and the closed settings
 //! here are fixed, and a Scheme never expresses a rule of its own.
+use crate::{RecordRelationshipKind, RecordType, RegistrationError, scheme_versions};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
+    sync::Arc,
 };
 
 mod parse;
@@ -49,6 +51,63 @@ impl SchemeVersionId {
 impl fmt::Display for SchemeVersionId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{}@{}", self.name, self.version)
+    }
+}
+
+/// A registered Scheme Version: its id and its definition, which the rules always read together.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SchemeVersion {
+    pub id: SchemeVersionId,
+    pub definition: Arc<SchemeDefinition>,
+}
+
+impl SchemeVersion {
+    /// `default@1`, which every Board has.
+    #[must_use]
+    pub fn default_1() -> Self {
+        Self {
+            id: SchemeVersionId::default_1(),
+            definition: Arc::new(SchemeDefinition::default_1()),
+        }
+    }
+
+    /// The type `record_type` as this version declares it.
+    ///
+    /// # Errors
+    ///
+    /// `unknown-record-type`, naming the version and its types.
+    pub fn record_type(
+        &self,
+        record_type: &RecordType,
+    ) -> Result<&RecordTypeDef, RegistrationError> {
+        self.definition.record_type(record_type).ok_or_else(|| {
+            RegistrationError::new(
+                "unknown-record-type",
+                format!(
+                    "{} has no type {record_type}; its types are {}",
+                    self.id,
+                    self.definition.type_names().collect::<Vec<_>>().join(", ")
+                ),
+            )
+        })
+    }
+
+    /// The Kind `kind` as this version declares it.
+    ///
+    /// # Errors
+    ///
+    /// `unknown-kind`, naming the version and its Kinds.
+    pub fn kind(&self, kind: &RecordRelationshipKind) -> Result<&KindDef, RegistrationError> {
+        self.definition.kind(kind).ok_or_else(|| {
+            RegistrationError::new(
+                "unknown-kind",
+                format!(
+                    "{} has no Kind {kind}; its Kinds are {}",
+                    self.id,
+                    self.definition.kind_names().collect::<Vec<_>>().join(", ")
+                ),
+            )
+        })
     }
 }
 
@@ -170,6 +229,16 @@ pub enum PairScope {
     Within,
 }
 
+/// One pair of any Kind, with the settings its Behaviour gives it: `relink` is false and `scope`
+/// is `any` where the Behaviour has no such setting.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PairSettings<'a> {
+    pub from: &'a TypeRef,
+    pub to: &'a TypeRef,
+    pub relink: bool,
+    pub scope: PairScope,
+}
+
 /// A Kind that allows one (from, to) pair, with the pair settings that apply to it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AllowedKind<'a> {
@@ -209,7 +278,6 @@ pub enum ProblemWord {
     KindBehaviourChanged,
     SecondPrerequisiteKind,
     ParentRequiredWithoutTree,
-    SchemeUnchanged,
 }
 
 impl SchemeDefinition {
@@ -247,31 +315,32 @@ impl SchemeDefinition {
     }
 
     /// The canonical Scheme file shown for a Scheme Version: every default written out, types and
-    /// Kinds in name order, pairs sorted, after `header` as a comment. Parsing it gives this
-    /// definition back.
+    /// Kinds in name order, pairs sorted. Parsing it gives this definition back.
     #[must_use]
-    pub fn to_canonical_toml(&self, header: &str) -> String {
-        write::toml(self, header)
+    pub fn to_canonical_toml(&self) -> String {
+        write::toml(self)
     }
 
-    /// The Problems that refuse registering this definition after `earlier`, every registered
-    /// version of the same Scheme oldest first, so that `earlier[i]` is version `i + 1`.
+    /// Checks that this definition may be registered after `earlier`, every registered version of
+    /// the same Scheme oldest first, so that `earlier[i]` is version `i + 1`.
     ///
     /// A Kind name keeps its Behaviour across every earlier version. Only the last one, the
     /// Current Scheme Version, is compared whole, so an older version's file registers again.
-    #[must_use]
-    pub fn check_follows(&self, earlier: &[SchemeDefinition]) -> Problems {
-        let mut problems = Vec::new();
+    ///
+    /// # Errors
+    ///
+    /// `scheme-unchanged` when it matches the Current Scheme Version, or `scheme-refused` with
+    /// every Kind that changed its Behaviour.
+    pub fn check_follows(&self, earlier: &[SchemeDefinition]) -> Result<(), RegistrationError> {
         if let Some(current) = earlier.last()
             && current == self
         {
-            problems.push(Problem {
-                word: ProblemWord::SchemeUnchanged,
-                location: "scheme".to_owned(),
-                message: format!("matches {}@{}", self.scheme, earlier.len()),
-            });
-            return Problems(problems);
+            return Err(RegistrationError::new(
+                "scheme-unchanged",
+                format!("matches {}@{}", self.scheme, earlier.len()),
+            ));
         }
+        let mut problems = Vec::new();
         for (name, kind) in &self.kinds {
             let found = earlier.iter().enumerate().find_map(|(index, version)| {
                 let before = version.kinds.get(name)?.behaviour();
@@ -289,7 +358,11 @@ impl SchemeDefinition {
                 });
             }
         }
-        Problems(problems)
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(scheme_versions::refused(Problems(problems)))
+        }
     }
 
     /// The Scheme's name.
@@ -298,10 +371,10 @@ impl SchemeDefinition {
         &self.scheme
     }
 
-    /// The Record Type named `name`, if this version declares it.
+    /// The Record Type `record_type`, if this version declares it.
     #[must_use]
-    pub fn record_type(&self, name: &str) -> Option<&RecordTypeDef> {
-        self.types.get(name)
+    pub fn record_type(&self, record_type: &RecordType) -> Option<&RecordTypeDef> {
+        self.types.get(record_type.as_str())
     }
 
     /// Every declared Record Type name, in name order.
@@ -309,10 +382,10 @@ impl SchemeDefinition {
         self.types.keys().map(String::as_str)
     }
 
-    /// The Kind named `name`, if this version declares it.
+    /// The Kind `kind`, if this version declares it.
     #[must_use]
-    pub fn kind(&self, name: &str) -> Option<&KindDef> {
-        self.kinds.get(name)
+    pub fn kind(&self, kind: &RecordRelationshipKind) -> Option<&KindDef> {
+        self.kinds.get(kind.as_str())
     }
 
     /// Every declared Kind name, in name order.
@@ -324,37 +397,20 @@ impl SchemeDefinition {
     /// order. When several pairs of one Kind match, it is `relink` if any is, and `within` if any
     /// is.
     #[must_use]
-    pub fn kinds_allowing(&self, from: &str, to: &str) -> Vec<AllowedKind<'_>> {
-        let matches =
-            |pair_from: &TypeRef, pair_to: &TypeRef| pair_from.matches(from) && pair_to.matches(to);
+    pub fn kinds_allowing(&self, from: &RecordType, to: &RecordType) -> Vec<AllowedKind<'_>> {
         self.kinds
             .iter()
             .filter_map(|(name, kind)| {
-                let (allowed, relink, scope) = match kind {
-                    KindDef::Tree { pairs } => {
-                        let mut found = pairs.iter().filter(|p| matches(&p.from, &p.to));
-                        let first = found.next()?;
-                        let relink = first.relink || found.any(|p| p.relink);
-                        (true, relink, PairScope::Any)
-                    }
-                    KindDef::Prerequisite { pairs } => {
-                        let scope = pairs
-                            .iter()
-                            .filter(|p| matches(&p.from, &p.to))
-                            .map(|p| p.scope)
-                            .max()?;
-                        (true, false, scope)
-                    }
-                    KindDef::Group { pairs } | KindDef::Origin { pairs } => (
-                        pairs.iter().any(|p| matches(&p.from, &p.to)),
-                        false,
-                        PairScope::Any,
-                    ),
-                };
-                allowed.then_some(AllowedKind {
+                let matching: Vec<PairSettings<'_>> = kind
+                    .pairs()
+                    .into_iter()
+                    .filter(|pair| pair.from.matches(from) && pair.to.matches(to))
+                    .collect();
+                let scope = matching.iter().map(|pair| pair.scope).max()?;
+                Some(AllowedKind {
                     name,
                     behaviour: kind.behaviour(),
-                    relink,
+                    relink: matching.iter().any(|pair| pair.relink),
                     scope,
                 })
             })
@@ -409,23 +465,50 @@ impl KindDef {
         }
     }
 
-    /// Every pair's (from, to), in canonical order.
+    /// Every pair with its settings, in canonical order.
     #[must_use]
-    pub fn endpoints(&self) -> Vec<(&TypeRef, &TypeRef)> {
+    pub fn pairs(&self) -> Vec<PairSettings<'_>> {
         match self {
-            Self::Tree { pairs } => pairs.iter().map(|p| (&p.from, &p.to)).collect(),
-            Self::Prerequisite { pairs } => pairs.iter().map(|p| (&p.from, &p.to)).collect(),
-            Self::Group { pairs } | Self::Origin { pairs } => {
-                pairs.iter().map(|p| (&p.from, &p.to)).collect()
-            }
+            Self::Tree { pairs } => pairs
+                .iter()
+                .map(|p| PairSettings {
+                    from: &p.from,
+                    to: &p.to,
+                    relink: p.relink,
+                    scope: PairScope::Any,
+                })
+                .collect(),
+            Self::Prerequisite { pairs } => pairs
+                .iter()
+                .map(|p| PairSettings {
+                    from: &p.from,
+                    to: &p.to,
+                    relink: false,
+                    scope: p.scope,
+                })
+                .collect(),
+            Self::Group { pairs } | Self::Origin { pairs } => pairs
+                .iter()
+                .map(|p| PairSettings {
+                    from: &p.from,
+                    to: &p.to,
+                    relink: false,
+                    scope: PairScope::Any,
+                })
+                .collect(),
         }
     }
 }
 
 impl TypeRef {
-    /// Whether a Record of type `name` fits this side of a pair.
+    /// Whether a Record of type `record_type` fits this side of a pair.
     #[must_use]
-    pub fn matches(&self, name: &str) -> bool {
+    pub fn matches(&self, record_type: &RecordType) -> bool {
+        self.matches_name(record_type.as_str())
+    }
+
+    /// Whether a type named `name` fits this side of a pair.
+    pub(crate) fn matches_name(&self, name: &str) -> bool {
         match self {
             Self::Any => true,
             Self::Named(own) => own == name,
@@ -495,6 +578,15 @@ impl Capability {
     }
 }
 
+/// The name as people read it: `Checks`, `Findings` or `Checkout`.
+impl fmt::Display for Capability {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = self.as_str();
+        let (first, rest) = name.split_at(1);
+        write!(formatter, "{}{rest}", first.to_ascii_uppercase())
+    }
+}
+
 impl ProjectCount {
     pub const ALL: [Self; 3] = [Self::Any, Self::AtMostOne, Self::One];
 
@@ -548,7 +640,6 @@ impl ProblemWord {
             Self::KindBehaviourChanged => "kind-behaviour-changed",
             Self::SecondPrerequisiteKind => "second-prerequisite-kind",
             Self::ParentRequiredWithoutTree => "parent-required-without-tree",
-            Self::SchemeUnchanged => "scheme-unchanged",
         }
     }
 }

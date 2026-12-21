@@ -1,13 +1,9 @@
 //! Writing the canonical Scheme file that `scheme show` prints.
-use super::{KindDef, SchemeDefinition, TypeRef};
+use super::{Behaviour, SchemeDefinition, TypeRef};
 use std::fmt::Write as _;
 
-pub(super) fn toml(scheme: &SchemeDefinition, header: &str) -> String {
+pub(super) fn toml(scheme: &SchemeDefinition) -> String {
     let mut text = String::new();
-    for line in header.lines() {
-        text.push_str(format!("# {line}").trim_end());
-        text.push('\n');
-    }
     // Writing to a String cannot fail.
     let _ = writeln!(text, "scheme = \"{}\"", scheme.scheme);
     for (name, definition) in &scheme.types {
@@ -33,21 +29,15 @@ pub(super) fn toml(scheme: &SchemeDefinition, header: &str) -> String {
             "\n[kinds.{name}]\nbehaviour = \"{}\"\npairs = [\n",
             kind.behaviour().as_str()
         );
-        let pairs: Vec<String> = match kind {
-            KindDef::Tree { pairs } => pairs
-                .iter()
-                .map(|p| format!("{}, relink = {}", ends(&p.from, &p.to), p.relink))
-                .collect(),
-            KindDef::Prerequisite { pairs } => pairs
-                .iter()
-                .map(|p| format!("{}, scope = \"{}\"", ends(&p.from, &p.to), p.scope.as_str()))
-                .collect(),
-            KindDef::Group { pairs } | KindDef::Origin { pairs } => {
-                pairs.iter().map(|p| ends(&p.from, &p.to)).collect()
-            }
-        };
-        for pair in pairs {
-            let _ = writeln!(text, "  {{ {pair} }},");
+        for pair in kind.pairs() {
+            let ends = ends(pair.from, pair.to);
+            let _ = match kind.behaviour() {
+                Behaviour::Tree => writeln!(text, "  {{ {ends}, relink = {} }},", pair.relink),
+                Behaviour::Prerequisite => {
+                    writeln!(text, "  {{ {ends}, scope = \"{}\" }},", pair.scope.as_str())
+                }
+                Behaviour::Group | Behaviour::Origin => writeln!(text, "  {{ {ends} }},"),
+            };
         }
         text.push_str("]\n");
     }

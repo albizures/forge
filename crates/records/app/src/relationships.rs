@@ -3,7 +3,7 @@
 //! other links (cycles, one parent, one group) are the store's, which can see them.
 use crate::{
     ProjectId, Record, RecordRelationshipKind, RecordStatus, RegistrationError,
-    scheme::{Behaviour, PairScope, SchemeDefinition, SchemeVersionId},
+    scheme::{Behaviour, PairScope, SchemeVersion, SchemeVersionId},
 };
 
 /// Whether a link is being added or removed.
@@ -24,8 +24,8 @@ pub fn deciding_version<'a>(from: &'a Record, to: &'a Record) -> &'a SchemeVersi
     }
 }
 
-/// Judges relating or unrelating `from` to `to` through `kind`, by `definition`, the deciding
-/// version `version`. Returns the Kind's Behaviour.
+/// Judges relating or unrelating `from` to `to` through `kind`, by `version`, the deciding
+/// version. Returns the Kind's Behaviour.
 ///
 /// # Errors
 ///
@@ -33,31 +33,23 @@ pub fn deciding_version<'a>(from: &'a Record, to: &'a Record) -> &'a SchemeVersi
 /// `relationship-cycle` for a link to itself, `parent-done`, `scope-mismatch`,
 /// `blocked-record-not-open` or `generated-record-not-open`.
 pub fn judge(
-    definition: &SchemeDefinition,
-    version: &SchemeVersionId,
+    version: &SchemeVersion,
     kind: &RecordRelationshipKind,
     from: &Record,
     to: &Record,
     change: LinkChange,
 ) -> Result<Behaviour, RegistrationError> {
-    if definition.kind(kind.as_str()).is_none() {
-        return Err(RegistrationError::new(
-            "unknown-kind",
-            format!(
-                "{version} has no Kind {kind}; its Kinds are {}",
-                definition.kind_names().collect::<Vec<_>>().join(", ")
-            ),
-        ));
-    }
-    let (from_type, to_type) = (from.record_type.as_str(), to.record_type.as_str());
-    let Some(allowed) = definition
+    version.kind(kind)?;
+    let (from_type, to_type) = (&from.record_type, &to.record_type);
+    let Some(allowed) = version
+        .definition
         .kinds_allowing(from_type, to_type)
         .into_iter()
         .find(|allowed| allowed.name == kind.as_str())
     else {
         return Err(RegistrationError::new(
             "pair-not-allowed",
-            format!("{version} does not allow {from_type} {kind} {to_type}"),
+            format!("{} does not allow {from_type} {kind} {to_type}", version.id),
         ));
     };
     if from.id == to.id {
@@ -72,17 +64,14 @@ pub fn judge(
             if !allowed.relink {
                 return Err(RegistrationError::new(
                     "link-at-open-only",
-                    format!("{version} links {from_type} {kind} {to_type} only at open"),
-                ));
-            }
-            if relating && to.status == RecordStatus::Done {
-                return Err(RegistrationError::new(
-                    "parent-done",
                     format!(
-                        "Record {} is Done; a Done Record never gains a child",
-                        to.id
+                        "{} links {from_type} {kind} {to_type} only at open",
+                        version.id
                     ),
                 ));
+            }
+            if relating {
+                refuse_done_parent(to)?;
             }
             if relating && !is_within(&from.project_scope, &to.project_scope) {
                 return Err(RegistrationError::new(
@@ -108,8 +97,8 @@ pub fn judge(
                 return Err(RegistrationError::new(
                     "scope-mismatch",
                     format!(
-                        "{version} links {from_type} {kind} {to_type} only within its Projects: Record {}'s Project Scope must be a subset of Record {}'s, and not empty when that is not",
-                        from.id, to.id
+                        "{} links {from_type} {kind} {to_type} only within its Projects: Record {}'s Project Scope must be a subset of Record {}'s, and not empty when that is not",
+                        version.id, from.id, to.id
                     ),
                 ));
             }
@@ -125,6 +114,24 @@ pub fn judge(
         }
     }
     Ok(allowed.behaviour)
+}
+
+/// Refuses a child for a Done `parent`, whether it opens under the parent or is related to it.
+///
+/// # Errors
+///
+/// `parent-done`.
+pub(crate) fn refuse_done_parent(parent: &Record) -> Result<(), RegistrationError> {
+    if parent.status == RecordStatus::Done {
+        return Err(RegistrationError::new(
+            "parent-done",
+            format!(
+                "Record {} is Done; a Done Record never gains a child",
+                parent.id
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// The subset rule: `inner` is a subset of `outer`, and empty only if `outer` is.

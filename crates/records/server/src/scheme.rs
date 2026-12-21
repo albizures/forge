@@ -9,14 +9,14 @@ use jsonrpsee::core::{RpcResult, async_trait};
 impl SchemeApiServer for Service {
     async fn register(&self, request: SchemeTextRequest) -> RpcResult<SchemeVersionResponse> {
         self.application
-            .register_scheme(&request.text, true)
+            .register_scheme(&request.text)
             .map(Into::into)
             .map_err(rpc_error)
     }
 
     async fn check(&self, request: SchemeTextRequest) -> RpcResult<SchemeVersionResponse> {
         self.application
-            .register_scheme(&request.text, false)
+            .check_scheme(&request.text)
             .map(Into::into)
             .map_err(rpc_error)
     }
