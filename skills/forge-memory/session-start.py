@@ -91,18 +91,22 @@ def linked_projects():
         here = json.loads(stdout)
         if "project" in here:
             return Folder([str(here["project"]["id"])])
-        workspace = here["workspace"]
-        if "source_repository" not in workspace:
-            why = f"{program} doesn't name the Source Repository; upgrade it"
-            folder = Folder([], why)
-        elif workspace["source_repository"] is None:
-            folder = Folder([])
-        else:
-            folder = Folder([str(workspace["source_repository"]["id"])])
+        projects, why = source_repository(program, here["workspace"])
     except (KeyError, TypeError, ValueError):
         raise Failure(f"{program}: gave an answer of unknown shape") from None
-    folder.others = [id for id in workspace_projects(program) if id not in folder.projects]
-    return folder
+    others = [project for project in workspace_projects(program) if project not in projects]
+    return Folder(projects, why, others)
+
+
+def source_repository(program, workspace):
+    """The Source Repository's Project, if any, and why none is named, if that needs saying."""
+    if not isinstance(workspace, dict):
+        raise TypeError("the workspace is no object")
+    if "source_repository" not in workspace:
+        return [], f"{program} doesn't name the Source Repository; upgrade it"
+    if workspace["source_repository"] is None:
+        return [], None
+    return [str(workspace["source_repository"]["id"])], None
 
 
 def workspace_projects(program):
@@ -133,7 +137,7 @@ def session_start(projects):
             folder = Folder([], why)
     program = "forge-memory"
     try:
-        code, stdout, stderr = run(program, "index", *(f"--project={id}" for id in folder.projects))
+        code, stdout, stderr = run(program, "index", *(f"--project={project}" for project in folder.projects))
         if code != 0:
             raise failure(program, code, stderr)
     except Failure as why:

@@ -1,6 +1,6 @@
 # Root sessions load the Source Repository's Project
 
-A session that starts at a Workspace Root, outside every Repository, loads the Memories that apply everywhere and those of the Project of the Workspace's Source Repository, the Repository that holds the files the Workspace's sessions share. It never loads every Project of the Workspace. The Index ends with a line naming the Workspace's other Projects and `forge-memory index --project <id>`, and the forge-memory skill tells agents to load a Project's Memories once they know their task involves it, and before their first change, build or command in it. Facts about the Workspace's own setup are recorded under the Source Repository's Project.
+A session that starts at a Workspace Root, outside every Repository, loads the Memories that apply everywhere and those of the Project of the Workspace's Source Repository, the Repository that holds the files the Workspace's sessions share. It never loads every Project of the Workspace. After the Index, a line names the Workspace's other Projects and `forge-memory index --project <id>`, and the forge-memory skill tells agents to load a Project's Memories once they know their task involves it, and before their first change, build or command in it. Facts about the Workspace's own setup are recorded under the Source Repository's Project.
 
 ## Context
 

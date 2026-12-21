@@ -15,7 +15,7 @@ forge-memory show 7 12
 
 ## Load a Project's Memories
 
-When your task involves a Project that your Index doesn't cover, load its Memories as soon as you know the Project, and in any case before your first change, build or command in its Repository or Managed Worktrees. Reading files to find out which Project is involved needs none. At a Workspace Root, the Index's last line names the other Projects:
+When your task involves a Project that your Index doesn't cover, load its Memories as soon as you know the Project, and in any case before your first change, build or command in its Repository or Managed Worktrees. Reading files to find out which Project is involved needs none. At a Workspace Root, a line after the Index names the other Projects:
 
 ```sh
 forge-memory index --project life-engine

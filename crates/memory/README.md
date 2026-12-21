@@ -234,7 +234,7 @@ the Index for them:
 The Source Repository is the one `forge-workspaces here` names in `workspace.source_repository`: the
 Repository whose files the Workspace's sessions share. With no Projects, the script still prints the
 Memories that apply everywhere. Under a Workspace Root, outside every Repository, it never loads
-every Project. It ends the Index with a line naming the Workspace's other Projects:
+every Project. After the Index, it prints a line naming the Workspace's other Projects:
 
 ```text
 Load another Project's Memories when you work on it: forge-memory index --project <id> (forge, pixelgen)

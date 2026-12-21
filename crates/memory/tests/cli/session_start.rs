@@ -308,6 +308,9 @@ fn when_forge_workspaces_fails_it_says_why_before_what_applies_everywhere() {
         "[]",
         r#"{"project": "factory/forge"}"#,
         &strange_source,
+        // A `workspace` that is no object says nothing of the Source Repository.
+        r#"{"workspace": "factory"}"#,
+        r#"{"workspace": ["source_repository"]}"#,
     ] {
         workspaces.answer(HERE, 0, answer, "");
         assert_eq!(
@@ -419,6 +422,19 @@ fn a_forge_workspaces_that_hangs_is_given_up_on() {
     assert_eq!(
         given_up(&world, &person),
         only_everywhere(&person, "forge-workspaces: no answer within 10 seconds")
+    );
+    hanging.assert_gone();
+}
+
+#[test]
+fn a_project_list_that_hangs_is_given_up_on_without_a_line() {
+    let (world, person) = session();
+    let workspaces = StandIn::install(&world, "forge-workspaces");
+    workspaces.answer(HERE, 0, &at_root(&workspace()), "");
+    let hanging = workspaces.hang(PROJECTS);
+    assert_eq!(
+        given_up(&world, &person),
+        index(&person, &["factory-workspace"])
     );
     hanging.assert_gone();
 }
