@@ -583,7 +583,7 @@ fn definition(behaviour: Behaviour, pairs: impl Iterator<Item = ReadPair>) -> Ki
 
 /// Whether `name` is lowercase kebab-case: words of `a`–`z` and `0`–`9` joined by single
 /// hyphens, starting with a letter.
-fn is_name(name: &str) -> bool {
+pub(crate) fn is_name(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_lowercase())
         && !name.ends_with('-')
         && !name.contains("--")

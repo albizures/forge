@@ -92,6 +92,15 @@ fn record_check_and_finding_selectors_have_no_task_aliases() {
     );
 }
 
+/// Checkout is a Capability of any type that turns it on, so it names a `record`, not a `task`.
+#[test]
+fn a_checkout_names_its_record_not_a_task() {
+    rejects_obsolete_owner_selector::<forge_records_rpc::CheckoutSetRequest>(
+        json!({"machine":"m","path":"/a","replace":false}),
+    );
+    rejects_obsolete_owner_selector::<forge_records_rpc::CheckoutClearRequest>(json!({}));
+}
+
 #[test]
 fn record_creation_and_discovery_reject_removed_classification_inputs() {
     rejects_obsolete_classification::<OpenTaskRequest>(&json!({
@@ -112,13 +121,19 @@ fn record_creation_and_discovery_reject_removed_classification_inputs() {
 fn a_record_names_its_scheme_version_and_its_links_their_behaviour() {
     use forge_records_app::{
         Record, RecordRelationship, RecordRelationshipKind, RecordStatus, RecordType,
-        scheme::SchemeVersionId,
+        scheme::{SchemeDefinition, SchemeVersionId},
     };
     use forge_records_rpc::{RecordRelationshipResponse, RecordResponse};
     let record = Record {
         id: 49,
-        record_type: RecordType::Task,
+        // Changed by ADR-0018: a Record Type is a validated name, and a Record carries its type
+        // as its version declares it, whose Capabilities its JSON carries.
+        record_type: RecordType::new("task").unwrap(),
         scheme: SchemeVersionId::default_1(),
+        type_def: SchemeDefinition::default_1()
+            .record_type("task")
+            .cloned()
+            .unwrap(),
         body: "Work".into(),
         project_scope: vec![],
         status: RecordStatus::Open,
@@ -134,6 +149,10 @@ fn a_record_names_its_scheme_version_and_its_links_their_behaviour() {
     let sent = serde_json::to_value(RecordResponse::from(record)).unwrap();
 
     assert_eq!(sent["scheme"], json!({"name": "default", "version": 1}));
+    assert_eq!(
+        sent["capabilities"],
+        json!(["checks", "findings", "checkout"])
+    );
     assert_eq!(
         sent["relationships"],
         json!([{"kind": "child-of", "behaviour": "tree", "from_id": 49, "to_id": 42}])

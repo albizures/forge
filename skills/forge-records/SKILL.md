@@ -109,7 +109,7 @@ forge-records record start 44
 forge-records record comment 44 --message 'Claimed by the implementer agent, working in task/44'
 ```
 
-A refused `start` (`invalid-status-transition`, `dependencies-not-done`, `parent-spec-open`) means the Task is already In Progress or not ready: leave it and report back. When the work the Task defines is finished, mark it Done with a short resolution:
+A refused `start` (`invalid-status-transition`, `dependencies-not-done`, `parent-draft-open`) means the Task is already In Progress or not ready: leave it and report back. When the work the Task defines is finished, mark it Done with a short resolution:
 
 ```sh
 forge-records record done 44 --message 'Final commit 1a2b3c4 on task/44'

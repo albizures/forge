@@ -185,6 +185,8 @@ fn a_leftover_marker_changes_nothing_about_a_checkout() {
     }
 }
 
+// Changed by "What can a record type configure?" (issue 04): Checkout is a Capability, so a type
+// without it is refused with `capability-not-enabled`, naming the type and its Scheme Version.
 #[test]
 fn only_a_task_holds_a_checkout() {
     let checkouts = Checkouts::new();
@@ -199,21 +201,25 @@ fn only_a_task_holds_a_checkout() {
         &wayfinder,
     ])["id"]
         .to_string();
-    for record in [
-        checkouts.open("spec"),
-        wayfinder,
-        grilling,
-        checkouts.open("initiative"),
-        checkouts.open("generic"),
+    for (record_type, record) in [
+        ("spec", checkouts.open("spec")),
+        ("wayfinder", wayfinder),
+        ("grilling", grilling),
+        ("initiative", checkouts.open("initiative")),
+        ("generic", checkouts.open("generic")),
     ] {
-        checkouts
+        let message = checkouts
             .caller
             .run(&["checkout", "set", &record, arg(&folder), "--machine", "m"])
-            .refused(1, "checkout-not-task");
+            .refused(1, "capability-not-enabled");
+        assert!(
+            message.starts_with(&format!("a {record_type} on default@1 has no Checkout")),
+            "{message}"
+        );
         checkouts
             .caller
             .run(&["checkout", "clear", &record, "--json"])
-            .refused_json(1, "checkout-not-task");
+            .refused_json(1, "capability-not-enabled");
         assert_eq!(checkouts.show(&record)["checkout"], Value::Null);
     }
     checkouts

@@ -10,7 +10,7 @@ impl CheckoutApiServer for Service {
     async fn set(&self, request: CheckoutSetRequest) -> RpcResult<CheckoutChangedResponse> {
         self.application
             .set_checkout(
-                request.task,
+                request.record,
                 forge_records_app::checkout::Checkout {
                     machine: request.machine,
                     path: request.path,
@@ -23,7 +23,7 @@ impl CheckoutApiServer for Service {
 
     async fn clear(&self, request: CheckoutClearRequest) -> RpcResult<CheckoutChangedResponse> {
         self.application
-            .clear_checkout(request.task)
+            .clear_checkout(request.record)
             .map(Into::into)
             .map_err(rpc_error)
     }

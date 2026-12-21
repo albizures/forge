@@ -15,6 +15,7 @@ use std::{
 mod parse;
 mod write;
 
+pub(crate) use parse::is_name;
 pub use parse::parse;
 
 /// The only Record Scheme name in v1.

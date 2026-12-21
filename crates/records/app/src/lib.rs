@@ -11,7 +11,7 @@ pub use ids::ProjectId;
 mod projects;
 pub use projects::{Project, ProjectAdded, ProjectRepository};
 mod record_planning;
-pub use record_planning::{Readiness, RecordReadiness};
+pub use record_planning::{DraftParent, Readiness, RecordReadiness};
 
 /// The initial lifecycle status of a Record.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -101,46 +101,50 @@ impl RecordRelationship {
     }
 }
 
-/// The immutable kind selected when a Record opens.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RecordType {
-    Generic,
-    Spec,
-    Task,
-    Wayfinder,
-    Grilling,
-    Initiative,
-}
+/// The name of a Record Type, chosen when a Record opens and immutable. It is the same Record Type
+/// in every Scheme Version that declares it; what it may do comes from the Record's own version.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct RecordType(String);
 
 impl RecordType {
-    const ALL: [Self; 6] = [
-        Self::Generic,
-        Self::Spec,
-        Self::Task,
-        Self::Wayfinder,
-        Self::Grilling,
-        Self::Initiative,
-    ];
-
-    /// The name stored, sent and shown.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Generic => "generic",
-            Self::Spec => "spec",
-            Self::Task => "task",
-            Self::Wayfinder => "wayfinder",
-            Self::Grilling => "grilling",
-            Self::Initiative => "initiative",
+    /// A type name, which is lowercase kebab-case as every Scheme Version declares them.
+    ///
+    /// # Errors
+    ///
+    /// `unknown-record-type` when `name` is no type name at all.
+    pub fn new(name: &str) -> Result<Self, RegistrationError> {
+        if scheme::is_name(name) {
+            Ok(Self(name.to_owned()))
+        } else {
+            Err(RegistrationError::new(
+                "unknown-record-type",
+                format!("{name:?} is no Record Type name; a type name is lowercase kebab-case"),
+            ))
         }
     }
 
-    /// The Record Type named `name`, if any.
+    /// The name stored, sent and shown.
     #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|record_type| record_type.as_str() == name)
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl PartialEq<str> for RecordType {
+    fn eq(&self, other: &str) -> bool {
+        self.0 == other
+    }
+}
+
+impl PartialEq<&str> for RecordType {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == *other
+    }
+}
+
+impl std::fmt::Display for RecordType {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
     }
 }
 
@@ -153,6 +157,8 @@ pub struct Record {
     pub record_type: RecordType,
     /// The Scheme Version that declares its type, fixed at opening.
     pub scheme: scheme::SchemeVersionId,
+    /// Its type as its own Scheme Version declares it: Capabilities and settings.
+    pub type_def: scheme::RecordTypeDef,
     /// Required Markdown content, separate from its structured metadata.
     pub body: String,
     /// Immutable, lexically ordered Project Scope selected at opening.
@@ -163,8 +169,33 @@ pub struct Record {
     pub completion_resolution: Option<String>,
     /// All Relationships incident to this Record.
     pub relationships: Vec<RecordRelationship>,
-    /// Where a Task's work happens; only Tasks hold one, and Done keeps it.
+    /// Where its work happens, for a type with Checkout; Done keeps it.
     pub checkout: Option<checkout::Checkout>,
+}
+
+impl Record {
+    /// Refuses a write to a Capability its type does not turn on in its own Scheme Version.
+    ///
+    /// # Errors
+    ///
+    /// `capability-not-enabled`, naming the type and the version.
+    pub fn require(&self, capability: scheme::Capability) -> Result<(), RegistrationError> {
+        if self.type_def.has(capability) {
+            return Ok(());
+        }
+        let name = match capability {
+            scheme::Capability::Checks => "Checks",
+            scheme::Capability::Findings => "Findings",
+            scheme::Capability::Checkout => "Checkout",
+        };
+        Err(RegistrationError::new(
+            "capability-not-enabled",
+            format!(
+                "a {} on {} has no {name}, so Record {} takes none",
+                self.record_type, self.scheme, self.id
+            ),
+        ))
+    }
 }
 
 /// A Record before persistence assigns its identity and initial status.
@@ -302,8 +333,8 @@ impl RegistrationError {
 
 /// Persistence operations for generic Records.
 pub trait RecordRepository: ProjectRepository {
-    /// Whether an Open Record may start: its unfinished direct prerequisites and its Open
-    /// parent Spec. `start` refuses on the same answer.
+    /// Whether an Open Record may start: its unfinished direct prerequisites and its Open parent
+    /// of a Draft Type. `start` refuses on the same answer.
     /// # Errors
     /// Returns scope, storage, or unsupported-operation failures.
     fn readiness(&self, _record: u64) -> Result<Readiness, RegistrationError> {
@@ -619,7 +650,7 @@ impl Application {
     ///
     /// Returns a user-facing error for a blank body or storage failure.
     pub fn open_spec(&self, body: &str, project: ProjectId) -> Result<Record, RegistrationError> {
-        self.open_typed_record(RecordType::Spec, body, vec![project])
+        self.open_typed_record("spec", body, vec![project])
     }
 
     /// Opens a Wayfinder with immutable Project Scope, possibly Projectless.
@@ -632,7 +663,7 @@ impl Application {
         body: &str,
         project_scope: Vec<ProjectId>,
     ) -> Result<Record, RegistrationError> {
-        self.open_typed_record(RecordType::Wayfinder, body, project_scope)
+        self.open_typed_record("wayfinder", body, project_scope)
     }
 
     /// Opens a standalone Task with zero or one Project Scope.
@@ -645,7 +676,7 @@ impl Application {
         body: &str,
         project: Option<ProjectId>,
     ) -> Result<Record, RegistrationError> {
-        self.open_typed_record(RecordType::Task, body, project.into_iter().collect())
+        self.open_typed_record("task", body, project.into_iter().collect())
     }
 
     /// Opens a Task under `spec_id`, inheriting its scope and membership atomically.
@@ -854,11 +885,16 @@ impl Application {
 
     fn open_typed_record(
         &self,
-        record_type: RecordType,
+        record_type: &str,
         body: &str,
         project_scope: Vec<ProjectId>,
     ) -> Result<Record, RegistrationError> {
-        self.open_typed_record_with_generators(record_type, body, project_scope, vec![])
+        self.open_typed_record_with_generators(
+            RecordType::new(record_type)?,
+            body,
+            project_scope,
+            vec![],
+        )
     }
 
     /// Opens a typed Record and atomically records its provenance.
@@ -888,7 +924,7 @@ impl Application {
     ///
     /// # Errors
     ///
-    /// Returns `invalid-machine`, `invalid-path`, `record-not-found`, `checkout-not-task`,
+    /// Returns `invalid-machine`, `invalid-path`, `record-not-found`, `capability-not-enabled`,
     /// `record-done`, `checkout-exists` or a storage failure.
     pub fn set_checkout(
         &self,
@@ -910,7 +946,7 @@ impl Application {
     ///
     /// # Errors
     ///
-    /// Returns `record-not-found`, `checkout-not-task`, `record-done` or a storage failure.
+    /// Returns `record-not-found`, `capability-not-enabled`, `record-done` or a storage failure.
     pub fn clear_checkout(
         &self,
         task: u64,
@@ -979,10 +1015,25 @@ impl Application {
     }
 }
 
+// Changed by ADR-0018 (Record Types come from a versioned Record Scheme): a Record Type is a
+// validated name, no longer an enum, and a Record carries its type as its version declares it.
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    /// A `default@1` type name.
+    fn named(name: &str) -> RecordType {
+        RecordType::new(name).unwrap()
+    }
+
+    /// A `default@1` type as that version declares it.
+    fn declared(name: &str) -> scheme::RecordTypeDef {
+        scheme::SchemeDefinition::default_1()
+            .record_type(name)
+            .cloned()
+            .unwrap()
+    }
 
     struct Repository {
         records: Mutex<Vec<Record>>,
@@ -994,7 +1045,8 @@ mod tests {
             let mut records = self.records.lock().unwrap();
             let record = Record {
                 id: (records.len() + 1) as u64,
-                record_type: RecordType::Generic,
+                record_type: named("generic"),
+                type_def: declared("generic"),
                 scheme: scheme::SchemeVersionId::default_1(),
                 body: record.body.clone(),
                 project_scope: record.project_scope.clone(),
@@ -1010,7 +1062,8 @@ mod tests {
             let mut records = self.records.lock().unwrap();
             let record = Record {
                 id: (records.len() + 1) as u64,
-                record_type: record.record_type,
+                record_type: record.record_type.clone(),
+                type_def: declared(record.record_type.as_str()),
                 scheme: scheme::SchemeVersionId::default_1(),
                 body: record.body.clone(),
                 project_scope: record.project_scope.clone(),
@@ -1029,7 +1082,7 @@ mod tests {
             _generated_by_ids: Vec<u64>,
         ) -> Result<Record, RegistrationError> {
             let spec = self.show_record(spec_id)?;
-            if spec.record_type != RecordType::Spec {
+            if spec.record_type != named("spec") {
                 return Err(RegistrationError::new(
                     "invalid-parent-type",
                     "a Task may be opened under a Spec only",
@@ -1041,7 +1094,8 @@ mod tests {
                 RecordRelationship::new(RecordRelationshipKind::ChildOf, task_id, spec_id);
             let task = Record {
                 id: task_id,
-                record_type: RecordType::Task,
+                record_type: named("task"),
+                type_def: declared("task"),
                 scheme: scheme::SchemeVersionId::default_1(),
                 body: body.to_owned(),
                 project_scope: spec.project_scope,
@@ -1067,7 +1121,7 @@ mod tests {
             _generated_by_ids: Vec<u64>,
         ) -> Result<Record, RegistrationError> {
             let wayfinder = self.show_record(wayfinder_id)?;
-            if wayfinder.record_type != RecordType::Wayfinder {
+            if wayfinder.record_type != named("wayfinder") {
                 return Err(RegistrationError::new(
                     "invalid-parent-type",
                     "a Task may be opened under a Wayfinder only",
@@ -1084,8 +1138,8 @@ mod tests {
                 (None, [project]) => project.clone(),
                 (None, _) => {
                     return Err(RegistrationError::new(
-                        "missing-project",
-                        "a multi-Project Wayfinder Task requires a Project",
+                        "project-count",
+                        "a task on default@1 takes at most one Project; name it with --project",
                     ));
                 }
             };
@@ -1095,7 +1149,8 @@ mod tests {
                 RecordRelationship::new(RecordRelationshipKind::ChildOf, task_id, wayfinder_id);
             let task = Record {
                 id: task_id,
-                record_type: RecordType::Task,
+                record_type: named("task"),
+                type_def: declared("task"),
                 scheme: scheme::SchemeVersionId::default_1(),
                 body: body.to_owned(),
                 project_scope: vec![project],
@@ -1120,7 +1175,7 @@ mod tests {
             _generated_by_ids: Vec<u64>,
         ) -> Result<Record, RegistrationError> {
             let wayfinder = self.show_record(wayfinder_id)?;
-            if wayfinder.record_type != RecordType::Wayfinder {
+            if wayfinder.record_type != named("wayfinder") {
                 return Err(RegistrationError::new(
                     "invalid-parent-type",
                     "a Grilling may be opened under a Wayfinder only",
@@ -1155,7 +1210,8 @@ mod tests {
                 RecordRelationship::new(RecordRelationshipKind::ChildOf, grilling_id, wayfinder_id);
             let grilling = Record {
                 id: grilling_id,
-                record_type: RecordType::Grilling,
+                record_type: named("grilling"),
+                type_def: declared("grilling"),
                 scheme: scheme::SchemeVersionId::default_1(),
                 body: body.to_owned(),
                 project_scope,
@@ -1189,7 +1245,8 @@ mod tests {
                     }) && filter.status.is_none_or(|status| record.status == status)
                         && filter
                             .record_type
-                            .is_none_or(|record_type| record.record_type == record_type)
+                            .as_ref()
+                            .is_none_or(|record_type| record.record_type == *record_type)
                 })
                 .cloned()
                 .rev()
@@ -1336,10 +1393,7 @@ mod tests {
                     ));
                 }
                 if records[child].record_type != records[parent].record_type
-                    || !matches!(
-                        records[child].record_type,
-                        RecordType::Task | RecordType::Spec
-                    )
+                    || !matches!(records[child].record_type.as_str(), "task" | "spec")
                 {
                     return Err(RegistrationError::new(
                         "invalid-relationship",
@@ -1351,11 +1405,8 @@ mod tests {
                 records[parent].relationships.push(relationship);
                 return Ok(records[child].clone());
             }
-            if records[child].record_type != RecordType::Generic
-                || !matches!(
-                    records[parent].record_type,
-                    RecordType::Generic | RecordType::Task
-                )
+            if records[child].record_type != named("generic")
+                || !matches!(records[parent].record_type.as_str(), "generic" | "task")
             {
                 return Err(RegistrationError::new(
                     "invalid-relationship",
@@ -1429,8 +1480,8 @@ mod tests {
                 .ok_or_else(|| {
                     RegistrationError::new("record-not-found", "Record does not exist")
                 })?;
-            if records[child].record_type != RecordType::Generic
-                || records[parent].record_type != RecordType::Generic
+            if records[child].record_type != named("generic")
+                || records[parent].record_type != named("generic")
             {
                 return Err(RegistrationError::new(
                     "invalid-relationship",
@@ -1536,7 +1587,7 @@ mod tests {
     fn typed_records_have_immutable_opening_rules_and_hierarchy() {
         let app = application();
         let spec = app.open_spec("spec", "alpha".parse().unwrap()).unwrap();
-        assert_eq!(spec.record_type, RecordType::Spec);
+        assert_eq!(spec.record_type, named("spec"));
         assert_eq!(spec.project_scope, ["alpha".parse().unwrap()]);
 
         let wayfinder = app
@@ -1556,11 +1607,13 @@ mod tests {
             multi_wayfinder.project_scope,
             ["alpha".parse().unwrap(), "beta".parse().unwrap()]
         );
+        // Changed by "How do the CLI and RPC open and show custom types?" (issue 08):
+        // `missing-project` is `project-count`.
         assert_eq!(
             app.open_task_under_wayfinder("missing", multi_wayfinder.id, None, vec![])
                 .unwrap_err()
                 .code,
-            "missing-project"
+            "project-count"
         );
         assert_eq!(
             app.open_task_under_wayfinder(
@@ -1575,10 +1628,10 @@ mod tests {
         );
 
         let standalone = app.open_task("standalone", None).unwrap();
-        assert_eq!(standalone.record_type, RecordType::Task);
+        assert_eq!(standalone.record_type, named("task"));
         assert!(standalone.project_scope.is_empty());
         let task = app.open_task_under_spec("child", spec.id, vec![]).unwrap();
-        assert_eq!(task.record_type, RecordType::Task);
+        assert_eq!(task.record_type, named("task"));
         assert_eq!(task.project_scope, ["alpha".parse().unwrap()]);
         // Changed by "How do existing Records and skills move to default@1?" (issue 09): a
         // Relationship is read from its dependent side, and `parent_id` is gone.
@@ -1784,7 +1837,8 @@ mod tests {
                 .unwrap(),
             Record {
                 id: 1,
-                record_type: RecordType::Generic,
+                record_type: named("generic"),
+                type_def: declared("generic"),
                 scheme: scheme::SchemeVersionId::default_1(),
                 body: "body".into(),
                 project_scope: vec!["alpha".parse().unwrap(), "zeta".parse().unwrap()],

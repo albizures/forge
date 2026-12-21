@@ -51,7 +51,7 @@ pub(super) async fn run(args: CheckoutArgs, caller: &mut Caller<'_>) -> Result<(
         } => set(task, path.as_deref(), machine, replace, caller).await?,
         CheckoutCommand::Clear { task } => answer(CheckoutApiClient::clear(
             &caller.client()?,
-            CheckoutClearRequest { task },
+            CheckoutClearRequest { record: task },
         ))
         .await
         .map_err(|failure| with_hint(failure, task))?,
@@ -81,7 +81,7 @@ async fn set(
     answer(CheckoutApiClient::set(
         &caller.client()?,
         CheckoutSetRequest {
-            task,
+            record: task,
             machine,
             path,
             replace,

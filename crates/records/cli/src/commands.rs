@@ -190,8 +190,8 @@ pub(crate) struct ListRecordsArgs {
     /// Restrict results to open, in-progress, or done Records.
     #[arg(long, value_parser = ["open", "in-progress", "done"])]
     status: Option<String>,
-    /// Restrict results to a Record Type.
-    #[arg(long = "type", value_parser = ["generic", "spec", "task", "wayfinder", "grilling", "initiative"])]
+    /// Restrict results to a Record Type, by its name on every Scheme Version.
+    #[arg(long = "type")]
     record_type: Option<String>,
 }
 #[derive(Args, Debug)]
@@ -540,9 +540,11 @@ async fn ready_records(args: ReadyRecordsArgs, caller: &mut Caller<'_>) -> Resul
                     } else {
                         format!(" blocked by {:?}", item.blocked_by)
                     },
-                    item.open_parent_spec
-                        .map_or_else(String::new, |spec| format!(
-                            " waiting for Spec {spec} to start"
+                    item.open_draft_parent
+                        .as_ref()
+                        .map_or_else(String::new, |parent| format!(
+                            " waiting for {} {} to start",
+                            parent.record_type, parent.id
                         ))
                 )
             })
@@ -1153,6 +1155,8 @@ mod tests {
         assert_eq!(args.scope.project.as_deref(), Some("alpha"));
         assert_eq!(args.status.as_deref(), Some("in-progress"));
         assert_eq!(args.record_type.as_deref(), Some("spec"));
-        assert!(Cli::try_parse_from(["forge", "record", "list", "--type", "invalid"]).is_err());
+        // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): `--type`
+        // takes any name, and only the daemon knows which names the Board's versions declare.
+        assert!(Cli::try_parse_from(["forge", "record", "list", "--type", "epic"]).is_ok());
     }
 }

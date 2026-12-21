@@ -1,5 +1,5 @@
 //! Shared prerequisite endpoint policy; adapters do not reinterpret intent.
-use crate::{Record, RecordType, RegistrationError};
+use crate::{Record, RegistrationError};
 
 /// Validate completion-prerequisite endpoints.
 ///
@@ -9,10 +9,13 @@ pub fn validate_endpoints(
     blocked: &Record,
     prerequisite: &Record,
 ) -> Result<(), RegistrationError> {
-    let eligible = blocked.record_type == prerequisite.record_type
-        && matches!(blocked.record_type, RecordType::Task | RecordType::Spec)
-        || blocked.record_type == RecordType::Task
-            && prerequisite.record_type == RecordType::Grilling
+    let (blocked_type, prerequisite_type) = (
+        blocked.record_type.as_str(),
+        prerequisite.record_type.as_str(),
+    );
+    let eligible = blocked_type == prerequisite_type && matches!(blocked_type, "task" | "spec")
+        || blocked_type == "task"
+            && prerequisite_type == "grilling"
             && (blocked.project_scope.is_empty() && prerequisite.project_scope.is_empty()
                 || blocked.project_scope.len() == 1
                     && prerequisite

@@ -733,6 +733,8 @@ mod tests {
                     name: "default".into(),
                     version: 1,
                 },
+                // Changed by issue 08: every Record's JSON carries its `capabilities`.
+                capabilities: vec!["checks".into(), "findings".into()],
                 body: "body".into(),
                 project_scope: vec![],
                 status: "open".into(),
@@ -786,6 +788,8 @@ mod tests {
                     name: "default".into(),
                     version: 1,
                 },
+                // Changed by issue 08: every Record's JSON carries its `capabilities`.
+                capabilities: vec!["checks".into(), "findings".into()],
                 body: "body".into(),
                 project_scope: vec![],
                 status: "open".into(),

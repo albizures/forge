@@ -232,13 +232,15 @@ fn ready_lists_exactly_what_start_accepts() {
     );
     assert_eq!(by_id(&after_done)["blocked_by"], json!([]));
     assert_eq!(by_id(&end)["blocked_by"], json!([]));
+    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): the open
+    // Draft parent replaces the parent Spec, as `open_draft_parent` with its type.
     assert_eq!(
-        by_id(&under_draft)["open_parent_spec"],
-        json!(draft.parse::<u64>().unwrap())
+        by_id(&under_draft)["open_draft_parent"],
+        json!({"id": draft.parse::<u64>().unwrap(), "record_type": "spec"})
     );
     assert_eq!(by_id(&under_draft)["blocked_by"], json!([]));
     for id in [&after_done, &under_started, &under_finished] {
-        assert_eq!(by_id(id)["open_parent_spec"], Value::Null, "Record {id}");
+        assert_eq!(by_id(id)["open_draft_parent"], Value::Null, "Record {id}");
         assert!(by_id(id).get("execution_blockers").is_none());
     }
     assert!(

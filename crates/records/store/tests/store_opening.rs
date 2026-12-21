@@ -123,7 +123,8 @@ fn a_reopened_store_keeps_its_record_history() {
     let store = SqliteStore::open(&directory.database()).unwrap();
     let record = store
         .open_typed_record(&NewTypedRecord {
-            record_type: RecordType::Task,
+            // Changed by ADR-0018: a Record Type is a validated name, no longer an enum.
+            record_type: RecordType::new("task").unwrap(),
             body: "Durable record history".into(),
             project_scope: vec![],
             generated_by_ids: vec![],

@@ -1,9 +1,11 @@
-//! Checks and Findings: optional notes on any Record. Each write logs one Update.
+//! Checks and Findings: optional notes on any Record whose type turns them on in its own Scheme
+//! Version. Each write logs one Update.
 use super::{SqliteStore, insert_update, load_record, now_millis, storage_error};
 use forge_records_app::{
     RecordUpdateKind, RegistrationError,
     checks::{Check, NewCheck, Verdict},
     findings::{Finding, FindingAction, FindingActivity, FindingNote, FindingState},
+    scheme::Capability,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -142,7 +144,7 @@ impl SqliteStore {
             .connection
             .lock()
             .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        load_record(&connection, record)?;
+        load_record(&connection, &self.schemes, record)?;
         read(&connection)
     }
 
@@ -153,7 +155,7 @@ impl SqliteStore {
     ) -> Result<Check, RegistrationError> {
         input.validate()?;
         self.immediate_writer(|c| {
-            load_record(c, record)?;
+            load_record(c, &self.schemes, record)?.require(Capability::Checks)?;
             c.execute(
                 "INSERT INTO checks (record_id, name, verdict, message, author, created_at_millis) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
@@ -210,7 +212,7 @@ impl SqliteStore {
     ) -> Result<Finding, RegistrationError> {
         input.validate()?;
         self.immediate_writer(|c| {
-            load_record(c, record)?;
+            load_record(c, &self.schemes, record)?.require(Capability::Findings)?;
             c.execute(
                 "INSERT INTO findings (record_id, state) VALUES (?1, 'open')",
                 [record.cast_signed()],
@@ -236,6 +238,7 @@ impl SqliteStore {
         input.validate()?;
         self.immediate_writer(|c| {
             let finding = load_finding(c, id)?;
+            load_record(c, &self.schemes, finding.record_id)?.require(Capability::Findings)?;
             if finding.state == to {
                 return Err(match to {
                     FindingState::Resolved => RegistrationError::new(

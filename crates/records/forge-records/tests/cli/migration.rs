@@ -27,6 +27,8 @@ const BOARD: &str = include_str!("migration/board.sql");
 // coordinator's Comment on issue 10: every Record names `default@1`, links are
 // `{kind, behaviour, from_id, to_id}` without `parent_id` and `child_id`, and `parent-child` and
 // `initiative` are `child-of` and `part-of`, in links and in the Update Log.
+// Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every Record's JSON
+// carries the `capabilities` of its type.
 const SHOWN: &str = include_str!("migration/board.json");
 
 /// A World with no daemon yet, whose store is of schema 1 and holds `rows`.

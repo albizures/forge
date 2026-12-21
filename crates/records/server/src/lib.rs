@@ -12,7 +12,7 @@ pub use forge_records_store::{MIGRATION_FAILED, REFUSED, Restored, SCHEMA, needs
 
 use std::{path::Path, sync::Arc};
 
-use forge_records_app::{Application, ProjectId, RecordStatus, RecordType};
+use forge_records_app::{Application, ProjectId, RecordStatus, RecordType, scheme::Capability};
 use forge_records_rpc::{
     AddRecordCommentRequest, DaemonApiServer, DaemonStatus, DeleteRecordCommentRequest,
     DoneRecordRequest, EditRecordRequest, ListRecordCommentsResponse, ListRecordUpdatesResponse,
@@ -122,7 +122,7 @@ impl RecordApiServer for Service {
     async fn open_initiative(&self, request: OpenRecordRequest) -> RpcResult<RecordResponse> {
         self.application
             .open_typed_record_with_generators(
-                forge_records_app::RecordType::Initiative,
+                RecordType::new("initiative").map_err(rpc_error)?,
                 &request.body,
                 project_ids(request.project_scope)?,
                 request.generated_by_ids,
@@ -148,7 +148,12 @@ impl RecordApiServer for Service {
                     .map(|item| forge_records_rpc::ReadyRecordResponse {
                         record: item.record.into(),
                         blocked_by: item.readiness.blocked_by,
-                        open_parent_spec: item.readiness.open_parent_spec,
+                        open_draft_parent: item.readiness.open_draft_parent.map(|parent| {
+                            forge_records_rpc::DraftParentResponse {
+                                id: parent.id,
+                                record_type: parent.record_type.to_string(),
+                            }
+                        }),
                     })
                     .collect(),
             })
@@ -169,7 +174,7 @@ impl RecordApiServer for Service {
     async fn open_spec(&self, request: OpenSpecRequest) -> RpcResult<RecordResponse> {
         self.application
             .open_typed_record_with_generators(
-                forge_records_app::RecordType::Spec,
+                RecordType::new("spec").map_err(rpc_error)?,
                 &request.body,
                 vec![project_id(&request.project)?],
                 request.generated_by_ids,
@@ -181,7 +186,7 @@ impl RecordApiServer for Service {
     async fn open_task(&self, request: OpenTaskRequest) -> RpcResult<RecordResponse> {
         self.application
             .open_typed_record_with_generators(
-                forge_records_app::RecordType::Task,
+                RecordType::new("task").map_err(rpc_error)?,
                 &request.body,
                 project_ids(request.project)?,
                 request.generated_by_ids,
@@ -193,7 +198,7 @@ impl RecordApiServer for Service {
     async fn open_wayfinder(&self, request: OpenWayfinderRequest) -> RpcResult<RecordResponse> {
         self.application
             .open_typed_record_with_generators(
-                forge_records_app::RecordType::Wayfinder,
+                RecordType::new("wayfinder").map_err(rpc_error)?,
                 &request.body,
                 project_ids(request.project_scope)?,
                 request.generated_by_ids,
@@ -397,12 +402,7 @@ fn record_status(status: &str) -> RpcResult<RecordStatus> {
 }
 
 fn record_type(record_type: &str) -> RpcResult<RecordType> {
-    RecordType::from_name(record_type).ok_or_else(|| {
-        rpc_error(RegistrationError::new(
-            "invalid-record-type",
-            "Record type must be generic, spec, task, wayfinder, grilling, or initiative",
-        ))
-    })
+    RecordType::new(record_type).map_err(rpc_error)
 }
 
 fn relationship_kind(kind: &str) -> RpcResult<forge_records_app::RecordRelationshipKind> {
@@ -460,14 +460,25 @@ impl ProjectApiServer for Service {
     }
 }
 
-/// Adds the open Finding count and the current verdict per Check name.
+/// Adds the open Finding count and the current verdict per Check name, each only when the
+/// Record's type turns that Capability on.
 fn with_notes(
     application: &forge_records_app::Application,
     mut response: RecordResponse,
 ) -> RpcResult<RecordResponse> {
     let notes = application.record_notes(response.id).map_err(rpc_error)?;
-    response.open_findings = Some(notes.open_findings);
-    response.checks = Some(notes.checks);
+    let has = |capability: Capability| {
+        response
+            .capabilities
+            .iter()
+            .any(|name| name == capability.as_str())
+    };
+    if has(Capability::Findings) {
+        response.open_findings = Some(notes.open_findings);
+    }
+    if has(Capability::Checks) {
+        response.checks = Some(notes.checks);
+    }
     Ok(response)
 }
 

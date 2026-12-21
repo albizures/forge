@@ -28,10 +28,12 @@ fn all() -> RecordListFilter {
     }
 }
 
-fn open(store: &SqliteStore, record_type: RecordType, projects: &[&str]) -> Record {
+// Changed by ADR-0018 (Record Types come from a versioned Record Scheme): a Record Type is a
+// validated name, no longer an enum, and a Record carries its type as its version declares it.
+fn open(store: &SqliteStore, record_type: &str, projects: &[&str]) -> Record {
     store
         .open_typed_record(&NewTypedRecord {
-            record_type,
+            record_type: RecordType::new(record_type).unwrap(),
             body: "work".into(),
             project_scope: projects.iter().map(|id| id.parse().unwrap()).collect(),
             generated_by_ids: vec![],
@@ -43,8 +45,8 @@ fn open(store: &SqliteStore, record_type: RecordType, projects: &[&str]) -> Reco
 fn waits_for_spec_completion_unblocks_without_starting_and_lifecycle_edits_fail() {
     use forge_records_app::{RecordRelationshipKind::WaitsFor, RecordStatus};
     let store = store();
-    let blocked = open(&store, RecordType::Spec, &["api"]);
-    let prerequisite = open(&store, RecordType::Spec, &["api"]);
+    let blocked = open(&store, "spec", &["api"]);
+    let prerequisite = open(&store, "spec", &["api"]);
     store
         .relate_records(blocked.id, prerequisite.id, WaitsFor)
         .unwrap();
@@ -75,15 +77,17 @@ fn waits_for_spec_completion_unblocks_without_starting_and_lifecycle_edits_fail(
 
 #[test]
 fn waits_for_preserves_endpoint_and_project_scope_eligibility() {
-    use RecordType::{Generic, Grilling, Spec, Task, Wayfinder};
+    // Changed by ADR-0018 (Record Types come from a versioned Record Scheme): a Record Type is a
+    // validated name, no longer an enum, and a Record carries its type as its version declares it.
+
     use forge_records_app::RecordRelationshipKind::WaitsFor;
     let store = store();
     let open = |kind, scope: &[&str]| {
         let scope = scope.iter().map(|id| id.parse().unwrap()).collect();
-        if kind == RecordType::Grilling {
+        if kind == "grilling" {
             let map = store
                 .open_typed_record(&NewTypedRecord {
-                    record_type: RecordType::Wayfinder,
+                    record_type: RecordType::new("wayfinder").unwrap(),
                     body: "decision map".into(),
                     project_scope: scope,
                     generated_by_ids: vec![],
@@ -92,7 +96,7 @@ fn waits_for_preserves_endpoint_and_project_scope_eligibility() {
             store
                 .open_grilling_under_wayfinder("decision", map.id, None, vec![])
                 .unwrap()
-        } else if kind == Generic {
+        } else if kind == "generic" {
             store
                 .open_record(&NewRecord {
                     body: "generic work".into(),
@@ -103,7 +107,7 @@ fn waits_for_preserves_endpoint_and_project_scope_eligibility() {
         } else {
             store
                 .open_typed_record(&NewTypedRecord {
-                    record_type: kind,
+                    record_type: RecordType::new(kind).unwrap(),
                     body: "work".into(),
                     project_scope: scope,
                     generated_by_ids: vec![],
@@ -112,19 +116,19 @@ fn waits_for_preserves_endpoint_and_project_scope_eligibility() {
         }
     };
     for (from_kind, from_scope, to_kind, to_scope, allowed) in [
-        (Task, vec![], Task, vec![], true),
-        (Task, vec!["api"], Task, vec!["web"], true),
-        (Task, vec![], Task, vec!["api"], true),
-        (Spec, vec!["api"], Spec, vec!["web"], true),
-        (Task, vec![], Grilling, vec![], true),
-        (Task, vec!["api"], Grilling, vec!["api", "web"], true),
-        (Task, vec!["web"], Grilling, vec!["api"], false),
-        (Task, vec![], Grilling, vec!["api"], false),
-        (Task, vec!["api"], Grilling, vec![], false),
-        (Grilling, vec![], Task, vec![], false),
-        (Task, vec!["api"], Spec, vec!["api"], false),
-        (Generic, vec![], Task, vec![], false),
-        (Task, vec![], Wayfinder, vec![], false),
+        ("task", vec![], "task", vec![], true),
+        ("task", vec!["api"], "task", vec!["web"], true),
+        ("task", vec![], "task", vec!["api"], true),
+        ("spec", vec!["api"], "spec", vec!["web"], true),
+        ("task", vec![], "grilling", vec![], true),
+        ("task", vec!["api"], "grilling", vec!["api", "web"], true),
+        ("task", vec!["web"], "grilling", vec!["api"], false),
+        ("task", vec![], "grilling", vec!["api"], false),
+        ("task", vec!["api"], "grilling", vec![], false),
+        ("grilling", vec![], "task", vec![], false),
+        ("task", vec!["api"], "spec", vec!["api"], false),
+        ("generic", vec![], "task", vec![], false),
+        ("task", vec![], "wayfinder", vec![], false),
     ] {
         let from = open(from_kind, &from_scope);
         let to = open(to_kind, &to_scope);
@@ -157,7 +161,7 @@ fn waits_for_preserves_endpoint_and_project_scope_eligibility() {
 #[test]
 fn every_record_kind_takes_its_scope_and_links_locally_and_across_projects() {
     let store = store();
-    let map = open(&store, RecordType::Wayfinder, &["api"]);
+    let map = open(&store, "wayfinder", &["api"]);
     let task = store
         .open_task_under_wayfinder("task", map.id, None, vec![])
         .unwrap();
@@ -167,7 +171,7 @@ fn every_record_kind_takes_its_scope_and_links_locally_and_across_projects() {
     for record in [&map, &task, &grilling] {
         assert_eq!(record.project_scope, ["api".parse().unwrap()]);
     }
-    let other = open(&store, RecordType::Task, &["web"]);
+    let other = open(&store, "task", &["web"]);
     for to in [grilling.id, other.id] {
         store
             .relate_records(task.id, to, RecordRelationshipKind::WaitsFor)
@@ -186,10 +190,10 @@ fn every_record_kind_takes_its_scope_and_links_locally_and_across_projects() {
 #[test]
 fn a_record_belongs_to_at_most_one_initiative_whatever_their_projects() {
     let store = store();
-    let initiative = open(&store, RecordType::Initiative, &["web"]);
-    let alternative = open(&store, RecordType::Initiative, &[]);
-    let map = open(&store, RecordType::Wayfinder, &[]);
-    let spec = open(&store, RecordType::Spec, &["api"]);
+    let initiative = open(&store, "initiative", &["web"]);
+    let alternative = open(&store, "initiative", &[]);
+    let map = open(&store, "wayfinder", &[]);
+    let spec = open(&store, "spec", &["api"]);
     for member in [&spec, &map] {
         store
             .relate_records(member.id, initiative.id, RecordRelationshipKind::PartOf)
@@ -248,13 +252,16 @@ fn readiness_and_planning_cover_the_whole_board() {
 #[test]
 fn every_record_kind_rejects_unknown_scope_and_provenance_without_partial_writes() {
     let store = store();
-    for record_type in [
-        RecordType::Spec,
-        RecordType::Task,
-        RecordType::Wayfinder,
-        RecordType::Grilling,
-        RecordType::Initiative,
-    ] {
+    // Changed by "What can a record type configure?" (issue 04): a Grilling is Parent Required
+    // on default@1, so it never opens alone; it is refused before its scope is read.
+    let refused = store.open_typed_record(&NewTypedRecord {
+        record_type: RecordType::new("grilling").unwrap(),
+        body: "work".into(),
+        project_scope: vec!["nowhere".parse().unwrap()],
+        generated_by_ids: vec![],
+    });
+    assert_eq!(refused.unwrap_err().code, "parent-required");
+    for record_type in ["spec", "task", "wayfinder", "initiative"] {
         open(&store, record_type, &["api"]);
         let before = store.list_records(&all()).unwrap();
         for (project, generator, code) in [
@@ -262,7 +269,7 @@ fn every_record_kind_rejects_unknown_scope_and_provenance_without_partial_writes
             ("api", Some(999), "record-not-found"),
         ] {
             let refused = store.open_typed_record(&NewTypedRecord {
-                record_type,
+                record_type: RecordType::new(record_type).unwrap(),
                 body: "work".into(),
                 project_scope: vec![project.parse().unwrap()],
                 generated_by_ids: generator.into_iter().collect(),
@@ -271,7 +278,7 @@ fn every_record_kind_rejects_unknown_scope_and_provenance_without_partial_writes
         }
         assert_eq!(store.list_records(&all()).unwrap(), before);
     }
-    let spec = open(&store, RecordType::Spec, &["api"]);
+    let spec = open(&store, "spec", &["api"]);
     let updates = store.list_record_updates(spec.id).unwrap();
     assert_eq!(
         store
@@ -297,8 +304,8 @@ fn a_records_scope_and_a_relationships_ends_never_change() {
             })
             .unwrap();
     }
-    let first = open(&store, RecordType::Task, &["api"]);
-    let second = open(&store, RecordType::Task, &["api"]);
+    let first = open(&store, "task", &["api"]);
+    let second = open(&store, "task", &["api"]);
     store
         .relate_records(first.id, second.id, RecordRelationshipKind::WaitsFor)
         .unwrap();
@@ -323,8 +330,8 @@ fn a_new_record_is_pinned_to_default_1_and_its_links_carry_their_behaviour() {
         scheme::{Behaviour, SchemeVersionId},
     };
     let store = store();
-    let initiative = open(&store, RecordType::Initiative, &[]);
-    let spec = open(&store, RecordType::Spec, &["api"]);
+    let initiative = open(&store, "initiative", &[]);
+    let spec = open(&store, "spec", &["api"]);
     let task = store.open_task_under_spec("task", spec.id, vec![]).unwrap();
     store
         .relate_records(spec.id, initiative.id, RecordRelationshipKind::PartOf)

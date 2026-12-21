@@ -287,8 +287,15 @@ pub struct ReadyRecordResponse {
     pub record: RecordResponse,
     /// Direct prerequisites that are not Done.
     pub blocked_by: Vec<u64>,
-    /// The parent Spec while it is Open, else null.
-    pub open_parent_spec: Option<u64>,
+    /// The parent while its type is a Draft Type and it is still Open, else null.
+    pub open_draft_parent: Option<DraftParentResponse>,
+}
+/// An Open parent of a Draft Type, which keeps its children from starting.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DraftParentResponse {
+    pub id: u64,
+    pub record_type: String,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ReadyRecordsResponse {
@@ -541,12 +548,14 @@ pub struct RecordResponse {
     pub record_type: String,
     /// The Scheme Version that declares its type.
     pub scheme: SchemeVersionResponse,
+    /// What its type turns on in that version, of `checks`, `findings` and `checkout`.
+    pub capabilities: Vec<String>,
     pub body: String,
     pub project_scope: Vec<String>,
     pub status: String,
     pub completion_resolution: Option<String>,
     pub relationships: Vec<RecordRelationshipResponse>,
-    /// A Task's Checkout, or `null`.
+    /// Its Checkout, or `null`.
     pub checkout: Option<CheckoutResponse>,
 }
 impl From<Record> for RecordResponse {
@@ -561,6 +570,12 @@ impl From<Record> for RecordResponse {
                 name: record.scheme.name,
                 version: record.scheme.version,
             },
+            capabilities: record
+                .type_def
+                .capabilities()
+                .iter()
+                .map(|capability| capability.as_str().into())
+                .collect(),
             body: record.body,
             project_scope: record.project_scope.into_iter().map(Into::into).collect(),
             status: record_status_name(record.status),

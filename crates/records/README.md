@@ -147,16 +147,17 @@ forge-records task open --body - --project forge --generated-by 41
 With `--json`, opening, `record show` and the lifecycle commands answer with the Record:
 
 ```json
-{"id":44,"record_type":"task","scheme":{"name":"default","version":1},"body":"Standalone fix","project_scope":["forge"],"status":"open","completion_resolution":null,"relationships":[{"kind":"waits-for","behaviour":"prerequisite","from_id":44,"to_id":43}],"checkout":null}
+{"id":44,"record_type":"task","scheme":{"name":"default","version":1},"capabilities":["checks","findings","checkout"],"body":"Standalone fix","project_scope":["forge"],"status":"open","completion_resolution":null,"relationships":[{"kind":"waits-for","behaviour":"prerequisite","from_id":44,"to_id":43}],"checkout":null}
 ```
 
 `scheme` is the Scheme Version the Record is pinned to; its human header reads
-`task 44 (open, default@1)`. A relationship is read from its dependent side, as declared, and
+`task 44 (open, default@1)`. `capabilities` are what its type turns on in that version, of
+`checks`, `findings` and `checkout`; people never see them. A relationship is read from its dependent side, as declared, and
 prints as `Relationship waits-for 44 -> 43`: `from_id` is the child, the waiting Record, the member
 or the generated Record. `behaviour` is `tree`, `prerequisite`, `group` or `origin`.
 
 `record show` adds the number of open Findings and the current verdict per Check name
-(`open_findings` and `checks`).
+(`open_findings` and `checks`), each only when the type has that Capability.
 
 ### Read and change
 
@@ -174,8 +175,8 @@ forge-records record updates 44
 - `record list` lists the whole board, newest first. `--project` keeps the Records whose Project
   Scope includes one Project, and `--no-projects` the Projectless ones. An unregistered Project is refused with `project-not-found`, so that a
   typo never reads as no work. `--status` takes `open`,
-  `in-progress` or `done`; `--type` takes `generic`, `spec`, `task`, `wayfinder`, `grilling` or
-  `initiative`.
+  `in-progress` or `done`; `--type` takes any type name and matches it on every Scheme
+  Version; only a name no version on the board declares is refused (`unknown-record-type`).
 - A Body can be edited until the Record is Done, and again after it is reopened.
 - Comments never change. `record updates` is the Update Log, which Records writes itself: every
   change to a Record, newest first.
@@ -213,8 +214,9 @@ forge-records record reopen 44 --message 'Reverted; the fix broke the build'
 Any caller moves any Record; no owner is stored. Only these refuse a move:
 
 - `start`, from Open to In Progress: the Record is not Open (`invalid-status-transition`), a
-  Record it waits for is not Done (`dependencies-not-done`), or its parent Spec is Open
-  (`parent-spec-open`). An Open Spec is a draft plan; start it to let its Tasks start.
+  Record it waits for is not Done (`dependencies-not-done`), or its parent is of a Draft Type and
+  still Open (`parent-draft-open`). On `default@1` the Spec is the Draft Type: an Open Spec is a
+  draft plan; start it to let its Tasks start.
 - `done`, from Open or In Progress: a child is not Done (`children-not-done`). From Open it needs a
   nonblank `--message`, the Completion Resolution (`resolution-required`).
 - `reopen`, from In Progress or Done to Open: it needs a nonblank `--message`, and a Done Record
@@ -225,7 +227,10 @@ A Done Spec takes no new Tasks (`spec-done`), though its unfinished Tasks can st
 
 ### Checks and Findings
 
-Checks and Findings are notes on any Record, at any status. They never refuse or change a move.
+Checks and Findings are notes on any Record whose type turns them on, at any status. They never
+refuse or change a move. A type without the Capability in its Record's Scheme Version refuses them
+(`capability-not-enabled`), and `record show` leaves its section out. Every type of `default@1`
+has both.
 
 ```sh
 forge-records record check add 44 --name Review --verdict fail --message 'Breaks on empty input' --author reviewer
@@ -255,12 +260,16 @@ forge-records ready --project forge
 forge-records ready --no-projects --planning --include-hitl --blocked
 ```
 
-`ready` lists, from the whole board, the Open Tasks that `record start` would accept, newest first: every Record they wait
-for is Done and their parent Spec, if any, is not Open. `--planning` adds Specs, Wayfinders and
-Initiatives, `--include-hitl` adds Grillings, and `--blocked` adds what may not start yet.
-`--project` and `--no-projects` filter by Project Scope as in `record list`. With `--json` each
-entry holds the Record, its unfinished prerequisites in `blocked_by` and its Open parent Spec, or
-`null`, in `open_parent_spec`. Nothing is ever started for you.
+`ready` lists, from the whole board, the Open Records that `record start` would accept, newest
+first: every Record they wait for is Done and their parent, if it is of a Draft Type, is not Open.
+Each type's Ready Group in its Record's Scheme Version decides what is listed: `work` types always
+(Tasks on `default@1`), `planning` types with `--planning` (Specs, Wayfinders and Initiatives),
+`hitl` types with `--include-hitl` (Grillings), and `never` types never (Generic Records).
+`--blocked` adds what may not start yet, as `waiting for spec 42 to start`. `--project` and
+`--no-projects` filter by Project Scope as in `record list`. With `--json` each entry holds the
+Record, its unfinished prerequisites in `blocked_by` and its Open Draft parent, as
+`{"id":42,"record_type":"spec"}`, or `null`, in `open_draft_parent`. Nothing is ever started for
+you.
 
 ## Checkout
 
@@ -280,8 +289,10 @@ forge-records checkout clear 44
 - The Machine is this host's short name in lowercase unless `--machine` names another.
 - Setting the Checkout the Task already has changes nothing (`"changed":false`). Another one is
   refused with `checkout-exists`, unless `--replace` is given.
-- Only an Open or In Progress Task takes a Checkout (`checkout-not-task`, `record-done`). A Done
-  Task keeps its Checkout until it is reopened. Every change is in the Update Log.
+- Only an Open or In Progress Record whose type has the Checkout Capability takes a Checkout
+  (`capability-not-enabled`, `record-done`); on `default@1` that is the Task. A Done Task keeps its
+  Checkout until it is reopened. Every change is in the Update Log. Over RPC, `checkout.set` and
+  `checkout.clear` name the Record as `record`.
 
 With `--json`, `set` and `clear` answer
 
@@ -318,13 +329,13 @@ The failure words are stable, and skills may test for them:
 | `record-not-found` | 1 | no Record has this id |
 | `invalid-body` | 1 | the Body is blank |
 | `unreadable-body` | 1 | `--body -` could not read standard input |
-| `invalid-record-type` | 1 | the Record Type is none there is, or not one this command opens |
+| `unknown-record-type` | 1 | the Current Scheme Version has no such type to open, or, for `record list --type`, no Scheme Version on the board declares it |
 | `invalid-status` | 1 | the status is none there is |
-| `invalid-project-scope` | 1 | the Project Scope has the wrong number of Projects for its Record Type |
+| `project-count` | 1 | the Project Scope has the wrong number of Projects for its type's Project Count, such as a Task under a Wayfinder of several Projects that names none |
 | `empty-project-scope` | 1 | a Grilling of a scoped Wayfinder with no Project |
 | `duplicate-project` | 1 | a Project named twice in one Project Scope |
-| `missing-project` | 1 | a Task under a Wayfinder of several Projects names none |
 | `scope-mismatch` | 1 | the Project Scope is not part of the parent's |
+| `parent-required` | 1 | opening a Parent Required type without a parent |
 | `invalid-parent-type` | 1 | the parent or other end has a Record Type that can't take this link |
 | `spec-done` | 1 | a new Task under a Done Spec |
 | `invalid-relationship` | 1 | a link to itself, or one this pair of Records can't have |
@@ -338,7 +349,7 @@ The failure words are stable, and skills may test for them:
 | `generated-record-not-open` | 1 | a `generated-by` change while the generated Record is not Open |
 | `invalid-status-transition` | 1 | the Record is not in a status the move starts from |
 | `dependencies-not-done` | 1 | `start` while a Record it waits for is not Done |
-| `parent-spec-open` | 1 | `start` of a Task whose Spec is Open |
+| `parent-draft-open` | 1 | `start` of a Record whose parent is of a Draft Type, such as a Spec, and still Open |
 | `children-not-done` | 1 | `done` while a child is not Done |
 | `resolution-required` | 1 | `done` from Open without `--message` |
 | `invalid-resolution` | 1 | the Completion Resolution is blank |
@@ -353,7 +364,7 @@ The failure words are stable, and skills may test for them:
 | `finding-not-found` | 1 | no Finding has this id |
 | `finding-open` | 1 | `finding reopen` of an Open Finding |
 | `finding-resolved` | 1 | `finding resolve` of a Resolved Finding |
-| `checkout-not-task` | 1 | a Checkout for a Record that is no Task |
+| `capability-not-enabled` | 1 | a Check, a Finding or a Checkout on a Record whose type has no such Capability in its Scheme Version |
 | `record-done` | 1 | a Checkout change on a Done Task |
 | `checkout-exists` | 1 | `checkout set` of another Checkout without `--replace` |
 | `invalid-machine` | 1 | the Machine is blank |

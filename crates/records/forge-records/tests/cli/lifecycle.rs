@@ -27,7 +27,14 @@ fn start_is_refused_only_for_a_started_record_an_unfinished_prerequisite_or_an_o
     let spec = world.spec("Draft plan");
     let planned = world.under_spec(&spec, "Planned");
     let refused = world.refused(&["record", "start", &planned]);
-    assert!(refused.contains("parent-spec-open"), "{refused}");
+    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): the word is
+    // `parent-draft-open`, and the message names the Draft parent by its type.
+    assert!(
+        refused.contains(&format!(
+            "parent-draft-open: spec {spec} is a Draft type and still Open"
+        )),
+        "{refused}"
+    );
     world.start(&spec);
     world.start(&planned);
 
