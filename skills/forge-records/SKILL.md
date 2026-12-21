@@ -35,12 +35,20 @@ forge-records project list --json
 
 If it is missing from `projects`, [register it](#register-a-project).
 
-**State the scope every time.** `task open`, `wayfinder open`, `initiative open` and `record open` take either `--project` or `--no-projects`, since a Project Scope never changes. Use `--no-projects` only for work deliberately outside every Project:
+**State the scope every time.** `record open --type <type>` opens a Record of any type, and takes either `--project` or `--no-projects`, since a Project Scope never changes. Use `--no-projects` only for work deliberately outside every Project:
 
 ```sh
-forge-records task open --project forge --body -
-forge-records initiative open --no-projects --body -
+forge-records record open --type task --project forge --body -
+forge-records record open --type initiative --no-projects --body -
 ```
+
+A child opens with `--under <parent-id>` instead. It takes its parent's whole Project Scope, or the part of it you name with `--project`, and is linked to its parent at once:
+
+```sh
+forge-records record open --type task --under 42 --body -
+```
+
+`--kind` names the link's Kind only when the Board allows the pair through two, which the refusal `ambiguous-kind` tells you.
 
 **Filter by Project when reading** the board, or you see every Project's work:
 
@@ -53,14 +61,16 @@ forge-records ready --project forge --json
 
 ## Kinds of Record
 
-- Spec: exactly one Project; may parent Tasks. While Open it is a draft and its Tasks cannot start. Tasks can be added while it is Open or In Progress, not once Done.
-- Initiative: coordinates work, with zero or more Projects; Specs and Wayfinders attach to it without becoming children.
-- Wayfinder: zero or more Projects; may parent Tasks and Grillings.
-- Task: leaf work, standalone or under a Spec or Wayfinder, with at most one Project. A Spec's Task takes its Project; a Wayfinder's Task selects one of its Projects, or stays Projectless under a Projectless Wayfinder.
-- Grilling: human-in-the-loop leaf under a Wayfinder; takes its Project Scope or a nonempty part of it.
-- Generic Record: an explicit Project Scope, possibly deliberately empty.
+The types and the Kinds of link come from the Board's Record Scheme, so a Board may have others than these, and `scheme show` lists them. These are the types every Board starts with:
 
-The Record Body holds the Markdown work content, including research, prototype and review deliverables; its heading is the title. Creation and `record edit` take `--body -` to read it from standard input. Project Scope and parent never change once opened.
+- Spec: exactly one Project; may parent Tasks. While Open it is a draft and its Tasks cannot start. Tasks can be added while it is Open or In Progress; no Record gains a child once Done.
+- Initiative: coordinates work, with zero or more Projects; Specs and Wayfinders join it with `part-of` without becoming children.
+- Wayfinder: zero or more Projects; may parent Tasks and Grillings.
+- Task: work, standalone or under a Spec or Wayfinder, with at most one Project. A Spec's Task takes its Project; under a Wayfinder of several Projects, name one with `--project`.
+- Grilling: human-in-the-loop leaf, opened only under a Wayfinder; takes its Project Scope or a nonempty part of it.
+- Generic Record: an explicit Project Scope, possibly deliberately empty; may open under a Generic Record or a Task.
+
+The Record Body holds the Markdown work content, including research, prototype and review deliverables; its heading is the title. `record open` and `record edit` take `--body -` to read it from standard input. Project Scope never changes once opened, and neither does the parent of a Task, Grilling or other child opened with `--under`.
 
 ## Register a Project
 
@@ -90,10 +100,16 @@ forge-records record updates 44
 
 A Record is Open, In Progress or Done. Only two things refuse a move: `start` is refused while any direct prerequisite is unfinished or the parent Spec is Open, and `done` is refused while any child is unfinished. Neither has an override.
 
-- **Prerequisites.** Waits-For is the only prerequisite link; `--to` names the prerequisite. It changes only while the waiting Record is Open. `generated-by` records provenance, not a prerequisite or parent.
+- **Prerequisites.** Waits-For is the only prerequisite link; `--to` names the prerequisite. It changes only while the waiting Record is Open.
 
   ```sh
   forge-records record relate 49 --kind waits-for --to 44
+  ```
+
+- **Provenance.** `generated-by` records which Record a new one came from, not a prerequisite or parent. Relate it right after opening, while the new Record is Open:
+
+  ```sh
+  forge-records record relate 49 --kind generated-by --to 42
   ```
 
 - **Body.** Revise an Open or In Progress Record's content with `record edit --body`. Comments never change; post outcomes and decisions with `record comment --message`.

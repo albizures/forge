@@ -114,7 +114,17 @@ fn a_stopped_daemon_leaves_no_socket_and_keeps_its_records() {
     let mut world = World::new();
     let person = world.person();
     person.json(&["project", "add", "factory"]);
-    let task = person.json(&["task", "open", "--body", "Kept", "--no-projects"]);
+    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type opens with
+    // `record open --type`.
+    let task = person.json(&[
+        "record",
+        "open",
+        "--type",
+        "task",
+        "--body",
+        "Kept",
+        "--no-projects",
+    ]);
     world.stop();
     assert!(!world.socket().exists());
     world.start();

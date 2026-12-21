@@ -10,6 +10,7 @@ pub mod scheme;
 pub use ids::ProjectId;
 mod projects;
 pub use projects::{Project, ProjectAdded, ProjectRepository};
+pub mod opening;
 mod record_planning;
 pub use record_planning::{DraftParent, Readiness, RecordReadiness};
 
@@ -198,23 +199,24 @@ impl Record {
     }
 }
 
-/// A Record before persistence assigns its identity and initial status.
+/// A Record before persistence assigns its identity and initial status: what `record open` asks.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NewRecord {
-    pub body: String,
-    pub project_scope: Vec<ProjectId>,
-    /// Records which caused this Record to be opened.
-    pub generated_by_ids: Vec<u64>,
-}
-
-/// A non-generic Record before persistence assigns its identity and initial status.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct NewTypedRecord {
     pub record_type: RecordType,
     pub body: String,
-    pub project_scope: Vec<ProjectId>,
-    /// Records which caused this Record to be opened.
-    pub generated_by_ids: Vec<u64>,
+    /// The Project Scope asked for, sorted and free of duplicates. `None` takes the parent's whole
+    /// scope, and is refused without a parent.
+    pub project_scope: Option<Vec<ProjectId>>,
+    /// The parent it opens under, if any.
+    pub parent: Option<NewParent>,
+}
+
+/// The parent a new Record opens under, and the `tree` Kind of the link when more than one allows
+/// the pair.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NewParent {
+    pub id: u64,
+    pub kind: Option<String>,
 }
 
 /// Which Records a listing keeps, by their Project Scope.
@@ -413,53 +415,14 @@ pub trait RecordRepository: ProjectRepository {
         ))
     }
 
-    /// Opens a Record after validating that all selected Projects exist.
+    /// Opens a Record of any type in one IMMEDIATE transaction that reads the Current Scheme
+    /// Version and pins the Record to it, or, under a parent, to the version that decides the link
+    /// (see [`opening::pin_child`]).
     ///
     /// # Errors
     ///
     /// Returns a user-facing validation or storage failure.
     fn open_record(&self, record: &NewRecord) -> Result<Record, RegistrationError>;
-    /// Opens a non-generic Record after validating its type-specific invariants.
-    ///
-    /// # Errors
-    ///
-    /// Returns a user-facing validation or storage failure.
-    fn open_typed_record(&self, record: &NewTypedRecord) -> Result<Record, RegistrationError>;
-    /// Opens a Task beneath a Spec, assigning the Spec's scope and membership atomically.
-    ///
-    /// # Errors
-    ///
-    /// Returns a user-facing error when the parent is not a Spec or storage fails.
-    fn open_task_under_spec(
-        &self,
-        body: &str,
-        spec_id: u64,
-        generated_by_ids: Vec<u64>,
-    ) -> Result<Record, RegistrationError>;
-    /// Opens a Task beneath a Wayfinder, selecting one Project from its scope.
-    ///
-    /// # Errors
-    ///
-    /// Returns a user-facing error when the parent or selected Project is invalid.
-    fn open_task_under_wayfinder(
-        &self,
-        body: &str,
-        wayfinder_id: u64,
-        project: Option<ProjectId>,
-        generated_by_ids: Vec<u64>,
-    ) -> Result<Record, RegistrationError>;
-    /// Opens a Grilling beneath a Wayfinder, inheriting or selecting its Project Scope.
-    ///
-    /// # Errors
-    ///
-    /// Returns a user-facing error when the parent or selected scope is invalid.
-    fn open_grilling_under_wayfinder(
-        &self,
-        body: &str,
-        wayfinder_id: u64,
-        project_scope: Option<Vec<ProjectId>>,
-        generated_by_ids: Vec<u64>,
-    ) -> Result<Record, RegistrationError>;
     /// Lists Records matching Project Scope membership and lifecycle status.
     ///
     /// # Errors
@@ -607,130 +570,16 @@ impl Application {
         Self { records }
     }
 
-    /// Opens a generic Record with a required body and explicit Project Scope.
+    /// Opens a Record of any type, under a parent or not.
     ///
     /// # Errors
     ///
-    /// Returns a user-facing error for blank bodies, duplicate or unknown Projects, or storage failures.
-    pub fn open_record(
-        &self,
-        body: &str,
-        project_scope: Vec<ProjectId>,
-    ) -> Result<Record, RegistrationError> {
-        self.open_record_with_generators(body, project_scope, vec![])
-    }
-
-    /// Opens a generic Record and atomically records its provenance.
-    ///
-    /// # Errors
-    ///
-    /// Returns a user-facing error for invalid input, missing generators, or storage failures.
-    pub fn open_record_with_generators(
-        &self,
-        body: &str,
-        project_scope: Vec<ProjectId>,
-        generated_by_ids: Vec<u64>,
-    ) -> Result<Record, RegistrationError> {
-        if body.trim().is_empty() {
-            return Err(RegistrationError::new(
-                "invalid-body",
-                "record body must not be blank",
-            ));
-        }
-        self.records.open_record(&NewRecord {
-            body: body.to_owned(),
-            project_scope: Self::checked_scope(project_scope)?,
-            generated_by_ids,
-        })
-    }
-
-    /// Opens a Spec for exactly one Project.
-    ///
-    /// # Errors
-    ///
-    /// Returns a user-facing error for a blank body or storage failure.
-    pub fn open_spec(&self, body: &str, project: ProjectId) -> Result<Record, RegistrationError> {
-        self.open_typed_record("spec", body, vec![project])
-    }
-
-    /// Opens a Wayfinder with immutable Project Scope, possibly Projectless.
-    ///
-    /// # Errors
-    ///
-    /// Returns a user-facing error for a blank body, invalid scope, or storage failure.
-    pub fn open_wayfinder(
-        &self,
-        body: &str,
-        project_scope: Vec<ProjectId>,
-    ) -> Result<Record, RegistrationError> {
-        self.open_typed_record("wayfinder", body, project_scope)
-    }
-
-    /// Opens a standalone Task with zero or one Project Scope.
-    ///
-    /// # Errors
-    ///
-    /// Returns a user-facing error for a blank body or storage failure.
-    pub fn open_task(
-        &self,
-        body: &str,
-        project: Option<ProjectId>,
-    ) -> Result<Record, RegistrationError> {
-        self.open_typed_record("task", body, project.into_iter().collect())
-    }
-
-    /// Opens a Task under `spec_id`, inheriting its scope and membership atomically.
-    ///
-    /// # Errors
-    ///
-    /// Returns a user-facing error for a blank body, invalid parent, or storage failure.
-    pub fn open_task_under_spec(
-        &self,
-        body: &str,
-        spec_id: u64,
-        generated_by_ids: Vec<u64>,
-    ) -> Result<Record, RegistrationError> {
-        Self::require_body(body)?;
-        self.records
-            .open_task_under_spec(body, spec_id, generated_by_ids)
-    }
-
-    /// Opens a Task under a Wayfinder, selecting one Project from its scope.
-    ///
-    /// # Errors
-    ///
-    /// Returns a user-facing error for a blank body, invalid parent or scope, or storage failure.
-    pub fn open_task_under_wayfinder(
-        &self,
-        body: &str,
-        wayfinder_id: u64,
-        project: Option<ProjectId>,
-        generated_by_ids: Vec<u64>,
-    ) -> Result<Record, RegistrationError> {
-        Self::require_body(body)?;
-        self.records
-            .open_task_under_wayfinder(body, wayfinder_id, project, generated_by_ids)
-    }
-
-    /// Opens a Grilling beneath a Wayfinder, inheriting or selecting its Project Scope.
-    ///
-    /// # Errors
-    ///
-    /// Returns a user-facing error for a blank body, invalid parent, or invalid scope.
-    pub fn open_grilling_under_wayfinder(
-        &self,
-        body: &str,
-        wayfinder_id: u64,
-        project_scope: Option<Vec<ProjectId>>,
-        generated_by_ids: Vec<u64>,
-    ) -> Result<Record, RegistrationError> {
-        Self::require_body(body)?;
-        self.records.open_grilling_under_wayfinder(
-            body,
-            wayfinder_id,
-            project_scope.map(Self::checked_scope).transpose()?,
-            generated_by_ids,
-        )
+    /// Returns a user-facing error for a blank body, a Project named twice, a refused type,
+    /// parent, Kind or scope, or a storage failure.
+    pub fn open_record(&self, mut record: NewRecord) -> Result<Record, RegistrationError> {
+        Self::require_body(&record.body)?;
+        record.project_scope = record.project_scope.map(Self::checked_scope).transpose()?;
+        self.records.open_record(&record)
     }
 
     /// Lists Records matching the supplied optional discovery filters.
@@ -883,43 +732,6 @@ impl Application {
         Ok(projects)
     }
 
-    fn open_typed_record(
-        &self,
-        record_type: &str,
-        body: &str,
-        project_scope: Vec<ProjectId>,
-    ) -> Result<Record, RegistrationError> {
-        self.open_typed_record_with_generators(
-            RecordType::new(record_type)?,
-            body,
-            project_scope,
-            vec![],
-        )
-    }
-
-    /// Opens a typed Record and atomically records its provenance.
-    ///
-    /// Transport adapters use this entry point when Record-opening input names generators.
-    ///
-    /// # Errors
-    ///
-    /// Returns a user-facing validation, generator lookup, or storage error.
-    pub fn open_typed_record_with_generators(
-        &self,
-        record_type: RecordType,
-        body: &str,
-        project_scope: Vec<ProjectId>,
-        generated_by_ids: Vec<u64>,
-    ) -> Result<Record, RegistrationError> {
-        Self::require_body(body)?;
-        self.records.open_typed_record(&NewTypedRecord {
-            record_type,
-            body: body.to_owned(),
-            project_scope: Self::checked_scope(project_scope)?,
-            generated_by_ids,
-        })
-    }
-
     /// Sets a Task's Checkout, or replaces it with `replace`.
     ///
     /// # Errors
@@ -1035,199 +847,129 @@ mod tests {
             .unwrap()
     }
 
+    /// Opens Records as `record open` asks, for brevity.
+    trait Opens {
+        fn open_type(
+            &self,
+            record_type: &str,
+            body: &str,
+            scope: Vec<ProjectId>,
+        ) -> Result<Record, RegistrationError>;
+        fn open_generic(
+            &self,
+            body: &str,
+            scope: Vec<ProjectId>,
+        ) -> Result<Record, RegistrationError> {
+            self.open_type("generic", body, scope)
+        }
+        fn open_under(
+            &self,
+            record_type: &str,
+            body: &str,
+            parent: u64,
+            scope: Option<Vec<ProjectId>>,
+        ) -> Result<Record, RegistrationError>;
+    }
+
+    impl Opens for Application {
+        fn open_type(
+            &self,
+            record_type: &str,
+            body: &str,
+            scope: Vec<ProjectId>,
+        ) -> Result<Record, RegistrationError> {
+            self.open_record(NewRecord {
+                record_type: named(record_type),
+                body: body.into(),
+                project_scope: Some(scope),
+                parent: None,
+            })
+        }
+        fn open_under(
+            &self,
+            record_type: &str,
+            body: &str,
+            parent: u64,
+            scope: Option<Vec<ProjectId>>,
+        ) -> Result<Record, RegistrationError> {
+            self.open_record(NewRecord {
+                record_type: named(record_type),
+                body: body.into(),
+                project_scope: scope,
+                parent: Some(NewParent {
+                    id: parent,
+                    kind: None,
+                }),
+            })
+        }
+    }
+
     struct Repository {
         records: Mutex<Vec<Record>>,
         comments: Mutex<Vec<RecordComment>>,
     }
     impl ProjectRepository for Repository {}
     impl RecordRepository for Repository {
+        // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): one open
+        // for every type, deciding the parent link and scope by the rules of `opening`.
         fn open_record(&self, record: &NewRecord) -> Result<Record, RegistrationError> {
-            let mut records = self.records.lock().unwrap();
-            let record = Record {
-                id: (records.len() + 1) as u64,
-                record_type: named("generic"),
-                type_def: declared("generic"),
-                scheme: scheme::SchemeVersionId::default_1(),
-                body: record.body.clone(),
-                project_scope: record.project_scope.clone(),
-                status: RecordStatus::Open,
-                completion_resolution: None,
-                relationships: vec![],
-                checkout: None,
+            let definition = scheme::SchemeDefinition::default_1();
+            let version = scheme::SchemeVersionId::default_1();
+            let parent = record
+                .parent
+                .as_ref()
+                .map(|parent| self.show_record(parent.id))
+                .transpose()?;
+            let kind = match (&record.parent, &parent) {
+                (Some(asked), Some(parent)) => Some(
+                    opening::pin_child(
+                        (&version, &definition),
+                        parent,
+                        &definition,
+                        &record.record_type,
+                        asked.kind.as_deref(),
+                    )?
+                    .kind,
+                ),
+                _ => None,
             };
-            records.push(record.clone());
-            Ok(record)
-        }
-        fn open_typed_record(&self, record: &NewTypedRecord) -> Result<Record, RegistrationError> {
+            let project_scope =
+                opening::project_scope(parent.as_ref(), record.project_scope.as_deref())?;
             let mut records = self.records.lock().unwrap();
-            let record = Record {
-                id: (records.len() + 1) as u64,
+            let id = (records.len() + 1) as u64;
+            let relationships: Vec<RecordRelationship> = parent
+                .iter()
+                .zip(kind)
+                .map(|(parent, kind)| {
+                    RecordRelationship::new(
+                        RecordRelationshipKind::from_name(&kind).unwrap(),
+                        id,
+                        parent.id,
+                    )
+                })
+                .collect();
+            for relationship in &relationships {
+                records
+                    .iter_mut()
+                    .find(|record| record.id == relationship.to_id)
+                    .unwrap()
+                    .relationships
+                    .push(relationship.clone());
+            }
+            let opened = Record {
+                id,
                 record_type: record.record_type.clone(),
                 type_def: declared(record.record_type.as_str()),
-                scheme: scheme::SchemeVersionId::default_1(),
+                scheme: version,
                 body: record.body.clone(),
-                project_scope: record.project_scope.clone(),
-                status: RecordStatus::Open,
-                completion_resolution: None,
-                relationships: vec![],
-                checkout: None,
-            };
-            records.push(record.clone());
-            Ok(record)
-        }
-        fn open_task_under_spec(
-            &self,
-            body: &str,
-            spec_id: u64,
-            _generated_by_ids: Vec<u64>,
-        ) -> Result<Record, RegistrationError> {
-            let spec = self.show_record(spec_id)?;
-            if spec.record_type != named("spec") {
-                return Err(RegistrationError::new(
-                    "invalid-parent-type",
-                    "a Task may be opened under a Spec only",
-                ));
-            }
-            let mut records = self.records.lock().unwrap();
-            let task_id = (records.len() + 1) as u64;
-            let relationship =
-                RecordRelationship::new(RecordRelationshipKind::ChildOf, task_id, spec_id);
-            let task = Record {
-                id: task_id,
-                record_type: named("task"),
-                type_def: declared("task"),
-                scheme: scheme::SchemeVersionId::default_1(),
-                body: body.to_owned(),
-                project_scope: spec.project_scope,
-                status: RecordStatus::Open,
-                completion_resolution: None,
-                relationships: vec![relationship.clone()],
-                checkout: None,
-            };
-            let parent = records
-                .iter_mut()
-                .find(|record| record.id == spec_id)
-                .expect("shown Spec must remain present while the repository lock is held");
-            parent.relationships.push(relationship);
-            records.push(task.clone());
-            Ok(task)
-        }
-        fn open_task_under_wayfinder(
-            &self,
-            body: &str,
-            wayfinder_id: u64,
-            project: Option<ProjectId>,
-
-            _generated_by_ids: Vec<u64>,
-        ) -> Result<Record, RegistrationError> {
-            let wayfinder = self.show_record(wayfinder_id)?;
-            if wayfinder.record_type != named("wayfinder") {
-                return Err(RegistrationError::new(
-                    "invalid-parent-type",
-                    "a Task may be opened under a Wayfinder only",
-                ));
-            }
-            let project = match (project, wayfinder.project_scope.as_slice()) {
-                (Some(project), scope) if scope.contains(&project) => project,
-                (Some(_), _) => {
-                    return Err(RegistrationError::new(
-                        "scope-mismatch",
-                        "Task Project must belong to the Wayfinder scope",
-                    ));
-                }
-                (None, [project]) => project.clone(),
-                (None, _) => {
-                    return Err(RegistrationError::new(
-                        "project-count",
-                        "a task on default@1 takes at most one Project; name it with --project",
-                    ));
-                }
-            };
-            let mut records = self.records.lock().unwrap();
-            let task_id = (records.len() + 1) as u64;
-            let relationship =
-                RecordRelationship::new(RecordRelationshipKind::ChildOf, task_id, wayfinder_id);
-            let task = Record {
-                id: task_id,
-                record_type: named("task"),
-                type_def: declared("task"),
-                scheme: scheme::SchemeVersionId::default_1(),
-                body: body.to_owned(),
-                project_scope: vec![project],
-                status: RecordStatus::Open,
-                completion_resolution: None,
-                relationships: vec![relationship.clone()],
-                checkout: None,
-            };
-            let parent = records
-                .iter_mut()
-                .find(|record| record.id == wayfinder_id)
-                .unwrap();
-            parent.relationships.push(relationship);
-            records.push(task.clone());
-            Ok(task)
-        }
-        fn open_grilling_under_wayfinder(
-            &self,
-            body: &str,
-            wayfinder_id: u64,
-            project_scope: Option<Vec<ProjectId>>,
-            _generated_by_ids: Vec<u64>,
-        ) -> Result<Record, RegistrationError> {
-            let wayfinder = self.show_record(wayfinder_id)?;
-            if wayfinder.record_type != named("wayfinder") {
-                return Err(RegistrationError::new(
-                    "invalid-parent-type",
-                    "a Grilling may be opened under a Wayfinder only",
-                ));
-            }
-            let mut project_scope = project_scope.unwrap_or(wayfinder.project_scope.clone());
-            project_scope.sort();
-            if project_scope.is_empty() {
-                return Err(RegistrationError::new(
-                    "empty-project-scope",
-                    "a Grilling must have at least one Project in its scope",
-                ));
-            }
-            if project_scope.windows(2).any(|pair| pair[0] == pair[1]) {
-                return Err(RegistrationError::new(
-                    "duplicate-project",
-                    "Grilling Project Scope must not contain duplicate Projects",
-                ));
-            }
-            if project_scope
-                .iter()
-                .any(|project| !wayfinder.project_scope.contains(project))
-            {
-                return Err(RegistrationError::new(
-                    "scope-mismatch",
-                    "Grilling Project Scope must be a subset of the Wayfinder scope",
-                ));
-            }
-            let mut records = self.records.lock().unwrap();
-            let grilling_id = (records.len() + 1) as u64;
-            let relationship =
-                RecordRelationship::new(RecordRelationshipKind::ChildOf, grilling_id, wayfinder_id);
-            let grilling = Record {
-                id: grilling_id,
-                record_type: named("grilling"),
-                type_def: declared("grilling"),
-                scheme: scheme::SchemeVersionId::default_1(),
-                body: body.to_owned(),
                 project_scope,
                 status: RecordStatus::Open,
                 completion_resolution: None,
-                relationships: vec![relationship.clone()],
+                relationships,
                 checkout: None,
             };
-            records
-                .iter_mut()
-                .find(|record| record.id == wayfinder_id)
-                .expect("shown Wayfinder must remain present while the repository lock is held")
-                .relationships
-                .push(relationship);
-            records.push(grilling.clone());
-            Ok(grilling)
+            records.push(opened.clone());
+            Ok(opened)
         }
         fn list_records(
             &self,
@@ -1568,12 +1310,12 @@ mod tests {
     #[test]
     fn opening_requires_a_non_blank_body_and_a_distinct_scope() {
         assert_eq!(
-            application().open_record(" \n", vec![]).unwrap_err().code,
+            application().open_generic(" \n", vec![]).unwrap_err().code,
             "invalid-body"
         );
         assert_eq!(
             application()
-                .open_record(
+                .open_generic(
                     "body",
                     vec!["alpha".parse().unwrap(), "alpha".parse().unwrap()]
                 )
@@ -1583,64 +1325,61 @@ mod tests {
         );
     }
 
+    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type
+    // opens through one `open_record`, a parent the pair does not allow is `pair-not-allowed`, and
+    // a child under a parent takes its whole scope or part of it.
     #[test]
     fn typed_records_have_immutable_opening_rules_and_hierarchy() {
         let app = application();
-        let spec = app.open_spec("spec", "alpha".parse().unwrap()).unwrap();
+        let alpha: ProjectId = "alpha".parse().unwrap();
+        let spec = app.open_type("spec", "spec", vec![alpha.clone()]).unwrap();
         assert_eq!(spec.record_type, named("spec"));
-        assert_eq!(spec.project_scope, ["alpha".parse().unwrap()]);
+        assert_eq!(spec.project_scope, [alpha.clone()]);
 
         let wayfinder = app
-            .open_wayfinder("wayfinder", vec!["alpha".parse().unwrap()])
+            .open_type("wayfinder", "wayfinder", vec![alpha.clone()])
             .unwrap();
         let wayfinder_task = app
-            .open_task_under_wayfinder("wayfinder child", wayfinder.id, None, vec![])
+            .open_under("task", "wayfinder child", wayfinder.id, None)
             .unwrap();
-        assert_eq!(wayfinder_task.project_scope, ["alpha".parse().unwrap()]);
+        assert_eq!(wayfinder_task.project_scope, [alpha.clone()]);
         let multi_wayfinder = app
-            .open_wayfinder(
+            .open_type(
+                "wayfinder",
                 "multi",
-                vec!["beta".parse().unwrap(), "alpha".parse().unwrap()],
+                vec!["beta".parse().unwrap(), alpha.clone()],
             )
             .unwrap();
         assert_eq!(
             multi_wayfinder.project_scope,
-            ["alpha".parse().unwrap(), "beta".parse().unwrap()]
-        );
-        // Changed by "How do the CLI and RPC open and show custom types?" (issue 08):
-        // `missing-project` is `project-count`.
-        assert_eq!(
-            app.open_task_under_wayfinder("missing", multi_wayfinder.id, None, vec![])
-                .unwrap_err()
-                .code,
-            "project-count"
+            [alpha.clone(), "beta".parse().unwrap()]
         );
         assert_eq!(
-            app.open_task_under_wayfinder(
+            app.open_under(
+                "task",
                 "outside",
                 multi_wayfinder.id,
-                Some("gamma".parse().unwrap()),
-                vec![]
+                Some(vec!["gamma".parse().unwrap()])
             )
             .unwrap_err()
             .code,
             "scope-mismatch"
         );
 
-        let standalone = app.open_task("standalone", None).unwrap();
+        let standalone = app.open_type("task", "standalone", vec![]).unwrap();
         assert_eq!(standalone.record_type, named("task"));
         assert!(standalone.project_scope.is_empty());
-        let task = app.open_task_under_spec("child", spec.id, vec![]).unwrap();
+        let task = app.open_under("task", "child", spec.id, None).unwrap();
         assert_eq!(task.record_type, named("task"));
-        assert_eq!(task.project_scope, ["alpha".parse().unwrap()]);
+        assert_eq!(task.project_scope, [alpha]);
         // Changed by "How do existing Records and skills move to default@1?" (issue 09): a
         // Relationship is read from its dependent side, and `parent_id` is gone.
         assert_eq!(task.relationships[0].to_id, spec.id);
         assert_eq!(
-            app.open_task_under_spec("invalid", standalone.id, vec![])
+            app.open_under("task", "invalid", standalone.id, None)
                 .unwrap_err()
                 .code,
-            "invalid-parent-type"
+            "pair-not-allowed"
         );
         assert_eq!(
             app.relate_records(task.id, spec.id, RecordRelationshipKind::ChildOf)
@@ -1665,8 +1404,8 @@ mod tests {
     #[test]
     fn application_rejects_starts_with_unfinished_direct_prerequisites() {
         let app = application();
-        let blocked = app.open_task("blocked", None).unwrap();
-        let prerequisite = app.open_task("prerequisite", None).unwrap();
+        let blocked = app.open_type("task", "blocked", vec![]).unwrap();
+        let prerequisite = app.open_type("task", "prerequisite", vec![]).unwrap();
         app.relate_records(
             blocked.id,
             prerequisite.id,
@@ -1690,15 +1429,15 @@ mod tests {
     fn lists_records_by_scope_membership_and_status_newest_first() {
         let app = application();
         let alpha = app
-            .open_record("alpha", vec!["alpha".parse().unwrap()])
+            .open_generic("alpha", vec!["alpha".parse().unwrap()])
             .unwrap();
         let beta = app
-            .open_record(
+            .open_generic(
                 "both",
                 vec!["alpha".parse().unwrap(), "beta".parse().unwrap()],
             )
             .unwrap();
-        let unscoped = app.open_record("unscoped", vec![]).unwrap();
+        let unscoped = app.open_generic("unscoped", vec![]).unwrap();
         app.start_record(beta.id).unwrap();
 
         assert_eq!(
@@ -1726,7 +1465,7 @@ mod tests {
     #[test]
     fn record_content_and_lifecycle_advance_once_and_completion_is_immutable() {
         let app = application();
-        let record = app.open_record("original", vec![]).unwrap();
+        let record = app.open_generic("original", vec![]).unwrap();
         assert_eq!(
             app.edit_record(record.id, "revised").unwrap().body,
             "revised"
@@ -1759,9 +1498,9 @@ mod tests {
     #[test]
     fn relationships_are_nested_and_gate_parent_completion() {
         let app = application();
-        let parent = app.open_record("parent", vec![]).unwrap();
-        let child = app.open_record("child", vec![]).unwrap();
-        let grandchild = app.open_record("grandchild", vec![]).unwrap();
+        let parent = app.open_generic("parent", vec![]).unwrap();
+        let child = app.open_generic("child", vec![]).unwrap();
+        let grandchild = app.open_generic("grandchild", vec![]).unwrap();
         assert_eq!(
             app.relate_records(child.id, parent.id, RecordRelationshipKind::ChildOf)
                 .unwrap()
@@ -1802,7 +1541,7 @@ mod tests {
     #[test]
     fn comments_require_meaningful_content_and_are_immutable() {
         let app = application();
-        let record = app.open_record("record", vec![]).unwrap();
+        let record = app.open_generic("record", vec![]).unwrap();
         assert_eq!(
             app.add_record_comment(record.id, " ", None)
                 .unwrap_err()
@@ -1830,7 +1569,7 @@ mod tests {
     fn opening_assigns_open_status_and_sorts_scope() {
         assert_eq!(
             application()
-                .open_record(
+                .open_generic(
                     "body",
                     vec!["zeta".parse().unwrap(), "alpha".parse().unwrap()]
                 )

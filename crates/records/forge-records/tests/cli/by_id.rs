@@ -41,8 +41,19 @@ impl Board {
         id(&self.anywhere.json(args))
     }
 
+    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type
+    // opens with `record open --type`.
     fn task(&self) -> String {
-        self.open(&["task", "open", "--body", "Work", "--project", "api"])
+        self.open(&[
+            "record",
+            "open",
+            "--type",
+            "task",
+            "--body",
+            "Work",
+            "--project",
+            "api",
+        ])
     }
 }
 
@@ -110,14 +121,27 @@ fn every_command_on_a_record_runs_from_any_folder() {
     }
 }
 
+// Changed by "How do the CLI and RPC open and show custom types?" (issue 08): a child opens with
+// `record open --type X --under ID`.
 #[test]
 fn opening_under_a_parent_inherits_or_selects_its_projects() {
     let board = Board::new();
-    let plan = ["spec", "open", "--body", "Plan", "--project", "api"];
+    let plan = [
+        "record",
+        "open",
+        "--type",
+        "spec",
+        "--body",
+        "Plan",
+        "--project",
+        "api",
+    ];
     let spec = board.open(&plan);
     let map = board.open(&[
-        "wayfinder",
+        "record",
         "open",
+        "--type",
+        "wayfinder",
         "--body",
         "Map",
         "--project",
@@ -125,56 +149,43 @@ fn opening_under_a_parent_inherits_or_selects_its_projects() {
         "--project",
         "web",
     ]);
-    for caller in board.callers() {
-        let scope = |args: &[&str]| caller.json(args)["project_scope"].clone();
-        assert_eq!(
-            scope(&["task", "under-spec", "--spec", &spec, "--body", "Step"]),
-            json!(["api"])
-        );
-        let task = [
-            "task",
-            "under-wayfinder",
-            "--wayfinder",
-            &map,
+    let under = |record_type: &'static str, parent: &str| {
+        [
+            "record",
+            "open",
+            "--type",
+            record_type,
+            "--under",
+            parent,
             "--body",
             "x",
-        ];
-        let ask = ["grilling", "open", "--wayfinder", &map, "--body", "x"];
+        ]
+        .map(str::to_owned)
+    };
+    for caller in board.callers() {
+        let scope = |args: &[String]| {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            caller.json(&args)["project_scope"].clone()
+        };
+        assert_eq!(scope(&under("task", &spec)), json!(["api"]));
+        let task = under("task", &map);
+        let ask = under("grilling", &map);
         assert_eq!(scope(&ask), json!(["api", "web"]));
         for open in [&task, &ask] {
-            let open = [&open[..], &["--project", "web"]].concat();
+            let open = [&open[..], &["--project".to_owned(), "web".to_owned()]].concat();
             assert_eq!(scope(&open), json!(["web"]));
         }
         for open in [&task, &ask] {
-            caller
-                .run(&[&open[..], &["--project", "cli"]].concat())
-                .refused(1, "scope-mismatch");
-            caller
-                .run(&[&open[..], &["--project", "nowhere"]].concat())
-                .refused(1, "project-not-found");
+            for (project, word) in [("cli", "scope-mismatch"), ("nowhere", "project-not-found")] {
+                let mut args: Vec<&str> = open.iter().map(String::as_str).collect();
+                args.extend(["--project", project]);
+                caller.run(&args).refused(1, word);
+            }
         }
     }
-    for open in [
-        &["task", "under-spec", "--spec", "999", "--body", "x"][..],
-        &[
-            "task",
-            "under-wayfinder",
-            "--wayfinder",
-            "999",
-            "--body",
-            "x",
-        ],
-        &[
-            "grilling",
-            "open",
-            "--wayfinder",
-            "999",
-            "--body",
-            "x",
-            "--project",
-            "web",
-        ],
-    ] {
-        board.broken.run(open).refused(1, "record-not-found");
+    for record_type in ["task", "grilling"] {
+        let open = under(record_type, "999");
+        let args: Vec<&str> = open.iter().map(String::as_str).collect();
+        board.broken.run(&args).refused(1, "record-not-found");
     }
 }

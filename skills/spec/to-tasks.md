@@ -62,7 +62,7 @@ Finish drafting when every Spec criterion and domain change is covered and the p
 Create each Task under the Spec with its Markdown Body on stdin:
 
 ```sh
-forge-records task under-spec --spec 42 --body - --json
+forge-records record open --type task --under 42 --body - --json
 ```
 
 Use the returned IDs, even when non-consecutive; never assume `N-1`. Link each Task to the one before it before creating the next. For example, if the previous Task is 44 and the new one returned 49:

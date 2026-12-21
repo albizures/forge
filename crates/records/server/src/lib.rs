@@ -12,15 +12,16 @@ pub use forge_records_store::{MIGRATION_FAILED, REFUSED, Restored, SCHEMA, needs
 
 use std::{path::Path, sync::Arc};
 
-use forge_records_app::{Application, ProjectId, RecordStatus, RecordType, scheme::Capability};
+use forge_records_app::{
+    Application, NewParent, NewRecord, ProjectId, RecordStatus, RecordType, scheme::Capability,
+};
 use forge_records_rpc::{
     AddRecordCommentRequest, DaemonApiServer, DaemonStatus, DeleteRecordCommentRequest,
     DoneRecordRequest, EditRecordRequest, ListRecordCommentsResponse, ListRecordUpdatesResponse,
-    ListRecordsRequest, ListRecordsResponse, OpenGrillingUnderWayfinderRequest, OpenRecordRequest,
-    OpenSpecRequest, OpenTaskRequest, OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest,
-    OpenWayfinderRequest, ProjectAddRequest, ProjectAddedResponse, ProjectApiServer,
-    ProjectEditRequest, ProjectListResponse, ProjectRemoveRequest, ProjectRemoved, ProjectResponse,
-    RecordApiServer, RecordIdRequest, RecordResponse, RelateRecordRequest,
+    ListRecordsRequest, ListRecordsResponse, OpenRecordRequest, ProjectAddRequest,
+    ProjectAddedResponse, ProjectApiServer, ProjectEditRequest, ProjectListResponse,
+    ProjectRemoveRequest, ProjectRemoved, ProjectResponse, RecordApiServer, RecordIdRequest,
+    RecordResponse, RelateRecordRequest,
 };
 use forge_records_store::SqliteStore;
 use jsonrpsee::core::{RpcResult, async_trait};
@@ -119,18 +120,6 @@ impl RecordApiServer for Service {
             .list_findings(request.record, request.open)
             .map_err(rpc_error)
     }
-    async fn open_initiative(&self, request: OpenRecordRequest) -> RpcResult<RecordResponse> {
-        self.application
-            .open_typed_record_with_generators(
-                RecordType::new("initiative").map_err(rpc_error)?,
-                &request.body,
-                project_ids(request.project_scope)?,
-                request.generated_by_ids,
-            )
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-
     async fn ready(
         &self,
         request: forge_records_rpc::ReadyRecordsRequest,
@@ -162,87 +151,15 @@ impl RecordApiServer for Service {
 
     async fn open(&self, request: OpenRecordRequest) -> RpcResult<RecordResponse> {
         self.application
-            .open_record_with_generators(
-                &request.body,
-                project_ids(request.project_scope)?,
-                request.generated_by_ids,
-            )
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-
-    async fn open_spec(&self, request: OpenSpecRequest) -> RpcResult<RecordResponse> {
-        self.application
-            .open_typed_record_with_generators(
-                RecordType::new("spec").map_err(rpc_error)?,
-                &request.body,
-                vec![project_id(&request.project)?],
-                request.generated_by_ids,
-            )
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-
-    async fn open_task(&self, request: OpenTaskRequest) -> RpcResult<RecordResponse> {
-        self.application
-            .open_typed_record_with_generators(
-                RecordType::new("task").map_err(rpc_error)?,
-                &request.body,
-                project_ids(request.project)?,
-                request.generated_by_ids,
-            )
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-
-    async fn open_wayfinder(&self, request: OpenWayfinderRequest) -> RpcResult<RecordResponse> {
-        self.application
-            .open_typed_record_with_generators(
-                RecordType::new("wayfinder").map_err(rpc_error)?,
-                &request.body,
-                project_ids(request.project_scope)?,
-                request.generated_by_ids,
-            )
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-
-    async fn open_task_under_spec(
-        &self,
-        request: OpenTaskUnderSpecRequest,
-    ) -> RpcResult<RecordResponse> {
-        self.application
-            .open_task_under_spec(&request.body, request.spec_id, request.generated_by_ids)
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-
-    async fn open_task_under_wayfinder(
-        &self,
-        request: OpenTaskUnderWayfinderRequest,
-    ) -> RpcResult<RecordResponse> {
-        self.application
-            .open_task_under_wayfinder(
-                &request.body,
-                request.wayfinder_id,
-                request.project.as_deref().map(project_id).transpose()?,
-                request.generated_by_ids,
-            )
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-
-    async fn open_grilling_under_wayfinder(
-        &self,
-        request: OpenGrillingUnderWayfinderRequest,
-    ) -> RpcResult<RecordResponse> {
-        self.application
-            .open_grilling_under_wayfinder(
-                &request.body,
-                request.wayfinder_id,
-                request.project_scope.map(project_ids).transpose()?,
-                request.generated_by_ids,
-            )
+            .open_record(NewRecord {
+                record_type: record_type(&request.record_type)?,
+                body: request.body,
+                project_scope: request.project_scope.map(project_ids).transpose()?,
+                parent: request.parent_id.map(|id| NewParent {
+                    id,
+                    kind: request.kind,
+                }),
+            })
             .map(Into::into)
             .map_err(rpc_error)
     }

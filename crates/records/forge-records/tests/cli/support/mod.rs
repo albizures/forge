@@ -373,20 +373,50 @@ impl Board {
         self.json(args)["id"].as_u64().unwrap().to_string()
     }
 
+    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type
+    // opens with `record open --type`, and a child with `--under`.
     pub fn task(&self, body: &str) -> String {
-        self.open(&["task", "open", "--body", body, "--project", "api"])
+        self.open(&[
+            "record",
+            "open",
+            "--type",
+            "task",
+            "--body",
+            body,
+            "--project",
+            "api",
+        ])
     }
 
     pub fn spec(&self, body: &str) -> String {
-        self.open(&["spec", "open", "--body", body, "--project", "api"])
+        self.open(&[
+            "record",
+            "open",
+            "--type",
+            "spec",
+            "--body",
+            body,
+            "--project",
+            "api",
+        ])
     }
 
     pub fn under_spec(&self, spec: &str, body: &str) -> String {
-        self.open(&["task", "under-spec", "--spec", spec, "--body", body])
+        self.open(&[
+            "record", "open", "--type", "task", "--under", spec, "--body", body,
+        ])
     }
 
     pub fn generic(&self, body: &str) -> String {
-        self.open(&["record", "open", "--body", body, "--no-projects"])
+        self.open(&[
+            "record",
+            "open",
+            "--type",
+            "generic",
+            "--body",
+            body,
+            "--no-projects",
+        ])
     }
 
     pub fn show(&self, record: &str) -> Value {

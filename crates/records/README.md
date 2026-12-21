@@ -117,31 +117,42 @@ change. It is Open, In Progress or Done. Its id is enough to find it, from any f
 ### Open work
 
 ```sh
-forge-records spec open --body 'Deliver the capability' --project forge
-forge-records task under-spec --body 'Implement the capability' --spec 42
-forge-records task open --body 'Standalone fix' --project forge
-forge-records task open --body 'Projectless research' --no-projects
-forge-records wayfinder open --body 'Discover the route' --project forge --project life-engine
-forge-records task under-wayfinder --body 'Explore options' --wayfinder 43 --project forge
-forge-records grilling open --body 'Choose the route' --wayfinder 43
-forge-records initiative open --body 'Coordinate delivery' --project forge --project life-engine
-forge-records record open --body 'Cross-project investigation' --project forge --project life-engine
-forge-records record open --body 'Research outside every Project' --no-projects
-forge-records task open --body - --project forge --generated-by 41
+forge-records record open --type spec --body 'Deliver the capability' --project forge
+forge-records record open --type task --body 'Implement the capability' --under 42
+forge-records record open --type task --body 'Standalone fix' --project forge
+forge-records record open --type task --body 'Projectless research' --no-projects
+forge-records record open --type wayfinder --body 'Discover the route' --project forge --project life-engine
+forge-records record open --type task --body 'Explore options' --under 43 --project forge
+forge-records record open --type grilling --body 'Choose the route' --under 43
+forge-records record open --type initiative --body 'Coordinate delivery' --project forge --project life-engine
+forge-records record open --type generic --body 'Cross-project investigation' --project forge --project life-engine
+forge-records record open --type generic --body 'Research outside every Project' --no-projects
+forge-records record open --type task --body - --project forge
+forge-records record relate 46 --kind generated-by --to 41
 ```
 
-- A Spec has exactly one Project. A Task under a Spec takes the Spec's.
-- `task open`, `wayfinder open`, `initiative open` and `record open` need either `--project` or
-  `--no-projects`, never both, and fail with `usage` without: a Project Scope never changes, so a
-  forgotten flag would leave the Record Projectless for good. Where forge-workspaces is in use,
-  `forge-workspaces here` shows which Project the current folder belongs to.
-- A standalone Task has at most one Project. Wayfinders, Initiatives and generic Records take
-  `--project` as often as needed.
-- A Task under a Wayfinder selects one of its Projects, inferred when it has only one; a
-  Projectless Wayfinder's Task is Projectless. A Grilling inherits its Wayfinder's whole scope, or
-  selects a nonempty part of it with `--project`.
-- `--body -` reads the Body from standard input. `--generated-by` records where the Record came
-  from, and may be repeated.
+- `--type` is a type of the Current Scheme Version, the newest one registered on the board. Every
+  board has `default@1`'s: `generic`, `spec`, `task`, `wayfinder`, `grilling` and `initiative`.
+  Another name is refused with `unknown-record-type`, which lists the version's types.
+- The new Record is pinned to that Scheme Version, which the answer names:
+  `Opened task 44 (open, default@1)`.
+- Without `--under`, a Record needs either `--project` or `--no-projects`, never both, and fails
+  with `usage` without: a Project Scope never changes, so a forgotten flag would leave the Record
+  Projectless for good. Where forge-workspaces is in use, `forge-workspaces here` shows which
+  Project the current folder belongs to. A Grilling opens only under a parent (`parent-required`).
+- Each type has a Project Count: a Spec has exactly one Project, a Task at most one, and the others
+  any number (`project-count`).
+- `--under` opens a child of that Record, linked through the `tree` Kind that allows the pair: on
+  `default@1`, `child-of`, from a Task to a Spec or Wayfinder, a Grilling to a Wayfinder, and a
+  generic Record to a generic Record or a Task. Any other pair is refused with `pair-not-allowed`.
+  `--kind` names the Kind only when two allow the pair (`ambiguous-kind`).
+- A child takes its parent's whole Project Scope, or the part of it named with `--project`; a
+  scope outside the parent's, or an empty one under a parent with Projects, is refused with
+  `scope-mismatch`. Its type's Project Count then applies, so a Task under a Wayfinder of several
+  Projects names one.
+- A Done Record never gains a child (`parent-done`).
+- `--body -` reads the Body from standard input. To record where a Record came from, relate it
+  with `generated-by` while it is Open.
 - Research, prototypes and reviews are Tasks too; say which in the Body.
 
 With `--json`, opening, `record show` and the lifecycle commands answer with the Record:
@@ -223,7 +234,7 @@ Any caller moves any Record; no owner is stored. Only these refuse a move:
   whose parent is Done stays Done (`parent-done`). The Update Log keeps the message and the
   Completion Resolution it cleared.
 
-A Done Spec takes no new Tasks (`spec-done`), though its unfinished Tasks can still start.
+A Done Record gains no new child (`parent-done`), though its unfinished children can still start.
 
 ### Checks and Findings
 
@@ -332,12 +343,13 @@ The failure words are stable, and skills may test for them:
 | `unknown-record-type` | 1 | the Current Scheme Version has no such type to open, or, for `record list --type`, no Scheme Version on the board declares it |
 | `invalid-status` | 1 | the status is none there is |
 | `project-count` | 1 | the Project Scope has the wrong number of Projects for its type's Project Count, such as a Task under a Wayfinder of several Projects that names none |
-| `empty-project-scope` | 1 | a Grilling of a scoped Wayfinder with no Project |
 | `duplicate-project` | 1 | a Project named twice in one Project Scope |
-| `scope-mismatch` | 1 | the Project Scope is not part of the parent's |
+| `missing-project-scope` | 1 | `record.open` over RPC without a parent or a Project Scope |
+| `scope-mismatch` | 1 | the Project Scope is not part of the parent's, or is empty under a parent with Projects |
 | `parent-required` | 1 | opening a Parent Required type without a parent |
-| `invalid-parent-type` | 1 | the parent or other end has a Record Type that can't take this link |
-| `spec-done` | 1 | a new Task under a Done Spec |
+| `pair-not-allowed` | 1 | no `tree` Kind of the deciding Scheme Version allows the child's type under the parent's, or `--kind` names one that does not |
+| `ambiguous-kind` | 1 | two `tree` Kinds allow the pair, and `--kind` chooses neither |
+| `unknown-kind` | 1 | `--kind` names no Kind of the deciding Scheme Version |
 | `invalid-relationship` | 1 | a link to itself, or one this pair of Records can't have |
 | `unsupported-relationship-kind` | 1 | a kind other than `child-of`, `waits-for`, `generated-by` and `part-of` |
 | `duplicate-relationship` | 1 | the link exists already |
@@ -354,7 +366,7 @@ The failure words are stable, and skills may test for them:
 | `resolution-required` | 1 | `done` from Open without `--message` |
 | `invalid-resolution` | 1 | the Completion Resolution is blank |
 | `invalid-message` | 1 | `reopen` without a nonblank `--message` |
-| `parent-done` | 1 | `reopen` of a Done Record whose parent is Done |
+| `parent-done` | 1 | a new child under a Done Record, or `reopen` of a Done Record whose parent is Done |
 | `invalid-comment` | 1 | the Comment is blank |
 | `invalid-comment-author` | 1 | the author is blank |
 | `comment-not-found` | 1 | no Comment has this id |
@@ -482,6 +494,11 @@ Protocol 3 comes with it:
 | a relationship's `"kind":"parent-child"` and `"kind":"initiative"` | `child-of` and `part-of`, also in the Update Log |
 | a relationship's `parent_id` and `child_id` | gone; `behaviour`, and `from_id` is the dependent side |
 | a Record's header `task 44 (open)` | `task 44 (open, default@1)`, and `scheme` in its JSON |
+| `spec open`, `task open`, `wayfinder open`, `initiative open` and `record open` | `record open --type spec` (and `task`, `wayfinder`, `initiative`, `generic`) |
+| `task under-spec --spec 42`, `task under-wayfinder --wayfinder 43` and `grilling open --wayfinder 43` | `record open --type task --under 42`, and so on; a child takes its parent's scope, or part of it with `--project` |
+| `--generated-by 41` on open | `record relate <new> --kind generated-by --to 41` after it |
+| `spec-done`, `invalid-parent-type` and `empty-project-scope` on open | `parent-done`, `pair-not-allowed` and `scope-mismatch` |
+| the RPC methods `record_openSpec`, `record_openTask`, `record_openWayfinder`, `record_openInitiative`, `record_openTaskUnderSpec`, `record_openTaskUnderWayfinder` and `record_openGrillingUnderWayfinder` | `record_open` with `record_type`, and `parent_id`, `kind` and `project_scope` as needed |
 
 ## Stop and remove
 

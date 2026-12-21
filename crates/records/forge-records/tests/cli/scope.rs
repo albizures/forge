@@ -4,8 +4,10 @@ use crate::support::{Board, Ran};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-/// The commands that open a Record with a scope of the caller's choosing.
-const OPENING: [&str; 4] = ["record", "task", "wayfinder", "initiative"];
+/// The types opened with a scope of the caller's choosing.
+// Changed by "How do the CLI and RPC open and show custom types?" (issue 08): one `record open
+// --type` opens every type.
+const OPENING: [&str; 4] = ["generic", "task", "wayfinder", "initiative"];
 
 impl Board {
     /// The ids `record list` answers with these flags.
@@ -38,7 +40,7 @@ fn set(ids: &[&str]) -> BTreeSet<String> {
 fn opening_by_scope_requires_a_project_or_no_projects_and_never_both() {
     let board = Board::new();
     for kind in OPENING {
-        let open = [kind, "open", "--body", "Work"];
+        let open = ["record", "open", "--type", kind, "--body", "Work"];
         let message = Ran::from(board.forge(&open)).refused_json(2, "usage");
         for said in ["--project", "--no-projects", "forge-workspaces here"] {
             assert!(message.contains(said), "{kind}: {message}");
@@ -62,10 +64,14 @@ fn opening_by_scope_requires_a_project_or_no_projects_and_never_both() {
 fn a_task_takes_at_most_one_project_and_a_spec_exactly_one() {
     let board = Board::new();
     board.json(&["project", "add", "web"]);
+    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): the CLI no
+    // longer knows each type's Project Count, so the daemon refuses it with `project-count`.
     for kind in ["task", "spec"] {
         Ran::from(board.forge(&[
-            kind,
+            "record",
             "open",
+            "--type",
+            kind,
             "--body",
             "Work",
             "--project",
@@ -73,12 +79,12 @@ fn a_task_takes_at_most_one_project_and_a_spec_exactly_one() {
             "--project",
             "web",
         ]))
-        .refused_json(2, "usage");
+        .refused_json(1, "project-count");
     }
-    for scope in [&[][..], &["--no-projects"]] {
-        let open = [&["spec", "open", "--body", "Plan"], scope].concat();
-        Ran::from(board.forge(&open)).refused_json(2, "usage");
-    }
+    let open = ["record", "open", "--type", "spec", "--body", "Plan"];
+    Ran::from(board.forge(&open)).refused_json(2, "usage");
+    let none = [&open[..], &["--no-projects"]].concat();
+    Ran::from(board.forge(&none)).refused_json(1, "project-count");
     board.stop();
 }
 
@@ -86,12 +92,14 @@ fn a_task_takes_at_most_one_project_and_a_spec_exactly_one() {
 fn an_unregistered_project_is_refused_on_opening_and_on_filtering() {
     let board = Board::new();
     board.task("Work");
+    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type
+    // opens with `record open --type`.
     for command in [
-        &["record", "open", "--body", "x"][..],
-        &["task", "open", "--body", "x"],
-        &["spec", "open", "--body", "x"],
-        &["wayfinder", "open", "--body", "x"],
-        &["initiative", "open", "--body", "x"],
+        &["record", "open", "--type", "generic", "--body", "x"][..],
+        &["record", "open", "--type", "task", "--body", "x"],
+        &["record", "open", "--type", "spec", "--body", "x"],
+        &["record", "open", "--type", "wayfinder", "--body", "x"],
+        &["record", "open", "--type", "initiative", "--body", "x"],
         &["record", "list"],
         &["ready"],
     ] {
@@ -107,8 +115,10 @@ fn an_unregistered_project_is_refused_on_opening_and_on_filtering() {
 fn record_list_filters_by_project_or_to_projectless_records_with_its_other_flags() {
     let board = Board::new();
     board.json(&["project", "add", "web"]);
+    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type
+    // opens with `record open --type`, and a child with `--under`.
     let open = |kind: &str, scope: &[&str]| {
-        board.open(&[&[kind, "open", "--body", "Work"], scope].concat())
+        board.open(&[&["record", "open", "--type", kind, "--body", "Work"], scope].concat())
     };
     let api = open("task", &["--project", "api"]);
     let started = open("task", &["--project", "api"]);
@@ -152,19 +162,21 @@ fn record_list_filters_by_project_or_to_projectless_records_with_its_other_flags
 fn ready_filters_by_project_or_to_projectless_records_with_its_other_flags() {
     let board = Board::new();
     board.json(&["project", "add", "web"]);
+    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type
+    // opens with `record open --type`, and a child with `--under`.
     let open = |kind: &str, scope: &[&str]| {
-        board.open(&[&[kind, "open", "--body", "Work"], scope].concat())
+        board.open(&[&["record", "open", "--type", kind, "--body", "Work"], scope].concat())
     };
     let api = open("task", &["--project", "api"]);
     let waiting = open("task", &["--project", "api"]);
     board.relate(&waiting, &api);
     let web = open("task", &["--project", "web"]);
     let map = open("wayfinder", &["--project", "api", "--project", "web"]);
-    let asked = board.open(&["grilling", "open", "--body", "Ask", "--wayfinder", &map]);
+    let asked = open("grilling", &["--under", &map]);
     let none = open("task", &["--no-projects"]);
     let aim = open("initiative", &["--no-projects"]);
     // Generic Records are never ready work, filtered or not.
-    open("record", &["--no-projects"]);
+    open("generic", &["--no-projects"]);
 
     assert_eq!(board.ready_ids(&[]), set(&[&api, &web, &none]));
     assert_eq!(board.ready_ids(&["--project", "api"]), set(&[&api]));

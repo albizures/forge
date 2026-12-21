@@ -75,7 +75,9 @@ fn dispatch_profiles_and_unstick_are_gone_from_the_cli_and_the_rpc() {
             &["agent-profile", "preview", "profile.md"][..],
             "agent-profile",
         ),
-        (&["task", "unstick", "1"][..], "unstick"),
+        // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): the whole
+        // `task` group is gone.
+        (&["task", "unstick", "1"][..], "task"),
     ] {
         let output = daemon.forge(command);
         assert_eq!(output.status.code(), Some(2), "{command:?}: {output:?}");

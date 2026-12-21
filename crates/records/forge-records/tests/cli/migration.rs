@@ -155,7 +155,18 @@ fn numbering_goes_on_after_the_migration() {
 
     let note = ["--message", "New"];
     let numbered = |command: &[&str]| person.json(command)["id"].clone();
-    let task = ["task", "open", "--body", "New", "--project", "notes"];
+    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type opens with
+    // `record open --type`.
+    let task = [
+        "record",
+        "open",
+        "--type",
+        "task",
+        "--body",
+        "New",
+        "--project",
+        "notes",
+    ];
     assert_eq!(numbered(&task), 45);
     person.json(&[&["record", "comment", "45"], &note[..]].concat());
     let comments = shown(&world, "record comments 45");

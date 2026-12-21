@@ -69,33 +69,6 @@ impl Schemes {
         Ok((id, definition))
     }
 
-    /// The type a new Record of `record_type` takes from the Current Scheme Version, which it
-    /// pins to.
-    ///
-    /// # Errors
-    ///
-    /// `unknown-record-type`, naming the version and its types, when it has no such type.
-    pub(crate) fn current_type(
-        &self,
-        connection: &Connection,
-        record_type: &RecordType,
-    ) -> Result<(SchemeVersionId, RecordTypeDef), RegistrationError> {
-        let (id, definition) = self.current(connection)?;
-        let declared = definition
-            .record_type(record_type.as_str())
-            .cloned()
-            .ok_or_else(|| {
-                RegistrationError::new(
-                    "unknown-record-type",
-                    format!(
-                        "{id} has no type {record_type}; its types are {}",
-                        definition.type_names().collect::<Vec<_>>().join(", ")
-                    ),
-                )
-            })?;
-        Ok((id, declared))
-    }
-
     /// Whether any Scheme Version on the Board declares `record_type`.
     pub(crate) fn any_declares(
         &self,

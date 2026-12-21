@@ -16,15 +16,13 @@ use crate::{
         completion_notice, render_record, render_record_comments, render_record_list,
         render_record_opened, render_record_updates, request_add_record_comment,
         request_delete_record_comment, request_done_record, request_edit_record,
-        request_list_records, request_open_grilling_under_wayfinder, request_open_initiative,
-        request_open_record, request_open_spec, request_open_task, request_open_task_under_spec,
-        request_open_task_under_wayfinder, request_open_wayfinder, request_ready_records,
-        request_record_comments, request_record_updates, request_relate_record,
-        request_reopen_record, request_show_record, request_start_record, request_unrelate_record,
+        request_list_records, request_open_record, request_ready_records, request_record_comments,
+        request_record_updates, request_relate_record, request_reopen_record, request_show_record,
+        request_start_record, request_unrelate_record,
     },
 };
 use clap::{Args, Parser, Subcommand};
-use forge_records_rpc::ScopeFilter;
+use forge_records_rpc::{OpenRecordRequest, ScopeFilter};
 use serde_json::json;
 
 #[derive(Debug, Parser)]
@@ -56,38 +54,8 @@ pub(crate) enum Command {
     },
     /// List workflow-ready work: the Open Tasks that may start, and with flags other Records.
     Ready(ReadyRecordsArgs),
-    /// Manage Initiatives.
-    Initiative {
-        #[command(subcommand)]
-        command: InitiativeCommand,
-    },
-    /// Manage Specs.
-    Spec {
-        #[command(subcommand)]
-        command: SpecCommand,
-    },
-    /// Manage Wayfinders.
-    Wayfinder {
-        #[command(subcommand)]
-        command: WayfinderCommand,
-    },
-    /// Manage Grillings.
-    Grilling {
-        #[command(subcommand)]
-        command: GrillingCommand,
-    },
-    /// Manage Tasks.
-    Task {
-        #[command(subcommand)]
-        command: TaskCommand,
-    },
     /// Record or clear where a Task's work happens: a Machine and a folder on it.
     Checkout(checkout::CheckoutArgs),
-}
-#[derive(Debug, Subcommand)]
-pub(crate) enum InitiativeCommand {
-    /// Open an Initiative in one or more Projects, or --no-projects.
-    Open(OpenScopedArgs),
 }
 #[derive(Args, Debug)]
 #[allow(clippy::struct_excessive_bools)] // Independent workflow and output switches, not state.
@@ -102,30 +70,6 @@ pub(crate) struct ReadyRecordsArgs {
     blocked: bool,
 }
 #[derive(Debug, Subcommand)]
-pub(crate) enum SpecCommand {
-    /// Open a Spec with exactly one Project.
-    Open(OpenSpecArgs),
-}
-#[derive(Debug, Subcommand)]
-pub(crate) enum WayfinderCommand {
-    /// Open a Wayfinder in one or more Projects, or --no-projects.
-    Open(OpenScopedArgs),
-}
-#[derive(Debug, Subcommand)]
-pub(crate) enum GrillingCommand {
-    /// Open a Grilling beneath a Wayfinder, inheriting or selecting its Project Scope.
-    Open(OpenGrillingUnderWayfinderArgs),
-}
-#[derive(Debug, Subcommand)]
-pub(crate) enum TaskCommand {
-    /// Open a standalone Task in one Project, or --no-projects.
-    Open(OpenTaskArgs),
-    /// Open a Task beneath a Spec, inheriting the Spec's Project Scope.
-    UnderSpec(OpenTaskUnderSpecArgs),
-    /// Open a Task beneath a Wayfinder, selecting one scoped Project.
-    UnderWayfinder(OpenTaskUnderWayfinderArgs),
-}
-#[derive(Debug, Subcommand)]
 pub(crate) enum RecordCommand {
     /// Optional Finding notes on any Record: problems, Open or Resolved. They refuse nothing.
     Finding {
@@ -137,8 +81,8 @@ pub(crate) enum RecordCommand {
         #[command(subcommand)]
         command: notes::CheckCommand,
     },
-    /// Open a generic Record in one or more Projects, or --no-projects.
-    Open(OpenScopedArgs),
+    /// Open a Record of any type: alone in one or more Projects or --no-projects, or --under a parent.
+    Open(OpenRecordArgs),
     /// Show a Record.
     Show(RecordIdArgs),
     /// List Records, optionally by Project Scope, status and Record Type.
@@ -250,86 +194,51 @@ pub(crate) struct RelationshipArgs {
     #[arg(long = "to")]
     to_id: u64,
 }
+/// What `record open` takes: a type, an optional parent, and a Project Scope.
 #[derive(Args, Debug)]
-pub(crate) struct OpenSpecArgs {
-    #[command(flatten)]
-    body: BodyArgs,
-    /// The Spec's required Project.
-    #[arg(long, value_name = "PROJECT_ID")]
-    project: String,
-    /// Record that generated this Record. Repeat for multiple generators.
-    #[arg(long = "generated-by", value_name = "ID")]
-    generated_by_ids: Vec<u64>,
-}
-#[derive(Args, Debug)]
-#[command(group(clap::ArgGroup::new("scope").required(true).args(["project", "no_projects"])))]
-pub(crate) struct OpenTaskArgs {
-    #[command(flatten)]
-    body: BodyArgs,
-    /// The standalone Task's one Project, immutable once opened.
-    #[arg(long, value_name = "PROJECT_ID")]
-    project: Option<String>,
-    /// Explicitly select no Project.
-    #[arg(long = "no-projects")]
-    no_projects: bool,
-    /// Record that generated this Record. Repeat for multiple generators.
-    #[arg(long = "generated-by", value_name = "ID")]
-    generated_by_ids: Vec<u64>,
-}
-#[derive(Args, Debug)]
-pub(crate) struct OpenTaskUnderSpecArgs {
-    #[command(flatten)]
-    body: BodyArgs,
-    /// The parent Spec's ID.
-    #[arg(long)]
-    spec: u64,
-    /// Record that generated this Record. Repeat for multiple generators.
-    #[arg(long = "generated-by", value_name = "ID")]
-    generated_by_ids: Vec<u64>,
-}
-#[derive(Args, Debug)]
-pub(crate) struct OpenGrillingUnderWayfinderArgs {
-    #[command(flatten)]
-    body: BodyArgs,
-    /// The parent Wayfinder's ID.
-    #[arg(long)]
-    wayfinder: u64,
-    /// A Project in the Grilling's scope. Omit to inherit the whole Wayfinder scope.
-    #[arg(long = "project", value_name = "PROJECT_ID")]
-    project: Option<Vec<String>>,
-    /// Record that generated this Record. Repeat for multiple generators.
-    #[arg(long = "generated-by", value_name = "ID")]
-    generated_by_ids: Vec<u64>,
-}
-#[derive(Args, Debug)]
-pub(crate) struct OpenTaskUnderWayfinderArgs {
-    #[command(flatten)]
-    body: BodyArgs,
-    /// The parent Wayfinder's ID.
-    #[arg(long)]
-    wayfinder: u64,
-    /// The selected Project; inferred only for a single-Project Wayfinder.
-    #[arg(long, value_name = "PROJECT_ID")]
-    project: Option<String>,
-    /// Record that generated this Record. Repeat for multiple generators.
-    #[arg(long = "generated-by", value_name = "ID")]
-    generated_by_ids: Vec<u64>,
-}
-/// What opens a Record with any number of Projects: a generic Record, a Wayfinder, an Initiative.
-#[derive(Args, Debug)]
-#[command(group(clap::ArgGroup::new("scope").required(true).args(["project", "no_projects"])))]
-pub(crate) struct OpenScopedArgs {
+#[command(group(
+    clap::ArgGroup::new("scope")
+        .required(true)
+        .multiple(true)
+        .args(["project", "no_projects", "under"])
+))]
+pub(crate) struct OpenRecordArgs {
+    /// A type of the Current Scheme Version; see `forge-records scheme show`.
+    #[arg(long = "type", value_name = "TYPE")]
+    record_type: String,
+    /// The parent's id. The new Record is its child through the tree Kind that allows the pair,
+    /// and takes the parent's whole Project Scope unless --project or --no-projects narrows it.
+    #[arg(long, value_name = "ID")]
+    under: Option<u64>,
+    /// A tree Kind of the Current Scheme Version, needed only when more than one allows the pair;
+    /// see `forge-records scheme show`.
+    #[arg(long, value_name = "KIND", requires = "under")]
+    kind: Option<String>,
     #[command(flatten)]
     body: BodyArgs,
     /// A Project in the Record's immutable Project Scope. Repeat for several.
-    #[arg(long = "project", value_name = "PROJECT_ID")]
+    #[arg(
+        long = "project",
+        value_name = "PROJECT_ID",
+        conflicts_with = "no_projects"
+    )]
     project: Vec<String>,
     /// Explicitly select no Projects.
     #[arg(long = "no-projects")]
     no_projects: bool,
-    /// Record that generated this Record. Repeat for multiple generators.
-    #[arg(long = "generated-by", value_name = "ID")]
-    generated_by_ids: Vec<u64>,
+}
+
+impl OpenRecordArgs {
+    /// The Project Scope asked for: none given takes the parent's.
+    fn project_scope(&self) -> Option<Vec<String>> {
+        if self.no_projects {
+            Some(vec![])
+        } else if self.project.is_empty() {
+            None
+        } else {
+            Some(self.project.clone())
+        }
+    }
 }
 
 /// Runs a command that talks to the daemon.
@@ -338,60 +247,6 @@ pub(crate) async fn run(command: Command, caller: &mut Caller<'_>) -> Result<(),
         Command::Project(args) => projects::run(args, caller).await,
         Command::Record { command } => run_record(command, caller).await,
         Command::Ready(args) => ready_records(args, caller).await,
-        Command::Initiative {
-            command: InitiativeCommand::Open(args),
-        } => {
-            let body = args.body.read()?;
-            let record = request_open_initiative(
-                &caller.client()?,
-                &body,
-                args.project,
-                args.generated_by_ids,
-            )
-            .await?;
-            opened(&record, caller)
-        }
-        Command::Spec {
-            command: SpecCommand::Open(args),
-        } => {
-            let body = args.body.read()?;
-            let record = request_open_spec(
-                &caller.client()?,
-                &body,
-                args.project,
-                args.generated_by_ids,
-            )
-            .await?;
-            opened(&record, caller)
-        }
-        Command::Wayfinder {
-            command: WayfinderCommand::Open(args),
-        } => {
-            let body = args.body.read()?;
-            let record = request_open_wayfinder(
-                &caller.client()?,
-                &body,
-                args.project,
-                args.generated_by_ids,
-            )
-            .await?;
-            opened(&record, caller)
-        }
-        Command::Grilling {
-            command: GrillingCommand::Open(args),
-        } => {
-            let body = args.body.read()?;
-            let record = request_open_grilling_under_wayfinder(
-                &caller.client()?,
-                &body,
-                args.wayfinder,
-                args.project,
-                args.generated_by_ids,
-            )
-            .await?;
-            opened(&record, caller)
-        }
-        Command::Task { command } => open_task(command, caller).await,
         Command::Checkout(args) => checkout::run(args, caller).await,
         // Run before, outside this runtime.
         Command::Daemon(_) | Command::Contract(_) => {
@@ -400,46 +255,21 @@ pub(crate) async fn run(command: Command, caller: &mut Caller<'_>) -> Result<(),
     }
 }
 
-async fn open_task(command: TaskCommand, caller: &mut Caller<'_>) -> Result<(), Failure> {
-    let record = match command {
-        TaskCommand::Open(args) => {
-            let body = args.body.read()?;
-            let client = caller.client()?;
-            request_open_task(&client, &body, args.project, args.generated_by_ids).await?
-        }
-        TaskCommand::UnderSpec(args) => {
-            let body = args.body.read()?;
-            request_open_task_under_spec(&caller.client()?, &body, args.spec, args.generated_by_ids)
-                .await?
-        }
-        TaskCommand::UnderWayfinder(args) => {
-            let body = args.body.read()?;
-            request_open_task_under_wayfinder(
-                &caller.client()?,
-                &body,
-                args.wayfinder,
-                args.project,
-                args.generated_by_ids,
-            )
-            .await?
-        }
-    };
-    opened(&record, caller)
-}
-
 async fn run_record(command: RecordCommand, caller: &mut Caller<'_>) -> Result<(), Failure> {
     match command {
         RecordCommand::Finding { command } => notes::run_finding(command, caller).await,
         RecordCommand::Check { command } => notes::run_check(command, caller).await,
         RecordCommand::Open(args) => {
+            let project_scope = args.project_scope();
             let body = args.body.read()?;
-            let record = request_open_record(
-                &caller.client()?,
-                &body,
-                args.project,
-                args.generated_by_ids,
-            )
-            .await?;
+            let request = OpenRecordRequest {
+                project_scope,
+                record_type: args.record_type,
+                parent_id: args.under,
+                kind: args.kind,
+                body,
+            };
+            let record = request_open_record(&caller.client()?, request).await?;
             opened(&record, caller)
         }
         RecordCommand::List(args) => {
@@ -581,7 +411,7 @@ fn opened(
 
 #[cfg(test)]
 mod tests {
-    use super::{Cli, Command, RecordCommand, SpecCommand, TaskCommand, WayfinderCommand};
+    use super::{Cli, Command, RecordCommand};
     use clap::Parser;
 
     /// Where a line of a document sits: in running text, in a `sh` block, or in another block.
@@ -820,22 +650,21 @@ mod tests {
     /// This Tool's README, by its path from the repository's root.
     const README: (&str, &str) = ("crates/records/README.md", include_str!("../../README.md"));
 
-    /// Every Markdown file of every skill in the repository's `skills` folder, by its path from
+    /// Every Markdown file under the repository's `skills` folder, at any depth, by its path from
     /// the repository's root. Read when the test runs, so a skill added or deleted needs no
     /// change here.
     fn skill_documents() -> Vec<(String, String)> {
         let skills = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../skills");
         let mut documents = Vec::new();
-        for skill in std::fs::read_dir(&skills).expect("the skills folder") {
-            let skill = skill.expect("a skill").path();
-            if !skill.is_dir() {
-                continue;
-            }
-            for file in std::fs::read_dir(&skill).expect("a skill folder") {
-                let file = file.expect("a skill file").path();
-                if file.extension().is_some_and(|extension| extension == "md") {
-                    let name = file.strip_prefix(&skills).expect("inside skills").display();
-                    let text = std::fs::read_to_string(&file).expect("a Markdown file");
+        let mut folders = vec![skills.clone()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).expect("a skills folder") {
+                let path = entry.expect("a skills entry").path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|extension| extension == "md") {
+                    let name = path.strip_prefix(&skills).expect("inside skills").display();
+                    let text = std::fs::read_to_string(&path).expect("a Markdown file");
                     documents.push((format!("skills/{name}"), text));
                 }
             }
@@ -863,6 +692,13 @@ mod tests {
                 .iter()
                 .any(|(name, _)| name == "skills/forge-records/SKILL.md"),
             "no forge-records skill"
+        );
+        // Every Markdown file under `skills/`, at any depth (issue 13).
+        assert!(
+            documents
+                .iter()
+                .any(|(name, _)| name == "skills/CONTEXT.md"),
+            "skills/CONTEXT.md not read"
         );
         documents.push((README.0.to_owned(), README.1.to_owned()));
         for (name, document) in &documents {
@@ -1025,109 +861,107 @@ mod tests {
         assert_eq!(args.id, 42);
     }
 
+    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): the typed open
+    // commands are gone; `record open --type` takes a scope or a parent, and `--kind` only with
+    // `--under`.
     #[test]
-    fn typed_open_commands_require_their_valid_scope_or_parent_arguments() {
-        let cli = Cli::try_parse_from([
-            "forge",
-            "spec",
-            "open",
-            "--body",
-            "Spec",
-            "--project",
-            "alpha",
-        ])
-        .unwrap();
-        let Command::Spec {
-            command: SpecCommand::Open(args),
-        } = cli.command
-        else {
-            panic!("expected spec open command");
+    fn record_open_requires_a_type_and_a_scope_or_a_parent() {
+        let open = |extra: &[&str]| {
+            let args = [&["forge", "record", "open", "--body", "Work"][..], extra].concat();
+            Cli::try_parse_from(args).map(|cli| match cli.command {
+                Command::Record {
+                    command: RecordCommand::Open(args),
+                } => args,
+                _ => panic!("expected record open"),
+            })
         };
-        assert_eq!(args.project, "alpha");
-
-        let cli = Cli::try_parse_from([
-            "forge",
+        let args = open(&[
+            "--type",
             "wayfinder",
-            "open",
-            "--body",
-            "Map",
             "--project",
             "alpha",
             "--project",
             "beta",
         ])
         .unwrap();
-        let Command::Wayfinder {
-            command: WayfinderCommand::Open(args),
-        } = cli.command
-        else {
-            panic!("expected wayfinder open command");
-        };
-        assert_eq!(args.project, ["alpha", "beta"]);
+        assert_eq!(args.record_type, "wayfinder");
+        assert_eq!(
+            args.project_scope(),
+            Some(vec!["alpha".into(), "beta".into()])
+        );
+        let args = open(&["--type", "task", "--no-projects"]).unwrap();
+        assert_eq!(args.project_scope(), Some(vec![]));
+        let args = open(&["--type", "task", "--under", "42", "--kind", "child-of"]).unwrap();
+        assert_eq!(
+            (args.under, args.kind.as_deref()),
+            (Some(42), Some("child-of"))
+        );
+        assert_eq!(args.project_scope(), None);
+        let args = open(&["--type", "task", "--under", "42", "--project", "alpha"]).unwrap();
+        assert_eq!(args.project_scope(), Some(vec!["alpha".into()]));
 
-        let cli = Cli::try_parse_from(["forge", "task", "open", "--body", "Task", "--no-projects"])
-            .unwrap();
-        let Command::Task {
-            command: TaskCommand::Open(args),
-        } = cli.command
-        else {
-            panic!("expected task open command");
-        };
-        assert!(args.project.is_none());
-        assert!(
-            Cli::try_parse_from([
+        assert!(open(&["--type", "task"]).is_err());
+        assert!(open(&["--no-projects"]).is_err());
+        assert!(open(&["--type", "task", "--no-projects", "--project", "alpha"]).is_err());
+        assert!(open(&["--type", "task", "--no-projects", "--kind", "child-of"]).is_err());
+        assert!(open(&["--type", "task", "--no-projects", "--generated-by", "1"]).is_err());
+        for removed in [
+            &[
                 "forge",
-                "task",
+                "spec",
                 "open",
                 "--body",
-                "Task",
+                "Spec",
                 "--project",
                 "alpha",
-                "--project",
-                "beta",
-            ])
-            .is_err()
-        );
-
-        let cli = Cli::try_parse_from([
-            "forge",
-            "task",
-            "under-spec",
-            "--body",
-            "Child",
-            "--spec",
-            "42",
-        ])
-        .unwrap();
-        let Command::Task {
-            command: TaskCommand::UnderSpec(args),
-        } = cli.command
-        else {
-            panic!("expected task under-spec command");
-        };
-        assert_eq!(args.spec, 42);
-        assert!(Cli::try_parse_from(["forge", "task", "under-spec", "--body", "Child"]).is_err());
-
-        let cli = Cli::try_parse_from([
-            "forge",
-            "task",
-            "under-wayfinder",
-            "--body",
-            "Child",
-            "--wayfinder",
-            "43",
-            "--project",
-            "alpha",
-        ])
-        .unwrap();
-        let Command::Task {
-            command: TaskCommand::UnderWayfinder(args),
-        } = cli.command
-        else {
-            panic!("expected task under-wayfinder command");
-        };
-        assert_eq!(args.wayfinder, 43);
-        assert_eq!(args.project.as_deref(), Some("alpha"));
+            ][..],
+            &["forge", "task", "open", "--body", "Task", "--no-projects"],
+            &[
+                "forge",
+                "task",
+                "under-spec",
+                "--body",
+                "Child",
+                "--spec",
+                "42",
+            ],
+            &[
+                "forge",
+                "task",
+                "under-wayfinder",
+                "--body",
+                "Child",
+                "--wayfinder",
+                "43",
+            ],
+            &[
+                "forge",
+                "wayfinder",
+                "open",
+                "--body",
+                "Map",
+                "--no-projects",
+            ],
+            &[
+                "forge",
+                "grilling",
+                "open",
+                "--body",
+                "Ask",
+                "--wayfinder",
+                "43",
+            ],
+            &[
+                "forge",
+                "initiative",
+                "open",
+                "--body",
+                "Aim",
+                "--no-projects",
+            ],
+        ] {
+            assert!(Cli::try_parse_from(removed).is_err(), "{removed:?}");
+        }
     }
 
     #[test]

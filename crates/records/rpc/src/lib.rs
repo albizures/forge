@@ -32,14 +32,11 @@ pub trait ProjectApi {
 /// Records. A request names Projects by their ids, and a Record, a Check or a Finding by its own.
 #[rpc(client, server, namespace = "record")]
 pub trait RecordApi {
-    #[method(name = "openInitiative")]
-    async fn open_initiative(&self, request: OpenRecordRequest) -> RpcResult<RecordResponse>;
     #[method(name = "ready")]
     async fn ready(&self, request: ReadyRecordsRequest) -> RpcResult<ReadyRecordsResponse>;
+    /// Opens a Record of any type, under a parent or not.
     #[method(name = "open")]
     async fn open(&self, request: OpenRecordRequest) -> RpcResult<RecordResponse>;
-    #[method(name = "openSpec")]
-    async fn open_spec(&self, request: OpenSpecRequest) -> RpcResult<RecordResponse>;
     #[method(name = "checkAdd")]
     async fn check_add(&self, request: CheckAddRequest) -> RpcResult<Check>;
     #[method(name = "checkDelete")]
@@ -54,25 +51,6 @@ pub trait RecordApi {
     async fn finding_reopen(&self, request: FindingChangeRequest) -> RpcResult<Finding>;
     #[method(name = "findingList")]
     async fn finding_list(&self, request: FindingListRequest) -> RpcResult<Vec<Finding>>;
-    #[method(name = "openTask")]
-    async fn open_task(&self, request: OpenTaskRequest) -> RpcResult<RecordResponse>;
-    #[method(name = "openWayfinder")]
-    async fn open_wayfinder(&self, request: OpenWayfinderRequest) -> RpcResult<RecordResponse>;
-    #[method(name = "openTaskUnderSpec")]
-    async fn open_task_under_spec(
-        &self,
-        request: OpenTaskUnderSpecRequest,
-    ) -> RpcResult<RecordResponse>;
-    #[method(name = "openTaskUnderWayfinder")]
-    async fn open_task_under_wayfinder(
-        &self,
-        request: OpenTaskUnderWayfinderRequest,
-    ) -> RpcResult<RecordResponse>;
-    #[method(name = "openGrillingUnderWayfinder")]
-    async fn open_grilling_under_wayfinder(
-        &self,
-        request: OpenGrillingUnderWayfinderRequest,
-    ) -> RpcResult<RecordResponse>;
     #[method(name = "show")]
     async fn show(&self, request: RecordIdRequest) -> RpcResult<RecordResponse>;
     #[method(name = "list")]
@@ -202,63 +180,22 @@ pub struct ProjectRemoved {
     pub removed: bool,
 }
 
-/// Opens a Record. An empty `project_scope` explicitly represents no Projects.
+/// Opens a Record of `record_type`, which the deciding Scheme Version must declare.
+///
+/// Without `parent_id`, `project_scope` is required, and an empty one means no Projects. Under
+/// `parent_id`, a missing `project_scope` takes the parent's whole scope. `kind`, read only with
+/// `parent_id`, names the `tree` Kind of the link, needed only when more than one allows the pair.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct OpenRecordRequest {
-    pub body: String,
-    pub project_scope: Vec<String>,
-    pub generated_by_ids: Vec<u64>,
-}
-/// Opens a Spec with its required single-Project scope.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct OpenSpecRequest {
-    pub body: String,
-    pub project: String,
-    pub generated_by_ids: Vec<u64>,
-}
-/// Opens a Wayfinder with zero or more Projects.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct OpenWayfinderRequest {
-    pub body: String,
-    pub project_scope: Vec<String>,
-    pub generated_by_ids: Vec<u64>,
-}
-/// Opens a standalone Task with an optional single-Project scope.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct OpenTaskRequest {
-    pub body: String,
-    pub project: Option<String>,
-    pub generated_by_ids: Vec<u64>,
-}
-/// Opens a Task under a Spec, inheriting its scope atomically.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct OpenTaskUnderSpecRequest {
-    pub body: String,
-    pub spec_id: u64,
-    pub generated_by_ids: Vec<u64>,
-}
-/// Opens a Task under a Wayfinder with an optional selected Project.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct OpenTaskUnderWayfinderRequest {
-    pub body: String,
-    pub wayfinder_id: u64,
-    pub project: Option<String>,
-    pub generated_by_ids: Vec<u64>,
-}
-/// Opens a Grilling under a Wayfinder, inheriting its scope unless a subset is selected.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct OpenGrillingUnderWayfinderRequest {
-    pub body: String,
-    pub wayfinder_id: u64,
+    pub record_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_scope: Option<Vec<String>>,
-    pub generated_by_ids: Vec<u64>,
+    pub body: String,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]

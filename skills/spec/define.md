@@ -28,9 +28,15 @@ A Spec has exactly one Project. Find its Project Id, check that forge-records ha
 The following is a command-shape example, not a script. Substitute the Project Id and supply the rendered Markdown on stdin:
 
 ```sh
-forge-records spec open --project forge --body -
+forge-records record open --type spec --project forge --body -
 ```
 
-Use repeatable `--generated-by` for actual source Records when applicable; a conversation alone has no Record Identifier. Provenance is not parentage or an execution dependency. If an Initiative attachment is warranted by the existing context, use the documented relationship command after creation; do not invent creation flags.
+Then record each actual source Record as provenance, here for a new Spec 49 from Wayfinder 42; a conversation alone has no Record Identifier. Provenance is not parentage or an execution dependency:
+
+```sh
+forge-records record relate 49 --kind generated-by --to 42
+```
+
+If an Initiative attachment is warranted by the existing context, use the documented relationship command after creation; do not invent creation flags.
 
 Report the new Spec ID and a concise summary. Leave source Records and the Spec's lifecycle unchanged. If the user also asked for Tasks, continue with [to-tasks.md](to-tasks.md) on the new Spec; otherwise stop here.

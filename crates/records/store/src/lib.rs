@@ -7,10 +7,11 @@ use std::{
 };
 
 use forge_records_app::{
-    NewRecord, NewTypedRecord, ProjectId, Record, RecordComment, RecordCommentId, RecordListFilter,
+    NewRecord, ProjectId, Record, RecordComment, RecordCommentId, RecordListFilter,
     RecordRelationship, RecordRelationshipKind, RecordRepository, RecordStatus, RecordType,
     RecordUpdate, RecordUpdateId, RecordUpdateKind, RegistrationError, ScopeFilter,
     checkout::{Checkout, CheckoutChange, CheckoutChanged},
+    opening,
     scheme::{Behaviour, SchemeVersionId},
 };
 use rusqlite::{Connection, ErrorCode, params};
@@ -145,275 +146,64 @@ impl RecordRepository for SqliteStore {
     }
 
     fn open_record(&self, record: &NewRecord) -> Result<Record, RegistrationError> {
-        let mut connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        let transaction = connection.transaction().map_err(storage_error)?;
-        let generic = RecordType::new("generic")?;
-        let (version, declared) = self.schemes.current_type(&transaction, &generic)?;
-        check_no_parent_needed(&generic, &version, &declared)?;
-        check_project_count(&generic, &version, &declared, record.project_scope.len())?;
-        validate_projects(&transaction, &record.project_scope)?;
-        let id = insert_record(&transaction, &generic, &version, &record.body)?;
-        for project in &record.project_scope {
-            projects::add_to_scope(&transaction, id, project)?;
-        }
-        insert_update(&transaction, id, RecordUpdateKind::Created)?;
-        add_generated_by_relationships(&transaction, &self.schemes, id, &record.generated_by_ids)?;
-        let opened = load_record(&transaction, &self.schemes, id)?;
-        transaction.commit().map_err(storage_error)?;
-        Ok(opened)
-    }
-
-    fn open_typed_record(&self, record: &NewTypedRecord) -> Result<Record, RegistrationError> {
-        let mut connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        let transaction = connection
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(storage_error)?;
-        let (version, declared) = self
-            .schemes
-            .current_type(&transaction, &record.record_type)?;
-        check_no_parent_needed(&record.record_type, &version, &declared)?;
-        check_project_count(
-            &record.record_type,
-            &version,
-            &declared,
-            record.project_scope.len(),
-        )?;
-        validate_projects(&transaction, &record.project_scope)?;
-        let id = insert_record(&transaction, &record.record_type, &version, &record.body)?;
-        for project in &record.project_scope {
-            projects::add_to_scope(&transaction, id, project)?;
-        }
-        insert_update(&transaction, id, RecordUpdateKind::Created)?;
-        add_generated_by_relationships(&transaction, &self.schemes, id, &record.generated_by_ids)?;
-        let opened = load_record(&transaction, &self.schemes, id)?;
-        transaction.commit().map_err(storage_error)?;
-        Ok(opened)
-    }
-
-    fn open_task_under_spec(
-        &self,
-        body: &str,
-        spec_id: u64,
-        generated_by_ids: Vec<u64>,
-    ) -> Result<Record, RegistrationError> {
-        let mut connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        let transaction = connection
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(storage_error)?;
-        let spec = load_record(&transaction, &self.schemes, spec_id)?;
-        if spec.record_type != "spec" {
-            return Err(RegistrationError::new(
-                "invalid-parent-type",
-                "a Task may be opened under a Spec only",
-            ));
-        }
-        if spec.status == RecordStatus::Done {
-            return Err(RegistrationError::new(
-                "spec-done",
-                format!("Spec {spec_id} is Done; a finished plan takes no new Tasks"),
-            ));
-        }
-        let task = RecordType::new("task")?;
-        let (version, declared) = self.schemes.current_type(&transaction, &task)?;
-        check_project_count(&task, &version, &declared, spec.project_scope.len())?;
-        let task_id = insert_record(&transaction, &task, &version, body)?;
-        transaction
-            .execute(
-                "INSERT INTO record_projects (record_id, project_id) SELECT ?1, project_id FROM record_projects WHERE record_id = ?2",
-                params![task_id.cast_signed(), spec_id.cast_signed()],
-            )
-            .map_err(storage_error)?;
-        transaction
-            .execute(
-                "INSERT INTO record_relationships (from_id, to_id, kind, behaviour) VALUES (?1, ?2, 'child-of', 'tree')",
-                params![task_id.cast_signed(), spec_id.cast_signed()],
-            )
-            .map_err(storage_error)?;
-        insert_update(&transaction, task_id, RecordUpdateKind::Created)?;
-        insert_update(
-            &transaction,
-            task_id,
-            RecordUpdateKind::RelationshipAdded {
-                related_record_id: spec_id,
-                relationship_kind: RecordRelationshipKind::ChildOf,
-            },
-        )?;
-        insert_update(
-            &transaction,
-            spec_id,
-            RecordUpdateKind::RelationshipAdded {
-                related_record_id: task_id,
-                relationship_kind: RecordRelationshipKind::ChildOf,
-            },
-        )?;
-        add_generated_by_relationships(&transaction, &self.schemes, task_id, &generated_by_ids)?;
-        let task = load_record(&transaction, &self.schemes, task_id)?;
-        transaction.commit().map_err(storage_error)?;
-        Ok(task)
-    }
-
-    fn open_task_under_wayfinder(
-        &self,
-        body: &str,
-        wayfinder_id: u64,
-        project: Option<ProjectId>,
-        generated_by_ids: Vec<u64>,
-    ) -> Result<Record, RegistrationError> {
-        let mut connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        let transaction = connection
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(storage_error)?;
-        let wayfinder = load_record(&transaction, &self.schemes, wayfinder_id)?;
-        if wayfinder.record_type != "wayfinder" {
-            return Err(RegistrationError::new(
-                "invalid-parent-type",
-                "a Task may be opened under a Wayfinder only",
-            ));
-        }
-        validate_projects(&transaction, project.as_slice())?;
-        // A Task names one Project of the Wayfinder's scope, or takes the whole of it.
-        let project_scope = match project {
-            Some(project) if wayfinder.project_scope.contains(&project) => vec![project],
-            Some(_) => {
-                return Err(RegistrationError::new(
-                    "scope-mismatch",
-                    "Task Project must belong to the Wayfinder scope",
-                ));
+        self.immediate_writer(|transaction| {
+            let (current, current_definition) = self.schemes.current(transaction)?;
+            let parent = match &record.parent {
+                Some(asked) => {
+                    let parent = load_record(transaction, &self.schemes, asked.id)?;
+                    if parent.status == RecordStatus::Done {
+                        return Err(RegistrationError::new(
+                            "parent-done",
+                            format!(
+                                "Record {} is Done; a Done Record never gains a child",
+                                parent.id
+                            ),
+                        ));
+                    }
+                    let parent_definition = self.schemes.definition(transaction, &parent.scheme)?;
+                    let pin = opening::pin_child(
+                        (&current, &current_definition),
+                        &parent,
+                        &parent_definition,
+                        &record.record_type,
+                        asked.kind.as_deref(),
+                    )?;
+                    Some((parent, pin))
+                }
+                None => None,
+            };
+            let (version, declared) = match &parent {
+                Some((_, pin)) => (pin.version.clone(), pin.declared.clone()),
+                None => {
+                    let declared =
+                        opening::declared_type(&current, &current_definition, &record.record_type)?;
+                    check_no_parent_needed(&record.record_type, &current, &declared)?;
+                    (current, declared)
+                }
+            };
+            if let Some(asked) = &record.project_scope {
+                validate_projects(transaction, asked)?;
             }
-            None => wayfinder.project_scope.clone(),
-        };
-        let task = RecordType::new("task")?;
-        let (version, declared) = self.schemes.current_type(&transaction, &task)?;
-        check_project_count(&task, &version, &declared, project_scope.len())?;
-        let task_id = insert_record(&transaction, &task, &version, body)?;
-        for project in project_scope {
-            projects::add_to_scope(&transaction, task_id, &project)?;
-        }
-        transaction
-            .execute(
-                "INSERT INTO record_relationships (from_id, to_id, kind, behaviour) VALUES (?1, ?2, 'child-of', 'tree')",
-                params![task_id.cast_signed(), wayfinder_id.cast_signed()],
-            )
-            .map_err(storage_error)?;
-        insert_update(&transaction, task_id, RecordUpdateKind::Created)?;
-        insert_update(
-            &transaction,
-            task_id,
-            RecordUpdateKind::RelationshipAdded {
-                related_record_id: wayfinder_id,
-                relationship_kind: RecordRelationshipKind::ChildOf,
-            },
-        )?;
-        insert_update(
-            &transaction,
-            wayfinder_id,
-            RecordUpdateKind::RelationshipAdded {
-                related_record_id: task_id,
-                relationship_kind: RecordRelationshipKind::ChildOf,
-            },
-        )?;
-        add_generated_by_relationships(&transaction, &self.schemes, task_id, &generated_by_ids)?;
-        let task = load_record(&transaction, &self.schemes, task_id)?;
-        transaction.commit().map_err(storage_error)?;
-        Ok(task)
-    }
-
-    fn open_grilling_under_wayfinder(
-        &self,
-        body: &str,
-        wayfinder_id: u64,
-        project_scope: Option<Vec<ProjectId>>,
-        generated_by_ids: Vec<u64>,
-    ) -> Result<Record, RegistrationError> {
-        let mut connection = self
-            .connection
-            .lock()
-            .map_err(|_| RegistrationError::new("storage", "Project storage lock is poisoned"))?;
-        let transaction = connection.transaction().map_err(storage_error)?;
-        let wayfinder = load_record(&transaction, &self.schemes, wayfinder_id)?;
-        if wayfinder.record_type != "wayfinder" {
-            return Err(RegistrationError::new(
-                "invalid-parent-type",
-                "a Grilling may be opened under a Wayfinder only",
-            ));
-        }
-        if let Some(projects) = &project_scope {
-            validate_projects(&transaction, projects)?;
-        }
-        let mut project_scope = project_scope.unwrap_or(wayfinder.project_scope.clone());
-        project_scope.sort();
-        if project_scope.is_empty() && !wayfinder.project_scope.is_empty() {
-            return Err(RegistrationError::new(
-                "empty-project-scope",
-                "a Project-scoped Wayfinder's Grilling must select at least one Project",
-            ));
-        }
-        if project_scope.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(RegistrationError::new(
-                "duplicate-project",
-                "Grilling Project Scope must not contain duplicate Projects",
-            ));
-        }
-        if project_scope
-            .iter()
-            .any(|project| !wayfinder.project_scope.contains(project))
-        {
-            return Err(RegistrationError::new(
-                "scope-mismatch",
-                "Grilling Project Scope must be a subset of the Wayfinder scope",
-            ));
-        }
-        let grilling = RecordType::new("grilling")?;
-        let (version, declared) = self.schemes.current_type(&transaction, &grilling)?;
-        check_project_count(&grilling, &version, &declared, project_scope.len())?;
-        let grilling_id = insert_record(&transaction, &grilling, &version, body)?;
-        for project in &project_scope {
-            projects::add_to_scope(&transaction, grilling_id, project)?;
-        }
-        transaction
-            .execute(
-                "INSERT INTO record_relationships (from_id, to_id, kind, behaviour) VALUES (?1, ?2, 'child-of', 'tree')",
-                params![grilling_id.cast_signed(), wayfinder_id.cast_signed()],
-            )
-            .map_err(storage_error)?;
-        insert_update(&transaction, grilling_id, RecordUpdateKind::Created)?;
-        insert_update(
-            &transaction,
-            grilling_id,
-            RecordUpdateKind::RelationshipAdded {
-                related_record_id: wayfinder_id,
-                relationship_kind: RecordRelationshipKind::ChildOf,
-            },
-        )?;
-        insert_update(
-            &transaction,
-            wayfinder_id,
-            RecordUpdateKind::RelationshipAdded {
-                related_record_id: grilling_id,
-                relationship_kind: RecordRelationshipKind::ChildOf,
-            },
-        )?;
-        add_generated_by_relationships(
-            &transaction,
-            &self.schemes,
-            grilling_id,
-            &generated_by_ids,
-        )?;
-        let grilling = load_record(&transaction, &self.schemes, grilling_id)?;
-        transaction.commit().map_err(storage_error)?;
-        Ok(grilling)
+            let project_scope = opening::project_scope(
+                parent.as_ref().map(|(parent, _)| parent),
+                record.project_scope.as_deref(),
+            )?;
+            check_project_count(
+                &record.record_type,
+                &version,
+                &declared,
+                project_scope.len(),
+            )?;
+            let id = insert_record(transaction, &record.record_type, &version, &record.body)?;
+            for project in &project_scope {
+                projects::add_to_scope(transaction, id, project)?;
+            }
+            insert_update(transaction, id, RecordUpdateKind::Created)?;
+            if let Some((parent, pin)) = &parent {
+                link_to_parent(transaction, id, parent.id, &pin.kind)?;
+            }
+            load_record(transaction, &self.schemes, id)
+        })
     }
 
     fn list_records(&self, filter: &RecordListFilter) -> Result<Vec<Record>, RegistrationError> {
@@ -1159,48 +949,34 @@ fn validate_projects(
     Ok(())
 }
 
-fn add_generated_by_relationships(
+/// Links a new child to its parent through the `tree` Kind `kind`, with an Update on each.
+fn link_to_parent(
     connection: &Connection,
-    schemes: &Schemes,
-    generated_id: u64,
-    generator_ids: &[u64],
+    child: u64,
+    parent: u64,
+    kind: &str,
 ) -> Result<(), RegistrationError> {
-    let mut generators = generator_ids.to_vec();
-    generators.sort_unstable();
-    if generators.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err(RegistrationError::new(
-            "duplicate-relationship",
-            "generated-by Relationships must not be duplicated",
-        ));
-    }
-    for generator_id in generators {
-        if generator_id == generated_id {
-            return Err(RegistrationError::new(
-                "invalid-relationship",
-                "a Record cannot be generated by itself",
-            ));
-        }
-        load_record(connection, schemes, generator_id)?;
-        connection
-            .execute(
-                "INSERT INTO record_relationships (from_id, to_id, kind, behaviour) VALUES (?1, ?2, 'generated-by', 'origin')",
-                params![generated_id.cast_signed(), generator_id.cast_signed()],
-            )
-            .map_err(storage_error)?;
+    // The Update Log still names Kinds by the `default@1` enum; relating by any Kind name
+    // (ticket 14) lifts this.
+    let logged = RecordRelationshipKind::from_name(kind).ok_or_else(|| {
+        RegistrationError::new(
+            "unknown-kind",
+            format!("this build cannot yet open a child through the tree Kind {kind}"),
+        )
+    })?;
+    connection
+        .execute(
+            "INSERT INTO record_relationships (from_id, to_id, kind, behaviour) VALUES (?1, ?2, ?3, 'tree')",
+            params![child.cast_signed(), parent.cast_signed(), kind],
+        )
+        .map_err(storage_error)?;
+    for (record, related) in [(child, parent), (parent, child)] {
         insert_update(
             connection,
-            generated_id,
+            record,
             RecordUpdateKind::RelationshipAdded {
-                related_record_id: generator_id,
-                relationship_kind: RecordRelationshipKind::GeneratedBy,
-            },
-        )?;
-        insert_update(
-            connection,
-            generator_id,
-            RecordUpdateKind::RelationshipAdded {
-                related_record_id: generated_id,
-                relationship_kind: RecordRelationshipKind::GeneratedBy,
+                related_record_id: related,
+                relationship_kind: logged,
             },
         )?;
     }

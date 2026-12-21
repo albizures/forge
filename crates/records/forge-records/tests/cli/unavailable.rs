@@ -8,9 +8,19 @@ use std::{
 };
 
 /// Commands that need the daemon.
+// Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type opens with
+// `record open --type`.
 const COMMANDS: [&[&str]; 5] = [
     &["record", "show", "1"],
-    &["task", "open", "--body", "Work", "--no-projects"],
+    &[
+        "record",
+        "open",
+        "--type",
+        "task",
+        "--body",
+        "Work",
+        "--no-projects",
+    ],
     &["project", "list"],
     &["ready"],
     &["daemon", "status"],
@@ -107,7 +117,18 @@ fn a_connection_closed_before_the_answer_says_the_operation_may_have_completed()
         .person()
         .run_with(
             short(),
-            &["task", "open", "--body", "Once", "--no-projects", "--json"],
+            // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type opens
+            // with `record open --type`.
+            &[
+                "record",
+                "open",
+                "--type",
+                "task",
+                "--body",
+                "Once",
+                "--no-projects",
+                "--json",
+            ],
         )
         .refused_json(6, "daemon-unavailable");
     assert_eq!(

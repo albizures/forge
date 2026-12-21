@@ -39,7 +39,17 @@ fn every_record_carries_the_capabilities_of_its_type() {
     for record in listed["records"].as_array().unwrap() {
         assert!(record["capabilities"].is_array(), "{record}");
     }
-    let opened = world.json(&["task", "open", "--body", "More", "--no-projects"]);
+    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type opens with
+    // `record open --type`.
+    let opened = world.json(&[
+        "record",
+        "open",
+        "--type",
+        "task",
+        "--body",
+        "More",
+        "--no-projects",
+    ]);
     assert_eq!(
         opened["capabilities"],
         json!(["checks", "findings", "checkout"])
@@ -95,16 +105,20 @@ fn ready_lists_each_type_by_its_ready_group() {
     let world = Board::new();
     let task = world.task("Work");
     let spec = world.spec("Plan");
-    let wayfinder = world.open(&["wayfinder", "open", "--body", "Map", "--no-projects"]);
-    let grilling = world.open(&[
-        "grilling",
-        "open",
-        "--body",
-        "Ask",
-        "--wayfinder",
-        &wayfinder,
-    ]);
-    let initiative = world.open(&["initiative", "open", "--body", "Aim", "--no-projects"]);
+    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type opens with
+    // `record open --type`, and a child with `--under`.
+    let open = |record_type: &str, flags: &[&str]| {
+        world.open(
+            &[
+                &["record", "open", "--type", record_type, "--body", "W"],
+                flags,
+            ]
+            .concat(),
+        )
+    };
+    let wayfinder = open("wayfinder", &["--no-projects"]);
+    let grilling = open("grilling", &["--under", &wayfinder]);
+    let initiative = open("initiative", &["--no-projects"]);
     world.generic("Never listed");
     let ready = |flags: &[&str]| -> Vec<String> {
         let mut args = vec!["ready"];

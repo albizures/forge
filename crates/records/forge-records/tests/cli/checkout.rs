@@ -32,19 +32,21 @@ impl Checkouts {
     }
 
     /// Opens a Record of this type, returning its id.
+    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type
+    // opens with `record open --type`.
     fn open(&self, record_type: &str) -> String {
-        let args: &[&str] = match record_type {
-            "task" => &["task", "open", "--body", "Work", "--no-projects"],
-            "spec" => &["spec", "open", "--body", "Plan", "--project", "x"],
-            "wayfinder" => &["wayfinder", "open", "--body", "Map", "--no-projects"],
-            "initiative" => &["initiative", "open", "--body", "Aim", "--no-projects"],
-            "generic" => &["record", "open", "--body", "Note", "--no-projects"],
-            _ => unreachable!(),
-        };
-        if record_type == "spec" {
+        let scope: &[&str] = if record_type == "spec" {
             self.caller.json(&["project", "add", "x"]);
-        }
-        self.caller.json(args)["id"].as_u64().unwrap().to_string()
+            &["--project", "x"]
+        } else {
+            &["--no-projects"]
+        };
+        let args = [
+            &["record", "open", "--type", record_type, "--body", "Work"],
+            scope,
+        ]
+        .concat();
+        self.caller.json(&args)["id"].as_u64().unwrap().to_string()
     }
 
     fn show(&self, record: &str) -> Value {
@@ -193,12 +195,7 @@ fn only_a_task_holds_a_checkout() {
     let folder = checkouts.world.root().join("a");
     let wayfinder = checkouts.open("wayfinder");
     let grilling = checkouts.caller.json(&[
-        "grilling",
-        "open",
-        "--body",
-        "Ask",
-        "--wayfinder",
-        &wayfinder,
+        "record", "open", "--type", "grilling", "--body", "Ask", "--under", &wayfinder,
     ])["id"]
         .to_string();
     for (record_type, record) in [

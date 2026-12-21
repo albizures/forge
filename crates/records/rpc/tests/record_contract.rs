@@ -1,6 +1,4 @@
-use forge_records_rpc::{
-    ListRecordsRequest, OpenTaskRequest, OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest,
-};
+use forge_records_rpc::{ListRecordsRequest, OpenRecordRequest};
 use forge_records_rpc::{ProjectAddRequest, ReadyRecordsRequest};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -44,11 +42,19 @@ fn requests_name_no_workspace_and_no_cwd() {
     refuses_old_selectors::<ListRecordsRequest>(&json!({}));
     refuses_old_selectors::<ReadyRecordsRequest>(&json!({}));
     refuses_old_selectors::<ProjectAddRequest>(&json!({"id": "forge"}));
-    refuses_old_selectors::<OpenTaskRequest>(&json!({"body": "Work", "generated_by_ids": []}));
+    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): one
+    // `record.open` replaces the typed opens, and takes no generators.
+    refuses_old_selectors::<OpenRecordRequest>(
+        &json!({"record_type": "task", "body": "Work", "project_scope": []}),
+    );
     refuses_old_selectors::<forge_records_rpc::CheckListRequest>(&json!({"record": 7}));
 }
 
 fn rejects_obsolete_classification<T: DeserializeOwned + Serialize>(valid: &Value) {
+    rejects_obsolete_fields::<T>(valid, &["task_kind", "kind"]);
+}
+
+fn rejects_obsolete_fields<T: DeserializeOwned + Serialize>(valid: &Value, fields: &[&str]) {
     let request: T = serde_json::from_value(valid.clone()).unwrap();
     assert!(
         serde_json::to_value(request)
@@ -56,7 +62,7 @@ fn rejects_obsolete_classification<T: DeserializeOwned + Serialize>(valid: &Valu
             .get("task_kind")
             .is_none()
     );
-    for obsolete in ["task_kind", "kind"] {
+    for obsolete in fields {
         for value in [json!("research"), Value::Null] {
             let mut invalid = valid.clone();
             invalid[obsolete] = value;
@@ -103,16 +109,46 @@ fn a_checkout_names_its_record_not_a_task() {
 
 #[test]
 fn record_creation_and_discovery_reject_removed_classification_inputs() {
-    rejects_obsolete_classification::<OpenTaskRequest>(&json!({
-        "body":"Describe any deliverable", "generated_by_ids":[]
-    }));
-    rejects_obsolete_classification::<OpenTaskUnderSpecRequest>(&json!({
-        "body":"Describe any deliverable", "spec_id":1, "generated_by_ids":[]
-    }));
-    rejects_obsolete_classification::<OpenTaskUnderWayfinderRequest>(&json!({
-        "body":"Describe any deliverable", "wayfinder_id":1, "generated_by_ids":[]
-    }));
+    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): the typed
+    // open requests are gone, and `kind` of `record.open` is now the `tree` Kind of the link.
+    rejects_obsolete_fields::<OpenRecordRequest>(
+        &json!({"record_type":"task", "body":"Describe any deliverable", "project_scope":[]}),
+        &["task_kind"],
+    );
     rejects_obsolete_classification::<ListRecordsRequest>(&json!({}));
+}
+
+/// One `record.open {record_type, parent_id?, kind?, project_scope?, body}` opens every type; the
+/// typed opens' parent and generator fields are refused.
+#[test]
+fn one_open_request_takes_a_type_an_optional_parent_kind_and_scope() {
+    let top: OpenRecordRequest = serde_json::from_value(
+        json!({"record_type":"spec", "project_scope":["forge"], "body":"Plan"}),
+    )
+    .unwrap();
+    assert_eq!(top.parent_id, None);
+    assert_eq!(top.project_scope, Some(vec!["forge".to_owned()]));
+    let child: OpenRecordRequest = serde_json::from_value(
+        json!({"record_type":"task", "parent_id":42, "kind":"child-of", "body":"Work"}),
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            child.parent_id,
+            child.kind.as_deref(),
+            child.project_scope.as_ref()
+        ),
+        (Some(42), Some("child-of"), None)
+    );
+    assert_eq!(
+        serde_json::to_value(&child).unwrap(),
+        json!({"record_type":"task", "parent_id":42, "kind":"child-of", "body":"Work"})
+    );
+    rejects_obsolete_fields::<OpenRecordRequest>(
+        &json!({"record_type":"task", "parent_id":42, "body":"Work"}),
+        &["generated_by_ids", "spec_id", "wayfinder_id", "project"],
+    );
+    assert!(serde_json::from_value::<OpenRecordRequest>(json!({"body":"Work"})).is_err());
 }
 
 /// A Record carries its Scheme Version, and a link is `{kind, behaviour, from_id, to_id}`, read from
