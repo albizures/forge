@@ -48,7 +48,7 @@ pub(crate) enum Command {
     Daemon(DaemonArgs),
     /// The Tool Contract's commands, for forgeup
     Contract(ContractArgs),
-    /// Manage generic Records.
+    /// Manage Records of every type the Board's Scheme declares.
     Record {
         #[command(subcommand)]
         command: RecordCommand,
@@ -92,15 +92,15 @@ pub(crate) enum RecordCommand {
     List(ListRecordsArgs),
     /// Edit a non-Done Record Body.
     Edit(EditRecordArgs),
-    /// Start an Open Record. Refused while a direct prerequisite is unfinished or its parent Spec is Open.
+    /// Start an Open Record. Refused while a direct prerequisite is unfinished or its parent is an Open Draft Type, such as a Spec on default@1.
     Start(RecordIdArgs),
     /// Complete an Open or In Progress Record. Refused while a child is unfinished.
     Done(DoneRecordArgs),
     /// Return an In Progress or Done Record to Open, clearing its resolution into the Update Log.
     Reopen(ReopenRecordArgs),
-    /// Link Records with child-of, waits-for, generated-by, or part-of (Initiative membership).
+    /// Link Records through a Kind the deciding Scheme Version declares, such as child-of, waits-for, generated-by or part-of on default@1.
     Relate(RelationshipArgs),
-    /// Remove a child-of, waits-for, generated-by, or part-of Relationship.
+    /// Remove a Relationship of a Kind the deciding Scheme Version declares, such as child-of on default@1.
     Unrelate(RelationshipArgs),
     /// Add an immutable Comment to a Record.
     Comment(AddRecordCommentArgs),
