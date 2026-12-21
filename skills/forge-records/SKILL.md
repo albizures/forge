@@ -98,7 +98,7 @@ forge-records record comments 44
 forge-records record updates 44
 ```
 
-A Record is Open, In Progress or Done. Only two things refuse a move: `start` is refused while any direct prerequisite is unfinished or the parent Spec is Open, and `done` is refused while any child is unfinished. Neither has an override.
+A Record is Open, In Progress or Done. Only two things refuse a move: `start` is refused while any direct prerequisite is unfinished or the parent is an Open Record of a Draft Type (a Spec on `default@1`), and `done` is refused while any child is unfinished. Neither has an override.
 
 - **Prerequisites.** Waits-For is the only prerequisite link; `--to` names the prerequisite. It changes only while the waiting Record is Open.
 
@@ -135,7 +135,7 @@ When whoever gave you the work wants to review it first, leave the Task In Progr
 
 ## Ready work
 
-`ready` lists exactly the Open Records that `start` would accept: every direct prerequisite is Done and the parent Spec is not Open. It does not follow chains, and it starts nothing.
+`ready` lists exactly the Open Records that `start` would accept: every direct prerequisite is Done and the parent is not an Open Record of a Draft Type (a Spec on `default@1`). It does not follow chains, and it starts nothing.
 
 ```sh
 forge-records ready --project forge --json
