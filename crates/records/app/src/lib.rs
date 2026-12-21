@@ -35,14 +35,7 @@ impl RecordRelationshipKind {
     ///
     /// `unknown-kind` when `name` is no Kind name at all.
     pub fn new(name: &str) -> Result<Self, RegistrationError> {
-        if scheme::is_name(name) {
-            Ok(Self(name.to_owned()))
-        } else {
-            Err(RegistrationError::new(
-                "unknown-kind",
-                format!("{name:?} is no Kind name; a Kind name is lowercase kebab-case"),
-            ))
-        }
+        scheme_name(name, "unknown-kind", "Kind").map(Self)
     }
 
     /// A Kind a Scheme Version declares, whose name the Scheme file's parse already checked.
@@ -66,6 +59,19 @@ impl PartialEq<&str> for RecordRelationshipKind {
 impl std::fmt::Display for RecordRelationshipKind {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(&self.0)
+    }
+}
+
+/// `name` when it is lowercase kebab-case, as every name a Scheme Version declares is; else `word`,
+/// saying it is no name of a `noun`.
+fn scheme_name(name: &str, word: &'static str, noun: &str) -> Result<String, RegistrationError> {
+    if scheme::is_name(name) {
+        Ok(name.to_owned())
+    } else {
+        Err(RegistrationError::new(
+            word,
+            format!("{name:?} is no {noun} name; a {noun} name is lowercase kebab-case"),
+        ))
     }
 }
 
@@ -111,14 +117,7 @@ impl RecordType {
     ///
     /// `unknown-record-type` when `name` is no type name at all.
     pub fn new(name: &str) -> Result<Self, RegistrationError> {
-        if scheme::is_name(name) {
-            Ok(Self(name.to_owned()))
-        } else {
-            Err(RegistrationError::new(
-                "unknown-record-type",
-                format!("{name:?} is no Record Type name; a type name is lowercase kebab-case"),
-            ))
-        }
+        scheme_name(name, "unknown-record-type", "Record Type").map(Self)
     }
 
     /// The name stored, sent and shown.
@@ -156,7 +155,7 @@ pub struct Record {
     /// The Scheme Version that declares its type, fixed at opening.
     pub scheme: scheme::SchemeVersionId,
     /// Its type as its own Scheme Version declares it: Capabilities and settings.
-    pub type_def: scheme::RecordTypeDef,
+    pub declared_type: scheme::DeclaredType,
     /// Required Markdown content, separate from its structured metadata.
     pub body: String,
     /// Immutable, lexically ordered Project Scope selected at opening.
@@ -178,7 +177,7 @@ impl Record {
     ///
     /// `capability-not-enabled`, naming the type and the version.
     pub fn require(&self, capability: scheme::Capability) -> Result<(), RegistrationError> {
-        if self.type_def.has(capability) {
+        if self.declared_type.has(capability) {
             return Ok(());
         }
         Err(RegistrationError::new(
@@ -896,7 +895,7 @@ mod tests {
     }
 
     /// A `default@1` type as that version declares it.
-    fn declared(name: &str) -> scheme::RecordTypeDef {
+    fn declared(name: &str) -> scheme::DeclaredType {
         scheme::SchemeDefinition::default_1()
             .record_type(&named(name))
             .cloned()
@@ -1029,7 +1028,7 @@ mod tests {
             let opened = Record {
                 id,
                 record_type: record.record_type.clone(),
-                type_def: opening.declared,
+                declared_type: opening.declared,
                 scheme: opening.version,
                 body: record.body.clone(),
                 project_scope: opening.project_scope,
@@ -1568,7 +1567,7 @@ mod tests {
             Record {
                 id: 1,
                 record_type: named("generic"),
-                type_def: declared("generic"),
+                declared_type: declared("generic"),
                 scheme: scheme::SchemeVersionId::default_1(),
                 body: "body".into(),
                 project_scope: vec!["alpha".parse().unwrap(), "zeta".parse().unwrap()],

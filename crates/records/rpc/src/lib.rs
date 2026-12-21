@@ -513,7 +513,7 @@ impl From<Record> for RecordResponse {
                 version: record.scheme.version,
             },
             capabilities: record
-                .type_def
+                .declared_type
                 .capabilities()
                 .iter()
                 .map(|capability| capability.as_str().into())

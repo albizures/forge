@@ -995,7 +995,7 @@ fn load_record(
         .collect::<Result<Vec<_>, RegistrationError>>()?;
     let record_type = RecordType::new(&stored_record_type)
         .map_err(|_| RegistrationError::new("storage", "stored Record has an invalid type"))?;
-    let type_def = schemes
+    let declared_type = schemes
         .definition(connection, &scheme)?
         .record_type(&record_type)
         .cloned()
@@ -1009,7 +1009,7 @@ fn load_record(
         id,
         record_type,
         scheme,
-        type_def,
+        declared_type,
         body,
         project_scope,
         status,

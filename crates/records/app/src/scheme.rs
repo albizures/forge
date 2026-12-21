@@ -79,7 +79,7 @@ impl SchemeVersion {
     pub fn record_type(
         &self,
         record_type: &RecordType,
-    ) -> Result<&RecordTypeDef, RegistrationError> {
+    ) -> Result<&DeclaredType, RegistrationError> {
         self.definition.record_type(record_type).ok_or_else(|| {
             RegistrationError::new(
                 "unknown-record-type",
@@ -116,14 +116,14 @@ impl SchemeVersion {
 #[serde(deny_unknown_fields)]
 pub struct SchemeDefinition {
     scheme: String,
-    types: BTreeMap<String, RecordTypeDef>,
+    types: BTreeMap<String, DeclaredType>,
     kinds: BTreeMap<String, KindDef>,
 }
 
 /// A Record Type as one Scheme Version declares it: its Capabilities and closed settings.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct RecordTypeDef {
+pub struct DeclaredType {
     capabilities: BTreeSet<Capability>,
     projects: ProjectCount,
     ready: ReadyGroup,
@@ -373,7 +373,7 @@ impl SchemeDefinition {
 
     /// The Record Type `record_type`, if this version declares it.
     #[must_use]
-    pub fn record_type(&self, record_type: &RecordType) -> Option<&RecordTypeDef> {
+    pub fn record_type(&self, record_type: &RecordType) -> Option<&DeclaredType> {
         self.types.get(record_type.as_str())
     }
 
@@ -418,7 +418,7 @@ impl SchemeDefinition {
     }
 }
 
-impl RecordTypeDef {
+impl DeclaredType {
     /// The Capabilities this type turns on.
     #[must_use]
     pub fn capabilities(&self) -> &BTreeSet<Capability> {

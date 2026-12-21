@@ -378,8 +378,8 @@ pairs = [{ from = "bug", to = "epic" }, { from = "step", to = "epic" }]
         assert_eq!(after.scheme.to_string(), "default@2");
         let reread = store.show_record(before.id).unwrap();
         assert_eq!(reread.scheme.to_string(), "default@1");
-        assert!(reread.type_def.has(Capability::Checkout));
-        assert!(!after.type_def.has(Capability::Checkout));
+        assert!(reread.declared_type.has(Capability::Checkout));
+        assert!(!after.declared_type.has(Capability::Checkout));
         let set = CheckoutChange {
             to: Some(Checkout {
                 machine: "m".into(),

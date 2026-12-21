@@ -2,8 +2,8 @@
 //! broker read their config, so that every problem is collected with its location instead of
 //! stopping at the first.
 use super::{
-    Behaviour, Capability, KindDef, Pair, PairScope, PrerequisitePair, Problem, ProblemWord,
-    Problems, ProjectCount, ReadyGroup, RecordTypeDef, SCHEME_NAME, SchemeDefinition, TreePair,
+    Behaviour, Capability, DeclaredType, KindDef, Pair, PairScope, PrerequisitePair, Problem,
+    ProblemWord, Problems, ProjectCount, ReadyGroup, SCHEME_NAME, SchemeDefinition, TreePair,
     TypeRef,
 };
 use std::collections::BTreeSet;
@@ -87,7 +87,7 @@ struct ReadType {
     /// `None` when `parent-required` is there but unreadable, or the type is not a table.
     parent_required: Option<bool>,
     /// `None` when the type has problems of its own.
-    definition: Option<RecordTypeDef>,
+    definition: Option<DeclaredType>,
 }
 
 /// A Kind as read, kept in file order for the checks across Kinds. Like [`ReadType`], it keeps
@@ -204,7 +204,7 @@ impl Walk {
     }
 
     fn record_type(&mut self, name: &str, at: &str, table: &dyn TableLike) -> ReadType {
-        let mut definition = RecordTypeDef::default();
+        let mut definition = DeclaredType::default();
         let mut parent_required = Some(false);
         let before = self.problems.len();
         for (key, item) in table.iter() {

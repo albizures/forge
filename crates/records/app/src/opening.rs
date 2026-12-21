@@ -4,7 +4,7 @@
 use crate::{
     NewRecord, ProjectId, Record, RecordRelationshipKind, RecordType, RegistrationError,
     project_not_found, relationships,
-    scheme::{Behaviour, ProjectCount, RecordTypeDef, SchemeVersion, SchemeVersionId},
+    scheme::{Behaviour, DeclaredType, ProjectCount, SchemeVersion, SchemeVersionId},
 };
 
 /// How a Record opens: the version it pins to, its type there, its Project Scope, and its link to
@@ -12,7 +12,7 @@ use crate::{
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Opening {
     pub version: SchemeVersionId,
-    pub declared: RecordTypeDef,
+    pub declared: DeclaredType,
     pub project_scope: Vec<ProjectId>,
     /// The parent and the `tree` Kind that links the new Record to it.
     pub parent: Option<(u64, RecordRelationshipKind)>,
@@ -210,7 +210,7 @@ fn project_scope(
 fn check_project_count(
     record_type: &RecordType,
     version: &SchemeVersionId,
-    declared: &RecordTypeDef,
+    declared: &DeclaredType,
     projects: usize,
 ) -> Result<(), RegistrationError> {
     let takes = match declared.projects() {

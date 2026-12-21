@@ -33,7 +33,7 @@ pub(super) fn readiness(
     id: u64,
 ) -> Result<Readiness, RegistrationError> {
     let open_draft_parent = parent(c, schemes, id)?
-        .filter(|p| p.type_def.draft() && p.status == RecordStatus::Open)
+        .filter(|p| p.declared_type.draft() && p.status == RecordStatus::Open)
         .map(|p| DraftParent {
             id: p.id,
             record_type: p.record_type,

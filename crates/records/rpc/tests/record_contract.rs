@@ -165,7 +165,7 @@ fn a_record_names_its_scheme_version_and_its_links_their_behaviour() {
         // as its version declares it, whose Capabilities its JSON carries.
         record_type: RecordType::new("task").unwrap(),
         scheme: SchemeVersionId::default_1(),
-        type_def: SchemeDefinition::default_1()
+        declared_type: SchemeDefinition::default_1()
             .record_type(&RecordType::new("task").unwrap())
             .cloned()
             .unwrap(),

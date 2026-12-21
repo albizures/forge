@@ -370,8 +370,8 @@ fn with_notes(
     record: Record,
 ) -> RpcResult<RecordResponse> {
     let notes = application.record_notes(record.id).map_err(rpc_error)?;
-    let findings = record.type_def.has(Capability::Findings);
-    let checks = record.type_def.has(Capability::Checks);
+    let findings = record.declared_type.has(Capability::Findings);
+    let checks = record.declared_type.has(Capability::Checks);
     let mut response = RecordResponse::from(record);
     if findings {
         response.open_findings = Some(notes.open_findings);

@@ -51,7 +51,7 @@ impl Application {
         let records = self.list_records(scope, Some(RecordStatus::Open), None)?;
         let mut frontier = Vec::new();
         for record in records {
-            let included = match record.type_def.ready() {
+            let included = match record.declared_type.ready() {
                 ReadyGroup::Work => true,
                 ReadyGroup::Hitl => include_hitl,
                 ReadyGroup::Planning => planning,
