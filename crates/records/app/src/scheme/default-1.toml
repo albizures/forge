@@ -48,7 +48,7 @@ pairs = [
   { from = "task", to = "grilling", scope = "within" },
 ]
 
-[kinds.initiative]
+[kinds.part-of]
 behaviour = "group"
 pairs = [
   { from = "spec", to = "initiative" },

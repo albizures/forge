@@ -103,7 +103,7 @@
         }
       ]
     },
-    "initiative": {
+    "part-of": {
       "behaviour": "group",
       "pairs": [
         {
