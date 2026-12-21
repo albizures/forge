@@ -37,7 +37,7 @@ pub fn parse(text: &str) -> Result<SchemeDefinition, Problems> {
         );
     }
     let types = types.unwrap_or_default();
-    if types.is_empty() && !walk.types_invalid {
+    if types.is_empty() && !walk.types_unreadable {
         walk.problem(
             ProblemWord::MissingKey,
             "types",
@@ -52,7 +52,7 @@ pub fn parse(text: &str) -> Result<SchemeDefinition, Problems> {
         scheme: scheme.unwrap_or_else(|| SCHEME_NAME.to_owned()),
         types: types
             .into_iter()
-            .filter_map(|(name, definition)| Some((name, definition?)))
+            .filter_map(|read| Some((read.name, read.definition?)))
             .collect(),
         kinds: kinds
             .into_iter()
@@ -80,21 +80,55 @@ fn syntax(text: &str, error: &toml_edit::TomlError) -> Problems {
     }])
 }
 
-/// A Kind as read, kept in file order for the checks across Kinds.
+/// A type as read, kept for the checks across the file. Each field the cross-checks need is kept
+/// when it is readable, even if the type has other problems.
+struct ReadType {
+    name: String,
+    /// `None` when `parent-required` is there but unreadable, or the type is not a table.
+    parent_required: Option<bool>,
+    /// `None` when the type has problems of its own.
+    definition: Option<RecordTypeDef>,
+}
+
+/// A Kind as read, kept in file order for the checks across Kinds. Like [`ReadType`], it keeps
+/// what is readable of a partly broken Kind.
 struct ReadKind {
     name: String,
+    /// `None` when unreadable.
     behaviour: Option<Behaviour>,
-    /// Each pair with its index in the file, for locations.
-    pairs: Vec<(usize, TypeRef, TypeRef)>,
+    /// Each pair's ends with its index in the file, for locations. An end is `None` when it is
+    /// unreadable. A pair repeating an earlier one is left out.
+    pairs: Vec<(usize, Option<TypeRef>, Option<TypeRef>)>,
+    /// Whether `pairs` was a list of tables, so that `pairs` holds every pair.
+    pairs_readable: bool,
     /// `None` when the Kind has problems of its own.
     definition: Option<KindDef>,
+}
+
+impl ReadKind {
+    /// Whether a type named `name` is the child of some pair of this Kind: `Some(false)` when it
+    /// surely is not, `None` when an unreadable field leaves it open.
+    fn has_child(&self, name: &str) -> Option<bool> {
+        let named = self
+            .pairs
+            .iter()
+            .any(|(_, from, _)| from.as_ref().is_some_and(|from| from.matches(name)));
+        let open = !self.pairs_readable || self.pairs.iter().any(|(_, from, _)| from.is_none());
+        match self.behaviour {
+            Some(Behaviour::Tree) if named => Some(true),
+            Some(Behaviour::Tree) | None if named || open => None,
+            _ => Some(false),
+        }
+    }
 }
 
 #[derive(Default)]
 struct Walk {
     problems: Vec<Problem>,
     /// Whether `types` was there but not a table, already reported.
-    types_invalid: bool,
+    types_unreadable: bool,
+    /// Whether `kinds` was there but not a table, already reported.
+    kinds_unreadable: bool,
 }
 
 impl Walk {
@@ -131,9 +165,9 @@ impl Walk {
     }
 
     /// Every type the file declares, with its definition when it has no problems of its own.
-    fn types(&mut self, item: &Item) -> Vec<(String, Option<RecordTypeDef>)> {
+    fn types(&mut self, item: &Item) -> Vec<ReadType> {
         let Some(table) = item.as_table_like() else {
-            self.types_invalid = true;
+            self.types_unreadable = true;
             self.problem(ProblemWord::InvalidValue, "types", "is not a table");
             return Vec::new();
         };
@@ -141,13 +175,17 @@ impl Walk {
         for (name, item) in table.iter() {
             let location = format!("types.{name}");
             self.name(&location, name);
-            let definition = if let Some(table) = item.as_table_like() {
-                self.record_type(&location, table)
+            let read = if let Some(table) = item.as_table_like() {
+                self.record_type(name, &location, table)
             } else {
                 self.problem(ProblemWord::InvalidValue, &location, "is not a table");
-                None
+                ReadType {
+                    name: name.to_owned(),
+                    parent_required: None,
+                    definition: None,
+                }
             };
-            types.push((name.to_owned(), definition));
+            types.push(read);
         }
         types
     }
@@ -165,8 +203,9 @@ impl Walk {
         valid
     }
 
-    fn record_type(&mut self, at: &str, table: &dyn TableLike) -> Option<RecordTypeDef> {
+    fn record_type(&mut self, name: &str, at: &str, table: &dyn TableLike) -> ReadType {
         let mut definition = RecordTypeDef::default();
+        let mut parent_required = Some(false);
         let before = self.problems.len();
         for (key, item) in table.iter() {
             let location = format!("{at}.{key}");
@@ -199,14 +238,17 @@ impl Walk {
                     }
                 }
                 "parent-required" => {
-                    if let Some(required) = self.flag(&location, item) {
-                        definition.parent_required = required;
-                    }
+                    parent_required = self.flag(&location, item);
+                    definition.parent_required = parent_required.unwrap_or_default();
                 }
                 _ => self.unknown(&location),
             }
         }
-        (self.problems.len() == before).then_some(definition)
+        ReadType {
+            name: name.to_owned(),
+            parent_required,
+            definition: (self.problems.len() == before).then_some(definition),
+        }
     }
 
     fn capabilities(&mut self, location: &str, item: &Item) -> Option<BTreeSet<Capability>> {
@@ -280,6 +322,7 @@ impl Walk {
 
     fn kinds(&mut self, item: &Item) -> Vec<ReadKind> {
         let Some(table) = item.as_table_like() else {
+            self.kinds_unreadable = true;
             self.problem(ProblemWord::InvalidValue, "kinds", "is not a table");
             return Vec::new();
         };
@@ -289,6 +332,13 @@ impl Walk {
             let named = self.name(&location, name);
             let Some(table) = item.as_table_like() else {
                 self.problem(ProblemWord::InvalidValue, &location, "is not a table");
+                kinds.push(ReadKind {
+                    name: name.to_owned(),
+                    behaviour: None,
+                    pairs: Vec::new(),
+                    pairs_readable: false,
+                    definition: None,
+                });
                 continue;
             };
             let mut kind = self.kind(name, &location, table);
@@ -314,7 +364,7 @@ impl Walk {
             );
             None
         };
-        let mut read = Vec::new();
+        let mut read = ReadPairs::default();
         for (key, item) in table.iter() {
             match key {
                 "behaviour" => {}
@@ -329,31 +379,22 @@ impl Walk {
                 "is needed: the type pairs the Kind may join",
             );
         }
-        let pairs = read
-            .iter()
-            .map(|(index, pair)| (*index, pair.from.clone(), pair.to.clone()))
-            .collect();
         let definition = match behaviour {
-            Some(behaviour) if self.problems.len() == before => Some(definition(
-                behaviour,
-                read.into_iter().map(|(_, pair)| pair),
-            )),
+            Some(behaviour) if self.problems.len() == before => {
+                Some(definition(behaviour, read.valid.into_iter()))
+            }
             _ => None,
         };
         ReadKind {
             name: name.to_owned(),
             behaviour,
-            pairs,
+            pairs: read.ends,
+            pairs_readable: read.readable,
             definition,
         }
     }
 
-    fn pairs(
-        &mut self,
-        at: &str,
-        item: &Item,
-        behaviour: Option<Behaviour>,
-    ) -> Vec<(usize, ReadPair)> {
+    fn pairs(&mut self, at: &str, item: &Item, behaviour: Option<Behaviour>) -> ReadPairs {
         let tables: Vec<Option<&dyn TableLike>> = if let Some(array) = item.as_array() {
             array
                 .iter()
@@ -363,7 +404,7 @@ impl Walk {
             array.iter().map(|t| Some(t as &dyn TableLike)).collect()
         } else {
             self.problem(ProblemWord::InvalidValue, at, "is not a list of pairs");
-            return Vec::new();
+            return ReadPairs::default();
         };
         if tables.is_empty() {
             self.problem(
@@ -372,8 +413,11 @@ impl Walk {
                 "lists no pair, so the Kind could join nothing",
             );
         }
+        let mut read = ReadPairs {
+            readable: true,
+            ..ReadPairs::default()
+        };
         let mut seen = BTreeSet::new();
-        let mut pairs = Vec::new();
         for (index, table) in tables.into_iter().enumerate() {
             let location = format!("{at}[{index}]");
             let Some(table) = table else {
@@ -382,33 +426,33 @@ impl Walk {
                     &location,
                     "is not a table such as { from = \"task\", to = \"spec\" }",
                 );
+                read.readable = false;
                 continue;
             };
-            if let Some(pair) = self.pair(&location, table, behaviour) {
-                if seen.insert((pair.from.clone(), pair.to.clone())) {
-                    pairs.push((index, pair));
-                } else {
-                    self.problem(
-                        ProblemWord::InvalidValue,
-                        &location,
-                        format!(
-                            "repeats the pair {} -> {}",
-                            pair.from.as_str(),
-                            pair.to.as_str()
-                        ),
-                    );
-                }
+            let (from, to, pair) = self.pair(&location, table, behaviour);
+            if let (Some(from), Some(to)) = (&from, &to)
+                && !seen.insert((from.clone(), to.clone()))
+            {
+                self.problem(
+                    ProblemWord::InvalidValue,
+                    &location,
+                    format!("repeats the pair {} -> {}", from.as_str(), to.as_str()),
+                );
+                continue;
             }
+            read.ends.push((index, from, to));
+            read.valid.extend(pair);
         }
-        pairs
+        read
     }
 
+    /// A pair's two ends, each when readable, and the whole pair when it has no problem.
     fn pair(
         &mut self,
         at: &str,
         table: &dyn TableLike,
         behaviour: Option<Behaviour>,
-    ) -> Option<ReadPair> {
+    ) -> (Option<TypeRef>, Option<TypeRef>, Option<ReadPair>) {
         let before = self.problems.len();
         let (mut from, mut to) = (None, None);
         let (mut relink, mut scope) = (false, PairScope::Any);
@@ -447,15 +491,16 @@ impl Walk {
                 );
             }
         }
-        if self.problems.len() != before {
-            return None;
-        }
-        Some(ReadPair {
-            from: from?,
-            to: to?,
-            relink,
-            scope,
-        })
+        let pair = match (&from, &to) {
+            (Some(from), Some(to)) if self.problems.len() == before => Some(ReadPair {
+                from: from.clone(),
+                to: to.clone(),
+                relink,
+                scope,
+            }),
+            _ => None,
+        };
+        (from, to, pair)
     }
 
     fn type_ref(&mut self, location: &str, item: &Item) -> Option<TypeRef> {
@@ -478,8 +523,10 @@ impl Walk {
 
     /// The checks that need the whole file: a Kind named like a type, undeclared types, a second
     /// prerequisite Kind and Parent Required without a `tree` pair.
-    fn cross_check(&mut self, types: &[(String, Option<RecordTypeDef>)], kinds: &[ReadKind]) {
-        let declared: BTreeSet<&str> = types.iter().map(|(name, _)| name.as_str()).collect();
+    ///
+    /// Each check uses whatever is readable, and is skipped only when a field it needs is not.
+    fn cross_check(&mut self, types: &[ReadType], kinds: &[ReadKind]) {
+        let declared: BTreeSet<&str> = types.iter().map(|read| read.name.as_str()).collect();
         let mut prerequisite: Option<&str> = None;
         for kind in kinds {
             let at = format!("kinds.{}", kind.name);
@@ -502,7 +549,8 @@ impl Walk {
             }
             for (index, from, to) in &kind.pairs {
                 for (side, end) in [("from", from), ("to", to)] {
-                    if let TypeRef::Named(name) = end
+                    if let Some(TypeRef::Named(name)) = end
+                        && !self.types_unreadable
                         && !declared.contains(name.as_str())
                     {
                         self.problem(
@@ -514,13 +562,17 @@ impl Walk {
                 }
             }
         }
-        for (name, definition) in types {
-            let child_somewhere = kinds
-                .iter()
-                .filter(|kind| kind.behaviour == Some(Behaviour::Tree))
-                .flat_map(|kind| &kind.pairs)
-                .any(|(_, from, _)| from.matches(name));
-            if definition.as_ref().is_some_and(|d| d.parent_required) && !child_somewhere {
+        for ReadType {
+            name,
+            parent_required,
+            ..
+        } in types
+        {
+            if *parent_required != Some(true) || self.kinds_unreadable {
+                continue;
+            }
+            let found: Vec<Option<bool>> = kinds.iter().map(|kind| kind.has_child(name)).collect();
+            if !found.contains(&Some(true)) && !found.contains(&None) {
                 self.problem(
                     ProblemWord::ParentRequiredWithoutTree,
                     &format!("types.{name}.parent-required"),
@@ -529,6 +581,15 @@ impl Walk {
             }
         }
     }
+}
+
+/// A Kind's pairs as read: every pair's ends, the pairs without problems, and whether `pairs` was
+/// a list of tables.
+#[derive(Default)]
+struct ReadPairs {
+    ends: Vec<(usize, Option<TypeRef>, Option<TypeRef>)>,
+    valid: Vec<ReadPair>,
+    readable: bool,
 }
 
 /// A pair as read, before it is sorted into its Behaviour's form.

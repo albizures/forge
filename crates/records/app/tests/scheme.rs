@@ -326,6 +326,61 @@ pairs = [{ from = "bug", to = "epic" }]
 }
 
 #[test]
+fn a_partly_broken_type_or_pair_is_still_cross_checked() {
+    let text = r#"
+scheme = "default"
+[types.bug]
+colour = "red"
+parent-required = true
+[types.task]
+[kinds.part-of]
+behaviour = "group"
+pairs = [{ from = "task", to = "epic", relink = true }]
+"#;
+    let found = |word: &str, location: &str| (word.to_owned(), location.to_owned());
+    assert_eq!(
+        problems(text),
+        [
+            found("unknown-key", "types.bug.colour"),
+            found("unknown-key", "kinds.part-of.pairs[0].relink"),
+            found("undeclared-type", "kinds.part-of.pairs[0].to"),
+            found("parent-required-without-tree", "types.bug.parent-required"),
+        ]
+    );
+}
+
+#[test]
+fn a_cross_check_is_skipped_only_when_what_it_needs_is_unreadable() {
+    let text = r#"
+scheme = "default"
+[types.bug]
+parent-required = true
+[types.epic]
+[kinds.child-of]
+behaviour = "tre"
+pairs = [{ from = "bug", to = "epic" }]
+"#;
+    assert_eq!(
+        problems(text),
+        one("invalid-value", "kinds.child-of.behaviour")
+    );
+    let broken_from = text
+        .replace("\"tre\"", "\"tree\"")
+        .replace("from = \"bug\"", "from = 3");
+    assert_eq!(
+        problems(&broken_from),
+        one("invalid-value", "kinds.child-of.pairs[0].from")
+    );
+    let broken_to = text
+        .replace("\"tre\"", "\"tree\"")
+        .replace("to = \"epic\"", "to = 3");
+    assert_eq!(
+        problems(&broken_to),
+        one("invalid-value", "kinds.child-of.pairs[0].to")
+    );
+}
+
+#[test]
 fn a_syntax_error_is_reported_alone_with_its_line_and_column() {
     let refused = parse("scheme = \"board\"\n[types.bug]\ncolour = = 1\n").unwrap_err();
     let problems: Vec<_> = refused.iter().collect();
