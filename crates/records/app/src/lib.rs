@@ -6,6 +6,7 @@ pub mod completion;
 pub mod findings;
 mod ids;
 pub mod prerequisites;
+pub mod scheme;
 pub use ids::ProjectId;
 mod projects;
 pub use projects::{Project, ProjectAdded, ProjectRepository};
