@@ -11,6 +11,7 @@ use forge_records_app::{
     RecordRelationship, RecordRelationshipKind, RecordRepository, RecordStatus, RecordType,
     RecordUpdate, RecordUpdateId, RecordUpdateKind, RegistrationError, ScopeFilter,
     checkout::{Checkout, CheckoutChange, CheckoutChanged},
+    scheme::{Behaviour, SchemeVersionId},
 };
 use rusqlite::{Connection, ErrorCode, params};
 
@@ -147,7 +148,7 @@ impl RecordRepository for SqliteStore {
         validate_projects(&transaction, &record.project_scope)?;
         transaction
             .execute(
-                "INSERT INTO records (record_type, body, status) VALUES ('generic', ?1, 'open')",
+                &format!("INSERT INTO records (record_type, body, status, scheme_name, scheme_version) SELECT 'generic', ?1, 'open', {CURRENT_SCHEME_VERSION}"),
                 [&record.body],
             )
             .map_err(storage_error)?;
@@ -175,7 +176,7 @@ impl RecordRepository for SqliteStore {
         validate_projects(&transaction, &record.project_scope)?;
         transaction
             .execute(
-                "INSERT INTO records (record_type, body, status) VALUES (?1, ?2, 'open')",
+                &format!("INSERT INTO records (record_type, body, status, scheme_name, scheme_version) SELECT ?1, ?2, 'open', {CURRENT_SCHEME_VERSION}"),
                 params![record.record_type.as_str(), record.body],
             )
             .map_err(storage_error)?;
@@ -218,7 +219,7 @@ impl RecordRepository for SqliteStore {
         }
         transaction
             .execute(
-                "INSERT INTO records (record_type, body, status) VALUES ('task', ?1, 'open')",
+                &format!("INSERT INTO records (record_type, body, status, scheme_name, scheme_version) SELECT 'task', ?1, 'open', {CURRENT_SCHEME_VERSION}"),
                 [body],
             )
             .map_err(storage_error)?;
@@ -231,7 +232,7 @@ impl RecordRepository for SqliteStore {
             .map_err(storage_error)?;
         transaction
             .execute(
-                "INSERT INTO record_relationships (from_id, to_id, parent_id, child_id, kind) VALUES (?1, ?2, ?2, ?1, 'parent-child')",
+                "INSERT INTO record_relationships (from_id, to_id, kind, behaviour) VALUES (?1, ?2, 'child-of', 'tree')",
                 params![task_id.cast_signed(), spec_id.cast_signed()],
             )
             .map_err(storage_error)?;
@@ -241,7 +242,7 @@ impl RecordRepository for SqliteStore {
             task_id,
             RecordUpdateKind::RelationshipAdded {
                 related_record_id: spec_id,
-                relationship_kind: RecordRelationshipKind::ParentChild,
+                relationship_kind: RecordRelationshipKind::ChildOf,
             },
         )?;
         insert_update(
@@ -249,7 +250,7 @@ impl RecordRepository for SqliteStore {
             spec_id,
             RecordUpdateKind::RelationshipAdded {
                 related_record_id: task_id,
-                relationship_kind: RecordRelationshipKind::ParentChild,
+                relationship_kind: RecordRelationshipKind::ChildOf,
             },
         )?;
         add_generated_by_relationships(&transaction, task_id, &generated_by_ids)?;
@@ -299,7 +300,7 @@ impl RecordRepository for SqliteStore {
         };
         transaction
             .execute(
-                "INSERT INTO records (record_type, body, status) VALUES ('task', ?1, 'open')",
+                &format!("INSERT INTO records (record_type, body, status, scheme_name, scheme_version) SELECT 'task', ?1, 'open', {CURRENT_SCHEME_VERSION}"),
                 [body],
             )
             .map_err(storage_error)?;
@@ -309,7 +310,7 @@ impl RecordRepository for SqliteStore {
         }
         transaction
             .execute(
-                "INSERT INTO record_relationships (from_id, to_id, parent_id, child_id, kind) VALUES (?1, ?2, ?2, ?1, 'parent-child')",
+                "INSERT INTO record_relationships (from_id, to_id, kind, behaviour) VALUES (?1, ?2, 'child-of', 'tree')",
                 params![task_id.cast_signed(), wayfinder_id.cast_signed()],
             )
             .map_err(storage_error)?;
@@ -319,7 +320,7 @@ impl RecordRepository for SqliteStore {
             task_id,
             RecordUpdateKind::RelationshipAdded {
                 related_record_id: wayfinder_id,
-                relationship_kind: RecordRelationshipKind::ParentChild,
+                relationship_kind: RecordRelationshipKind::ChildOf,
             },
         )?;
         insert_update(
@@ -327,7 +328,7 @@ impl RecordRepository for SqliteStore {
             wayfinder_id,
             RecordUpdateKind::RelationshipAdded {
                 related_record_id: task_id,
-                relationship_kind: RecordRelationshipKind::ParentChild,
+                relationship_kind: RecordRelationshipKind::ChildOf,
             },
         )?;
         add_generated_by_relationships(&transaction, task_id, &generated_by_ids)?;
@@ -383,7 +384,7 @@ impl RecordRepository for SqliteStore {
         }
         transaction
             .execute(
-                "INSERT INTO records (record_type, body, status) VALUES ('grilling', ?1, 'open')",
+                &format!("INSERT INTO records (record_type, body, status, scheme_name, scheme_version) SELECT 'grilling', ?1, 'open', {CURRENT_SCHEME_VERSION}"),
                 [body],
             )
             .map_err(storage_error)?;
@@ -393,7 +394,7 @@ impl RecordRepository for SqliteStore {
         }
         transaction
             .execute(
-                "INSERT INTO record_relationships (from_id, to_id, parent_id, child_id, kind) VALUES (?1, ?2, ?2, ?1, 'parent-child')",
+                "INSERT INTO record_relationships (from_id, to_id, kind, behaviour) VALUES (?1, ?2, 'child-of', 'tree')",
                 params![grilling_id.cast_signed(), wayfinder_id.cast_signed()],
             )
             .map_err(storage_error)?;
@@ -403,7 +404,7 @@ impl RecordRepository for SqliteStore {
             grilling_id,
             RecordUpdateKind::RelationshipAdded {
                 related_record_id: wayfinder_id,
-                relationship_kind: RecordRelationshipKind::ParentChild,
+                relationship_kind: RecordRelationshipKind::ChildOf,
             },
         )?;
         insert_update(
@@ -411,7 +412,7 @@ impl RecordRepository for SqliteStore {
             wayfinder_id,
             RecordUpdateKind::RelationshipAdded {
                 related_record_id: grilling_id,
-                relationship_kind: RecordRelationshipKind::ParentChild,
+                relationship_kind: RecordRelationshipKind::ChildOf,
             },
         )?;
         add_generated_by_relationships(&transaction, grilling_id, &generated_by_ids)?;
@@ -564,7 +565,7 @@ impl RecordRepository for SqliteStore {
         let child = load_record(&transaction, child_id)?;
         let parent = load_record(&transaction, parent_id)?;
         match kind {
-            RecordRelationshipKind::ParentChild
+            RecordRelationshipKind::ChildOf
                 if child.record_type != RecordType::Generic
                     || parent.record_type != RecordType::Generic =>
             {
@@ -743,12 +744,7 @@ impl RecordRepository for SqliteStore {
 }
 
 fn relationship_kind_name(kind: RecordRelationshipKind) -> &'static str {
-    match kind {
-        RecordRelationshipKind::ParentChild => "parent-child",
-        RecordRelationshipKind::WaitsFor => "waits-for",
-        RecordRelationshipKind::GeneratedBy => "generated-by",
-        RecordRelationshipKind::Initiative => "initiative",
-    }
+    kind.as_str()
 }
 
 fn not_open_error() -> RegistrationError {
@@ -758,13 +754,7 @@ fn not_open_error() -> RegistrationError {
     )
 }
 fn parse_relationship_kind(kind: &str) -> rusqlite::Result<RecordRelationshipKind> {
-    match kind {
-        "parent-child" => Ok(RecordRelationshipKind::ParentChild),
-        "waits-for" => Ok(RecordRelationshipKind::WaitsFor),
-        "generated-by" => Ok(RecordRelationshipKind::GeneratedBy),
-        "initiative" => Ok(RecordRelationshipKind::Initiative),
-        _ => Err(rusqlite::Error::InvalidQuery),
-    }
+    RecordRelationshipKind::from_name(kind).ok_or(rusqlite::Error::InvalidQuery)
 }
 
 fn status_name(status: RecordStatus) -> &'static str {
@@ -783,7 +773,7 @@ fn insert_relationship(
     kind: RecordRelationshipKind,
 ) -> Result<(), RegistrationError> {
     match kind {
-        RecordRelationshipKind::ParentChild => {
+        RecordRelationshipKind::ChildOf => {
             if child.record_type != RecordType::Generic
                 || !matches!(parent.record_type, RecordType::Generic | RecordType::Task)
             {
@@ -799,7 +789,7 @@ fn insert_relationship(
                 ));
             }
             let cycle: bool = transaction.query_row(
-                "WITH RECURSIVE descendants(id) AS (SELECT child_id FROM record_relationships WHERE kind = 'parent-child' AND parent_id = ?1 UNION SELECT relationship.child_id FROM record_relationships relationship JOIN descendants ON relationship.parent_id = descendants.id WHERE relationship.kind = 'parent-child') SELECT EXISTS(SELECT 1 FROM descendants WHERE id = ?2)",
+                "WITH RECURSIVE descendants(id) AS (SELECT from_id FROM record_relationships WHERE behaviour = 'tree' AND to_id = ?1 UNION SELECT relationship.from_id FROM record_relationships relationship JOIN descendants ON relationship.to_id = descendants.id WHERE relationship.behaviour = 'tree') SELECT EXISTS(SELECT 1 FROM descendants WHERE id = ?2)",
                 params![child.id.cast_signed(), parent.id.cast_signed()], |row| row.get(0)
             ).map_err(storage_error)?;
             if cycle {
@@ -808,7 +798,7 @@ fn insert_relationship(
                     "parent/child Relationships cannot form a cycle",
                 ));
             }
-            transaction.execute("INSERT INTO record_relationships (from_id, to_id, parent_id, child_id, kind) VALUES (?1, ?2, ?2, ?1, 'parent-child')", params![child.id.cast_signed(), parent.id.cast_signed()]).map_err(|error| if matches!(error.sqlite_error_code(), Some(ErrorCode::ConstraintViolation)) { RegistrationError::new("child-already-related", "a child Record can have only one parent") } else { storage_error(error) })?;
+            transaction.execute("INSERT INTO record_relationships (from_id, to_id, kind, behaviour) VALUES (?1, ?2, 'child-of', 'tree')", params![child.id.cast_signed(), parent.id.cast_signed()]).map_err(|error| if matches!(error.sqlite_error_code(), Some(ErrorCode::ConstraintViolation)) { RegistrationError::new("child-already-related", "a child Record can have only one parent") } else { storage_error(error) })?;
         }
         RecordRelationshipKind::WaitsFor => {
             if child.status != RecordStatus::Open {
@@ -825,9 +815,9 @@ fn insert_relationship(
                     "Waits-For Relationships cannot form a cycle",
                 ));
             }
-            transaction.execute("INSERT INTO record_relationships (from_id, to_id, kind) VALUES (?1, ?2, 'waits-for')", params![child.id.cast_signed(), parent.id.cast_signed()]).map_err(|error| if matches!(error.sqlite_error_code(), Some(ErrorCode::ConstraintViolation)) { RegistrationError::new("duplicate-relationship", "Relationship already exists") } else { storage_error(error) })?;
+            transaction.execute("INSERT INTO record_relationships (from_id, to_id, kind, behaviour) VALUES (?1, ?2, 'waits-for', 'prerequisite')", params![child.id.cast_signed(), parent.id.cast_signed()]).map_err(|error| if matches!(error.sqlite_error_code(), Some(ErrorCode::ConstraintViolation)) { RegistrationError::new("duplicate-relationship", "Relationship already exists") } else { storage_error(error) })?;
         }
-        RecordRelationshipKind::Initiative => {
+        RecordRelationshipKind::PartOf => {
             attach_initiative(transaction, child, parent)?;
         }
         RecordRelationshipKind::GeneratedBy => {
@@ -844,7 +834,7 @@ fn insert_relationship(
                     "generated-by Relationships cannot form a cycle",
                 ));
             }
-            transaction.execute("INSERT INTO record_relationships (from_id, to_id, kind) VALUES (?1, ?2, 'generated-by')", params![child.id.cast_signed(), parent.id.cast_signed()]).map_err(|error| if matches!(error.sqlite_error_code(), Some(ErrorCode::ConstraintViolation)) { RegistrationError::new("duplicate-relationship", "Relationship already exists") } else { storage_error(error) })?;
+            transaction.execute("INSERT INTO record_relationships (from_id, to_id, kind, behaviour) VALUES (?1, ?2, 'generated-by', 'origin')", params![child.id.cast_signed(), parent.id.cast_signed()]).map_err(|error| if matches!(error.sqlite_error_code(), Some(ErrorCode::ConstraintViolation)) { RegistrationError::new("duplicate-relationship", "Relationship already exists") } else { storage_error(error) })?;
         }
     }
     Ok(())
@@ -865,7 +855,7 @@ fn attach_initiative(
     }
     connection
         .execute(
-            "INSERT INTO record_relationships (from_id, to_id, kind) VALUES (?1, ?2, 'initiative')",
+            "INSERT INTO record_relationships (from_id, to_id, kind, behaviour) VALUES (?1, ?2, 'part-of', 'group')",
             params![member.id.cast_signed(), initiative.id.cast_signed()],
         )
         .map_err(|error| {
@@ -1196,7 +1186,7 @@ fn add_generated_by_relationships(
         load_record(connection, generator_id)?;
         connection
             .execute(
-                "INSERT INTO record_relationships (from_id, to_id, kind) VALUES (?1, ?2, 'generated-by')",
+                "INSERT INTO record_relationships (from_id, to_id, kind, behaviour) VALUES (?1, ?2, 'generated-by', 'origin')",
                 params![generated_id.cast_signed(), generator_id.cast_signed()],
             )
             .map_err(storage_error)?;
@@ -1248,9 +1238,9 @@ fn record_type(value: &str) -> Result<RecordType, RegistrationError> {
 }
 
 fn load_record(connection: &Connection, id: u64) -> Result<Record, RegistrationError> {
-    let (stored_record_type, body, status, completion_resolution, checkout) = connection
+    let (stored_record_type, body, status, completion_resolution, checkout, scheme) = connection
         .query_row(
-            "SELECT record_type, body, status, completion_resolution, checkout_machine, checkout_path FROM records WHERE id = ?1",
+            "SELECT record_type, body, status, completion_resolution, checkout_machine, checkout_path, scheme_name, scheme_version FROM records WHERE id = ?1",
             [id.cast_signed()],
             |row| {
                 Ok((
@@ -1259,6 +1249,10 @@ fn load_record(connection: &Connection, id: u64) -> Result<Record, RegistrationE
                     row.get::<_, String>(2)?,
                     row.get(3)?,
                     checkout_from_columns(row.get(4)?, row.get(5)?),
+                    SchemeVersionId {
+                        name: row.get(6)?,
+                        version: row.get(7)?,
+                    },
                 ))
             },
         )
@@ -1281,24 +1275,40 @@ fn load_record(connection: &Connection, id: u64) -> Result<Record, RegistrationE
         }
     };
     let relationships = connection
-        .prepare("SELECT from_id, to_id, parent_id, child_id, kind FROM record_relationships WHERE from_id = ?1 OR to_id = ?1 ORDER BY from_id, to_id, kind")
+        .prepare("SELECT from_id, to_id, kind, behaviour FROM record_relationships WHERE from_id = ?1 OR to_id = ?1 ORDER BY from_id, to_id, kind")
         .map_err(storage_error)?
         .query_map([id.cast_signed()], |row| {
-            let kind: String = row.get(4)?;
-            Ok((row.get::<_, i64>(0)?.cast_unsigned(), row.get::<_, i64>(1)?.cast_unsigned(), row.get::<_, Option<i64>>(2)?.map(i64::cast_unsigned), row.get::<_, Option<i64>>(3)?.map(i64::cast_unsigned), kind))
+            Ok((
+                row.get::<_, i64>(0)?.cast_unsigned(),
+                row.get::<_, i64>(1)?.cast_unsigned(),
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
         })
         .map_err(storage_error)?
-        .map(|row| match row.map_err(storage_error)? {
-            (from_id, to_id, Some(parent_id), Some(child_id), kind) if kind == "parent-child" => Ok(RecordRelationship { kind: RecordRelationshipKind::ParentChild, from_id, to_id, parent_id, child_id }),
-            (from_id, to_id, None, None, kind) if kind == "waits-for" => Ok(RecordRelationship { kind: RecordRelationshipKind::WaitsFor, from_id, to_id, parent_id: 0, child_id: 0 }),
-            (from_id, to_id, None, None, kind) if kind == "generated-by" => Ok(RecordRelationship { kind: RecordRelationshipKind::GeneratedBy, from_id, to_id, parent_id: 0, child_id: 0 }),
-            (from_id, to_id, None, None, kind) if kind == "initiative" => Ok(RecordRelationship { kind: RecordRelationshipKind::Initiative, from_id, to_id, parent_id: 0, child_id: 0 }),
-            _ => Err(RegistrationError::new("storage", "stored Record has an invalid Relationship kind")),
+        .map(|row| {
+            let (from_id, to_id, kind, behaviour) = row.map_err(storage_error)?;
+            match (
+                RecordRelationshipKind::from_name(&kind),
+                Behaviour::from_name(&behaviour),
+            ) {
+                (Some(kind), Some(behaviour)) => Ok(RecordRelationship {
+                    kind,
+                    behaviour,
+                    from_id,
+                    to_id,
+                }),
+                _ => Err(RegistrationError::new(
+                    "storage",
+                    "stored Record has an invalid Relationship kind",
+                )),
+            }
         })
         .collect::<Result<Vec<_>, RegistrationError>>()?;
     Ok(Record {
         id,
         record_type: record_type(&stored_record_type)?,
+        scheme,
         body,
         project_scope,
         status,
@@ -1307,6 +1317,10 @@ fn load_record(connection: &Connection, id: u64) -> Result<Record, RegistrationE
         checkout,
     })
 }
+
+/// The `scheme_name, scheme_version` a new Record is pinned to: the Current Scheme Version.
+const CURRENT_SCHEME_VERSION: &str =
+    "name, max(version) FROM scheme_versions WHERE name = 'default' GROUP BY name";
 
 fn now_millis() -> Result<i64, RegistrationError> {
     SystemTime::now()
@@ -1405,8 +1419,9 @@ mod tests {
             relationship.kind == RecordRelationshipKind::GeneratedBy
                 && relationship.from_id == generated.id
                 && relationship.to_id == generator.id
-                && relationship.parent_id == 0
-                && relationship.child_id == 0
+                // Changed by "How do existing Records and skills move to default@1?" (issue 09):
+                // `parent_id` and `child_id` are gone, and every link keeps its Behaviour.
+                && relationship.behaviour == forge_records_app::scheme::Behaviour::Origin
         }));
         assert!(matches!(
             store.list_record_updates(generated.id).unwrap()[0].kind,
@@ -1689,22 +1704,18 @@ mod tests {
             .unwrap();
         assert_eq!(
             store
-                .relate_records(child.id, parent.id, RecordRelationshipKind::ParentChild)
+                .relate_records(child.id, parent.id, RecordRelationshipKind::ChildOf)
                 .unwrap()
                 .relationships
                 .len(),
             1
         );
         store
-            .relate_records(grandchild.id, child.id, RecordRelationshipKind::ParentChild)
+            .relate_records(grandchild.id, child.id, RecordRelationshipKind::ChildOf)
             .unwrap();
         assert_eq!(
             store
-                .relate_records(
-                    parent.id,
-                    grandchild.id,
-                    RecordRelationshipKind::ParentChild
-                )
+                .relate_records(parent.id, grandchild.id, RecordRelationshipKind::ChildOf)
                 .unwrap_err()
                 .code,
             "relationship-cycle"
@@ -1724,7 +1735,7 @@ mod tests {
         );
         assert_eq!(
             store
-                .unrelate_records(child.id, parent.id, RecordRelationshipKind::ParentChild)
+                .unrelate_records(child.id, parent.id, RecordRelationshipKind::ChildOf)
                 .unwrap()
                 .relationships
                 .len(),
@@ -1758,10 +1769,10 @@ mod tests {
         store.start_record(child.id).unwrap();
         store.done_record(child.id, None).unwrap();
         store
-            .relate_records(child.id, parent.id, RecordRelationshipKind::ParentChild)
+            .relate_records(child.id, parent.id, RecordRelationshipKind::ChildOf)
             .unwrap();
         store
-            .unrelate_records(child.id, parent.id, RecordRelationshipKind::ParentChild)
+            .unrelate_records(child.id, parent.id, RecordRelationshipKind::ChildOf)
             .unwrap();
 
         let updates = store.list_record_updates(child.id).unwrap();
@@ -1897,7 +1908,9 @@ mod tests {
         let task = store.open_task_under_spec("task", spec.id, vec![]).unwrap();
         assert_eq!(task.record_type, RecordType::Task);
         assert_eq!(task.project_scope, ["alpha".parse().unwrap()]);
-        assert_eq!(task.relationships[0].parent_id, spec.id);
+        // Changed by "How do existing Records and skills move to default@1?" (issue 09): a
+        // Relationship is read from its dependent side, and `parent_id` is gone.
+        assert_eq!(task.relationships[0].to_id, spec.id);
         assert_eq!(
             store
                 .list_records(&RecordListFilter {
@@ -1928,14 +1941,14 @@ mod tests {
         );
         assert_eq!(
             store
-                .relate_records(task.id, spec.id, RecordRelationshipKind::ParentChild)
+                .relate_records(task.id, spec.id, RecordRelationshipKind::ChildOf)
                 .unwrap_err()
                 .code,
             "invalid-relationship"
         );
         assert_eq!(
             store
-                .unrelate_records(task.id, spec.id, RecordRelationshipKind::ParentChild)
+                .unrelate_records(task.id, spec.id, RecordRelationshipKind::ChildOf)
                 .unwrap_err()
                 .code,
             "invalid-relationship"

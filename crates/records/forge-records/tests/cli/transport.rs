@@ -251,7 +251,9 @@ fn former_dashboard_and_subscription_paths_answer_like_any_unknown_path() {
         let answer = exchange(
             &world.socket(),
             &format!("GET {path}"),
-            "x-records-protocol: 2\r\n",
+            // Changed by "How do existing Records and skills move to default@1?" (issue 09): Record payloads
+            // changed shape, so the protocol is 3.
+            "x-records-protocol: 3\r\n",
             "",
         );
         answer.lines().next().unwrap().to_owned()

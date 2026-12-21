@@ -151,9 +151,9 @@ pub(crate) enum RecordCommand {
     Done(DoneRecordArgs),
     /// Return an In Progress or Done Record to Open, clearing its resolution into the Update Log.
     Reopen(ReopenRecordArgs),
-    /// Link Records with child-of, waits-for, generated-by, or initiative membership.
+    /// Link Records with child-of, waits-for, generated-by, or part-of (Initiative membership).
     Relate(RelationshipArgs),
-    /// Remove a child-of, waits-for, generated-by, or initiative Relationship.
+    /// Remove a child-of, waits-for, generated-by, or part-of Relationship.
     Unrelate(RelationshipArgs),
     /// Add an immutable Comment to a Record.
     Comment(AddRecordCommentArgs),
@@ -233,20 +233,18 @@ pub(crate) struct DoneRecordArgs {
 }
 fn parse_relationship_kind(kind: &str) -> Result<String, String> {
     match kind {
-        "child-of" | "waits-for" | "generated-by" | "initiative" => Ok(kind.into()),
+        "child-of" | "waits-for" | "generated-by" | "part-of" => Ok(kind.into()),
         "builds-on" | "depends-on" | "ordering-only-depends-on" => Err(format!(
             "{kind} is no longer a Relationship kind; use waits-for"
         )),
-        _ => {
-            Err("relationship kind must be child-of, waits-for, generated-by, or initiative".into())
-        }
+        _ => Err("relationship kind must be child-of, waits-for, generated-by, or part-of".into()),
     }
 }
 
 #[derive(Args, Debug)]
 pub(crate) struct RelationshipArgs {
     from_id: u64,
-    /// child-of, waits-for (the only prerequisite link), generated-by, or initiative.
+    /// child-of, waits-for (the only prerequisite link), generated-by, or part-of.
     #[arg(long, value_parser = parse_relationship_kind)]
     kind: String,
     #[arg(long = "to")]

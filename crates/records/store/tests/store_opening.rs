@@ -92,8 +92,10 @@ fn a_fresh_store_is_a_records_database_at_the_current_schema() {
     assert_eq!(names, ["records.sqlite3"]);
 }
 
+// Changed by "How do existing Records and skills move to default@1?" (issue 09): a new database
+// gets `default@1`, the one Scheme Version every Board has, and nothing else.
 #[test]
-fn opening_a_fresh_store_seeds_nothing() {
+fn opening_a_fresh_store_seeds_only_default_1() {
     let directory = Directory::with_store();
     let connection = Connection::open(directory.database()).unwrap();
     let tables: Vec<String> = connection
@@ -110,7 +112,8 @@ fn opening_a_fresh_store_seeds_nothing() {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(rows, 0, "{table}");
+        let seeded = i64::from(table == "scheme_versions");
+        assert_eq!(rows, seeded, "{table}");
     }
 }
 

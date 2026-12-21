@@ -35,8 +35,8 @@ pub(crate) async fn request_open_record(
 #[must_use]
 pub(crate) fn render_record_opened(record: &RecordResponse) -> String {
     format!(
-        "Opened {} {} ({})",
-        record.record_type, record.id, record.status
+        "Opened {} {} ({}, {}@{})",
+        record.record_type, record.id, record.status, record.scheme.name, record.scheme.version
     )
 }
 
@@ -594,8 +594,13 @@ pub(crate) fn render_findings(findings: &[forge_records_rpc::Finding]) -> String
 pub(crate) fn render_record(record: &RecordResponse) -> String {
     use std::fmt::Write as _;
     let mut text = format!(
-        "{} {} ({})\n\n{}",
-        record.record_type, record.id, record.status, record.body
+        "{} {} ({}, {}@{})\n\n{}",
+        record.record_type,
+        record.id,
+        record.status,
+        record.scheme.name,
+        record.scheme.version,
+        record.body
     );
     render_completion(record, &mut text);
     for relationship in &record.relationships {
@@ -724,6 +729,10 @@ mod tests {
                 open_findings: None,
                 id: 4,
                 record_type: "generic".into(),
+                scheme: forge_records_rpc::SchemeVersionResponse {
+                    name: "default".into(),
+                    version: 1,
+                },
                 body: "body".into(),
                 project_scope: vec![],
                 status: "open".into(),
@@ -732,7 +741,12 @@ mod tests {
                 checkout: None,
             }],
         };
-        assert_eq!(render_record_list(&records), "generic 4 (open)\n\nbody");
+        // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): the header
+        // names the Record's Scheme Version.
+        assert_eq!(
+            render_record_list(&records),
+            "generic 4 (open, default@1)\n\nbody"
+        );
     }
 
     #[test]
@@ -768,6 +782,10 @@ mod tests {
                 open_findings: None,
                 id: 4,
                 record_type: "generic".into(),
+                scheme: forge_records_rpc::SchemeVersionResponse {
+                    name: "default".into(),
+                    version: 1,
+                },
                 body: "body".into(),
                 project_scope: vec![],
                 status: "open".into(),
@@ -775,7 +793,9 @@ mod tests {
                 relationships: vec![],
                 checkout: None,
             }),
-            "Opened generic 4 (open)"
+            // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): opening
+            // names the Record's Scheme Version.
+            "Opened generic 4 (open, default@1)"
         );
     }
 }

@@ -463,8 +463,10 @@ mod tests {
         })
         .unwrap();
 
+        // Changed by "How do existing Records and skills move to default@1?" (issue 09): schema 3
+        // came after it, so the database set aside is of the current schema, not 2.
         let Restored::Replaced {
-            schema: 2,
+            schema: SCHEMA,
             backup,
             set_aside,
         } = restored

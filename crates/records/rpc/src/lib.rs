@@ -466,13 +466,7 @@ fn note_ids(kind: &RecordUpdateKind) -> (Option<u64>, Option<u64>) {
     }
 }
 fn record_relationship_kind_name(kind: RecordRelationshipKind) -> String {
-    match kind {
-        RecordRelationshipKind::ParentChild => "parent-child",
-        RecordRelationshipKind::WaitsFor => "waits-for",
-        RecordRelationshipKind::GeneratedBy => "generated-by",
-        RecordRelationshipKind::Initiative => "initiative",
-    }
-    .into()
+    kind.as_str().into()
 }
 
 fn record_status_name(status: RecordStatus) -> String {
@@ -513,13 +507,23 @@ pub struct RelateRecordRequest {
     pub to_id: u64,
     pub kind: String,
 }
+/// A link read from its dependent side: `from_id` is the child, the blocked Record, the member or
+/// the generated Record.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct RecordRelationshipResponse {
     pub kind: String,
+    /// `tree`, `prerequisite`, `group` or `origin`.
+    pub behaviour: String,
     pub from_id: u64,
     pub to_id: u64,
-    pub parent_id: u64,
-    pub child_id: u64,
+}
+/// The Scheme Version a Record is pinned to.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SchemeVersionResponse {
+    pub name: String,
+    pub version: u32,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -535,6 +539,8 @@ pub struct RecordResponse {
     pub open_findings: Option<u64>,
     pub id: u64,
     pub record_type: String,
+    /// The Scheme Version that declares its type.
+    pub scheme: SchemeVersionResponse,
     pub body: String,
     pub project_scope: Vec<String>,
     pub status: String,
@@ -551,6 +557,10 @@ impl From<Record> for RecordResponse {
             open_findings: None,
             id: record.id,
             record_type: record.record_type.as_str().into(),
+            scheme: SchemeVersionResponse {
+                name: record.scheme.name,
+                version: record.scheme.version,
+            },
             body: record.body,
             project_scope: record.project_scope.into_iter().map(Into::into).collect(),
             status: record_status_name(record.status),
@@ -560,10 +570,9 @@ impl From<Record> for RecordResponse {
                 .into_iter()
                 .map(|relationship| RecordRelationshipResponse {
                     kind: record_relationship_kind_name(relationship.kind),
+                    behaviour: relationship.behaviour.as_str().into(),
                     from_id: relationship.from_id,
                     to_id: relationship.to_id,
-                    parent_id: relationship.parent_id,
-                    child_id: relationship.child_id,
                 })
                 .collect(),
             checkout: record.checkout.map(Into::into),

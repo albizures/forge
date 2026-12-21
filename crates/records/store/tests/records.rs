@@ -192,23 +192,23 @@ fn a_record_belongs_to_at_most_one_initiative_whatever_their_projects() {
     let spec = open(&store, RecordType::Spec, &["api"]);
     for member in [&spec, &map] {
         store
-            .relate_records(member.id, initiative.id, RecordRelationshipKind::Initiative)
+            .relate_records(member.id, initiative.id, RecordRelationshipKind::PartOf)
             .unwrap();
     }
     let updates = store.list_record_updates(spec.id).unwrap();
     assert_eq!(
         store
-            .relate_records(spec.id, alternative.id, RecordRelationshipKind::Initiative)
+            .relate_records(spec.id, alternative.id, RecordRelationshipKind::PartOf)
             .unwrap_err()
             .code,
         "initiative-already-attached"
     );
     assert_eq!(store.list_record_updates(spec.id).unwrap(), updates);
     store
-        .unrelate_records(map.id, initiative.id, RecordRelationshipKind::Initiative)
+        .unrelate_records(map.id, initiative.id, RecordRelationshipKind::PartOf)
         .unwrap();
     store
-        .relate_records(map.id, alternative.id, RecordRelationshipKind::Initiative)
+        .relate_records(map.id, alternative.id, RecordRelationshipKind::PartOf)
         .unwrap();
 }
 
@@ -312,4 +312,43 @@ fn a_records_scope_and_a_relationships_ends_never_change() {
         let refused = connection.execute(change, []).unwrap_err();
         assert!(refused.to_string().contains("immutable"), "{refused}");
     }
+}
+
+/// Every new Record is pinned to the Current Scheme Version, which a new Board has as `default@1`,
+/// and its links are read from the dependent side with their Behaviour.
+#[test]
+fn a_new_record_is_pinned_to_default_1_and_its_links_carry_their_behaviour() {
+    use forge_records_app::{
+        RecordRelationship,
+        scheme::{Behaviour, SchemeVersionId},
+    };
+    let store = store();
+    let initiative = open(&store, RecordType::Initiative, &[]);
+    let spec = open(&store, RecordType::Spec, &["api"]);
+    let task = store.open_task_under_spec("task", spec.id, vec![]).unwrap();
+    store
+        .relate_records(spec.id, initiative.id, RecordRelationshipKind::PartOf)
+        .unwrap();
+
+    let spec = store.show_record(spec.id).unwrap();
+
+    assert_eq!(spec.scheme, SchemeVersionId::default_1());
+    assert_eq!(task.scheme.to_string(), "default@1");
+    assert_eq!(
+        spec.relationships,
+        [
+            RecordRelationship {
+                kind: RecordRelationshipKind::PartOf,
+                behaviour: Behaviour::Group,
+                from_id: spec.id,
+                to_id: initiative.id,
+            },
+            RecordRelationship {
+                kind: RecordRelationshipKind::ChildOf,
+                behaviour: Behaviour::Tree,
+                from_id: task.id,
+                to_id: spec.id,
+            },
+        ]
+    );
 }

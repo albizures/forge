@@ -147,8 +147,13 @@ forge-records task open --body - --project forge --generated-by 41
 With `--json`, opening, `record show` and the lifecycle commands answer with the Record:
 
 ```json
-{"id":44,"record_type":"task","body":"Standalone fix","project_scope":["forge"],"status":"open","completion_resolution":null,"relationships":[],"checkout":null}
+{"id":44,"record_type":"task","scheme":{"name":"default","version":1},"body":"Standalone fix","project_scope":["forge"],"status":"open","completion_resolution":null,"relationships":[{"kind":"waits-for","behaviour":"prerequisite","from_id":44,"to_id":43}],"checkout":null}
 ```
+
+`scheme` is the Scheme Version the Record is pinned to; its human header reads
+`task 44 (open, default@1)`. A relationship is read from its dependent side, as declared, and
+prints as `Relationship waits-for 44 -> 43`: `from_id` is the child, the waiting Record, the member
+or the generated Record. `behaviour` is `tree`, `prerequisite`, `group` or `origin`.
 
 `record show` adds the number of open Findings and the current verdict per Check name
 (`open_findings` and `checks`).
@@ -182,8 +187,8 @@ forge-records record relate 45 --kind waits-for --to 44
 forge-records record unrelate 45 --kind waits-for --to 44
 forge-records record relate 46 --kind generated-by --to 41
 forge-records record relate 47 --kind child-of --to 46
-forge-records record relate 42 --kind initiative --to 40
-forge-records record unrelate 42 --kind initiative --to 40
+forge-records record relate 42 --kind part-of --to 40
+forge-records record unrelate 42 --kind part-of --to 40
 ```
 
 - `waits-for` points from the waiting Record to its prerequisite, and is the only prerequisite
@@ -194,7 +199,7 @@ forge-records record unrelate 42 --kind initiative --to 40
   Record is Open.
 - `child-of` nests generic Records under a generic Record or a Task of the same scope. A child has
   one parent. A Task's or Grilling's parent is chosen when it is opened, and never changes.
-- `initiative` attaches a Spec or Wayfinder to one Initiative. It nests and orders nothing.
+- `part-of` attaches a Spec or Wayfinder to one Initiative. It nests and orders nothing.
 - Any two Records may be linked whatever their Projects, unless a rule above says otherwise.
 
 ### Lifecycle
@@ -323,7 +328,7 @@ The failure words are stable, and skills may test for them:
 | `invalid-parent-type` | 1 | the parent or other end has a Record Type that can't take this link |
 | `spec-done` | 1 | a new Task under a Done Spec |
 | `invalid-relationship` | 1 | a link to itself, or one this pair of Records can't have |
-| `unsupported-relationship-kind` | 1 | a kind other than `child-of`, `waits-for`, `generated-by` and `initiative` |
+| `unsupported-relationship-kind` | 1 | a kind other than `child-of`, `waits-for`, `generated-by` and `part-of` |
 | `duplicate-relationship` | 1 | the link exists already |
 | `relationship-not-found` | 1 | `unrelate` of a link that does not exist |
 | `relationship-cycle` | 1 | the link would close a cycle |
@@ -448,6 +453,24 @@ forgeup rollback records
 - **If Records use both**, this build can't migrate that board. Stay on the old build, or archive the
   board: put its database and backups aside as [Restore a backup](#restore-a-backup) describes, and
   start with an empty one.
+
+### To Record Schemes
+
+The migration from schema 2 to 3 pins every Record to `default@1`, the Scheme Version every Board
+has, which keeps what each Record and link means. It refuses nothing.
+
+- Links keep their Behaviour. `parent-child` becomes `child-of` and `initiative` becomes `part-of`,
+  in links and in the Update Log; an Update without a Kind stays without one.
+- Going back means restoring the schema-2 backup with the old build: see [Roll back](#roll-back).
+
+Protocol 3 comes with it:
+
+| Before | Now |
+| --- | --- |
+| `record relate … --kind initiative` | `--kind part-of` |
+| a relationship's `"kind":"parent-child"` and `"kind":"initiative"` | `child-of` and `part-of`, also in the Update Log |
+| a relationship's `parent_id` and `child_id` | gone; `behaviour`, and `from_id` is the dependent side |
+| a Record's header `task 44 (open)` | `task 44 (open, default@1)`, and `scheme` in its JSON |
 
 ## Stop and remove
 

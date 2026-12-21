@@ -59,7 +59,7 @@ writes new rows.
 
 ## Entity Relationship Diagrams
 
-These two views describe the schema 2 tables. Boxes without attributes are
+These two views describe the schema 3 tables. Boxes without attributes are
 references to a table defined in another view, not incomplete definitions.
 
 - Attribute comments beginning with `NULL` mark nullable columns. All other
@@ -81,9 +81,18 @@ erDiagram
         TEXT id PK
         TEXT remote_url "NULL"
     }
+    scheme_versions {
+        TEXT name PK
+        INTEGER version PK
+        TEXT registered_at
+        TEXT definition
+        TEXT source "NULL"
+    }
     records {
         INTEGER id PK
         TEXT record_type
+        TEXT scheme_name FK
+        INTEGER scheme_version FK
         TEXT body
         TEXT status
         TEXT completion_resolution "NULL"
@@ -95,11 +104,10 @@ erDiagram
         TEXT project_id PK,FK
     }
     record_relationships {
-        INTEGER from_id PK,FK "Unique where kind is initiative"
+        INTEGER from_id PK,FK "Unique where behaviour is tree; with kind where group"
         INTEGER to_id PK,FK
-        INTEGER parent_id FK "NULL"
-        INTEGER child_id FK,UK "NULL"
         TEXT kind PK
+        TEXT behaviour
     }
     record_updates {
         INTEGER id PK
@@ -129,11 +137,10 @@ erDiagram
     }
 
     projects ||--o{ record_projects : project_id
+    scheme_versions ||--o{ records : "scheme_name, scheme_version"
     records ||--o{ record_projects : record_id
     records ||--o{ record_relationships : from_id
     records ||--o{ record_relationships : to_id
-    records o|--o{ record_relationships : parent_id
-    records o|--o| record_relationships : child_id
     records ||--o{ record_updates : record_id
     records o|--o{ record_updates : related_record_id
     records ||--o{ record_comments : record_id
@@ -184,6 +191,22 @@ erDiagram
 
 Project Scope refers to `id`, and a trigger prohibits updates to it. A Project has no folder.
 
+## Record Schemes
+
+### `scheme_versions`
+
+| Column | Type / constraint |
+| --- | --- |
+| `name` | TEXT, PK; the Record Scheme, `default` in v1 |
+| `version` | INTEGER, PK, from 1 |
+| `registered_at` | TEXT; UTC, as ISO 8601 |
+| `definition` | TEXT; the canonical JSON every rule reads |
+| `source` | TEXT?; the Scheme file as registered, null for `default@1` |
+
+Every database has `default@1`, inserted from the frozen
+`forge_records_app::scheme::DEFAULT_1_JSON` when the database is created or migrated to schema 3.
+A trigger rejects all row updates: a Scheme Version never changes.
+
 ## Records, scope, and history
 
 ### `records`
@@ -191,15 +214,17 @@ Project Scope refers to `id`, and a trigger prohibits updates to it. A Project h
 | Column | Type / constraint |
 | --- | --- |
 | `id` | INTEGER, PK |
-| `record_type` | TEXT: `generic`, `spec`, `task`, `wayfinder`, `grilling`, `initiative` |
+| `record_type` | TEXT; a type its Scheme Version declares |
+| `scheme_name`, `scheme_version` | TEXT, INTEGER; FK → `scheme_versions`, fixed when it opens |
 | `body` | TEXT |
 | `status` | TEXT: `open`, `in_progress`, `done` |
 | `completion_resolution` | TEXT?; cleared on reopen into the `reopened` Update |
-| `checkout_machine` | TEXT?; a Task's Checkout Machine, nonblank |
-| `checkout_path` | TEXT?; a Task's Checkout path, nonempty |
+| `checkout_machine` | TEXT?; the Checkout Machine, nonblank |
+| `checkout_path` | TEXT?; the Checkout path, nonempty |
 
-Type applicability, lifecycle rules, and completion semantics are enforced by repository/application code. The two Checkout
-columns are both set or both null, and only a Task has them; the path is stored as the CLI sent
+Types, Capabilities, lifecycle rules, and completion semantics are enforced by
+repository/application code from the Record's Scheme Version. The two Checkout columns are both set
+or both null; which types hold one is for the Scheme Version. The path is stored as the CLI sent
 it, and nothing checks the folder.
 
 ### `record_projects`
@@ -219,18 +244,17 @@ foreign key backs that up.
 | --- | --- |
 | `from_id` | INTEGER, FK → `records.id` |
 | `to_id` | INTEGER, FK → `records.id` |
-| `parent_id` | INTEGER?, FK → `records.id` |
-| `child_id` | INTEGER?, FK → `records.id`, UNIQUE |
-| `kind` | TEXT: `parent-child`, `waits-for`, `generated-by`, `initiative` |
+| `kind` | TEXT; a Relationship Kind, such as `child-of`, `waits-for`, `generated-by`, `part-of` |
+| `behaviour` | TEXT: `tree`, `prerequisite`, `group`, `origin` |
 
-Composite PK: `(from_id, to_id, kind)`. Direction is child → parent for
-`parent-child`, waiting → prerequisite for `waits-for`, generated Record →
-source for `generated-by`, and member → Initiative for `initiative`.
-`parent_id` and `child_id` support hierarchy constraints; non-hierarchy links use
-nulls. The unique `child_id` permits at most one parent per child.
+Composite PK: `(from_id, to_id, kind)`. A link is read from its dependent side: `from_id` is the
+child of a `tree` Kind, the waiting Record of a `prerequisite` Kind, the member of a `group` Kind
+and the generated Record of an `origin` Kind. A Kind keeps its Behaviour on a Board forever, so
+each link stores it.
 
-`record_initiative_membership` uniquely indexes `from_id` where
-`kind = 'initiative'`, allowing at most one Initiative membership per Record.
+`record_tree_parent` uniquely indexes `from_id` where `behaviour = 'tree'`, allowing one parent
+across every tree Kind. `record_group_membership` uniquely indexes `(from_id, kind)` where
+`behaviour = 'group'`, allowing one group per member per group Kind.
 A trigger rejects all row updates.
 Cycle checks, allowed endpoint types, and hierarchy/scope compatibility are
 repository/application rules rather than SQL checks.
@@ -246,7 +270,7 @@ repository/application rules rather than SQL checks.
 | `from_status`, `to_status` | TEXT? |
 | `related_record_id` | INTEGER?, FK → `records.id` |
 | `comment_id` | INTEGER?, deliberately no FK |
-| `relationship_kind` | TEXT?: `parent-child`, `waits-for`, `generated-by`, `initiative` |
+| `relationship_kind` | TEXT?; the Kind's name, null on entries older than ADR-0004 |
 | `message` | TEXT?; the explanation of a `reopened` Update |
 | `previous_resolution` | TEXT?; the Completion Resolution a `reopened` Update cleared |
 | `check_id` | INTEGER?, deliberately no FK; used by `check-added` and `check-deleted` |

@@ -105,3 +105,46 @@ fn record_creation_and_discovery_reject_removed_classification_inputs() {
     }));
     rejects_obsolete_classification::<ListRecordsRequest>(&json!({}));
 }
+
+/// A Record carries its Scheme Version, and a link is `{kind, behaviour, from_id, to_id}`, read from
+/// its dependent side: `parent_id` and `child_id` are gone.
+#[test]
+fn a_record_names_its_scheme_version_and_its_links_their_behaviour() {
+    use forge_records_app::{
+        Record, RecordRelationship, RecordRelationshipKind, RecordStatus, RecordType,
+        scheme::SchemeVersionId,
+    };
+    use forge_records_rpc::{RecordRelationshipResponse, RecordResponse};
+    let record = Record {
+        id: 49,
+        record_type: RecordType::Task,
+        scheme: SchemeVersionId::default_1(),
+        body: "Work".into(),
+        project_scope: vec![],
+        status: RecordStatus::Open,
+        completion_resolution: None,
+        relationships: vec![RecordRelationship::new(
+            RecordRelationshipKind::ChildOf,
+            49,
+            42,
+        )],
+        checkout: None,
+    };
+
+    let sent = serde_json::to_value(RecordResponse::from(record)).unwrap();
+
+    assert_eq!(sent["scheme"], json!({"name": "default", "version": 1}));
+    assert_eq!(
+        sent["relationships"],
+        json!([{"kind": "child-of", "behaviour": "tree", "from_id": 49, "to_id": 42}])
+    );
+    let old = json!({
+        "kind": "child-of", "behaviour": "tree", "from_id": 49, "to_id": 42,
+        "parent_id": 42, "child_id": 49,
+    });
+    assert!(serde_json::from_value::<RecordRelationshipResponse>(old).is_err());
+    let mut unpinned = sent.clone();
+    unpinned.as_object_mut().unwrap().remove("scheme");
+    assert!(serde_json::from_value::<RecordResponse>(unpinned).is_err());
+    assert!(serde_json::from_value::<RecordResponse>(sent).is_ok());
+}

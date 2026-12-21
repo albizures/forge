@@ -8,6 +8,7 @@ use std::fmt::Write;
 pub(in crate::database) const TO_SCHEMA_2: Step = Step {
     check: no_slug_is_in_two_workspaces,
     sql: include_str!("to-schema-2.sql"),
+    then: |_| Ok(()),
 };
 
 /// Refuses Projects that would become one, and names them all: whether they are the same Project
@@ -75,6 +76,7 @@ pub(in crate::database) const SCHEMA_1: Schema = Schema {
         include_str!("schema-1/forced_completions.sql"),
     ],
     migrations: &[],
+    seed: |_| Ok(()),
 };
 
 #[cfg(test)]

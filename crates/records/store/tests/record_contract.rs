@@ -103,38 +103,21 @@ fn columns(connection: &Connection, table: &str) -> Vec<String> {
         .unwrap()
 }
 
+// Changed by "How do existing Records and skills move to default@1?" (issue 09): the CHECK that
+// kept a Checkout on Tasks only is dropped, since the Record's Scheme Version decides which types
+// hold one, and Rust enforces it. The database still keeps a Checkout whole.
 #[test]
-fn the_database_keeps_a_checkout_whole_and_on_tasks_only() {
+fn the_database_keeps_a_checkout_whole() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("records.sqlite3");
     drop(SqliteStore::open(&path).unwrap());
     let connection = Connection::open(&path).unwrap();
     connection
         .execute_batch(
-            "INSERT INTO records (id, record_type, body, status)
-             VALUES (1, 'task', 'Task', 'open');",
+            "INSERT INTO records (id, record_type, scheme_name, scheme_version, body, status)
+             VALUES (1, 'task', 'default', 1, 'Task', 'open');",
         )
         .unwrap();
-    for (id, record_type) in [
-        (2, "generic"),
-        (3, "spec"),
-        (4, "wayfinder"),
-        (5, "grilling"),
-        (6, "initiative"),
-    ] {
-        connection
-            .execute(
-                "INSERT INTO records (id, record_type, body, status)
-                 VALUES (?1, ?2, 'Record', 'open')",
-                rusqlite::params![id, record_type],
-            )
-            .unwrap();
-        let refused = connection.execute(
-            "UPDATE records SET checkout_machine = 'm', checkout_path = '/p' WHERE id = ?1",
-            [id],
-        );
-        assert!(refused.is_err(), "{record_type} took a Checkout");
-    }
     let set = |machine: Option<&str>, path: Option<&str>| {
         connection.execute(
             "UPDATE records SET checkout_machine = ?1, checkout_path = ?2 WHERE id = 1",

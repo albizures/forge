@@ -24,36 +24,81 @@ pub enum RecordStatus {
 /// The currently supported kind of typed Record Relationship.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RecordRelationshipKind {
-    ParentChild,
+    /// The `tree` link: the `from` Record is the child of the `to` Record.
+    ChildOf,
     /// The only prerequisite link: the `from` Record cannot start until the `to` Record is Done.
     WaitsFor,
     GeneratedBy,
     /// Non-hierarchical membership of a Spec or Wayfinder in an Initiative.
-    Initiative,
+    PartOf,
 }
 
 impl RecordRelationshipKind {
+    const ALL: [Self; 4] = [
+        Self::ChildOf,
+        Self::WaitsFor,
+        Self::GeneratedBy,
+        Self::PartOf,
+    ];
+
     /// Whether this kind is a prerequisite link, as Waits-For is.
     #[must_use]
     pub fn is_prerequisite(self) -> bool {
         self == Self::WaitsFor
     }
+
+    /// The Kind's name in `default@1`: stored, sent and shown.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ChildOf => "child-of",
+            Self::WaitsFor => "waits-for",
+            Self::GeneratedBy => "generated-by",
+            Self::PartOf => "part-of",
+        }
+    }
+
+    /// The Kind named `name`, if any.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == name)
+    }
+
+    /// The Behaviour `default@1` builds this Kind on.
+    #[must_use]
+    pub fn behaviour(self) -> scheme::Behaviour {
+        match self {
+            Self::ChildOf => scheme::Behaviour::Tree,
+            Self::WaitsFor => scheme::Behaviour::Prerequisite,
+            Self::GeneratedBy => scheme::Behaviour::Origin,
+            Self::PartOf => scheme::Behaviour::Group,
+        }
+    }
 }
 
-/// An endpoint-neutral typed Relationship between two Records.
+/// A typed Relationship between two Records, read from its dependent side.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RecordRelationship {
     pub kind: RecordRelationshipKind,
-    /// The directional source. For prerequisites, this is the blocked Record; for
-    /// `GeneratedBy`, this is the generated Record.
+    /// The Behaviour the Kind is built on, kept with the link.
+    pub behaviour: scheme::Behaviour,
+    /// The dependent side: the child, the blocked Record, the member or the generated Record.
     pub from_id: u64,
-    /// The directional target. For prerequisites, this is the prerequisite Record;
-    /// for `GeneratedBy`, this is the generator Record.
+    /// The other side: the parent, the prerequisite, the group or the generator.
     pub to_id: u64,
-    /// Hierarchy compatibility field, populated only for `ParentChild`.
-    pub parent_id: u64,
-    /// Hierarchy compatibility field, populated only for `ParentChild`.
-    pub child_id: u64,
+}
+
+impl RecordRelationship {
+    /// A link of `kind` from `from_id` to `to_id`, with the Kind's Behaviour.
+    #[must_use]
+    pub fn new(kind: RecordRelationshipKind, from_id: u64, to_id: u64) -> Self {
+        Self {
+            kind,
+            behaviour: kind.behaviour(),
+            from_id,
+            to_id,
+        }
+    }
 }
 
 /// The immutable kind selected when a Record opens.
@@ -106,6 +151,8 @@ pub struct Record {
     pub id: u64,
     /// Immutable type selected at opening.
     pub record_type: RecordType,
+    /// The Scheme Version that declares its type, fixed at opening.
+    pub scheme: scheme::SchemeVersionId,
     /// Required Markdown content, separate from its structured metadata.
     pub body: String,
     /// Immutable, lexically ordered Project Scope selected at opening.
@@ -948,6 +995,7 @@ mod tests {
             let record = Record {
                 id: (records.len() + 1) as u64,
                 record_type: RecordType::Generic,
+                scheme: scheme::SchemeVersionId::default_1(),
                 body: record.body.clone(),
                 project_scope: record.project_scope.clone(),
                 status: RecordStatus::Open,
@@ -963,6 +1011,7 @@ mod tests {
             let record = Record {
                 id: (records.len() + 1) as u64,
                 record_type: record.record_type,
+                scheme: scheme::SchemeVersionId::default_1(),
                 body: record.body.clone(),
                 project_scope: record.project_scope.clone(),
                 status: RecordStatus::Open,
@@ -988,16 +1037,12 @@ mod tests {
             }
             let mut records = self.records.lock().unwrap();
             let task_id = (records.len() + 1) as u64;
-            let relationship = RecordRelationship {
-                kind: RecordRelationshipKind::ParentChild,
-                from_id: task_id,
-                to_id: spec_id,
-                parent_id: spec_id,
-                child_id: task_id,
-            };
+            let relationship =
+                RecordRelationship::new(RecordRelationshipKind::ChildOf, task_id, spec_id);
             let task = Record {
                 id: task_id,
                 record_type: RecordType::Task,
+                scheme: scheme::SchemeVersionId::default_1(),
                 body: body.to_owned(),
                 project_scope: spec.project_scope,
                 status: RecordStatus::Open,
@@ -1046,16 +1091,12 @@ mod tests {
             };
             let mut records = self.records.lock().unwrap();
             let task_id = (records.len() + 1) as u64;
-            let relationship = RecordRelationship {
-                kind: RecordRelationshipKind::ParentChild,
-                from_id: task_id,
-                to_id: wayfinder_id,
-                parent_id: wayfinder_id,
-                child_id: task_id,
-            };
+            let relationship =
+                RecordRelationship::new(RecordRelationshipKind::ChildOf, task_id, wayfinder_id);
             let task = Record {
                 id: task_id,
                 record_type: RecordType::Task,
+                scheme: scheme::SchemeVersionId::default_1(),
                 body: body.to_owned(),
                 project_scope: vec![project],
                 status: RecordStatus::Open,
@@ -1110,16 +1151,12 @@ mod tests {
             }
             let mut records = self.records.lock().unwrap();
             let grilling_id = (records.len() + 1) as u64;
-            let relationship = RecordRelationship {
-                kind: RecordRelationshipKind::ParentChild,
-                from_id: grilling_id,
-                to_id: wayfinder_id,
-                parent_id: wayfinder_id,
-                child_id: grilling_id,
-            };
+            let relationship =
+                RecordRelationship::new(RecordRelationshipKind::ChildOf, grilling_id, wayfinder_id);
             let grilling = Record {
                 id: grilling_id,
                 record_type: RecordType::Grilling,
+                scheme: scheme::SchemeVersionId::default_1(),
                 body: body.to_owned(),
                 project_scope,
                 status: RecordStatus::Open,
@@ -1250,10 +1287,10 @@ mod tests {
                 ));
             }
             if records[index].relationships.iter().any(|relationship| {
-                relationship.parent_id == id
+                (relationship.kind == RecordRelationshipKind::ChildOf && relationship.to_id == id)
                     && records
                         .iter()
-                        .find(|record| record.id == relationship.child_id)
+                        .find(|record| record.id == relationship.from_id)
                         .is_some_and(|child| child.status != RecordStatus::Done)
             }) {
                 return Err(RegistrationError::new(
@@ -1309,13 +1346,7 @@ mod tests {
                         "prerequisites require same-type Task or Spec Records",
                     ));
                 }
-                let relationship = RecordRelationship {
-                    kind,
-                    from_id: child_id,
-                    to_id: parent_id,
-                    parent_id: 0,
-                    child_id: 0,
-                };
+                let relationship = RecordRelationship::new(kind, child_id, parent_id);
                 records[child].relationships.push(relationship.clone());
                 records[parent].relationships.push(relationship);
                 return Ok(records[child].clone());
@@ -1338,10 +1369,10 @@ mod tests {
                 ));
             }
             if records.iter().any(|record| {
-                record
-                    .relationships
-                    .iter()
-                    .any(|relationship| relationship.child_id == child_id)
+                record.relationships.iter().any(|relationship| {
+                    relationship.kind == RecordRelationshipKind::ChildOf
+                        && relationship.from_id == child_id
+                })
             }) {
                 return Err(RegistrationError::new(
                     "child-already-related",
@@ -1360,17 +1391,15 @@ mod tests {
                     records
                         .iter()
                         .flat_map(|record| record.relationships.iter())
-                        .filter(|relationship| relationship.parent_id == current)
-                        .map(|relationship| relationship.child_id),
+                        .filter(|relationship| {
+                            relationship.kind == RecordRelationshipKind::ChildOf
+                                && relationship.to_id == current
+                        })
+                        .map(|relationship| relationship.from_id),
                 );
             }
-            let relationship = RecordRelationship {
-                kind: RecordRelationshipKind::ParentChild,
-                from_id: child_id,
-                to_id: parent_id,
-                parent_id,
-                child_id,
-            };
+            let relationship =
+                RecordRelationship::new(RecordRelationshipKind::ChildOf, child_id, parent_id);
             records[child].relationships.push(relationship.clone());
             records[parent].relationships.push(relationship);
             Ok(records[child].clone())
@@ -1381,7 +1410,7 @@ mod tests {
             parent_id: u64,
             kind: RecordRelationshipKind,
         ) -> Result<Record, RegistrationError> {
-            if kind != RecordRelationshipKind::ParentChild {
+            if kind != RecordRelationshipKind::ChildOf {
                 return Err(RegistrationError::new(
                     "invalid-relationship",
                     "test repository supports parent/child only",
@@ -1409,7 +1438,9 @@ mod tests {
                 ));
             }
             let exists = records[child].relationships.iter().any(|relationship| {
-                relationship.parent_id == parent_id && relationship.child_id == child_id
+                relationship.kind == RecordRelationshipKind::ChildOf
+                    && relationship.to_id == parent_id
+                    && relationship.from_id == child_id
             });
             if !exists {
                 return Err(RegistrationError::new(
@@ -1419,7 +1450,9 @@ mod tests {
             }
             for index in [child, parent] {
                 records[index].relationships.retain(|relationship| {
-                    relationship.parent_id != parent_id || relationship.child_id != child_id
+                    !(relationship.kind == RecordRelationshipKind::ChildOf
+                        && relationship.to_id == parent_id
+                        && relationship.from_id == child_id)
                 });
             }
             Ok(records[child].clone())
@@ -1547,7 +1580,9 @@ mod tests {
         let task = app.open_task_under_spec("child", spec.id, vec![]).unwrap();
         assert_eq!(task.record_type, RecordType::Task);
         assert_eq!(task.project_scope, ["alpha".parse().unwrap()]);
-        assert_eq!(task.relationships[0].parent_id, spec.id);
+        // Changed by "How do existing Records and skills move to default@1?" (issue 09): a
+        // Relationship is read from its dependent side, and `parent_id` is gone.
+        assert_eq!(task.relationships[0].to_id, spec.id);
         assert_eq!(
             app.open_task_under_spec("invalid", standalone.id, vec![])
                 .unwrap_err()
@@ -1555,13 +1590,13 @@ mod tests {
             "invalid-parent-type"
         );
         assert_eq!(
-            app.relate_records(task.id, spec.id, RecordRelationshipKind::ParentChild)
+            app.relate_records(task.id, spec.id, RecordRelationshipKind::ChildOf)
                 .unwrap_err()
                 .code,
             "invalid-relationship"
         );
         assert_eq!(
-            app.unrelate_records(task.id, spec.id, RecordRelationshipKind::ParentChild)
+            app.unrelate_records(task.id, spec.id, RecordRelationshipKind::ChildOf)
                 .unwrap_err()
                 .code,
             "invalid-relationship"
@@ -1675,22 +1710,18 @@ mod tests {
         let child = app.open_record("child", vec![]).unwrap();
         let grandchild = app.open_record("grandchild", vec![]).unwrap();
         assert_eq!(
-            app.relate_records(child.id, parent.id, RecordRelationshipKind::ParentChild)
+            app.relate_records(child.id, parent.id, RecordRelationshipKind::ChildOf)
                 .unwrap()
                 .relationships
                 .len(),
             1
         );
-        app.relate_records(grandchild.id, child.id, RecordRelationshipKind::ParentChild)
+        app.relate_records(grandchild.id, child.id, RecordRelationshipKind::ChildOf)
             .unwrap();
         assert_eq!(
-            app.relate_records(
-                parent.id,
-                grandchild.id,
-                RecordRelationshipKind::ParentChild
-            )
-            .unwrap_err()
-            .code,
+            app.relate_records(parent.id, grandchild.id, RecordRelationshipKind::ChildOf)
+                .unwrap_err()
+                .code,
             "relationship-cycle"
         );
         app.start_record(parent.id).unwrap();
@@ -1707,7 +1738,7 @@ mod tests {
             RecordStatus::Done
         );
         assert_eq!(
-            app.unrelate_records(child.id, parent.id, RecordRelationshipKind::ParentChild)
+            app.unrelate_records(child.id, parent.id, RecordRelationshipKind::ChildOf)
                 .unwrap()
                 .relationships
                 .len(),
@@ -1754,6 +1785,7 @@ mod tests {
             Record {
                 id: 1,
                 record_type: RecordType::Generic,
+                scheme: scheme::SchemeVersionId::default_1(),
                 body: "body".into(),
                 project_scope: vec!["alpha".parse().unwrap(), "zeta".parse().unwrap()],
                 status: RecordStatus::Open,

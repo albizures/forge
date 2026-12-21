@@ -13,7 +13,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 fn parent(c: &Connection, id: u64) -> Result<Option<Record>, RegistrationError> {
     let parent: Option<i64> = c
         .query_row(
-            "SELECT parent_id FROM record_relationships WHERE child_id = ?1 AND kind = 'parent-child'",
+            "SELECT to_id FROM record_relationships WHERE from_id = ?1 AND behaviour = 'tree'",
             [id.cast_signed()],
             |r| r.get(0),
         )
@@ -82,7 +82,7 @@ impl SqliteStore {
             }
             let unfinished_child: Option<i64> = tx
                 .query_row(
-                    "SELECT child.id FROM record_relationships relationship JOIN records child ON child.id = relationship.child_id WHERE relationship.parent_id = ?1 AND relationship.kind = 'parent-child' AND child.status != 'done' ORDER BY child.id LIMIT 1",
+                    "SELECT child.id FROM record_relationships relationship JOIN records child ON child.id = relationship.from_id WHERE relationship.to_id = ?1 AND relationship.behaviour = 'tree' AND child.status != 'done' ORDER BY child.id LIMIT 1",
                     [id.cast_signed()],
                     |row| row.get(0),
                 )

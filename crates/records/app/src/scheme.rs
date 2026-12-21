@@ -27,6 +27,30 @@ pub const DEFAULT_1_TOML: &str = include_str!("scheme/default-1.toml");
 /// The frozen canonical definition of `default@1`, authoritative for migrated and new Boards.
 pub const DEFAULT_1_JSON: &str = include_str!("scheme/default-1.json");
 
+/// Which Scheme Version a Record is pinned to, shown as `default@1`.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct SchemeVersionId {
+    pub name: String,
+    pub version: u32,
+}
+
+impl SchemeVersionId {
+    /// `default@1`, which every Board has.
+    #[must_use]
+    pub fn default_1() -> Self {
+        Self {
+            name: SCHEME_NAME.into(),
+            version: 1,
+        }
+    }
+}
+
+impl fmt::Display for SchemeVersionId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}@{}", self.name, self.version)
+    }
+}
+
 /// One version of a Record Scheme, as validated and with every default written out.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -444,6 +468,14 @@ impl Behaviour {
             Self::Group => "group",
             Self::Origin => "origin",
         }
+    }
+
+    /// The Behaviour named `name`, if any.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|behaviour| behaviour.as_str() == name)
     }
 }
 

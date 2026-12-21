@@ -407,7 +407,7 @@ fn record_type(record_type: &str) -> RpcResult<RecordType> {
 
 fn relationship_kind(kind: &str) -> RpcResult<forge_records_app::RecordRelationshipKind> {
     match kind {
-        "child-of" => Ok(forge_records_app::RecordRelationshipKind::ParentChild),
+        "child-of" => Ok(forge_records_app::RecordRelationshipKind::ChildOf),
         "waits-for" => Ok(forge_records_app::RecordRelationshipKind::WaitsFor),
         "builds-on" | "depends-on" | "ordering-only-depends-on" => {
             Err(rpc_error(RegistrationError::new(
@@ -416,10 +416,10 @@ fn relationship_kind(kind: &str) -> RpcResult<forge_records_app::RecordRelations
             )))
         }
         "generated-by" => Ok(forge_records_app::RecordRelationshipKind::GeneratedBy),
-        "initiative" => Ok(forge_records_app::RecordRelationshipKind::Initiative),
+        "part-of" => Ok(forge_records_app::RecordRelationshipKind::PartOf),
         _ => Err(rpc_error(RegistrationError::new(
             "unsupported-relationship-kind",
-            "Relationship kind must be child-of, waits-for, generated-by, or initiative",
+            "Relationship kind must be child-of, waits-for, generated-by, or part-of",
         ))),
     }
 }

@@ -96,7 +96,9 @@ fn records_of_different_projects_can_be_related_in_every_way() {
         (&api, "waits-for", &web),
         (&web, "waits-for", &none),
         (&none, "generated-by", &api),
-        (&plan, "initiative", &aim),
+        // Changed by the coordinator's Comment on issue 10: the `default@1` Kind `initiative` is
+        // renamed `part-of`.
+        (&plan, "part-of", &aim),
     ] {
         let related = caller.json(&["record", "relate", from, "--kind", kind, "--to", to]);
         assert!(

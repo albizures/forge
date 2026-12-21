@@ -19,6 +19,7 @@ pub const SCHEMA: u32 = CURRENT.number();
 /// The whole schema, one file per capability, in dependency order.
 const TABLES: &[&str] = &[
     include_str!("../schema/projects.sql"),
+    include_str!("../schema/schemes.sql"),
     include_str!("../schema/records.sql"),
     include_str!("../schema/notes.sql"),
     include_str!("../schema/forced_completions.sql"),
@@ -26,7 +27,8 @@ const TABLES: &[&str] = &[
 
 pub(super) const CURRENT: Schema = Schema {
     tables: TABLES,
-    migrations: &[migration::TO_SCHEMA_2],
+    migrations: &[migration::TO_SCHEMA_2, migration::TO_SCHEMA_3],
+    seed: migration::insert_default_1,
 };
 
 /// How long a write waits for another connection to finish its own.
@@ -38,6 +40,8 @@ pub(super) struct Schema {
     pub(super) tables: &'static [&'static str],
     /// What takes a database from each earlier schema to the next one, starting with schema 1.
     pub(super) migrations: &'static [Step],
+    /// The rows a new database starts with, written after its tables.
+    pub(super) seed: fn(&Connection) -> rusqlite::Result<()>,
 }
 
 impl Schema {
@@ -122,6 +126,7 @@ fn fill(connection: &mut Connection, schema: &Schema) -> rusqlite::Result<()> {
     for tables in schema.tables {
         transaction.execute_batch(tables)?;
     }
+    (schema.seed)(&transaction)?;
     transaction.pragma_update(None, "application_id", APPLICATION_ID)?;
     transaction.pragma_update(None, "user_version", schema.number())?;
     transaction.commit()
