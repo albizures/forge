@@ -476,14 +476,20 @@ impl Walk {
         }
     }
 
-    /// The checks that need the whole file: undeclared types, a second prerequisite Kind and
-    /// Parent Required without a `tree` pair. A Kind may share a type's name, as `default@1`'s
-    /// `initiative` does: `--type` and `--kind` never take the same name.
+    /// The checks that need the whole file: a Kind named like a type, undeclared types, a second
+    /// prerequisite Kind and Parent Required without a `tree` pair.
     fn cross_check(&mut self, types: &[(String, Option<RecordTypeDef>)], kinds: &[ReadKind]) {
         let declared: BTreeSet<&str> = types.iter().map(|(name, _)| name.as_str()).collect();
         let mut prerequisite: Option<&str> = None;
         for kind in kinds {
             let at = format!("kinds.{}", kind.name);
+            if declared.contains(kind.name.as_str()) {
+                self.problem(
+                    ProblemWord::NameClash,
+                    &at,
+                    "is also the name of a Record Type of this Scheme",
+                );
+            }
             if kind.behaviour == Some(Behaviour::Prerequisite) {
                 match prerequisite {
                     Some(first) => self.problem(

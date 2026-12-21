@@ -237,16 +237,30 @@ pairs = [
     );
 }
 
-/// The spec's `name-clash` cannot hold with `default@1`, whose Kind `initiative` shares its
-/// type's name, so a Kind may share a type's name.
 #[test]
-fn a_kind_may_share_a_types_name() {
-    let scheme = parse(
-        "scheme = \"default\"\n[types.initiative]\n[kinds.initiative]\nbehaviour = \"group\"\n\
-         pairs = [{ from = \"*\", to = \"initiative\" }]\n",
-    )
-    .unwrap();
-    assert!(scheme.record_type("initiative").is_some() && scheme.kind("initiative").is_some());
+fn a_kind_may_not_share_a_types_name() {
+    let text = r#"
+scheme = "default"
+[types.initiative]
+[kinds.initiative]
+behaviour = "group"
+pairs = [{ from = "*", to = "epic" }]
+"#;
+    assert_eq!(
+        problems(text),
+        [
+            ("name-clash".to_owned(), "kinds.initiative".to_owned()),
+            (
+                "undeclared-type".to_owned(),
+                "kinds.initiative.pairs[0].to".to_owned()
+            ),
+        ]
+    );
+    let refused = parse(text).unwrap_err();
+    assert_eq!(
+        refused.iter().next().unwrap().to_string(),
+        "name-clash kinds.initiative is also the name of a Record Type of this Scheme"
+    );
 }
 
 #[test]
@@ -548,7 +562,7 @@ fn default_1_holds_todays_four_kinds() {
     let scheme = SchemeDefinition::default_1();
     assert_eq!(
         scheme.kind_names().collect::<Vec<_>>(),
-        ["child-of", "generated-by", "initiative", "waits-for"]
+        ["child-of", "generated-by", "part-of", "waits-for"]
     );
     let allowed = |from: &str, to: &str| -> Vec<(String, Behaviour, bool, PairScope)> {
         scheme
@@ -580,7 +594,7 @@ fn default_1_holds_todays_four_kinds() {
         )
     };
     let group = (
-        "initiative".to_owned(),
+        "part-of".to_owned(),
         Behaviour::Group,
         false,
         PairScope::Any,

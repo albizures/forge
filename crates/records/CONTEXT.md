@@ -74,7 +74,7 @@ A coordination Record Type of the Built-in Scheme with zero or more Projects in 
 _Avoid_: parent Spec, daemon-wide initiative
 
 **Initiative Membership**:
-The Built-in Scheme's Relationship Kind on `group`, attaching a Spec or Wayfinder to one Initiative. A member belongs to one group per Kind.
+The Built-in Scheme's Relationship Kind on `group`, named `part-of`, attaching a Spec or Wayfinder to one Initiative. A member belongs to one group per Kind.
 _Avoid_: parentage, dependency
 
 **Workflow Readiness**:
