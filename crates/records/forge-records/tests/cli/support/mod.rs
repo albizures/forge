@@ -451,6 +451,20 @@ impl Board {
         self.world.rpc(method, params)
     }
 
+    /// Writes a Scheme file in the caller's directory and returns its name there.
+    pub fn scheme_file(&self, name: &str, text: &str) -> String {
+        std::fs::write(self.caller.directory().join(name), text).unwrap();
+        name.to_owned()
+    }
+
+    /// Registers a Scheme file with `scheme register` and returns the version it became.
+    #[track_caller]
+    pub fn register(&self, text: &str) -> u64 {
+        let file = self.scheme_file("board.toml", text);
+        let registered = self.json(&["scheme", "register", &file]);
+        registered["version"].as_u64().unwrap()
+    }
+
     pub fn stop(mut self) {
         self.world.stop();
     }

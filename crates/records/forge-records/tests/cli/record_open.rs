@@ -208,30 +208,32 @@ fn a_generic_opens_under_a_generic_or_a_task_and_a_pair_no_kind_allows_is_refuse
     board.stop();
 }
 
+// Changed by "Registering and inspecting Schemes" (issue 15): the fixtures are Scheme files that
+// `scheme register` registers, no longer rows written behind the daemon's back.
 /// `default@2`: two `tree` Kinds allow a Task under an Epic.
-const TWO_TREE_KINDS: &str = r#"{"scheme":"default","types":{"epic":{"capabilities":[],"projects":"any","ready":"planning","draft":false,"parent-required":false},"task":{"capabilities":[],"projects":"any","ready":"work","draft":false,"parent-required":false}},"kinds":{"child-of":{"behaviour":"tree","pairs":[{"from":"task","to":"epic","relink":false}]},"step-of":{"behaviour":"tree","pairs":[{"from":"*","to":"epic","relink":false}]}}}"#;
+const TWO_TREE_KINDS: &str = r#"
+scheme = "default"
+
+[types.epic]
+ready = "planning"
+
+[types.task]
+
+[kinds.child-of]
+behaviour = "tree"
+pairs = [{ from = "task", to = "epic" }]
+
+[kinds.step-of]
+behaviour = "tree"
+pairs = [{ from = "*", to = "epic" }]
+"#;
 
 /// `default@2`: no `wayfinder`, so a child of an older Wayfinder pins to the Wayfinder's version.
-const NO_WAYFINDER: &str = r#"{"scheme":"default","types":{"task":{"capabilities":[],"projects":"any","ready":"work","draft":false,"parent-required":false}},"kinds":{}}"#;
+const NO_WAYFINDER: &str = r#"
+scheme = "default"
 
-impl Board {
-    /// Registers `definition` as the next version behind the daemon's back, as `scheme register`
-    /// will.
-    fn register(&self, definition: &str) {
-        let connection = rusqlite::Connection::open(self.world.database()).unwrap();
-        connection
-            .busy_timeout(std::time::Duration::from_secs(5))
-            .unwrap();
-        connection
-            .execute(
-                "INSERT INTO scheme_versions (name, version, registered_at, definition)
-                 SELECT 'default', max(version) + 1, '2026-12-20T00:00:00.000Z', ?1
-                 FROM scheme_versions WHERE name = 'default'",
-                [definition],
-            )
-            .unwrap();
-    }
-}
+[types.task]
+"#;
 
 #[test]
 fn kind_is_needed_only_when_two_tree_kinds_allow_the_pair() {

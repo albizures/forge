@@ -5,6 +5,7 @@
 
 mod checkout;
 mod daemon;
+mod scheme;
 
 pub use daemon::{Daemon, DaemonConfig, restore, run_until_signalled, start_log};
 pub use forge_records_app::RegistrationError;
@@ -385,6 +386,12 @@ fn with_notes(
     Ok(response)
 }
 
+/// A refusal as JSON-RPC error data: its word, or, for a refused Scheme file, the word and every
+/// Problem.
 fn rpc_error(error: RegistrationError) -> jsonrpsee::types::ErrorObjectOwned {
-    jsonrpsee::types::ErrorObjectOwned::owned(-32001, error.message, Some(error.code))
+    if error.problems.is_empty() {
+        return jsonrpsee::types::ErrorObjectOwned::owned(-32001, error.message, Some(error.code));
+    }
+    let data = forge_records_rpc::SchemeRefusedData::new(error.code, &error.problems);
+    jsonrpsee::types::ErrorObjectOwned::owned(-32001, error.message, Some(data))
 }

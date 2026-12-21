@@ -4,6 +4,8 @@ mod checkout;
 pub use checkout::*;
 mod daemon;
 pub use daemon::*;
+mod scheme;
+pub use scheme::*;
 
 pub use forge_records_app::checks::{Check, CurrentVerdict, NewCheck, Verdict};
 pub use forge_records_app::findings::{
@@ -458,7 +460,7 @@ pub struct RecordRelationshipResponse {
     pub from_id: u64,
     pub to_id: u64,
 }
-/// The Scheme Version a Record is pinned to.
+/// A Scheme Version: the one a Record is pinned to, or one registered.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SchemeVersionResponse {

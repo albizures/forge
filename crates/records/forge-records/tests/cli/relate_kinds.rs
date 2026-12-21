@@ -161,39 +161,47 @@ fn a_relink_pair_relates_and_unrelates_under_the_tree_rules() {
     world.stop();
 }
 
-/// `default@2` as stored: `waits-for` and `generated-by` are dropped, and new Kinds take their
-/// Behaviours.
-const DEFAULT_2: &str = r#"{"scheme":"default",
-"types":{
- "generic":{"capabilities":[],"projects":"any","ready":"never","draft":false,"parent-required":false},
- "spec":{"capabilities":[],"projects":"one","ready":"planning","draft":true,"parent-required":false},
- "task":{"capabilities":[],"projects":"at-most-one","ready":"work","draft":false,"parent-required":false}},
-"kinds":{
- "child-of":{"behaviour":"tree","pairs":[{"from":"generic","to":"task","relink":true},{"from":"task","to":"spec","relink":false}]},
- "follows":{"behaviour":"group","pairs":[{"from":"task","to":"task"}]},
- "inspired-by":{"behaviour":"origin","pairs":[{"from":"generic","to":"*"}]},
- "needs":{"behaviour":"prerequisite","pairs":[{"from":"task","to":"task","scope":"any"}]}}}"#;
+// Changed by "Registering and inspecting Schemes" (issue 15): `default@2` is a Scheme file that
+// `scheme register` registers, no longer a row written behind the daemon's back.
+/// `default@2`: `waits-for` and `generated-by` are dropped, and new Kinds take their Behaviours.
+const DEFAULT_2: &str = r#"
+scheme = "default"
 
-impl Board {
-    /// Registers `definition` as `default@2` behind the daemon's back, as `scheme register` will.
-    fn register_version_2(&self, definition: &str) {
-        let connection = rusqlite::Connection::open(self.world.database()).unwrap();
-        connection
-            .busy_timeout(std::time::Duration::from_secs(5))
-            .unwrap();
-        connection
-            .execute(
-                "INSERT INTO scheme_versions (name, version, registered_at, definition) VALUES ('default', 2, '2026-12-20T00:00:00.000Z', ?1)",
-                [definition],
-            )
-            .unwrap();
-    }
-}
+[types.generic]
+ready = "never"
+
+[types.spec]
+projects = "one"
+ready = "planning"
+draft = true
+
+[types.task]
+projects = "at-most-one"
+
+[kinds.child-of]
+behaviour = "tree"
+pairs = [
+  { from = "generic", to = "task", relink = true },
+  { from = "task", to = "spec" },
+]
+
+[kinds.follows]
+behaviour = "group"
+pairs = [{ from = "task", to = "task" }]
+
+[kinds.inspired-by]
+behaviour = "origin"
+pairs = [{ from = "generic", to = "*" }]
+
+[kinds.needs]
+behaviour = "prerequisite"
+pairs = [{ from = "task", to = "task" }]
+"#;
 
 #[test]
 fn custom_kinds_follow_the_rules_of_their_behaviour() {
     let world = Board::new();
-    world.register_version_2(DEFAULT_2);
+    world.register(DEFAULT_2);
     let (first, second, third) = (
         world.task("First"),
         world.task("Second"),
@@ -250,7 +258,7 @@ fn a_link_across_versions_is_judged_by_the_later_version() {
     let world = Board::new();
     let (old, older) = (world.task("Old"), world.task("Older"));
     world.relate(&old, &older);
-    world.register_version_2(DEFAULT_2);
+    world.register(DEFAULT_2);
     let new = world.task("New");
 
     // Both on default@1: it decides, and its link still blocks `start`.

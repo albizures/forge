@@ -3,24 +3,15 @@
 use crate::support::Board;
 use serde_json::{Value, json};
 
-/// `default@2` as stored: a bare `generic`, which turns no Capability on.
-const BARE_GENERIC: &str = r#"{"scheme":"default","types":{"generic":{"capabilities":[],"projects":"any","ready":"never","draft":false,"parent-required":false}},"kinds":{}}"#;
+// Changed by "Registering and inspecting Schemes" (issue 15): `default@2` is a Scheme file that
+// `scheme register` registers, no longer a row written behind the daemon's back.
+/// `default@2`: a bare `generic`, which turns no Capability on.
+const BARE_GENERIC: &str = r#"
+scheme = "default"
 
-impl Board {
-    /// Registers `definition` as `default@2` behind the daemon's back, as `scheme register` will.
-    fn register_default_2(&self, definition: &str) {
-        let connection = rusqlite::Connection::open(self.world.database()).unwrap();
-        connection
-            .busy_timeout(std::time::Duration::from_secs(5))
-            .unwrap();
-        connection
-            .execute(
-                "INSERT INTO scheme_versions (name, version, registered_at, definition) VALUES ('default', 2, '2026-12-20T00:00:00.000Z', ?1)",
-                [definition],
-            )
-            .unwrap();
-    }
-}
+[types.generic]
+ready = "never"
+"#;
 
 #[test]
 fn every_record_carries_the_capabilities_of_its_type() {
@@ -149,7 +140,7 @@ fn ready_lists_each_type_by_its_ready_group() {
 fn a_type_without_checks_or_findings_refuses_them_and_show_leaves_them_out() {
     let world = Board::new();
     let before = world.generic("On default@1");
-    world.register_default_2(BARE_GENERIC);
+    world.register(BARE_GENERIC);
     let bare = world.generic("On default@2");
 
     let shown = world.show(&bare);

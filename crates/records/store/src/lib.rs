@@ -427,6 +427,39 @@ impl RecordRepository for SqliteStore {
         transaction.commit().map_err(storage_error)
     }
 
+    fn register_scheme(
+        &self,
+        definition: &forge_records_app::scheme::SchemeDefinition,
+        source: &str,
+        commit: bool,
+    ) -> Result<forge_records_app::scheme::SchemeVersionId, RegistrationError> {
+        let mut connection = self.lock()?;
+        let transaction = connection
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(storage_error)?;
+        let id = self.schemes.register(&transaction, definition, source)?;
+        if commit {
+            transaction.commit().map_err(storage_error)?;
+        }
+        // Without a commit, dropping the transaction rolls it back.
+        Ok(id)
+    }
+
+    fn scheme_versions(
+        &self,
+    ) -> Result<Vec<forge_records_app::scheme_versions::SchemeVersionListing>, RegistrationError>
+    {
+        schemes::listing(&*self.lock()?)
+    }
+
+    fn scheme_version(
+        &self,
+        name: &str,
+        version: Option<u32>,
+    ) -> Result<forge_records_app::scheme_versions::StoredSchemeVersion, RegistrationError> {
+        self.schemes.stored(&*self.lock()?, name, version)
+    }
+
     fn change_checkout(
         &self,
         task: u64,

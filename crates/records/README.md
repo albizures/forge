@@ -321,6 +321,87 @@ With `--json`, `set` and `clear` answer
 
 where `checkout` is `null` once cleared. The Record's own `checkout` field shows the same pair.
 
+## Record Schemes
+
+A board's Record Types and Relationship Kinds come from its Record Scheme, `default`, in numbered
+Scheme Versions. Every board has `default@1`, built in, with the six types and four Kinds of
+[Open work](#open-work). To change them, print a version as a Scheme file, edit it and register it:
+
+```sh
+forge-records scheme show default@1 > board.toml
+forge-records scheme check board.toml
+forge-records scheme register board.toml
+forge-records scheme list
+forge-records scheme show default@2 --source
+```
+
+- `scheme register <path>` reads the file and registers it as the next version, numbered by Forge:
+  `Registered default@2`. New Records pin to it; Records already open keep their own version, and
+  with it their types' rules and Capabilities. A registered version never changes, and editing
+  the file afterwards does nothing until it is registered again.
+- `scheme check <path>` runs every check `register` runs and registers nothing:
+  `Would register default@2`.
+- `scheme list` prints each version, oldest first, with when it was registered (UTC), `built-in`
+  or `current`, and how many of its Records are not Done:
+  `default@1  2026-12-21T09:00Z  built-in  3 open Records`.
+- `scheme show [default@N]` prints a version, the current one by default, as a Scheme file with
+  every default written out, after a comment line such as
+  `# default@2, registered 2026-12-22T14:30Z, current`. `--source` prints the registered file word for word instead; `default@1` has none
+  (`no-source`). A version the board lacks is refused with `unknown-scheme-version`.
+
+A Scheme file:
+
+```toml
+scheme = "default"
+
+[types.bug]
+projects = "one"            # any | at-most-one | one          (default any)
+ready = "hitl"              # work | hitl | planning | never   (default work)
+draft = false               # its Open Records keep their children from starting
+parent-required = false     # opens only with --under
+capabilities = ["findings"] # of checks, findings, checkout (default none)
+
+[kinds.child-of]
+behaviour = "tree"          # tree | prerequisite | group | origin
+pairs = [
+  { from = "bug", to = "epic" },
+  { from = "note", to = "bug", relink = true },   # relink: tree only
+]
+
+[kinds.waits-for]
+behaviour = "prerequisite"
+pairs = [{ from = "bug", to = "*", scope = "within" }]   # scope: prerequisite only
+```
+
+- Pairs read from the dependent side, and `*` is any type. Type and Kind names are lowercase
+  kebab-case, and no Kind may share a name with a type.
+- A version has at most one `prerequisite` Kind, and a `parent-required` type is the child of some
+  `tree` pair.
+- A Kind keeps its Behaviour on a board forever, even after a version drops it.
+- A file whose definition matches the current version is refused with `scheme-unchanged`; comments
+  and order don't count. An older version's file registers again as a new number.
+
+A refused file registers nothing, and every problem is reported at once, one per line with its
+word, where it is, and why:
+
+```text
+forge-records: scheme-refused: nothing was registered, because of 2 problems
+unknown-key types.bug.colour is not a key of a Scheme file
+undeclared-type kinds.child-of.pairs[0].to "epic" is not a Record Type of this Scheme
+```
+
+The problem words are `unknown-key`, `invalid-value`, `missing-key`, `wrong-scheme-name`,
+`undeclared-type`, `name-clash`, `kind-behaviour-changed`, `second-prerequisite-kind` and
+`parent-required-without-tree`. A TOML syntax error is `invalid-value`, located `line:column`,
+and reported alone. With `--json` the error carries them as
+`"problems":[{"word":…,"location":…,"message":…}]`; over RPC, `scheme_register` and
+`scheme_check` put `{"word":"scheme-refused","problems":[…]}` in the error's `data`.
+
+With `--json`, `register` and `check` answer `{"name":"default","version":2}`, `list` answers
+`{"versions":[…]}` with `name`, `version`, `registered_at`, `built_in`, `current` and
+`open_records`, and `show` answers with the same fields, the canonical `definition` as JSON, the
+`canonical` Scheme file and the `source`, `null` for a built-in version.
+
 ## Output and failures
 
 Every command takes `--json`, before or after the command's own arguments.
@@ -329,7 +410,8 @@ Every command takes `--json`, before or after the command's own arguments.
   `--json` it prints lines for people, which may change.
 - A failure prints `forge-records: <word>: <message>` on standard error, sometimes followed by a
   `hint:` line naming a command to run. With `--json` it also prints
-  `{"error":{"word":"<word>","message":"…"}}` on standard output.
+  `{"error":{"word":"<word>","message":"…"}}` on standard output. A refused Scheme file adds a
+  line per problem, and `problems` in the JSON error (see [Record Schemes](#record-schemes)).
 
 Exit codes: 0 for success, 1 for a refusal, 2 for `usage`, 6 when the daemon can't be used, 7 for
 `unknown`, and 8 only from `daemon run`, when a restart can't help.
@@ -388,6 +470,11 @@ The failure words are stable, and skills may test for them:
 | `checkout-exists` | 1 | `checkout set` of another Checkout without `--replace` |
 | `invalid-machine` | 1 | the Machine is blank |
 | `invalid-path` | 1 | the Checkout's path is not absolute |
+| `scheme-refused` | 1 | `scheme register` or `scheme check` of a file with problems, each listed after it |
+| `scheme-unchanged` | 1 | `scheme register` or `scheme check` of a file that matches the Current Scheme Version |
+| `unreadable-scheme-file` | 1 | `scheme register` or `scheme check` could not read the file |
+| `unknown-scheme-version` | 1 | `scheme show` of a version the board lacks |
+| `no-source` | 1 | `scheme show --source` of the built-in `default@1`, which no file made |
 | `storage` | 1 | the daemon could not use its database, such as on a full disk |
 | `no-openable-backup` | 1 | `contract restore` found a database it can't open and no backup it can |
 | `reopen-unavailable` | 1 | a part of the daemon is missing from this build; should never be seen |

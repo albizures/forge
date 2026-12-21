@@ -21,6 +21,7 @@ mod recursive_help;
 mod relate_kinds;
 mod restore;
 mod running_daemon;
+mod schemes;
 mod scope;
 mod storage;
 mod support;

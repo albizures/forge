@@ -61,7 +61,7 @@ forge-records ready --project forge --json
 
 ## Kinds of Record
 
-The types and the Kinds of link come from the Board's Record Scheme, so a Board may have others than these, and `scheme show` lists them. These are the types every Board starts with:
+The types and the Kinds of link come from the Board's Record Scheme, so a Board may have others than these, and `forge-records scheme show` lists them. These are the types every Board starts with:
 
 - Spec: exactly one Project; may parent Tasks. While Open it is a draft and its Tasks cannot start. Tasks can be added while it is Open or In Progress; no Record gains a child once Done.
 - Initiative: coordinates work, with zero or more Projects; Specs and Wayfinders join it with `part-of` without becoming children.

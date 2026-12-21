@@ -7,6 +7,7 @@ pub mod findings;
 mod ids;
 pub mod relationships;
 pub mod scheme;
+pub mod scheme_versions;
 pub use ids::ProjectId;
 mod projects;
 pub use projects::{Project, ProjectAdded, ProjectRepository};
@@ -312,6 +313,8 @@ pub struct RegistrationError {
     pub code: &'static str,
     /// Actionable explanation.
     pub message: String,
+    /// Every Problem of a refused Scheme file; empty for every other refusal.
+    pub problems: scheme::Problems,
 }
 
 impl RegistrationError {
@@ -320,7 +323,15 @@ impl RegistrationError {
         Self {
             code,
             message: message.into(),
+            problems: scheme::Problems::default(),
         }
+    }
+
+    /// The same refusal, carrying the Problems that caused it.
+    #[must_use]
+    pub fn with_problems(mut self, problems: scheme::Problems) -> Self {
+        self.problems = problems;
+        self
     }
 }
 
@@ -547,6 +558,55 @@ pub trait RecordRepository: ProjectRepository {
         id: u64,
         comment_id: RecordCommentId,
     ) -> Result<(), RegistrationError>;
+
+    /// Registers `definition` as the next Scheme Version, in one transaction that reads the
+    /// earlier versions and checks that the definition follows them. With `commit` false it
+    /// rolls back: the version it would have become is the answer.
+    ///
+    /// # Errors
+    ///
+    /// `scheme-unchanged`, `scheme-refused` with its Problems, or a storage error.
+    fn register_scheme(
+        &self,
+        _definition: &scheme::SchemeDefinition,
+        _source: &str,
+        _commit: bool,
+    ) -> Result<scheme::SchemeVersionId, RegistrationError> {
+        Err(RegistrationError::new(
+            "unsupported",
+            "Schemes are not supported",
+        ))
+    }
+
+    /// Every registered Scheme Version, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns a storage error.
+    fn scheme_versions(
+        &self,
+    ) -> Result<Vec<scheme_versions::SchemeVersionListing>, RegistrationError> {
+        Err(RegistrationError::new(
+            "unsupported",
+            "Schemes are not supported",
+        ))
+    }
+
+    /// One registered Scheme Version, the Current Scheme Version when `version` is `None`.
+    ///
+    /// # Errors
+    ///
+    /// `unknown-scheme-version`, or a storage error.
+    fn scheme_version(
+        &self,
+        _name: &str,
+        _version: Option<u32>,
+    ) -> Result<scheme_versions::StoredSchemeVersion, RegistrationError> {
+        Err(RegistrationError::new(
+            "unsupported",
+            "Schemes are not supported",
+        ))
+    }
 }
 
 /// The application boundary for operations shared by all transports.

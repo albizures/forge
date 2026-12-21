@@ -8,9 +8,12 @@ use std::{
 
 use forge_records_app::{
     RecordType, RegistrationError,
-    scheme::{ProjectCount, RecordTypeDef, SCHEME_NAME, SchemeDefinition, SchemeVersionId},
+    scheme::{
+        ProblemWord, ProjectCount, RecordTypeDef, SCHEME_NAME, SchemeDefinition, SchemeVersionId,
+    },
+    scheme_versions::{self, SchemeVersionListing, StoredSchemeVersion},
 };
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use super::storage_error;
 
@@ -99,6 +102,117 @@ impl Schemes {
         Ok(false)
     }
 
+    /// Inserts `definition` as the next version of its Scheme, after checking it follows every
+    /// earlier one, inside the caller's transaction, which must be IMMEDIATE so that no other
+    /// registration or open slips between the read and the insert.
+    ///
+    /// # Errors
+    ///
+    /// `scheme-unchanged`, `scheme-refused`, or a storage error.
+    pub(crate) fn register(
+        &self,
+        connection: &Connection,
+        definition: &SchemeDefinition,
+        source: &str,
+    ) -> Result<SchemeVersionId, RegistrationError> {
+        let name = definition.name();
+        let count: u32 = connection
+            .query_row(
+                "SELECT count(*) FROM scheme_versions WHERE name = ?1",
+                [name],
+                |row| row.get(0),
+            )
+            .map_err(storage_error)?;
+        let mut earlier = Vec::new();
+        for version in 1..=count {
+            let id = SchemeVersionId {
+                name: name.to_owned(),
+                version,
+            };
+            earlier.push(SchemeDefinition::clone(&*self.definition(connection, &id)?));
+        }
+        let problems = definition.check_follows(&earlier);
+        if let Some(unchanged) = problems
+            .iter()
+            .find(|problem| problem.word == ProblemWord::SchemeUnchanged)
+        {
+            return Err(scheme_versions::unchanged(&unchanged.message));
+        }
+        if !problems.is_empty() {
+            return Err(scheme_versions::refused(problems));
+        }
+        let id = SchemeVersionId {
+            name: name.to_owned(),
+            version: count + 1,
+        };
+        connection
+            .execute(
+                "INSERT INTO scheme_versions (name, version, registered_at, definition, source)
+                 VALUES (?1, ?2, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?3, ?4)",
+                params![id.name, id.version, definition.to_canonical_json(), source],
+            )
+            .map_err(storage_error)?;
+        Ok(id)
+    }
+
+    /// One registered version with its text, the Current Scheme Version when `version` is
+    /// `None`.
+    ///
+    /// # Errors
+    ///
+    /// `unknown-scheme-version`, or a storage error.
+    pub(crate) fn stored(
+        &self,
+        connection: &Connection,
+        name: &str,
+        version: Option<u32>,
+    ) -> Result<StoredSchemeVersion, RegistrationError> {
+        let current: Option<u32> = connection
+            .query_row(
+                "SELECT max(version) FROM scheme_versions WHERE name = ?1",
+                [name],
+                |row| row.get(0),
+            )
+            .map_err(storage_error)?;
+        let unknown = || {
+            let asked = version.map_or_else(|| name.to_owned(), |v| format!("{name}@{v}"));
+            RegistrationError::new(
+                "unknown-scheme-version",
+                format!(
+                    "this Board has no Scheme Version {asked}; its versions are {}",
+                    registered(connection).unwrap_or_default().join(", ")
+                ),
+            )
+        };
+        let Some(current) = current else {
+            return Err(unknown());
+        };
+        let version = version.unwrap_or(current);
+        let Some((registered_at, source)) = connection
+            .query_row(
+                "SELECT registered_at, source FROM scheme_versions WHERE name = ?1 AND version = ?2",
+                params![name, version],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+            )
+            .optional()
+            .map_err(storage_error)?
+        else {
+            return Err(unknown());
+        };
+        let id = SchemeVersionId {
+            name: name.to_owned(),
+            version,
+        };
+        let definition = SchemeDefinition::clone(&*self.definition(connection, &id)?);
+        Ok(StoredSchemeVersion {
+            id,
+            registered_at,
+            current: version == current,
+            definition,
+            source,
+        })
+    }
+
     fn parsed(
         &self,
     ) -> Result<
@@ -109,6 +223,49 @@ impl Schemes {
             .lock()
             .map_err(|_| RegistrationError::new("storage", "Scheme cache lock is poisoned"))
     }
+}
+
+/// Every registered Scheme Version, oldest first, with its count of Records not yet Done.
+///
+/// # Errors
+///
+/// Returns a storage error.
+pub(crate) fn listing(
+    connection: &Connection,
+) -> Result<Vec<SchemeVersionListing>, RegistrationError> {
+    connection
+        .prepare(
+            "SELECT s.name, s.version, s.registered_at, s.source IS NULL,
+                    s.version = (SELECT max(version) FROM scheme_versions WHERE name = s.name),
+                    (SELECT count(*) FROM records r
+                     WHERE r.scheme_name = s.name AND r.scheme_version = s.version
+                       AND r.status != 'done')
+             FROM scheme_versions s ORDER BY s.name, s.version",
+        )
+        .map_err(storage_error)?
+        .query_map([], |row| {
+            Ok(SchemeVersionListing {
+                id: SchemeVersionId {
+                    name: row.get(0)?,
+                    version: row.get(1)?,
+                },
+                registered_at: row.get(2)?,
+                built_in: row.get(3)?,
+                current: row.get(4)?,
+                open_records: row.get::<_, i64>(5)?.cast_unsigned(),
+            })
+        })
+        .map_err(storage_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(storage_error)
+}
+
+/// The registered versions as `default@1`, oldest first.
+fn registered(connection: &Connection) -> Result<Vec<String>, RegistrationError> {
+    Ok(listing(connection)?
+        .into_iter()
+        .map(|listed| listed.id.to_string())
+        .collect())
 }
 
 /// Refuses a Project Scope of the wrong size for its type's Project Count.
@@ -209,19 +366,12 @@ pairs = [{ from = "bug", to = "epic" }, { from = "step", to = "epic" }]
         store
     }
 
-    /// Registers `text` as the next version, as `scheme register` will.
+    // Changed by "Registering and inspecting Schemes" (issue 15): registered through the
+    // store's own registration, no longer an SQL insert.
+    /// Registers `text` as the next version, as `scheme register` does.
     fn register(store: &SqliteStore, text: &str) {
-        let definition = parse(text).unwrap();
         store
-            .connection
-            .lock()
-            .unwrap()
-            .execute(
-                "INSERT INTO scheme_versions (name, version, registered_at, definition, source)
-                 SELECT 'default', max(version) + 1, '2026-12-20T00:00:00.000Z', ?1, ?2
-                 FROM scheme_versions WHERE name = 'default'",
-                params![definition.to_canonical_json(), text],
-            )
+            .register_scheme(&parse(text).unwrap(), text, true)
             .unwrap();
     }
 

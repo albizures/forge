@@ -4,6 +4,7 @@ mod checkout;
 mod help;
 mod notes;
 mod projects;
+mod scheme;
 
 pub(crate) use help::recursive as recursive_help;
 
@@ -56,6 +57,8 @@ pub(crate) enum Command {
     Ready(ReadyRecordsArgs),
     /// Record or clear where a Task's work happens: a Machine and a folder on it.
     Checkout(checkout::CheckoutArgs),
+    /// Register, check, list and show the Board's Scheme Versions, which declare its Record Types.
+    Scheme(scheme::SchemeArgs),
 }
 #[derive(Args, Debug)]
 #[allow(clippy::struct_excessive_bools)] // Independent workflow and output switches, not state.
@@ -239,6 +242,7 @@ pub(crate) async fn run(command: Command, caller: &mut Caller<'_>) -> Result<(),
         Command::Record { command } => run_record(command, caller).await,
         Command::Ready(args) => ready_records(args, caller).await,
         Command::Checkout(args) => checkout::run(args, caller).await,
+        Command::Scheme(args) => scheme::run(args, caller).await,
         // Run before, outside this runtime.
         Command::Daemon(_) | Command::Contract(_) => {
             Err(Failure::unknown("this command is not run here."))
@@ -557,7 +561,14 @@ mod tests {
     /// Splits a line into words at whitespace, keeping what single quotes hold as one word.
     /// `None` when a quote is unclosed or a word outside quotes holds a character the shell
     /// would change. A word such as `<id>` is kept, for the caller to judge.
+    ///
+    /// Changed by "Registering and inspecting Schemes" (issue 15): a command may end by sending
+    /// its output to one plain file, as `scheme show default@1 > board.toml` starts a Scheme file.
     fn plain_words(line: &str) -> Option<Vec<String>> {
+        if let Some((command, file)) = line.rsplit_once(" > ") {
+            let file = plain_words(file)?;
+            return (file.len() == 1).then_some(()).and(plain_words(command));
+        }
         if !line.matches('\'').count().is_multiple_of(2) {
             return None;
         }

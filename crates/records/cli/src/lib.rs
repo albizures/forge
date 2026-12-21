@@ -103,6 +103,15 @@ impl Caller<'_> {
         }
     }
 
+    /// Prints a result: as JSON with `--json`, else as text for people exactly as given, with no
+    /// newline added.
+    fn show_text(&mut self, json: &impl Serialize, text: &str) -> Result<(), Failure> {
+        if self.json {
+            return self.show(json, String::new);
+        }
+        write!(self.stdout, "{text}").map_err(|error| unwritable(&error))
+    }
+
     /// Prints one line on standard output.
     fn line(&mut self, line: &str) -> Result<(), Failure> {
         writeln!(self.stdout, "{line}").map_err(|error| unwritable(&error))
