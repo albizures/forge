@@ -136,6 +136,91 @@ fn ready_lists_each_type_by_its_ready_group() {
     world.stop();
 }
 
+/// `default@2`: custom types in every Ready Group, and `brief`, a custom Draft Type.
+const CUSTOM_READY: &str = r#"
+scheme = "default"
+
+[types.brief]
+ready = "planning"
+draft = true
+[types.bug]
+[types.review]
+ready = "hitl"
+[types.idea]
+ready = "never"
+
+[kinds.child-of]
+behaviour = "tree"
+pairs = [{ from = "bug", to = "brief" }]
+"#;
+
+#[test]
+fn ready_follows_custom_ready_groups_and_draft_types() {
+    let world = Board::new();
+    world.register(CUSTOM_READY);
+    let open = |record_type: &str, flags: &[&str]| {
+        world.open(
+            &[
+                &["record", "open", "--type", record_type, "--body", "W"],
+                flags,
+            ]
+            .concat(),
+        )
+    };
+    let brief = open("brief", &["--no-projects"]);
+    let planned = open("bug", &["--under", &brief]);
+    let bug = open("bug", &["--no-projects"]);
+    let review = open("review", &["--no-projects"]);
+    open("idea", &["--no-projects"]);
+    let ready = |flags: &[&str]| -> Vec<String> {
+        let mut args = vec!["ready"];
+        args.extend_from_slice(flags);
+        let mut ids: Vec<String> = world.json(&args)["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["record"]["id"].to_string())
+            .collect();
+        ids.sort();
+        ids
+    };
+    let sorted = |mut ids: Vec<String>| -> Vec<String> {
+        ids.sort();
+        ids
+    };
+    // `planned` waits for its Open Draft Type parent, and `idea` is never listed.
+    assert_eq!(ready(&[]), std::slice::from_ref(&bug));
+    assert_eq!(
+        ready(&["--include-hitl"]),
+        sorted(vec![bug.clone(), review.clone()])
+    );
+    assert_eq!(
+        ready(&["--planning"]),
+        sorted(vec![bug.clone(), brief.clone()])
+    );
+    let blocked = world.json(&["ready", "--blocked"]);
+    let waiting = blocked["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["record"]["id"] == json!(planned.parse::<u64>().unwrap()))
+        .unwrap_or_else(|| panic!("{blocked}"));
+    assert_eq!(
+        waiting["open_draft_parent"],
+        json!({"id": brief.parse::<u64>().unwrap(), "record_type": "brief"})
+    );
+    let listed = String::from_utf8(world.human(&["ready", "--blocked"]).stdout).unwrap();
+    assert!(
+        listed.contains(&format!(
+            "bug {planned} (open) waiting for brief {brief} to start"
+        )),
+        "{listed}"
+    );
+    world.start(&brief);
+    assert_eq!(ready(&[]), sorted(vec![bug, planned]));
+    world.stop();
+}
+
 #[test]
 fn a_type_without_checks_or_findings_refuses_them_and_show_leaves_them_out() {
     let world = Board::new();

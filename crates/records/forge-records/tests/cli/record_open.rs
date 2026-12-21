@@ -288,6 +288,54 @@ fn a_child_pins_to_its_parents_version_when_the_current_one_cannot_open_it() {
     board.stop();
 }
 
+/// `default@2`: `wayfinder` renamed to `map`, with the same tree pairs.
+const WAYFINDER_RENAMED: &str = r#"
+scheme = "default"
+
+[types.task]
+[types.map]
+ready = "planning"
+[types.grilling]
+ready = "hitl"
+parent-required = true
+
+[kinds.child-of]
+behaviour = "tree"
+pairs = [
+  { from = "task", to = "map" },
+  { from = "grilling", to = "map" },
+]
+"#;
+
+#[test]
+fn a_child_pins_to_its_parents_version_after_a_registration_renames_the_parents_type() {
+    let board = Board::new();
+    let wayfinder = board.open_type("wayfinder", &["--no-projects"]);
+    board.register(WAYFINDER_RENAMED);
+    for child in ["task", "grilling"] {
+        let opened = board.json(&[
+            "record", "open", "--type", child, "--under", &wayfinder, "--body", "Work",
+        ]);
+        assert_eq!(
+            opened["scheme"],
+            json!({"name": "default", "version": 1}),
+            "{child}"
+        );
+        assert_eq!(opened["relationships"][0]["kind"], json!("child-of"));
+    }
+    let map = board.open_type("map", &["--no-projects"]);
+    let child = board.json(&[
+        "record", "open", "--type", "task", "--under", &map, "--body", "Work",
+    ]);
+    assert_eq!(child["scheme"], json!({"name": "default", "version": 2}));
+    let message = board.open_refused("wayfinder", &["--no-projects"], "unknown-record-type");
+    assert!(
+        message.starts_with("default@2 has no type wayfinder; its types are grilling, map, task"),
+        "{message}"
+    );
+    board.stop();
+}
+
 #[test]
 fn the_typed_open_commands_and_generated_by_are_gone() {
     let board = Board::new();
