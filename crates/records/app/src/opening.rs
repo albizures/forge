@@ -2,7 +2,7 @@
 //! parent, and the child's Project Scope. Pure: the store reads the versions and the parent in its
 //! transaction and asks these.
 use crate::{
-    ProjectId, Record, RecordType, RegistrationError,
+    ProjectId, Record, RecordType, RegistrationError, relationships,
     scheme::{Behaviour, RecordTypeDef, SchemeDefinition, SchemeVersionId},
 };
 
@@ -160,32 +160,28 @@ pub fn project_scope(
         )),
         (Some(parent), None) => Ok(parent.project_scope.clone()),
         (Some(parent), Some(asked)) => {
+            if relationships::is_within(asked, &parent.project_scope) {
+                return Ok(asked.to_vec());
+            }
             let outside: Vec<&str> = asked
                 .iter()
                 .filter(|project| !parent.project_scope.contains(project))
                 .map(ProjectId::as_str)
                 .collect();
-            if !outside.is_empty() {
-                return Err(RegistrationError::new(
-                    "scope-mismatch",
-                    format!(
-                        "{} is not in the Project Scope of {} {}; a child's Project Scope is part of its parent's",
-                        outside.join(", "),
-                        parent.record_type,
-                        parent.id
-                    ),
-                ));
-            }
-            if asked.is_empty() && !parent.project_scope.is_empty() {
-                return Err(RegistrationError::new(
-                    "scope-mismatch",
-                    format!(
-                        "{} {} has Projects, so its child needs at least one of them",
-                        parent.record_type, parent.id
-                    ),
-                ));
-            }
-            Ok(asked.to_vec())
+            let message = if outside.is_empty() {
+                format!(
+                    "{} {} has Projects, so its child needs at least one of them",
+                    parent.record_type, parent.id
+                )
+            } else {
+                format!(
+                    "{} is not in the Project Scope of {} {}; a child's Project Scope is part of its parent's",
+                    outside.join(", "),
+                    parent.record_type,
+                    parent.id
+                )
+            };
+            Err(RegistrationError::new("scope-mismatch", message))
         }
     }
 }

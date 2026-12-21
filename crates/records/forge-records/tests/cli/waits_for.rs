@@ -1,5 +1,5 @@
 //! Waits-For is the only prerequisite link, through the real daemon and CLI: old kind names
-//! point to `waits-for`, links change only while the waiting Record is Open, each change is
+//! are unknown Kinds, links change only while the waiting Record is Open, each change is
 //! logged on both Records, and `ready` lists exactly what `start` accepts.
 use crate::support::Board;
 use serde_json::{Value, json};
@@ -31,14 +31,16 @@ fn method_not_found(error: &jsonrpsee::core::client::Error) -> bool {
         if error.code() == jsonrpsee::types::error::METHOD_NOT_FOUND_CODE)
 }
 
+// Changed by "How do the CLI and RPC open and show custom types?" (issue 08): the special message
+// for the old kinds is dropped, and they are ordinary `unknown-kind` errors.
 #[test]
-fn the_old_prerequisite_kinds_are_refused_with_a_pointer_to_waits_for() {
+fn the_old_prerequisite_kinds_are_unknown_kinds() {
     let world = Board::new();
     let prerequisite = world.task("Prerequisite");
     let waiting = world.task("Waits");
     for kind in OLD_KINDS {
         for verb in ["relate", "unrelate"] {
-            let output = world.forge(&[
+            let refused = world.refused(&[
                 "record",
                 verb,
                 &waiting,
@@ -47,9 +49,12 @@ fn the_old_prerequisite_kinds_are_refused_with_a_pointer_to_waits_for() {
                 "--to",
                 &prerequisite,
             ]);
-            assert!(!output.status.success(), "{kind}: {output:?}");
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            assert!(stderr.contains("waits-for"), "{kind}: {stderr}");
+            assert!(
+                refused.starts_with(&format!(
+                    "forge-records: unknown-kind: default@1 has no Kind {kind};"
+                )),
+                "{kind}: {refused}"
+            );
         }
         for method in ["record_relate", "record_unrelate"] {
             let error = world.rpc(
@@ -57,7 +62,10 @@ fn the_old_prerequisite_kinds_are_refused_with_a_pointer_to_waits_for() {
                 json!({"from_id": waiting.parse::<u64>().unwrap(),
                         "to_id": prerequisite.parse::<u64>().unwrap(), "kind": kind}),
             );
-            assert!(error.to_string().contains("waits-for"), "{kind}: {error}");
+            assert!(
+                error.to_string().contains("unknown-kind"),
+                "{kind}: {error}"
+            );
         }
     }
     assert!(
@@ -76,16 +84,20 @@ fn a_prerequisite_link_changes_only_while_the_waiting_record_is_open() {
     let second = world.task("Second");
     let other = world.task("Other");
 
+    // Changed by "What are the relationship behaviours?" (issue 05): every Behaviour refuses
+    // cycles with `relationship-cycle`, and a link to itself is one.
     let refused = world.refused_relate("relate", &second, &second);
-    assert!(refused.contains("invalid-relationship"), "{refused}");
+    assert!(refused.contains("relationship-cycle"), "{refused}");
     world.relate(&second, &first);
     let refused = world.refused_relate("relate", &second, &first);
     assert!(refused.contains("duplicate-relationship"), "{refused}");
     let refused = world.refused_relate("relate", &first, &second);
     assert!(refused.contains("relationship-cycle"), "{refused}");
     let spec = world.spec("Spec");
+    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08):
+    // `invalid-relationship` becomes `pair-not-allowed`.
     let refused = world.refused_relate("relate", &first, &spec);
-    assert!(refused.contains("invalid-relationship"), "{refused}");
+    assert!(refused.contains("pair-not-allowed"), "{refused}");
 
     world.json(&["record", "done", &first, "--message", "Done"]);
     world.start(&second);

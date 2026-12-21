@@ -157,7 +157,7 @@ fn one_open_request_takes_a_type_an_optional_parent_kind_and_scope() {
 fn a_record_names_its_scheme_version_and_its_links_their_behaviour() {
     use forge_records_app::{
         Record, RecordRelationship, RecordRelationshipKind, RecordStatus, RecordType,
-        scheme::{SchemeDefinition, SchemeVersionId},
+        scheme::{Behaviour, SchemeDefinition, SchemeVersionId},
     };
     use forge_records_rpc::{RecordRelationshipResponse, RecordResponse};
     let record = Record {
@@ -174,8 +174,11 @@ fn a_record_names_its_scheme_version_and_its_links_their_behaviour() {
         project_scope: vec![],
         status: RecordStatus::Open,
         completion_resolution: None,
+        // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): a Kind is a
+        // name, and a link carries its Behaviour.
         relationships: vec![RecordRelationship::new(
-            RecordRelationshipKind::ChildOf,
+            RecordRelationshipKind::new("child-of").unwrap(),
+            Behaviour::Tree,
             49,
             42,
         )],

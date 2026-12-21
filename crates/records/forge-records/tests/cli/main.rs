@@ -18,6 +18,7 @@ mod record_notes;
 mod record_open;
 mod record_types;
 mod recursive_help;
+mod relate_kinds;
 mod restore;
 mod running_daemon;
 mod scope;

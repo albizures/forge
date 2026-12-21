@@ -198,13 +198,24 @@ fn reopen_returns_work_to_open_and_keeps_the_old_resolution_in_its_update() {
     assert_eq!(world.status(&child), "done");
 
     // An In Progress child of a Done parent can be put down.
+    // Changed by "What are the relationship behaviours?" (issue 05): a Done Record never gains a
+    // child, so the parent is made Done behind the daemon's back, as a legacy Board may hold.
     let parent = world.generic("Finished parent");
-    world.json(&["record", "done", &parent, "--message", "Done"]);
     let child = world.generic("Late child");
     world.start(&child);
     world.json(&[
         "record", "relate", &child, "--kind", "child-of", "--to", &parent,
     ]);
+    let connection = rusqlite::Connection::open(world.world.database()).unwrap();
+    connection
+        .busy_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE records SET status = 'done', completion_resolution = 'Done' WHERE id = ?1",
+            [parent.parse::<i64>().unwrap()],
+        )
+        .unwrap();
     let reopened = world.json(&["record", "reopen", &child, "--message", "Put down"]);
     assert_eq!(reopened["status"], "open");
     world.stop();

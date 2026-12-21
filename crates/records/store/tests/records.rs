@@ -1,10 +1,16 @@
 //! Records in the store: what may be linked, scoped and opened together, and that a refusal leaves
 //! nothing behind.
 use forge_records_app::{
-    Application, NewRecord, NewTypedRecord, Project, ProjectRepository, Record, RecordListFilter,
+    Application, NewRecord, Project, ProjectRepository, Record, RecordListFilter,
     RecordRelationshipKind, RecordRepository, RecordType,
 };
 use forge_records_store::SqliteStore;
+
+/// A Kind by name. Changed by "How do the CLI and RPC open and show custom types?" (issue 08):
+/// a Kind is any name the deciding Scheme Version declares, no longer an enum.
+fn link(name: &str) -> RecordRelationshipKind {
+    RecordRelationshipKind::new(name).unwrap()
+}
 
 /// A store with the Projects `api` and `web`.
 fn store() -> SqliteStore {
@@ -28,27 +34,45 @@ fn all() -> RecordListFilter {
     }
 }
 
+/// A child of `record_type` under `parent`, with its whole scope. Changed by "How do the CLI and RPC open and show custom types?" (issue 08):
+/// every type opens through `open_record`, a child with its parent.
+fn under(store: &SqliteStore, record_type: &str, body: &str, parent: u64) -> Record {
+    store
+        .open_record(&NewRecord {
+            record_type: RecordType::new(record_type).unwrap(),
+            body: body.into(),
+            project_scope: None,
+            parent: Some(forge_records_app::NewParent {
+                id: parent,
+                kind: None,
+            }),
+        })
+        .unwrap()
+}
+
 // Changed by ADR-0018 (Record Types come from a versioned Record Scheme): a Record Type is a
 // validated name, no longer an enum, and a Record carries its type as its version declares it.
+// Changed by "How do the CLI and RPC open and show custom types?" (issue 08): one open for every type, with an optional
+// scope and an optional parent.
 fn open(store: &SqliteStore, record_type: &str, projects: &[&str]) -> Record {
     store
-        .open_typed_record(&NewTypedRecord {
+        .open_record(&NewRecord {
             record_type: RecordType::new(record_type).unwrap(),
             body: "work".into(),
-            project_scope: projects.iter().map(|id| id.parse().unwrap()).collect(),
-            generated_by_ids: vec![],
+            project_scope: Some(projects.iter().map(|id| id.parse().unwrap()).collect()),
+            parent: None,
         })
         .unwrap()
 }
 
 #[test]
 fn waits_for_spec_completion_unblocks_without_starting_and_lifecycle_edits_fail() {
-    use forge_records_app::{RecordRelationshipKind::WaitsFor, RecordStatus};
+    use forge_records_app::RecordStatus;
     let store = store();
     let blocked = open(&store, "spec", &["api"]);
     let prerequisite = open(&store, "spec", &["api"]);
     store
-        .relate_records(blocked.id, prerequisite.id, WaitsFor)
+        .relate_records(blocked.id, prerequisite.id, link("waits-for"))
         .unwrap();
     assert!(store.start_record(blocked.id).is_err());
     store.start_record(prerequisite.id).unwrap();
@@ -62,7 +86,7 @@ fn waits_for_spec_completion_unblocks_without_starting_and_lifecycle_edits_fail(
     let updates = store.list_record_updates(blocked.id).unwrap();
     assert!(
         store
-            .unrelate_records(blocked.id, prerequisite.id, WaitsFor)
+            .unrelate_records(blocked.id, prerequisite.id, link("waits-for"))
             .is_err()
     );
     assert_eq!(store.show_record(blocked.id).unwrap(), before);
@@ -70,7 +94,7 @@ fn waits_for_spec_completion_unblocks_without_starting_and_lifecycle_edits_fail(
     store.done_record(blocked.id, None).unwrap();
     assert!(
         store
-            .relate_records(blocked.id, prerequisite.id, WaitsFor)
+            .relate_records(blocked.id, prerequisite.id, link("waits-for"))
             .is_err()
     );
 }
@@ -80,37 +104,35 @@ fn waits_for_preserves_endpoint_and_project_scope_eligibility() {
     // Changed by ADR-0018 (Record Types come from a versioned Record Scheme): a Record Type is a
     // validated name, no longer an enum, and a Record carries its type as its version declares it.
 
-    use forge_records_app::RecordRelationshipKind::WaitsFor;
     let store = store();
     let open = |kind, scope: &[&str]| {
         let scope = scope.iter().map(|id| id.parse().unwrap()).collect();
         if kind == "grilling" {
             let map = store
-                .open_typed_record(&NewTypedRecord {
+                .open_record(&NewRecord {
                     record_type: RecordType::new("wayfinder").unwrap(),
                     body: "decision map".into(),
-                    project_scope: scope,
-                    generated_by_ids: vec![],
+                    project_scope: Some(scope),
+                    parent: None,
                 })
                 .unwrap();
-            store
-                .open_grilling_under_wayfinder("decision", map.id, None, vec![])
-                .unwrap()
+            under(&store, "grilling", "decision", map.id)
         } else if kind == "generic" {
             store
                 .open_record(&NewRecord {
+                    record_type: RecordType::new("generic").unwrap(),
                     body: "generic work".into(),
-                    project_scope: scope,
-                    generated_by_ids: vec![],
+                    project_scope: Some(scope),
+                    parent: None,
                 })
                 .unwrap()
         } else {
             store
-                .open_typed_record(&NewTypedRecord {
+                .open_record(&NewRecord {
                     record_type: RecordType::new(kind).unwrap(),
                     body: "work".into(),
-                    project_scope: scope,
-                    generated_by_ids: vec![],
+                    project_scope: Some(scope),
+                    parent: None,
                 })
                 .unwrap()
         }
@@ -134,7 +156,9 @@ fn waits_for_preserves_endpoint_and_project_scope_eligibility() {
         let to = open(to_kind, &to_scope);
         let updates = store.list_record_updates(from.id).unwrap();
         assert_eq!(
-            store.relate_records(from.id, to.id, WaitsFor).is_ok(),
+            store
+                .relate_records(from.id, to.id, link("waits-for"))
+                .is_ok(),
             allowed,
             "{from_kind:?} {from_scope:?} -> {to_kind:?} {to_scope:?}"
         );
@@ -148,9 +172,11 @@ fn waits_for_preserves_endpoint_and_project_scope_eligibility() {
                     .find(|r| r.to_id == to.id)
                     .unwrap()
                     .kind,
-                WaitsFor
+                link("waits-for")
             );
-            store.unrelate_records(from.id, to.id, WaitsFor).unwrap();
+            store
+                .unrelate_records(from.id, to.id, link("waits-for"))
+                .unwrap();
         } else {
             assert_eq!(store.show_record(from.id).unwrap(), from);
             assert_eq!(store.list_record_updates(from.id).unwrap(), updates);
@@ -162,19 +188,15 @@ fn waits_for_preserves_endpoint_and_project_scope_eligibility() {
 fn every_record_kind_takes_its_scope_and_links_locally_and_across_projects() {
     let store = store();
     let map = open(&store, "wayfinder", &["api"]);
-    let task = store
-        .open_task_under_wayfinder("task", map.id, None, vec![])
-        .unwrap();
-    let grilling = store
-        .open_grilling_under_wayfinder("decision", map.id, None, vec![])
-        .unwrap();
+    let task = under(&store, "task", "task", map.id);
+    let grilling = under(&store, "grilling", "decision", map.id);
     for record in [&map, &task, &grilling] {
         assert_eq!(record.project_scope, ["api".parse().unwrap()]);
     }
     let other = open(&store, "task", &["web"]);
     for to in [grilling.id, other.id] {
         store
-            .relate_records(task.id, to, RecordRelationshipKind::WaitsFor)
+            .relate_records(task.id, to, link("waits-for"))
             .unwrap();
     }
     assert_eq!(
@@ -196,23 +218,25 @@ fn a_record_belongs_to_at_most_one_initiative_whatever_their_projects() {
     let spec = open(&store, "spec", &["api"]);
     for member in [&spec, &map] {
         store
-            .relate_records(member.id, initiative.id, RecordRelationshipKind::PartOf)
+            .relate_records(member.id, initiative.id, link("part-of"))
             .unwrap();
     }
     let updates = store.list_record_updates(spec.id).unwrap();
+    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08):
+    // `initiative-already-attached` becomes `group-already-set`.
     assert_eq!(
         store
-            .relate_records(spec.id, alternative.id, RecordRelationshipKind::PartOf)
+            .relate_records(spec.id, alternative.id, link("part-of"))
             .unwrap_err()
             .code,
-        "initiative-already-attached"
+        "group-already-set"
     );
     assert_eq!(store.list_record_updates(spec.id).unwrap(), updates);
     store
-        .unrelate_records(map.id, initiative.id, RecordRelationshipKind::PartOf)
+        .unrelate_records(map.id, initiative.id, link("part-of"))
         .unwrap();
     store
-        .relate_records(map.id, alternative.id, RecordRelationshipKind::PartOf)
+        .relate_records(map.id, alternative.id, link("part-of"))
         .unwrap();
 }
 
@@ -220,19 +244,24 @@ fn a_record_belongs_to_at_most_one_initiative_whatever_their_projects() {
 fn readiness_and_planning_cover_the_whole_board() {
     let store = store();
     let app = Application::new(Box::new(store.clone()));
-    let map = app.open_wayfinder("Projectless planning", vec![]).unwrap();
-    let task = app
-        .open_task_under_wayfinder("blocked", map.id, None, vec![])
-        .unwrap();
-    let decision = app
-        .open_grilling_under_wayfinder("decision", map.id, None, vec![])
-        .unwrap();
+    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type opens through
+    // one `open_record`.
+    let new = |record_type: &str, body: &str, scope: Option<Vec<&str>>, parent: Option<u64>| {
+        app.open_record(NewRecord {
+            record_type: RecordType::new(record_type).unwrap(),
+            body: body.into(),
+            project_scope: scope.map(|scope| scope.iter().map(|id| id.parse().unwrap()).collect()),
+            parent: parent.map(|id| forge_records_app::NewParent { id, kind: None }),
+        })
+        .unwrap()
+    };
+    let map = new("wayfinder", "Projectless planning", Some(vec![]), None);
+    let task = new("task", "blocked", None, Some(map.id));
+    let decision = new("grilling", "decision", None, Some(map.id));
     assert!(task.project_scope.is_empty());
     assert!(decision.project_scope.is_empty());
-    let other = app
-        .open_task("another Project", Some("web".parse().unwrap()))
-        .unwrap();
-    app.relate_records(task.id, decision.id, RecordRelationshipKind::WaitsFor)
+    let other = new("task", "another Project", Some(vec!["web"]), None);
+    app.relate_records(task.id, decision.id, link("waits-for"))
         .unwrap();
     let ids = |planning, hitl, blocked| -> Vec<u64> {
         app.ready_records(None, planning, hitl, blocked)
@@ -254,40 +283,32 @@ fn every_record_kind_rejects_unknown_scope_and_provenance_without_partial_writes
     let store = store();
     // Changed by "What can a record type configure?" (issue 04): a Grilling is Parent Required
     // on default@1, so it never opens alone; it is refused before its scope is read.
-    let refused = store.open_typed_record(&NewTypedRecord {
+    let refused = store.open_record(&NewRecord {
         record_type: RecordType::new("grilling").unwrap(),
         body: "work".into(),
-        project_scope: vec!["nowhere".parse().unwrap()],
-        generated_by_ids: vec![],
+        project_scope: Some(vec!["nowhere".parse().unwrap()]),
+        parent: None,
     });
     assert_eq!(refused.unwrap_err().code, "parent-required");
+    // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): open takes no generators, so
+    // a missing parent stands in for a missing generator.
     for record_type in ["spec", "task", "wayfinder", "initiative"] {
         open(&store, record_type, &["api"]);
         let before = store.list_records(&all()).unwrap();
-        for (project, generator, code) in [
+        for (project, parent, code) in [
             ("nowhere", None, "project-not-found"),
             ("api", Some(999), "record-not-found"),
         ] {
-            let refused = store.open_typed_record(&NewTypedRecord {
+            let refused = store.open_record(&NewRecord {
                 record_type: RecordType::new(record_type).unwrap(),
                 body: "work".into(),
-                project_scope: vec![project.parse().unwrap()],
-                generated_by_ids: generator.into_iter().collect(),
+                project_scope: Some(vec![project.parse().unwrap()]),
+                parent: parent.map(|id| forge_records_app::NewParent { id, kind: None }),
             });
             assert_eq!(refused.unwrap_err().code, code, "{record_type:?}");
         }
         assert_eq!(store.list_records(&all()).unwrap(), before);
     }
-    let spec = open(&store, "spec", &["api"]);
-    let updates = store.list_record_updates(spec.id).unwrap();
-    assert_eq!(
-        store
-            .open_task_under_spec("bad provenance", spec.id, vec![999])
-            .unwrap_err()
-            .code,
-        "record-not-found"
-    );
-    assert_eq!(store.list_record_updates(spec.id).unwrap(), updates);
 }
 
 /// The database keeps these rules itself, whatever the code above it does.
@@ -307,7 +328,7 @@ fn a_records_scope_and_a_relationships_ends_never_change() {
     let first = open(&store, "task", &["api"]);
     let second = open(&store, "task", &["api"]);
     store
-        .relate_records(first.id, second.id, RecordRelationshipKind::WaitsFor)
+        .relate_records(first.id, second.id, link("waits-for"))
         .unwrap();
     drop(store);
     let connection = rusqlite::Connection::open(&path).unwrap();
@@ -332,9 +353,9 @@ fn a_new_record_is_pinned_to_default_1_and_its_links_carry_their_behaviour() {
     let store = store();
     let initiative = open(&store, "initiative", &[]);
     let spec = open(&store, "spec", &["api"]);
-    let task = store.open_task_under_spec("task", spec.id, vec![]).unwrap();
+    let task = under(&store, "task", "task", spec.id);
     store
-        .relate_records(spec.id, initiative.id, RecordRelationshipKind::PartOf)
+        .relate_records(spec.id, initiative.id, link("part-of"))
         .unwrap();
 
     let spec = store.show_record(spec.id).unwrap();
@@ -345,13 +366,13 @@ fn a_new_record_is_pinned_to_default_1_and_its_links_carry_their_behaviour() {
         spec.relationships,
         [
             RecordRelationship {
-                kind: RecordRelationshipKind::PartOf,
+                kind: link("part-of"),
                 behaviour: Behaviour::Group,
                 from_id: spec.id,
                 to_id: initiative.id,
             },
             RecordRelationship {
-                kind: RecordRelationshipKind::ChildOf,
+                kind: link("child-of"),
                 behaviour: Behaviour::Tree,
                 from_id: task.id,
                 to_id: spec.id,

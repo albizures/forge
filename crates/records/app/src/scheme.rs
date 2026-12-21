@@ -165,7 +165,8 @@ pub enum PairScope {
     /// Any Project Scope.
     #[default]
     Any,
-    /// A subset of the Blocked Record's Project Scope.
+    /// The subset rule from the Blocked Record to the Prerequisite Record: the blocked Record's
+    /// Project Scope is a subset of the prerequisite's, and not empty when that is not.
     Within,
 }
 

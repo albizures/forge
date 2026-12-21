@@ -154,12 +154,14 @@ pub(crate) fn check_no_parent_needed(
     Ok(())
 }
 
+// Changed by "How do the CLI and RPC open and show custom types?" (issue 08): every type opens
+// through one `open_record`, whose `NewRecord` has an optional scope and an optional parent.
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::SqliteStore;
     use forge_records_app::{
-        Application, NewTypedRecord, Project, ProjectRepository, Record, RecordListFilter,
+        Application, NewRecord, Project, ProjectRepository, Record, RecordListFilter,
         RecordRepository,
         checkout::{Checkout, CheckoutChange},
         checks::{NewCheck, Verdict},
@@ -232,11 +234,11 @@ pairs = [{ from = "bug", to = "epic" }, { from = "step", to = "epic" }]
         record_type: &str,
         projects: &[&str],
     ) -> Result<Record, RegistrationError> {
-        store.open_typed_record(&NewTypedRecord {
+        store.open_record(&NewRecord {
             record_type: RecordType::new(record_type).unwrap(),
             body: "work".into(),
-            project_scope: projects.iter().map(|id| id.parse().unwrap()).collect(),
-            generated_by_ids: vec![],
+            project_scope: Some(projects.iter().map(|id| id.parse().unwrap()).collect()),
+            parent: None,
         })
     }
 
@@ -384,18 +386,20 @@ pairs = [{ from = "bug", to = "epic" }, { from = "step", to = "epic" }]
         let store = store();
         register(&store, DEFAULT_2);
         let epic = open(&store, "epic", &[]);
-        let bug = open(&store, "bug", &[]);
-        let note = open(&store, "note", &[]);
-        // Opening under a parent is ticket 13's; link the pair as `record open --under` will.
-        store
-            .connection
-            .lock()
-            .unwrap()
-            .execute(
-                "INSERT INTO record_relationships (from_id, to_id, kind, behaviour) VALUES (?1, ?2, 'child-of', 'tree')",
-                params![bug.id.cast_signed(), epic.id.cast_signed()],
-            )
+        // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): the bug
+        // opens under its epic, no longer linked behind the store's back.
+        let bug = store
+            .open_record(&NewRecord {
+                record_type: RecordType::new("bug").unwrap(),
+                body: "work".into(),
+                project_scope: None,
+                parent: Some(forge_records_app::NewParent {
+                    id: epic.id,
+                    kind: None,
+                }),
+            })
             .unwrap();
+        let note = open(&store, "note", &[]);
 
         let readiness = store.readiness(bug.id).unwrap();
         let parent = readiness.open_draft_parent.unwrap();

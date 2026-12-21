@@ -1,6 +1,6 @@
 //! Opening a store: a fresh one is a records database at the current schema, and every other kind of file
 //! is refused, untouched, with its own error code.
-use forge_records_app::{NewTypedRecord, RecordRepository, RecordType};
+use forge_records_app::{NewRecord, RecordRepository, RecordType};
 use forge_records_store::{SCHEMA, SqliteStore, needs_operator};
 use rusqlite::Connection;
 use std::{fs, path::PathBuf};
@@ -122,12 +122,14 @@ fn a_reopened_store_keeps_its_record_history() {
     let directory = Directory::new();
     let store = SqliteStore::open(&directory.database()).unwrap();
     let record = store
-        .open_typed_record(&NewTypedRecord {
+        .open_record(&NewRecord {
             // Changed by ADR-0018: a Record Type is a validated name, no longer an enum.
             record_type: RecordType::new("task").unwrap(),
             body: "Durable record history".into(),
-            project_scope: vec![],
-            generated_by_ids: vec![],
+            // Changed by "How do the CLI and RPC open and show custom types?" (issue 08): one
+            // open for every type, with an optional scope and an optional parent.
+            project_scope: Some(vec![]),
+            parent: None,
         })
         .unwrap();
     drop(store);

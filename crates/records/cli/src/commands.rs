@@ -175,21 +175,12 @@ pub(crate) struct DoneRecordArgs {
     #[arg(long)]
     message: Option<String>,
 }
-fn parse_relationship_kind(kind: &str) -> Result<String, String> {
-    match kind {
-        "child-of" | "waits-for" | "generated-by" | "part-of" => Ok(kind.into()),
-        "builds-on" | "depends-on" | "ordering-only-depends-on" => Err(format!(
-            "{kind} is no longer a Relationship kind; use waits-for"
-        )),
-        _ => Err("relationship kind must be child-of, waits-for, generated-by, or part-of".into()),
-    }
-}
-
 #[derive(Args, Debug)]
 pub(crate) struct RelationshipArgs {
     from_id: u64,
-    /// child-of, waits-for (the only prerequisite link), generated-by, or part-of.
-    #[arg(long, value_parser = parse_relationship_kind)]
+    /// A Kind of the deciding Scheme Version (`child-of`, `waits-for`, `part-of` and
+    /// `generated-by` on default@1); see `forge-records scheme show`.
+    #[arg(long)]
     kind: String,
     #[arg(long = "to")]
     to_id: u64,
