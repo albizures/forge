@@ -1,6 +1,6 @@
 //! Where a caller is: the Workspace whose root holds its working directory, then the Managed
 //! Worktree holding it, or else the Project whose Repository is the deepest one holding it.
-use super::{Shared, select};
+use super::{Shared, root_links::Source, select};
 use crate::{
     failure::{Failure, Word},
     layout, linked,
@@ -8,7 +8,7 @@ use crate::{
     repositories,
     store::ProjectLink,
     wire::{
-        here::{Here, Position, ProjectPosition, WorktreePosition},
+        here::{Here, Position, ProjectPosition, WorkspacePosition, WorktreePosition},
         workspace::Workspace,
     },
 };
@@ -45,9 +45,19 @@ pub(super) fn here(shared: &Shared, request: &Here) -> Result<Position, Failure>
         .max_by_key(|(_, path)| Path::new(path).components().count())
         .map(|(project, _)| position(project));
     Ok(Position {
-        workspace,
+        workspace: with_source(shared, workspace)?,
         project,
         worktree: None,
+    })
+}
+
+/// The Workspace with its Source Repository, if it has exactly one. Having none, or several
+/// candidates, is no failure here: only the Root Link commands refuse it.
+fn with_source(shared: &Shared, workspace: Workspace) -> Result<WorkspacePosition, Failure> {
+    let source_repository = Source::find(shared, &workspace)?.project().map(position);
+    Ok(WorkspacePosition {
+        workspace,
+        source_repository,
     })
 }
 
@@ -60,7 +70,7 @@ fn in_a_worktree(shared: &Shared, workspace: Workspace, cwd: &Path) -> Result<Po
     };
     let Some((key, state)) = found else {
         return Ok(Position {
-            workspace,
+            workspace: with_source(shared, workspace)?,
             project: None,
             worktree: None,
         });
@@ -75,7 +85,7 @@ fn in_a_worktree(shared: &Shared, workspace: Workspace, cwd: &Path) -> Result<Po
             path: path.to_string_lossy().into_owned(),
             state,
         }),
-        workspace,
+        workspace: with_source(shared, workspace)?,
     })
 }
 

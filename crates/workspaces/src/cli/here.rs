@@ -11,9 +11,13 @@ pub(super) fn run(caller: &mut Caller<'_>) -> Result<(), Stopped> {
     })?;
     caller.show(&position, || {
         let mut shown = format!(
-            "workspace        {}\nroot             {}\n",
-            position.workspace.id,
-            printable(&position.workspace.root)
+            "workspace        {}\nroot             {}\nSource Repository: {}\n",
+            position.workspace.workspace.id,
+            printable(&position.workspace.workspace.root),
+            position.workspace.source_repository.as_ref().map_or_else(
+                || "none".to_owned(),
+                |source| format!("{} ({})", source.id, printable(&source.repository))
+            ),
         );
         if let Some(project) = &position.project {
             let _ = write!(
