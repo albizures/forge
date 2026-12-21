@@ -5,6 +5,7 @@
 
 mod checkout;
 mod daemon;
+mod scheme;
 
 pub use daemon::{Daemon, DaemonConfig, restore, run_until_signalled, start_log};
 pub use forge_records_app::RegistrationError;
@@ -12,15 +13,17 @@ pub use forge_records_store::{MIGRATION_FAILED, REFUSED, Restored, SCHEMA, needs
 
 use std::{path::Path, sync::Arc};
 
-use forge_records_app::{Application, ProjectId, RecordStatus, RecordType};
+use forge_records_app::{
+    Application, NewParent, NewRecord, ProjectId, Record, RecordStatus, RecordType,
+    scheme::Capability,
+};
 use forge_records_rpc::{
     AddRecordCommentRequest, DaemonApiServer, DaemonStatus, DeleteRecordCommentRequest,
     DoneRecordRequest, EditRecordRequest, ListRecordCommentsResponse, ListRecordUpdatesResponse,
-    ListRecordsRequest, ListRecordsResponse, OpenGrillingUnderWayfinderRequest, OpenRecordRequest,
-    OpenSpecRequest, OpenTaskRequest, OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest,
-    OpenWayfinderRequest, ProjectAddRequest, ProjectAddedResponse, ProjectApiServer,
-    ProjectEditRequest, ProjectListResponse, ProjectRemoveRequest, ProjectRemoved, ProjectResponse,
-    RecordApiServer, RecordIdRequest, RecordResponse, RelateRecordRequest,
+    ListRecordsRequest, ListRecordsResponse, OpenRecordRequest, ProjectAddRequest,
+    ProjectAddedResponse, ProjectApiServer, ProjectEditRequest, ProjectListResponse,
+    ProjectRemoveRequest, ProjectRemoved, ProjectResponse, RecordApiServer, RecordIdRequest,
+    RecordResponse, RelateRecordRequest,
 };
 use forge_records_store::SqliteStore;
 use jsonrpsee::core::{RpcResult, async_trait};
@@ -119,18 +122,6 @@ impl RecordApiServer for Service {
             .list_findings(request.record, request.open)
             .map_err(rpc_error)
     }
-    async fn open_initiative(&self, request: OpenRecordRequest) -> RpcResult<RecordResponse> {
-        self.application
-            .open_typed_record_with_generators(
-                forge_records_app::RecordType::Initiative,
-                &request.body,
-                project_ids(request.project_scope)?,
-                request.generated_by_ids,
-            )
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-
     async fn ready(
         &self,
         request: forge_records_rpc::ReadyRecordsRequest,
@@ -148,7 +139,12 @@ impl RecordApiServer for Service {
                     .map(|item| forge_records_rpc::ReadyRecordResponse {
                         record: item.record.into(),
                         blocked_by: item.readiness.blocked_by,
-                        open_parent_spec: item.readiness.open_parent_spec,
+                        open_draft_parent: item.readiness.open_draft_parent.map(|parent| {
+                            forge_records_rpc::DraftParentResponse {
+                                id: parent.id,
+                                record_type: parent.record_type.to_string(),
+                            }
+                        }),
                     })
                     .collect(),
             })
@@ -156,88 +152,14 @@ impl RecordApiServer for Service {
     }
 
     async fn open(&self, request: OpenRecordRequest) -> RpcResult<RecordResponse> {
+        let kind = request.kind.as_deref().map(relationship_kind).transpose()?;
         self.application
-            .open_record_with_generators(
-                &request.body,
-                project_ids(request.project_scope)?,
-                request.generated_by_ids,
-            )
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-
-    async fn open_spec(&self, request: OpenSpecRequest) -> RpcResult<RecordResponse> {
-        self.application
-            .open_typed_record_with_generators(
-                forge_records_app::RecordType::Spec,
-                &request.body,
-                vec![project_id(&request.project)?],
-                request.generated_by_ids,
-            )
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-
-    async fn open_task(&self, request: OpenTaskRequest) -> RpcResult<RecordResponse> {
-        self.application
-            .open_typed_record_with_generators(
-                forge_records_app::RecordType::Task,
-                &request.body,
-                project_ids(request.project)?,
-                request.generated_by_ids,
-            )
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-
-    async fn open_wayfinder(&self, request: OpenWayfinderRequest) -> RpcResult<RecordResponse> {
-        self.application
-            .open_typed_record_with_generators(
-                forge_records_app::RecordType::Wayfinder,
-                &request.body,
-                project_ids(request.project_scope)?,
-                request.generated_by_ids,
-            )
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-
-    async fn open_task_under_spec(
-        &self,
-        request: OpenTaskUnderSpecRequest,
-    ) -> RpcResult<RecordResponse> {
-        self.application
-            .open_task_under_spec(&request.body, request.spec_id, request.generated_by_ids)
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-
-    async fn open_task_under_wayfinder(
-        &self,
-        request: OpenTaskUnderWayfinderRequest,
-    ) -> RpcResult<RecordResponse> {
-        self.application
-            .open_task_under_wayfinder(
-                &request.body,
-                request.wayfinder_id,
-                request.project.as_deref().map(project_id).transpose()?,
-                request.generated_by_ids,
-            )
-            .map(Into::into)
-            .map_err(rpc_error)
-    }
-
-    async fn open_grilling_under_wayfinder(
-        &self,
-        request: OpenGrillingUnderWayfinderRequest,
-    ) -> RpcResult<RecordResponse> {
-        self.application
-            .open_grilling_under_wayfinder(
-                &request.body,
-                request.wayfinder_id,
-                request.project_scope.map(project_ids).transpose()?,
-                request.generated_by_ids,
-            )
+            .open_record(NewRecord {
+                record_type: record_type(&request.record_type)?,
+                body: request.body,
+                project_scope: request.project_scope.map(project_ids).transpose()?,
+                parent: request.parent_id.map(|id| NewParent { id, kind }),
+            })
             .map(Into::into)
             .map_err(rpc_error)
     }
@@ -247,12 +169,12 @@ impl RecordApiServer for Service {
             .application
             .show_record(request.id)
             .map_err(rpc_error)?;
-        let mut response = RecordResponse::from(record);
+        let mut response = with_notes(&self.application, record)?;
         response.forced_completion = self
             .application
             .forced_completion(request.id)
             .map_err(rpc_error)?;
-        with_notes(&self.application, response)
+        Ok(response)
     }
 
     async fn list(&self, request: ListRecordsRequest) -> RpcResult<ListRecordsResponse> {
@@ -300,7 +222,7 @@ impl RecordApiServer for Service {
             .application
             .done_record(request.id, request.completion_resolution.as_deref())
             .map_err(rpc_error)?;
-        with_notes(&self.application, record.into())
+        with_notes(&self.application, record)
     }
 
     async fn reopen(
@@ -397,31 +319,12 @@ fn record_status(status: &str) -> RpcResult<RecordStatus> {
 }
 
 fn record_type(record_type: &str) -> RpcResult<RecordType> {
-    RecordType::from_name(record_type).ok_or_else(|| {
-        rpc_error(RegistrationError::new(
-            "invalid-record-type",
-            "Record type must be generic, spec, task, wayfinder, grilling, or initiative",
-        ))
-    })
+    RecordType::new(record_type).map_err(rpc_error)
 }
 
+/// A Kind name; the deciding Scheme Version judges whether it is declared.
 fn relationship_kind(kind: &str) -> RpcResult<forge_records_app::RecordRelationshipKind> {
-    match kind {
-        "child-of" => Ok(forge_records_app::RecordRelationshipKind::ParentChild),
-        "waits-for" => Ok(forge_records_app::RecordRelationshipKind::WaitsFor),
-        "builds-on" | "depends-on" | "ordering-only-depends-on" => {
-            Err(rpc_error(RegistrationError::new(
-                "unsupported-relationship-kind",
-                format!("{kind} is no longer a Relationship kind; use waits-for"),
-            )))
-        }
-        "generated-by" => Ok(forge_records_app::RecordRelationshipKind::GeneratedBy),
-        "initiative" => Ok(forge_records_app::RecordRelationshipKind::Initiative),
-        _ => Err(rpc_error(RegistrationError::new(
-            "unsupported-relationship-kind",
-            "Relationship kind must be child-of, waits-for, generated-by, or initiative",
-        ))),
-    }
+    forge_records_app::RecordRelationshipKind::new(kind).map_err(rpc_error)
 }
 
 #[async_trait]
@@ -460,17 +363,31 @@ impl ProjectApiServer for Service {
     }
 }
 
-/// Adds the open Finding count and the current verdict per Check name.
+/// Adds the open Finding count and the current verdict per Check name, each only when the
+/// Record's type turns that Capability on.
 fn with_notes(
     application: &forge_records_app::Application,
-    mut response: RecordResponse,
+    record: Record,
 ) -> RpcResult<RecordResponse> {
-    let notes = application.record_notes(response.id).map_err(rpc_error)?;
-    response.open_findings = Some(notes.open_findings);
-    response.checks = Some(notes.checks);
+    let notes = application.record_notes(record.id).map_err(rpc_error)?;
+    let findings = record.declared_type.has(Capability::Findings);
+    let checks = record.declared_type.has(Capability::Checks);
+    let mut response = RecordResponse::from(record);
+    if findings {
+        response.open_findings = Some(notes.open_findings);
+    }
+    if checks {
+        response.checks = Some(notes.checks);
+    }
     Ok(response)
 }
 
+/// A refusal as JSON-RPC error data: its word, or, for a refused Scheme file, the word and every
+/// Problem.
 fn rpc_error(error: RegistrationError) -> jsonrpsee::types::ErrorObjectOwned {
-    jsonrpsee::types::ErrorObjectOwned::owned(-32001, error.message, Some(error.code))
+    if error.problems.is_empty() {
+        return jsonrpsee::types::ErrorObjectOwned::owned(-32001, error.message, Some(error.code));
+    }
+    let data = forge_records_rpc::SchemeRefusedData::new(error.code, &error.problems);
+    jsonrpsee::types::ErrorObjectOwned::owned(-32001, error.message, Some(data))
 }

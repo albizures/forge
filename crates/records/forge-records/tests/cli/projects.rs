@@ -155,7 +155,17 @@ fn remove_is_refused_while_a_record_has_the_project_in_its_scope() {
     caller
         .run(&["project", "remove", "web"])
         .refused(1, "project-not-found");
-    let task = caller.json(&["task", "open", "--body", "Scoped", "--project", "api"]);
+    // Changed: every type opens with `record open --type`.
+    let task = caller.json(&[
+        "record",
+        "open",
+        "--type",
+        "task",
+        "--body",
+        "Scoped",
+        "--project",
+        "api",
+    ]);
     let id = task["id"].to_string();
     caller.json(&["record", "done", &id, "--message", "Done"]);
     let message = caller
@@ -180,12 +190,10 @@ fn a_project_is_never_found_from_the_current_folder() {
     let folder = world.root().join("api");
     std::fs::create_dir_all(folder.join(".git")).unwrap();
     let inside = caller.in_directory(&folder);
-    inside
-        .run(&["task", "open", "--body", "No Project"])
-        .refused(2, "usage");
-    let open = |scope: &[&str]| {
-        inside.json(&[&["task", "open", "--body", "Work"], scope].concat())["project_scope"].clone()
-    };
+    // Changed: every type opens with `record open --type`.
+    let task = ["record", "open", "--type", "task", "--body", "Work"];
+    inside.run(&task).refused(2, "usage");
+    let open = |scope: &[&str]| inside.json(&[&task[..], scope].concat())["project_scope"].clone();
     assert_eq!(open(&["--no-projects"]), json!([]));
     assert_eq!(open(&["--project", "api"]), json!(["api"]));
 }
@@ -194,10 +202,13 @@ fn a_project_is_never_found_from_the_current_folder() {
 fn a_project_named_twice_in_one_scope_is_refused() {
     let (_world, caller) = world();
     caller.json(&["project", "add", "api"]);
-    for kind in ["record", "wayfinder", "initiative"] {
+    // Changed: every type opens with `record open --type`.
+    for kind in ["generic", "wayfinder", "initiative"] {
         let open = [
-            kind,
+            "record",
             "open",
+            "--type",
+            kind,
             "--body",
             "x",
             "--project",

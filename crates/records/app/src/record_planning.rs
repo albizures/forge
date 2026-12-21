@@ -1,20 +1,30 @@
 //! Workflow Readiness: whether an Open Record may start. `start` and `ready` give the
 //! same answer because both read the repository's `readiness`.
-use crate::{Application, Record, RecordStatus, RecordType, RegistrationError, ScopeFilter};
+use crate::{
+    Application, Record, RecordStatus, RecordType, RegistrationError, ScopeFilter,
+    scheme::ReadyGroup,
+};
 
 /// Why an Open Record may not start yet. It may start when both are empty.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Readiness {
     /// Direct prerequisites that are not Done, by ID. Chains are not followed.
     pub blocked_by: Vec<u64>,
-    /// The parent Spec, while it is Open and so still a draft.
-    pub open_parent_spec: Option<u64>,
+    /// The parent, while it is of a Draft Type and still Open.
+    pub open_draft_parent: Option<DraftParent>,
+}
+
+/// An Open parent of a Draft Type, which keeps its children from starting.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DraftParent {
+    pub id: u64,
+    pub record_type: RecordType,
 }
 
 impl Readiness {
     #[must_use]
     pub fn may_start(&self) -> bool {
-        self.blocked_by.is_empty() && self.open_parent_spec.is_none()
+        self.blocked_by.is_empty() && self.open_draft_parent.is_none()
     }
 }
 
@@ -25,9 +35,9 @@ pub struct RecordReadiness {
 }
 
 impl Application {
-    /// Lists the Open Records that may start, optionally only those in
-    /// `scope`, including planning and human-in-the-loop Records, or those that may not start yet.
-    /// Generic Records are never listed.
+    /// Lists the Open Records that may start, optionally only those in `scope`, or those that may
+    /// not start yet. Each type's Ready Group in its own Scheme Version decides: `work` is always
+    /// listed, `hitl` with `include_hitl`, `planning` with `planning`, and `never` never.
     ///
     /// # Errors
     /// Returns a storage or relationship lookup error.
@@ -41,11 +51,11 @@ impl Application {
         let records = self.list_records(scope, Some(RecordStatus::Open), None)?;
         let mut frontier = Vec::new();
         for record in records {
-            let included = match record.record_type {
-                RecordType::Task => true,
-                RecordType::Grilling => include_hitl,
-                RecordType::Spec | RecordType::Wayfinder | RecordType::Initiative => planning,
-                RecordType::Generic => false,
+            let included = match record.declared_type.ready() {
+                ReadyGroup::Work => true,
+                ReadyGroup::Hitl => include_hitl,
+                ReadyGroup::Planning => planning,
+                ReadyGroup::Never => false,
             };
             if !included {
                 continue;

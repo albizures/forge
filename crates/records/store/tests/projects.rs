@@ -1,6 +1,6 @@
 //! Projects in the store: ids, unique on the one board, and removed while no Record is scoped to
 //! them.
-use forge_records_app::{NewRecord, Project, ProjectRepository, RecordRepository};
+use forge_records_app::{NewRecord, Project, ProjectRepository, RecordRepository, RecordType};
 use forge_records_store::SqliteStore;
 
 fn project(id: &str) -> Project {
@@ -53,9 +53,12 @@ fn removal_is_refused_while_a_record_has_the_project_in_its_scope() {
     }
     store
         .open_record(&NewRecord {
+            // Changed: one open for every type, with its type, an optional scope and an optional
+            // parent.
+            record_type: RecordType::new("generic").unwrap(),
             body: "Kept".into(),
-            project_scope: vec!["api".parse().unwrap()],
-            generated_by_ids: vec![],
+            project_scope: Some(vec!["api".parse().unwrap()]),
+            parent: None,
         })
         .unwrap();
     store.remove_project(&"web".parse().unwrap()).unwrap();

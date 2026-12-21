@@ -1,4 +1,4 @@
-//! `forge-records checkout`: a Task's record of where its work happens.
+//! `forge-records checkout`: a Record's note of where its work happens.
 use crate::{
     Caller,
     client::answer,
@@ -16,7 +16,7 @@ use std::{
 
 #[derive(Debug, Args)]
 #[command(
-    after_long_help = "A Checkout is a Task's record of where its work happens: a Machine and the canonical path of a folder on it. The path must be an existing directory. The Machine is this host's short name in lowercase unless --machine names another. Records never creates, checks or removes the folder. A Done Task keeps its Checkout unchanged until it is reopened; past Checkouts stay in the Update Log."
+    after_long_help = "A Checkout says where a Record's work happens: a Machine and the canonical path of a folder on it. Only a Record whose type has the Checkout Capability takes one; on default@1 that is the Task. The path must be an existing directory. The Machine is this host's short name in lowercase unless --machine names another. Records never creates, checks or removes the folder. A Done Record keeps its Checkout unchanged until it is reopened; past Checkouts stay in the Update Log."
 )]
 pub(crate) struct CheckoutArgs {
     #[command(subcommand)]
@@ -25,42 +25,42 @@ pub(crate) struct CheckoutArgs {
 
 #[derive(Debug, Subcommand)]
 enum CheckoutCommand {
-    /// Record the folder where an Open or In Progress Task's work happens.
+    /// Record the folder where an Open or In Progress Record's work happens.
     Set {
-        task: u64,
+        record: u64,
         /// The folder; the current directory by default.
         path: Option<PathBuf>,
         /// The Machine the folder is on; this host's short name by default.
         #[arg(long)]
         machine: Option<String>,
-        /// Replace a different Checkout the Task already has.
+        /// Replace a different Checkout the Record already has.
         #[arg(long)]
         replace: bool,
     },
-    /// Remove an Open or In Progress Task's Checkout, for instance when its folder is gone.
-    Clear { task: u64 },
+    /// Remove an Open or In Progress Record's Checkout, for instance when its folder is gone.
+    Clear { record: u64 },
 }
 
 pub(super) async fn run(args: CheckoutArgs, caller: &mut Caller<'_>) -> Result<(), Failure> {
     let changed = match args.command {
         CheckoutCommand::Set {
-            task,
+            record,
             path,
             machine,
             replace,
-        } => set(task, path.as_deref(), machine, replace, caller).await?,
-        CheckoutCommand::Clear { task } => answer(CheckoutApiClient::clear(
+        } => set(record, path.as_deref(), machine, replace, caller).await?,
+        CheckoutCommand::Clear { record } => answer(CheckoutApiClient::clear(
             &caller.client()?,
-            CheckoutClearRequest { task },
+            CheckoutClearRequest { record },
         ))
         .await
-        .map_err(|failure| with_hint(failure, task))?,
+        .map_err(|failure| with_hint(failure, record))?,
     };
     caller.show(&changed, || render(&changed))
 }
 
 async fn set(
-    task: u64,
+    record: u64,
     path: Option<&Path>,
     machine: Option<String>,
     replace: bool,
@@ -81,7 +81,7 @@ async fn set(
     answer(CheckoutApiClient::set(
         &caller.client()?,
         CheckoutSetRequest {
-            task,
+            record,
             machine,
             path,
             replace,
@@ -90,12 +90,12 @@ async fn set(
     .await
     .map_err(|failure| match failure.word.as_str() {
         "checkout-exists" => failure.hint(format!(
-            "forge-records checkout set {task} {shown} --replace"
+            "forge-records checkout set {record} {shown} --replace"
         )),
         "invalid-machine" => failure.hint(format!(
-            "forge-records checkout set {task} {shown} --machine <name>"
+            "forge-records checkout set {record} {shown} --machine <name>"
         )),
-        _ => with_hint(failure, task),
+        _ => with_hint(failure, record),
     })
 }
 
@@ -119,10 +119,10 @@ fn canonical_directory(folder: &Path) -> Result<PathBuf, Failure> {
     }
 }
 
-fn with_hint(failure: Failure, task: u64) -> Failure {
+fn with_hint(failure: Failure, record: u64) -> Failure {
     failure.hint_on(
         "record-done",
-        format!("forge-records record reopen {task} --message <why>"),
+        format!("forge-records record reopen {record} --message <why>"),
     )
 }
 
@@ -134,19 +134,19 @@ fn host() -> String {
 }
 
 fn render(changed: &CheckoutChangedResponse) -> String {
-    let task = changed.task;
+    let record = changed.record;
     match (&changed.checkout, changed.changed) {
         (Some(checkout), true) => format!(
-            "Task {task} Checkout {} {}",
+            "Record {record} Checkout {} {}",
             checkout.machine,
             printable(&checkout.path)
         ),
         (Some(checkout), false) => format!(
-            "Task {task} already has Checkout {} {}",
+            "Record {record} already has Checkout {} {}",
             checkout.machine,
             printable(&checkout.path)
         ),
-        (None, true) => format!("Cleared Task {task}'s Checkout"),
-        (None, false) => format!("Task {task} has no Checkout"),
+        (None, true) => format!("Cleared Record {record}'s Checkout"),
+        (None, false) => format!("Record {record} has no Checkout"),
     }
 }

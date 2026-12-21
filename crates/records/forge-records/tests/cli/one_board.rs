@@ -60,7 +60,9 @@ fn every_folder_shows_and_opens_on_the_same_board() {
             &["--project", "web"],
             &["--no-projects"],
         ] {
-            let task = caller.json(&[&["task", "open", "--body", "Work"], scope].concat());
+            // Changed: every type opens with `record open --type`.
+            let open = ["record", "open", "--type", "task", "--body", "Work"];
+            let task = caller.json(&[&open[..], scope].concat());
             assert_eq!(task.get("workspace_id"), None, "{task}");
             opened.insert(id(&task));
         }
@@ -84,8 +86,10 @@ fn every_folder_shows_and_opens_on_the_same_board() {
 fn records_of_different_projects_can_be_related_in_every_way() {
     let places = Places::new();
     let [caller, ..] = &places.callers;
+    // Changed: every type opens with `record open --type`.
     let open = |kind: &str, scope: &[&str]| {
-        id(&caller.json(&[&[kind, "open", "--body", "Work"], scope].concat()))
+        let open = ["record", "open", "--type", kind, "--body", "Work"];
+        id(&caller.json(&[&open[..], scope].concat()))
     };
     let api = open("task", &["--project", "api"]);
     let web = open("task", &["--project", "web"]);
@@ -96,7 +100,8 @@ fn records_of_different_projects_can_be_related_in_every_way() {
         (&api, "waits-for", &web),
         (&web, "waits-for", &none),
         (&none, "generated-by", &api),
-        (&plan, "initiative", &aim),
+        // Changed: the `default@1` Kind `initiative` is renamed `part-of`.
+        (&plan, "part-of", &aim),
     ] {
         let related = caller.json(&["record", "relate", from, "--kind", kind, "--to", to]);
         assert!(
@@ -112,20 +117,31 @@ fn records_of_different_projects_can_be_related_in_every_way() {
     caller
         .run(&["record", "start", &api])
         .refused(1, "dependencies-not-done");
-    let made = caller.json(&[
+    // Changed: `--generated-by` is gone from open, and provenance is related afterwards.
+    let made = id(&caller.json(&[
         "record",
         "open",
+        "--type",
+        "generic",
         "--body",
         "From both",
         "--project",
         "web",
         "--project",
         "api",
-        "--generated-by",
-        &api,
-        "--generated-by",
-        &none,
-    ]);
+    ]));
+    for source in [&api, &none] {
+        caller.json(&[
+            "record",
+            "relate",
+            &made,
+            "--kind",
+            "generated-by",
+            "--to",
+            source,
+        ]);
+    }
+    let made = caller.json(&["record", "show", &made]);
     assert_eq!(made["project_scope"], json!(["api", "web"]));
     assert_eq!(made["relationships"].as_array().unwrap().len(), 2);
 }
@@ -134,53 +150,60 @@ fn records_of_different_projects_can_be_related_in_every_way() {
 fn a_project_named_with_a_workspace_is_refused_with_the_id_rule() {
     let places = Places::new();
     let [caller, ..] = &places.callers;
-    let map = id(&caller.json(&["wayfinder", "open", "--body", "Map", "--project", "api"]));
+    // Changed: every type opens with `record open --type`.
+    let map = id(&caller.json(&[
+        "record",
+        "open",
+        "--type",
+        "wayfinder",
+        "--body",
+        "Map",
+        "--project",
+        "api",
+    ]));
+    let open = |record_type: &'static str| ["record", "open", "--type", record_type, "--body", "x"];
+    let (task, spec, generic, wayfinder, initiative) = (
+        open("task"),
+        open("spec"),
+        open("generic"),
+        open("wayfinder"),
+        open("initiative"),
+    );
+    let under = |record_type: &'static str| {
+        [
+            "record",
+            "open",
+            "--type",
+            record_type,
+            "--under",
+            map.as_str(),
+            "--body",
+            "x",
+        ]
+    };
+    let (task_under, grilling) = (under("task"), under("grilling"));
+    let opens: Vec<Vec<&str>> = [
+        &task[..],
+        &spec,
+        &generic,
+        &wayfinder,
+        &initiative,
+        &task_under,
+        &grilling,
+    ]
+    .iter()
+    .map(|open| [&open[..], &["--project", "factory/api"]].concat())
+    .collect();
     for command in [
         &["project", "add", "factory/api"][..],
         &["project", "remove", "factory/api"],
         &["project", "edit", "factory/api", "--clear-remote-url"],
         &["record", "list", "--project", "factory/api"],
         &["ready", "--project", "factory/api"],
-        &["task", "open", "--body", "x", "--project", "factory/api"],
-        &["spec", "open", "--body", "x", "--project", "factory/api"],
-        &["record", "open", "--body", "x", "--project", "factory/api"],
-        &[
-            "wayfinder",
-            "open",
-            "--body",
-            "x",
-            "--project",
-            "factory/api",
-        ],
-        &[
-            "initiative",
-            "open",
-            "--body",
-            "x",
-            "--project",
-            "factory/api",
-        ],
-        &[
-            "task",
-            "under-wayfinder",
-            "--wayfinder",
-            &map,
-            "--body",
-            "x",
-            "--project",
-            "factory/api",
-        ],
-        &[
-            "grilling",
-            "open",
-            "--wayfinder",
-            &map,
-            "--body",
-            "x",
-            "--project",
-            "factory/api",
-        ],
-    ] {
+    ]
+    .into_iter()
+    .chain(opens.iter().map(Vec::as_slice))
+    {
         let message = caller
             .run(&[command, &["--json"]].concat())
             .refused_json(1, "invalid-id");

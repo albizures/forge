@@ -33,6 +33,17 @@ fn commands() -> Vec<Vec<String>> {
     lines
         .iter()
         .filter_map(|line| shlex::split(line))
+        // Changed: `scheme show default@1 > board.toml` is how a Scheme file starts, so a
+        // redirection or pipe ends the command.
+        .map(|mut words| {
+            if let Some(end) = words
+                .iter()
+                .position(|word| ["|", ">", ">>"].contains(&word.as_str()))
+            {
+                words.truncate(end);
+            }
+            words
+        })
         .filter(|words| words.len() > 1 && words[0].rsplit('/').next() == Some("forge-records"))
         .collect()
 }

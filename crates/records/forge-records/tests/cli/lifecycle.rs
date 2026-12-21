@@ -1,11 +1,11 @@
-//! The lifecycle through the real daemon and CLI: only prerequisites and an Open parent
-//! Spec refuse `start`, only unfinished children refuse `done`, and `reopen` returns work
+//! The lifecycle through the real daemon and CLI: only prerequisites and an Open parent of a
+//! Draft Type refuse `start`, only unfinished children refuse `done`, and `reopen` returns work
 //! to Open.
 use crate::support::Board;
 use serde_json::{Value, json};
 
 #[test]
-fn start_is_refused_only_for_a_started_record_an_unfinished_prerequisite_or_an_open_parent_spec() {
+fn start_is_refused_only_for_a_started_record_an_unfinished_prerequisite_or_an_open_draft_parent() {
     let world = Board::new();
 
     let started = world.task("Already started");
@@ -27,7 +27,13 @@ fn start_is_refused_only_for_a_started_record_an_unfinished_prerequisite_or_an_o
     let spec = world.spec("Draft plan");
     let planned = world.under_spec(&spec, "Planned");
     let refused = world.refused(&["record", "start", &planned]);
-    assert!(refused.contains("parent-spec-open"), "{refused}");
+    // Changed: the word is `parent-draft-open`, and the message names the Draft parent by its type.
+    assert!(
+        refused.contains(&format!(
+            "parent-draft-open: spec {spec} is a Draft Type and still Open"
+        )),
+        "{refused}"
+    );
     world.start(&spec);
     world.start(&planned);
 
@@ -86,15 +92,20 @@ fn done_needs_a_resolution_from_open_and_is_refused_only_by_unfinished_children(
     assert_eq!(done["status"], "done");
     assert_eq!(done["completion_resolution"], Value::Null);
 
-    // Every Record Type completes from Open with a resolution; children first.
-    let wayfinder = world.open(&["wayfinder", "open", "--body", "Map", "--project", "api"]);
-    let grilling = world.open(&[
-        "grilling",
+    // Every Record Type completes from Open with a resolution; children first. Changed: every type
+    // opens with `record open --type`, and a child with `--under`.
+    let wayfinder = world.open(&[
+        "record",
         "open",
+        "--type",
+        "wayfinder",
         "--body",
-        "Decide",
-        "--wayfinder",
-        &wayfinder,
+        "Map",
+        "--project",
+        "api",
+    ]);
+    let grilling = world.open(&[
+        "record", "open", "--type", "grilling", "--body", "Decide", "--under", &wayfinder,
     ]);
     for opened in [
         world.generic("Generic"),
@@ -102,8 +113,10 @@ fn done_needs_a_resolution_from_open_and_is_refused_only_by_unfinished_children(
         grilling,
         wayfinder,
         world.open(&[
-            "initiative",
+            "record",
             "open",
+            "--type",
+            "initiative",
             "--body",
             "Initiative",
             "--no-projects",
@@ -182,14 +195,24 @@ fn reopen_returns_work_to_open_and_keeps_the_old_resolution_in_its_update() {
     assert!(refused.contains("parent-done"), "{refused}");
     assert_eq!(world.status(&child), "done");
 
-    // An In Progress child of a Done parent can be put down.
+    // An In Progress child of a Done parent can be put down. Changed: a Done Record never gains a
+    // child, so the parent is made Done behind the daemon's back, as a legacy Board may hold.
     let parent = world.generic("Finished parent");
-    world.json(&["record", "done", &parent, "--message", "Done"]);
     let child = world.generic("Late child");
     world.start(&child);
     world.json(&[
         "record", "relate", &child, "--kind", "child-of", "--to", &parent,
     ]);
+    let connection = rusqlite::Connection::open(world.world.database()).unwrap();
+    connection
+        .busy_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE records SET status = 'done', completion_resolution = 'Done' WHERE id = ?1",
+            [parent.parse::<i64>().unwrap()],
+        )
+        .unwrap();
     let reopened = world.json(&["record", "reopen", &child, "--message", "Put down"]);
     assert_eq!(reopened["status"], "open");
     world.stop();
@@ -201,7 +224,16 @@ fn tasks_join_an_open_or_started_spec_but_not_a_done_one_and_spec_start_validate
     let spec = world.spec("Plan");
     let first = world.under_spec(&spec, "First");
     // A Generic child would once have made the plan invalid at start.
-    let note = world.open(&["record", "open", "--body", "Note", "--project", "api"]);
+    let note = world.open(&[
+        "record",
+        "open",
+        "--type",
+        "generic",
+        "--body",
+        "Note",
+        "--project",
+        "api",
+    ]);
     world.json(&[
         "record", "relate", &note, "--kind", "child-of", "--to", &first,
     ]);
@@ -212,8 +244,11 @@ fn tasks_join_an_open_or_started_spec_but_not_a_done_one_and_spec_start_validate
         world.json(&["record", "done", record, "--message", "Done"]);
     }
     world.done(&spec);
-    let refused = world.refused(&["task", "under-spec", "--spec", &spec, "--body", "Late"]);
-    assert!(refused.contains("spec-done"), "{refused}");
+    // Changed: a child opens with `--under`, and `spec-done` is `parent-done`.
+    let refused = world.refused(&[
+        "record", "open", "--type", "task", "--under", &spec, "--body", "Late",
+    ]);
+    assert!(refused.contains("parent-done"), "{refused}");
     world.stop();
 }
 

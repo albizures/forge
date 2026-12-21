@@ -39,6 +39,7 @@ const fn step(sql: &'static str) -> Step {
     Step {
         check: |_| Ok(()),
         sql,
+        then: |_| Ok(()),
     }
 }
 
@@ -46,6 +47,7 @@ const fn schema(migrations: &'static [Step]) -> Schema {
     Schema {
         tables: TABLES,
         migrations,
+        seed: |_| Ok(()),
     }
 }
 
@@ -201,6 +203,7 @@ fn a_step_that_cannot_take_the_database_says_why_and_leaves_it_unchanged() {
             Err(format!("no step for someone of {age}").into())
         },
         sql: "INSERT INTO nowhere VALUES (1)",
+        then: |_| Ok(()),
     };
     let directory = Directory::new();
     let failure = directory.failed(&schema(&[ADD_AGES, NOT_FOR_AGES]));

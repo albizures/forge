@@ -4,14 +4,16 @@ mod checkout;
 pub use checkout::*;
 mod daemon;
 pub use daemon::*;
+mod scheme;
+pub use scheme::*;
 
 pub use forge_records_app::checks::{Check, CurrentVerdict, NewCheck, Verdict};
 pub use forge_records_app::findings::{
     Finding, FindingAction, FindingActivity, FindingNote, FindingState, RecordNotes,
 };
 use forge_records_app::{
-    Project, ProjectAdded, Record, RecordComment, RecordRelationshipKind, RecordStatus,
-    RecordUpdate, RecordUpdateKind, RegistrationError,
+    Project, ProjectAdded, Record, RecordComment, RecordStatus, RecordUpdate, RecordUpdateKind,
+    RegistrationError,
 };
 use jsonrpsee::{core::RpcResult, proc_macros::rpc};
 use serde::{Deserialize, Serialize};
@@ -32,14 +34,11 @@ pub trait ProjectApi {
 /// Records. A request names Projects by their ids, and a Record, a Check or a Finding by its own.
 #[rpc(client, server, namespace = "record")]
 pub trait RecordApi {
-    #[method(name = "openInitiative")]
-    async fn open_initiative(&self, request: OpenRecordRequest) -> RpcResult<RecordResponse>;
     #[method(name = "ready")]
     async fn ready(&self, request: ReadyRecordsRequest) -> RpcResult<ReadyRecordsResponse>;
+    /// Opens a Record of any type, under a parent or not.
     #[method(name = "open")]
     async fn open(&self, request: OpenRecordRequest) -> RpcResult<RecordResponse>;
-    #[method(name = "openSpec")]
-    async fn open_spec(&self, request: OpenSpecRequest) -> RpcResult<RecordResponse>;
     #[method(name = "checkAdd")]
     async fn check_add(&self, request: CheckAddRequest) -> RpcResult<Check>;
     #[method(name = "checkDelete")]
@@ -54,25 +53,6 @@ pub trait RecordApi {
     async fn finding_reopen(&self, request: FindingChangeRequest) -> RpcResult<Finding>;
     #[method(name = "findingList")]
     async fn finding_list(&self, request: FindingListRequest) -> RpcResult<Vec<Finding>>;
-    #[method(name = "openTask")]
-    async fn open_task(&self, request: OpenTaskRequest) -> RpcResult<RecordResponse>;
-    #[method(name = "openWayfinder")]
-    async fn open_wayfinder(&self, request: OpenWayfinderRequest) -> RpcResult<RecordResponse>;
-    #[method(name = "openTaskUnderSpec")]
-    async fn open_task_under_spec(
-        &self,
-        request: OpenTaskUnderSpecRequest,
-    ) -> RpcResult<RecordResponse>;
-    #[method(name = "openTaskUnderWayfinder")]
-    async fn open_task_under_wayfinder(
-        &self,
-        request: OpenTaskUnderWayfinderRequest,
-    ) -> RpcResult<RecordResponse>;
-    #[method(name = "openGrillingUnderWayfinder")]
-    async fn open_grilling_under_wayfinder(
-        &self,
-        request: OpenGrillingUnderWayfinderRequest,
-    ) -> RpcResult<RecordResponse>;
     #[method(name = "show")]
     async fn show(&self, request: RecordIdRequest) -> RpcResult<RecordResponse>;
     #[method(name = "list")]
@@ -202,63 +182,22 @@ pub struct ProjectRemoved {
     pub removed: bool,
 }
 
-/// Opens a Record. An empty `project_scope` explicitly represents no Projects.
+/// Opens a Record of `record_type`, which the deciding Scheme Version must declare.
+///
+/// Without `parent_id`, `project_scope` is required, and an empty one means no Projects. Under
+/// `parent_id`, a missing `project_scope` takes the parent's whole scope. `kind`, read only with
+/// `parent_id`, names the `tree` Kind of the link, needed only when more than one allows the pair.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct OpenRecordRequest {
-    pub body: String,
-    pub project_scope: Vec<String>,
-    pub generated_by_ids: Vec<u64>,
-}
-/// Opens a Spec with its required single-Project scope.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct OpenSpecRequest {
-    pub body: String,
-    pub project: String,
-    pub generated_by_ids: Vec<u64>,
-}
-/// Opens a Wayfinder with zero or more Projects.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct OpenWayfinderRequest {
-    pub body: String,
-    pub project_scope: Vec<String>,
-    pub generated_by_ids: Vec<u64>,
-}
-/// Opens a standalone Task with an optional single-Project scope.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct OpenTaskRequest {
-    pub body: String,
-    pub project: Option<String>,
-    pub generated_by_ids: Vec<u64>,
-}
-/// Opens a Task under a Spec, inheriting its scope atomically.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct OpenTaskUnderSpecRequest {
-    pub body: String,
-    pub spec_id: u64,
-    pub generated_by_ids: Vec<u64>,
-}
-/// Opens a Task under a Wayfinder with an optional selected Project.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct OpenTaskUnderWayfinderRequest {
-    pub body: String,
-    pub wayfinder_id: u64,
-    pub project: Option<String>,
-    pub generated_by_ids: Vec<u64>,
-}
-/// Opens a Grilling under a Wayfinder, inheriting its scope unless a subset is selected.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct OpenGrillingUnderWayfinderRequest {
-    pub body: String,
-    pub wayfinder_id: u64,
+    pub record_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_scope: Option<Vec<String>>,
-    pub generated_by_ids: Vec<u64>,
+    pub body: String,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -287,8 +226,15 @@ pub struct ReadyRecordResponse {
     pub record: RecordResponse,
     /// Direct prerequisites that are not Done.
     pub blocked_by: Vec<u64>,
-    /// The parent Spec while it is Open, else null.
-    pub open_parent_spec: Option<u64>,
+    /// The parent while its type is a Draft Type and it is still Open, else null.
+    pub open_draft_parent: Option<DraftParentResponse>,
+}
+/// An Open parent of a Draft Type, which keeps its children from starting.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct DraftParentResponse {
+    pub id: u64,
+    pub record_type: String,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ReadyRecordsResponse {
@@ -418,7 +364,7 @@ impl From<RecordUpdate> for RecordUpdateResponse {
                 relationship_kind,
             } => {
                 response.related_record_id = Some(related_record_id);
-                response.relationship_kind = Some(record_relationship_kind_name(relationship_kind));
+                response.relationship_kind = Some(relationship_kind.as_str().to_owned());
                 "relationship-added"
             }
             RecordUpdateKind::RelationshipRemoved {
@@ -426,7 +372,7 @@ impl From<RecordUpdate> for RecordUpdateResponse {
                 relationship_kind,
             } => {
                 response.related_record_id = Some(related_record_id);
-                response.relationship_kind = Some(record_relationship_kind_name(relationship_kind));
+                response.relationship_kind = Some(relationship_kind.as_str().to_owned());
                 "relationship-removed"
             }
             RecordUpdateKind::CommentAdded { comment_id } => {
@@ -465,15 +411,6 @@ fn note_ids(kind: &RecordUpdateKind) -> (Option<u64>, Option<u64>) {
         _ => (None, None),
     }
 }
-fn record_relationship_kind_name(kind: RecordRelationshipKind) -> String {
-    match kind {
-        RecordRelationshipKind::ParentChild => "parent-child",
-        RecordRelationshipKind::WaitsFor => "waits-for",
-        RecordRelationshipKind::GeneratedBy => "generated-by",
-        RecordRelationshipKind::Initiative => "initiative",
-    }
-    .into()
-}
 
 fn record_status_name(status: RecordStatus) -> String {
     match status {
@@ -504,8 +441,7 @@ pub struct ReopenRecordRequest {
     pub message: String,
 }
 /// Links or unlinks a typed directional Record Relationship.
-/// `waits-for` is the only prerequisite kind; `builds-on`, `depends-on` and
-/// `ordering-only-depends-on` are refused with an error naming `waits-for`.
+/// `kind` is any Kind name; the deciding Scheme Version judges it.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RelateRecordRequest {
@@ -513,13 +449,30 @@ pub struct RelateRecordRequest {
     pub to_id: u64,
     pub kind: String,
 }
+/// A link read from its dependent side: `from_id` is the child, the blocked Record, the member or
+/// the generated Record.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct RecordRelationshipResponse {
     pub kind: String,
+    /// `tree`, `prerequisite`, `group` or `origin`.
+    pub behaviour: String,
     pub from_id: u64,
     pub to_id: u64,
-    pub parent_id: u64,
-    pub child_id: u64,
+}
+/// A Scheme Version: the one a Record is pinned to, or one registered.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SchemeVersionResponse {
+    pub name: String,
+    pub version: u32,
+}
+
+/// `default@1`.
+impl std::fmt::Display for SchemeVersionResponse {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}@{}", self.name, self.version)
+    }
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -535,12 +488,16 @@ pub struct RecordResponse {
     pub open_findings: Option<u64>,
     pub id: u64,
     pub record_type: String,
+    /// The Scheme Version that declares its type.
+    pub scheme: SchemeVersionResponse,
+    /// What its type turns on in that version, of `checks`, `findings` and `checkout`.
+    pub capabilities: Vec<String>,
     pub body: String,
     pub project_scope: Vec<String>,
     pub status: String,
     pub completion_resolution: Option<String>,
     pub relationships: Vec<RecordRelationshipResponse>,
-    /// A Task's Checkout, or `null`.
+    /// Its Checkout, or `null`.
     pub checkout: Option<CheckoutResponse>,
 }
 impl From<Record> for RecordResponse {
@@ -551,6 +508,16 @@ impl From<Record> for RecordResponse {
             open_findings: None,
             id: record.id,
             record_type: record.record_type.as_str().into(),
+            scheme: SchemeVersionResponse {
+                name: record.scheme.name,
+                version: record.scheme.version,
+            },
+            capabilities: record
+                .declared_type
+                .capabilities()
+                .iter()
+                .map(|capability| capability.as_str().into())
+                .collect(),
             body: record.body,
             project_scope: record.project_scope.into_iter().map(Into::into).collect(),
             status: record_status_name(record.status),
@@ -559,11 +526,10 @@ impl From<Record> for RecordResponse {
                 .relationships
                 .into_iter()
                 .map(|relationship| RecordRelationshipResponse {
-                    kind: record_relationship_kind_name(relationship.kind),
+                    kind: relationship.kind.as_str().to_owned(),
+                    behaviour: relationship.behaviour.as_str().into(),
                     from_id: relationship.from_id,
                     to_id: relationship.to_id,
-                    parent_id: relationship.parent_id,
-                    child_id: relationship.child_id,
                 })
                 .collect(),
             checkout: record.checkout.map(Into::into),

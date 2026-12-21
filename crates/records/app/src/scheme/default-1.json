@@ -1,0 +1,140 @@
+{
+  "scheme": "default",
+  "types": {
+    "generic": {
+      "capabilities": [
+        "checks",
+        "findings"
+      ],
+      "projects": "any",
+      "ready": "never",
+      "draft": false,
+      "parent-required": false
+    },
+    "grilling": {
+      "capabilities": [
+        "checks",
+        "findings"
+      ],
+      "projects": "any",
+      "ready": "hitl",
+      "draft": false,
+      "parent-required": true
+    },
+    "initiative": {
+      "capabilities": [
+        "checks",
+        "findings"
+      ],
+      "projects": "any",
+      "ready": "planning",
+      "draft": false,
+      "parent-required": false
+    },
+    "spec": {
+      "capabilities": [
+        "checks",
+        "findings"
+      ],
+      "projects": "one",
+      "ready": "planning",
+      "draft": true,
+      "parent-required": false
+    },
+    "task": {
+      "capabilities": [
+        "checks",
+        "findings",
+        "checkout"
+      ],
+      "projects": "at-most-one",
+      "ready": "work",
+      "draft": false,
+      "parent-required": false
+    },
+    "wayfinder": {
+      "capabilities": [
+        "checks",
+        "findings"
+      ],
+      "projects": "any",
+      "ready": "planning",
+      "draft": false,
+      "parent-required": false
+    }
+  },
+  "kinds": {
+    "child-of": {
+      "behaviour": "tree",
+      "pairs": [
+        {
+          "from": "generic",
+          "to": "generic",
+          "relink": true
+        },
+        {
+          "from": "generic",
+          "to": "task",
+          "relink": true
+        },
+        {
+          "from": "grilling",
+          "to": "wayfinder",
+          "relink": false
+        },
+        {
+          "from": "task",
+          "to": "spec",
+          "relink": false
+        },
+        {
+          "from": "task",
+          "to": "wayfinder",
+          "relink": false
+        }
+      ]
+    },
+    "generated-by": {
+      "behaviour": "origin",
+      "pairs": [
+        {
+          "from": "*",
+          "to": "*"
+        }
+      ]
+    },
+    "part-of": {
+      "behaviour": "group",
+      "pairs": [
+        {
+          "from": "spec",
+          "to": "initiative"
+        },
+        {
+          "from": "wayfinder",
+          "to": "initiative"
+        }
+      ]
+    },
+    "waits-for": {
+      "behaviour": "prerequisite",
+      "pairs": [
+        {
+          "from": "spec",
+          "to": "spec",
+          "scope": "any"
+        },
+        {
+          "from": "task",
+          "to": "grilling",
+          "scope": "within"
+        },
+        {
+          "from": "task",
+          "to": "task",
+          "scope": "any"
+        }
+      ]
+    }
+  }
+}

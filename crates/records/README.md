@@ -117,41 +117,58 @@ change. It is Open, In Progress or Done. Its id is enough to find it, from any f
 ### Open work
 
 ```sh
-forge-records spec open --body 'Deliver the capability' --project forge
-forge-records task under-spec --body 'Implement the capability' --spec 42
-forge-records task open --body 'Standalone fix' --project forge
-forge-records task open --body 'Projectless research' --no-projects
-forge-records wayfinder open --body 'Discover the route' --project forge --project life-engine
-forge-records task under-wayfinder --body 'Explore options' --wayfinder 43 --project forge
-forge-records grilling open --body 'Choose the route' --wayfinder 43
-forge-records initiative open --body 'Coordinate delivery' --project forge --project life-engine
-forge-records record open --body 'Cross-project investigation' --project forge --project life-engine
-forge-records record open --body 'Research outside every Project' --no-projects
-forge-records task open --body - --project forge --generated-by 41
+forge-records record open --type spec --body 'Deliver the capability' --project forge
+forge-records record open --type task --body 'Implement the capability' --under 42
+forge-records record open --type task --body 'Standalone fix' --project forge
+forge-records record open --type task --body 'Projectless research' --no-projects
+forge-records record open --type wayfinder --body 'Discover the route' --project forge --project life-engine
+forge-records record open --type task --body 'Explore options' --under 43 --project forge
+forge-records record open --type grilling --body 'Choose the route' --under 43
+forge-records record open --type initiative --body 'Coordinate delivery' --project forge --project life-engine
+forge-records record open --type generic --body 'Cross-project investigation' --project forge --project life-engine
+forge-records record open --type generic --body 'Research outside every Project' --no-projects
+forge-records record open --type task --body - --project forge
+forge-records record relate 46 --kind generated-by --to 41
 ```
 
-- A Spec has exactly one Project. A Task under a Spec takes the Spec's.
-- `task open`, `wayfinder open`, `initiative open` and `record open` need either `--project` or
-  `--no-projects`, never both, and fail with `usage` without: a Project Scope never changes, so a
-  forgotten flag would leave the Record Projectless for good. Where forge-workspaces is in use,
-  `forge-workspaces here` shows which Project the current folder belongs to.
-- A standalone Task has at most one Project. Wayfinders, Initiatives and generic Records take
-  `--project` as often as needed.
-- A Task under a Wayfinder selects one of its Projects, inferred when it has only one; a
-  Projectless Wayfinder's Task is Projectless. A Grilling inherits its Wayfinder's whole scope, or
-  selects a nonempty part of it with `--project`.
-- `--body -` reads the Body from standard input. `--generated-by` records where the Record came
-  from, and may be repeated.
+- `--type` is a type of the Current Scheme Version, the newest one registered on the board. Every
+  board has `default@1`'s: `generic`, `spec`, `task`, `wayfinder`, `grilling` and `initiative`.
+  Another name is refused with `unknown-record-type`, which lists the version's types.
+- The new Record is pinned to that Scheme Version, which the answer names:
+  `Opened task 44 (open, default@1)`.
+- Without `--under`, a Record needs either `--project` or `--no-projects`, never both, and fails
+  with `usage` without: a Project Scope never changes, so a forgotten flag would leave the Record
+  Projectless for good. Where forge-workspaces is in use, `forge-workspaces here` shows which
+  Project the current folder belongs to. A Grilling opens only under a parent (`parent-required`).
+- Each type has a Project Count: a Spec has exactly one Project, a Task at most one, and the others
+  any number (`project-count`).
+- `--under` opens a child of that Record, linked through the `tree` Kind that allows the pair: on
+  `default@1`, `child-of`, from a Task to a Spec or Wayfinder, a Grilling to a Wayfinder, and a
+  generic Record to a generic Record or a Task. Any other pair is refused with `pair-not-allowed`.
+  `--kind` names the Kind only when two allow the pair (`ambiguous-kind`).
+- A child takes its parent's whole Project Scope, or the part of it named with `--project`; a
+  scope outside the parent's, or an empty one under a parent with Projects, is refused with
+  `scope-mismatch`. Its type's Project Count then applies, so a Task under a Wayfinder of several
+  Projects names one.
+- A Done Record never gains a child (`parent-done`).
+- `--body -` reads the Body from standard input. To record where a Record came from, relate it
+  with `generated-by` while it is Open.
 - Research, prototypes and reviews are Tasks too; say which in the Body.
 
 With `--json`, opening, `record show` and the lifecycle commands answer with the Record:
 
 ```json
-{"id":44,"record_type":"task","body":"Standalone fix","project_scope":["forge"],"status":"open","completion_resolution":null,"relationships":[],"checkout":null}
+{"id":44,"record_type":"task","scheme":{"name":"default","version":1},"capabilities":["checks","findings","checkout"],"body":"Standalone fix","project_scope":["forge"],"status":"open","completion_resolution":null,"relationships":[{"kind":"waits-for","behaviour":"prerequisite","from_id":44,"to_id":43}],"checkout":null}
 ```
 
+`scheme` is the Scheme Version the Record is pinned to; its human header reads
+`task 44 (open, default@1)`. `capabilities` are what its type turns on in that version, of
+`checks`, `findings` and `checkout`; people never see them. A relationship is read from its dependent side, as declared, and
+prints as `Relationship waits-for 44 -> 43`: `from_id` is the child, the waiting Record, the member
+or the generated Record. `behaviour` is `tree`, `prerequisite`, `group` or `origin`.
+
 `record show` adds the number of open Findings and the current verdict per Check name
-(`open_findings` and `checks`).
+(`open_findings` and `checks`), each only when the type has that Capability.
 
 ### Read and change
 
@@ -169,8 +186,8 @@ forge-records record updates 44
 - `record list` lists the whole board, newest first. `--project` keeps the Records whose Project
   Scope includes one Project, and `--no-projects` the Projectless ones. An unregistered Project is refused with `project-not-found`, so that a
   typo never reads as no work. `--status` takes `open`,
-  `in-progress` or `done`; `--type` takes `generic`, `spec`, `task`, `wayfinder`, `grilling` or
-  `initiative`.
+  `in-progress` or `done`; `--type` takes any type name and matches it on every Scheme
+  Version; only a name no version on the board declares is refused (`unknown-record-type`).
 - A Body can be edited until the Record is Done, and again after it is reopened.
 - Comments never change. `record updates` is the Update Log, which Records writes itself: every
   change to a Record, newest first.
@@ -182,20 +199,28 @@ forge-records record relate 45 --kind waits-for --to 44
 forge-records record unrelate 45 --kind waits-for --to 44
 forge-records record relate 46 --kind generated-by --to 41
 forge-records record relate 47 --kind child-of --to 46
-forge-records record relate 42 --kind initiative --to 40
-forge-records record unrelate 42 --kind initiative --to 40
+forge-records record relate 42 --kind part-of --to 40
+forge-records record unrelate 42 --kind part-of --to 40
 ```
 
-- `waits-for` points from the waiting Record to its prerequisite, and is the only prerequisite
-  link. It joins Tasks to Tasks and Specs to Specs, across Projects too, and a Task to a Grilling
-  that holds its Project. It can change only while the waiting Record is Open. Cycles, self-links
-  and duplicates are refused.
-- `generated-by` records provenance, and orders nothing. It can change only while the generated
-  Record is Open.
-- `child-of` nests generic Records under a generic Record or a Task of the same scope. A child has
-  one parent. A Task's or Grilling's parent is chosen when it is opened, and never changes.
-- `initiative` attaches a Spec or Wayfinder to one Initiative. It nests and orders nothing.
-- Any two Records may be linked whatever their Projects, unless a rule above says otherwise.
+`--kind` takes any Kind the deciding Scheme Version declares: the version both Records are on, or
+the later of the two. Any other name is refused with `unknown-kind`, which lists that version's
+Kinds, and a pair of types the Kind does not allow with `pair-not-allowed`. A link reads from its
+dependent side, and its Kind's Behaviour fixes its rules. On `default@1`:
+
+- `waits-for` (prerequisite) points from the waiting Record to its prerequisite, and is the only
+  prerequisite Kind. It joins Tasks to Tasks and Specs to Specs, across Projects too, and a Task
+  to a Grilling that holds its Project. It can change only while the waiting Record is Open.
+- `generated-by` (origin) records provenance, and orders nothing. It can change only while the
+  generated Record is Open.
+- `child-of` (tree) nests a generic Record under a generic Record or a Task whose Project Scope
+  holds its own; these pairs are `relink`, so they can be related and unrelated at any time. A
+  child has one parent, and a Done Record gains no child (`parent-done`). A Task's or Grilling's
+  parent is chosen when it is opened, and never changes (`link-at-open-only`).
+- `part-of` (group) attaches a Spec or Wayfinder to one Initiative, at any status. It nests and
+  orders nothing.
+- Cycles, self-links and duplicates are refused. Any two Records may be linked whatever their
+  Projects, unless a rule above says otherwise.
 
 ### Lifecycle
 
@@ -208,19 +233,23 @@ forge-records record reopen 44 --message 'Reverted; the fix broke the build'
 Any caller moves any Record; no owner is stored. Only these refuse a move:
 
 - `start`, from Open to In Progress: the Record is not Open (`invalid-status-transition`), a
-  Record it waits for is not Done (`dependencies-not-done`), or its parent Spec is Open
-  (`parent-spec-open`). An Open Spec is a draft plan; start it to let its Tasks start.
+  Record it waits for is not Done (`dependencies-not-done`), or its parent is of a Draft Type and
+  still Open (`parent-draft-open`). On `default@1` the Spec is the Draft Type: an Open Spec is a
+  draft plan; start it to let its Tasks start.
 - `done`, from Open or In Progress: a child is not Done (`children-not-done`). From Open it needs a
   nonblank `--message`, the Completion Resolution (`resolution-required`).
 - `reopen`, from In Progress or Done to Open: it needs a nonblank `--message`, and a Done Record
   whose parent is Done stays Done (`parent-done`). The Update Log keeps the message and the
   Completion Resolution it cleared.
 
-A Done Spec takes no new Tasks (`spec-done`), though its unfinished Tasks can still start.
+A Done Record gains no new child (`parent-done`), though its unfinished children can still start.
 
 ### Checks and Findings
 
-Checks and Findings are notes on any Record, at any status. They never refuse or change a move.
+Checks and Findings are notes on any Record whose type turns them on, at any status. They never
+refuse or change a move. A type without the Capability in its Record's Scheme Version refuses them
+(`capability-not-enabled`), and `record show` leaves its section out. Every type of `default@1`
+has both.
 
 ```sh
 forge-records record check add 44 --name Review --verdict fail --message 'Breaks on empty input' --author reviewer
@@ -250,12 +279,16 @@ forge-records ready --project forge
 forge-records ready --no-projects --planning --include-hitl --blocked
 ```
 
-`ready` lists, from the whole board, the Open Tasks that `record start` would accept, newest first: every Record they wait
-for is Done and their parent Spec, if any, is not Open. `--planning` adds Specs, Wayfinders and
-Initiatives, `--include-hitl` adds Grillings, and `--blocked` adds what may not start yet.
-`--project` and `--no-projects` filter by Project Scope as in `record list`. With `--json` each
-entry holds the Record, its unfinished prerequisites in `blocked_by` and its Open parent Spec, or
-`null`, in `open_parent_spec`. Nothing is ever started for you.
+`ready` lists, from the whole board, the Open Records that `record start` would accept, newest
+first: every Record they wait for is Done and their parent, if it is of a Draft Type, is not Open.
+Each type's Ready Group in its Record's Scheme Version decides what is listed: `work` types always
+(Tasks on `default@1`), `planning` types with `--planning` (Specs, Wayfinders and Initiatives),
+`hitl` types with `--include-hitl` (Grillings), and `never` types never (Generic Records).
+`--blocked` adds what may not start yet, as `waiting for spec 42 to start`. `--project` and
+`--no-projects` filter by Project Scope as in `record list`. With `--json` each entry holds the
+Record, its unfinished prerequisites in `blocked_by` and its Open Draft parent, as
+`{"id":42,"record_type":"spec"}`, or `null`, in `open_draft_parent`. Nothing is ever started for
+you.
 
 ## Checkout
 
@@ -270,21 +303,105 @@ forge-records checkout set 44 /home/me/work/factory/forge --machine build-box --
 forge-records checkout clear 44
 ```
 
-- `checkout set <task> [<path>]` takes the current directory when no path is given. The path must
+- `checkout set <record> [<path>]` takes the current directory when no path is given. The path must
   be an existing directory (else `invalid-folder`), and is stored with links resolved.
 - The Machine is this host's short name in lowercase unless `--machine` names another.
-- Setting the Checkout the Task already has changes nothing (`"changed":false`). Another one is
+- Setting the Checkout the Record already has changes nothing (`"changed":false`). Another one is
   refused with `checkout-exists`, unless `--replace` is given.
-- Only an Open or In Progress Task takes a Checkout (`checkout-not-task`, `record-done`). A Done
-  Task keeps its Checkout until it is reopened. Every change is in the Update Log.
+- Only an Open or In Progress Record whose type has the Checkout Capability takes a Checkout
+  (`capability-not-enabled`, `record-done`); on `default@1` that is the Task. A Done Task keeps its
+  Checkout until it is reopened. Every change is in the Update Log. Over RPC, `checkout.set` and
+  `checkout.clear` name the Record as `record`.
 
 With `--json`, `set` and `clear` answer
 
 ```json
-{"task":44,"checkout":{"machine":"al","path":"/home/me/work/factory/forge"},"changed":true}
+{"record":44,"checkout":{"machine":"al","path":"/home/me/work/factory/forge"},"changed":true}
 ```
 
 where `checkout` is `null` once cleared. The Record's own `checkout` field shows the same pair.
+
+## Record Schemes
+
+A board's Record Types and Relationship Kinds come from its Record Scheme, `default`, in numbered
+Scheme Versions. Every board has `default@1`, built in, with the six types and four Kinds of
+[Open work](#open-work). To change them, print a version as a Scheme file, edit it and register it:
+
+```sh
+forge-records scheme show default@1 > board.toml
+forge-records scheme check board.toml
+forge-records scheme register board.toml
+forge-records scheme list
+forge-records scheme show default@2 --source
+```
+
+- `scheme register <path>` reads the file and registers it as the next version, numbered by Forge:
+  `Registered default@2`. New Records pin to it; Records already open keep their own version, and
+  with it their types' rules and Capabilities. A registered version never changes, and editing
+  the file afterwards does nothing until it is registered again.
+- `scheme check <path>` runs every check `register` runs and registers nothing:
+  `Would register default@2`.
+- `scheme list` prints each version, oldest first, with when it was registered (UTC), `built-in`
+  or `current`, and how many of its Records are not Done:
+  `default@1  2026-12-21T09:00Z  built-in  3 open Records`.
+- `scheme show [default@N]` prints a version, the current one by default, as a Scheme file with
+  every default written out, after a comment line such as
+  `# default@2, registered 2026-12-22T14:30Z, current`. `--source` prints the registered file word for word instead; `default@1` has none
+  (`no-source`). A version the board lacks is refused with `unknown-scheme-version`.
+
+A Scheme file:
+
+```toml
+scheme = "default"
+
+[types.bug]
+projects = "one"            # any | at-most-one | one          (default any)
+ready = "hitl"              # work | hitl | planning | never   (default work)
+draft = false               # its Open Records keep their children from starting
+parent-required = false     # opens only with --under
+capabilities = ["findings"] # of checks, findings, checkout (default none)
+
+[kinds.child-of]
+behaviour = "tree"          # tree | prerequisite | group | origin
+pairs = [
+  { from = "bug", to = "epic" },
+  { from = "note", to = "bug", relink = true },   # relink: tree only
+]
+
+[kinds.waits-for]
+behaviour = "prerequisite"
+pairs = [{ from = "bug", to = "*", scope = "within" }]   # scope: prerequisite only
+```
+
+- Pairs read from the dependent side, and `*` is any type. Type and Kind names are lowercase
+  kebab-case, and no Kind may share a name with a type.
+- A version has at most one `prerequisite` Kind, and a `parent-required` type is the child of some
+  `tree` pair.
+- A Kind keeps its Behaviour on a board forever, even after a version drops it.
+- A file whose definition matches the current version is refused with `scheme-unchanged`; comments
+  and order don't count. An older version's file registers again as a new number.
+
+A refused file registers nothing, and every problem is reported at once, one per line with its
+word, where it is, and why:
+
+```text
+forge-records: scheme-refused: nothing was registered, because of 2 problems
+unknown-key types.bug.colour is not a key of a Scheme file
+undeclared-type kinds.child-of.pairs[0].to "epic" is not a Record Type of this Scheme
+```
+
+The problem words are `unknown-key`, `invalid-value`, `missing-key`, `wrong-scheme-name`,
+`undeclared-type`, `name-clash`, `kind-behaviour-changed`, `second-prerequisite-kind` and
+`parent-required-without-tree`. A TOML syntax error is `invalid-value`, located `line:column`,
+and reported alone. With `--json` the error carries them as
+`"problems":[{"word":…,"location":…,"message":…}]`; over RPC, `scheme_register` and
+`scheme_check` put `{"word":"scheme-refused","problems":[…]}` in the error's `data`.
+
+With `--json`, `register` and `check` answer `{"name":"default","version":2}`, `list` answers
+`{"versions":[…]}` with `name`, `version`, `registered_at`, `built_in`, `current` and
+`open_records`, and `show` answers with the same fields, the canonical `definition` as JSON, the
+`canonical` Scheme file, without the header comment printed for people, and the `source`, `null`
+for a built-in version.
 
 ## Output and failures
 
@@ -294,7 +411,8 @@ Every command takes `--json`, before or after the command's own arguments.
   `--json` it prints lines for people, which may change.
 - A failure prints `forge-records: <word>: <message>` on standard error, sometimes followed by a
   `hint:` line naming a command to run. With `--json` it also prints
-  `{"error":{"word":"<word>","message":"…"}}` on standard output.
+  `{"error":{"word":"<word>","message":"…"}}` on standard output. A refused Scheme file adds a
+  line per problem, and `problems` in the JSON error (see [Record Schemes](#record-schemes)).
 
 Exit codes: 0 for success, 1 for a refusal, 2 for `usage`, 6 when the daemon can't be used, 7 for
 `unknown`, and 8 only from `daemon run`, when a restart can't help.
@@ -313,32 +431,32 @@ The failure words are stable, and skills may test for them:
 | `record-not-found` | 1 | no Record has this id |
 | `invalid-body` | 1 | the Body is blank |
 | `unreadable-body` | 1 | `--body -` could not read standard input |
-| `invalid-record-type` | 1 | the Record Type is none there is, or not one this command opens |
+| `unknown-record-type` | 1 | the Current Scheme Version has no such type to open, or, for `record list --type`, no Scheme Version on the board declares it |
 | `invalid-status` | 1 | the status is none there is |
-| `invalid-project-scope` | 1 | the Project Scope has the wrong number of Projects for its Record Type |
-| `empty-project-scope` | 1 | a Grilling of a scoped Wayfinder with no Project |
+| `project-count` | 1 | the Project Scope has the wrong number of Projects for its type's Project Count, such as a Task under a Wayfinder of several Projects that names none |
 | `duplicate-project` | 1 | a Project named twice in one Project Scope |
-| `missing-project` | 1 | a Task under a Wayfinder of several Projects names none |
-| `scope-mismatch` | 1 | the Project Scope is not part of the parent's |
-| `invalid-parent-type` | 1 | the parent or other end has a Record Type that can't take this link |
-| `spec-done` | 1 | a new Task under a Done Spec |
-| `invalid-relationship` | 1 | a link to itself, or one this pair of Records can't have |
-| `unsupported-relationship-kind` | 1 | a kind other than `child-of`, `waits-for`, `generated-by` and `initiative` |
+| `missing-project-scope` | 1 | `record.open` over RPC without a parent or a Project Scope |
+| `scope-mismatch` | 1 | the Project Scope is not part of the parent's, or is empty under a parent with Projects; or, for a `scope = "within"` prerequisite pair, the waiting Record's is not part of the prerequisite's |
+| `parent-required` | 1 | opening a Parent Required type without a parent |
+| `unknown-kind` | 1 | the deciding Scheme Version declares no such Kind; the message lists its Kinds |
+| `pair-not-allowed` | 1 | the Kind does not allow this pair of Record Types on the deciding Scheme Version, or, at open, no `tree` Kind does or `--kind` names no `tree` Kind |
+| `ambiguous-kind` | 1 | `record open --under`: two `tree` Kinds allow the pair, and `--kind` chooses neither |
+| `link-at-open-only` | 1 | `relate` or `unrelate` of a `tree` pair that is not `relink`, such as a Task `child-of` a Spec |
 | `duplicate-relationship` | 1 | the link exists already |
 | `relationship-not-found` | 1 | `unrelate` of a link that does not exist |
-| `relationship-cycle` | 1 | the link would close a cycle |
+| `relationship-cycle` | 1 | the link would close a cycle, or link a Record to itself |
 | `child-already-related` | 1 | the child has a parent already |
-| `initiative-already-attached` | 1 | the Record belongs to another Initiative already |
-| `blocked-record-not-open` | 1 | a `waits-for` change while the waiting Record is not Open |
-| `generated-record-not-open` | 1 | a `generated-by` change while the generated Record is not Open |
+| `group-already-set` | 1 | the Record is in a group of this Kind already, such as another Initiative through `part-of` |
+| `blocked-record-not-open` | 1 | a prerequisite (`waits-for`) change while the waiting Record is not Open |
+| `generated-record-not-open` | 1 | an origin (`generated-by`) change while the generated Record is not Open |
 | `invalid-status-transition` | 1 | the Record is not in a status the move starts from |
 | `dependencies-not-done` | 1 | `start` while a Record it waits for is not Done |
-| `parent-spec-open` | 1 | `start` of a Task whose Spec is Open |
+| `parent-draft-open` | 1 | `start` of a Record whose parent is of a Draft Type, such as a Spec, and still Open |
 | `children-not-done` | 1 | `done` while a child is not Done |
 | `resolution-required` | 1 | `done` from Open without `--message` |
 | `invalid-resolution` | 1 | the Completion Resolution is blank |
 | `invalid-message` | 1 | `reopen` without a nonblank `--message` |
-| `parent-done` | 1 | `reopen` of a Done Record whose parent is Done |
+| `parent-done` | 1 | a new child under a Done Record, by `record open --under` or `relate`, or `reopen` of a Done Record whose parent is Done |
 | `invalid-comment` | 1 | the Comment is blank |
 | `invalid-comment-author` | 1 | the author is blank |
 | `comment-not-found` | 1 | no Comment has this id |
@@ -348,11 +466,16 @@ The failure words are stable, and skills may test for them:
 | `finding-not-found` | 1 | no Finding has this id |
 | `finding-open` | 1 | `finding reopen` of an Open Finding |
 | `finding-resolved` | 1 | `finding resolve` of a Resolved Finding |
-| `checkout-not-task` | 1 | a Checkout for a Record that is no Task |
+| `capability-not-enabled` | 1 | a Check, a Finding or a Checkout on a Record whose type has no such Capability in its Scheme Version |
 | `record-done` | 1 | a Checkout change on a Done Task |
 | `checkout-exists` | 1 | `checkout set` of another Checkout without `--replace` |
 | `invalid-machine` | 1 | the Machine is blank |
 | `invalid-path` | 1 | the Checkout's path is not absolute |
+| `scheme-refused` | 1 | `scheme register` or `scheme check` of a file with problems, each listed after it |
+| `scheme-unchanged` | 1 | `scheme register` or `scheme check` of a file that matches the Current Scheme Version |
+| `unreadable-scheme-file` | 1 | `scheme register` or `scheme check` could not read the file |
+| `unknown-scheme-version` | 1 | `scheme show` of a version the board lacks |
+| `no-source` | 1 | `scheme show --source` of the built-in `default@1`, which no file made |
 | `storage` | 1 | the daemon could not use its database, such as on a full disk |
 | `no-openable-backup` | 1 | `contract restore` found a database it can't open and no backup it can |
 | `reopen-unavailable` | 1 | a part of the daemon is missing from this build; should never be seen |
@@ -448,6 +571,40 @@ forgeup rollback records
 - **If Records use both**, this build can't migrate that board. Stay on the old build, or archive the
   board: put its database and backups aside as [Restore a backup](#restore-a-backup) describes, and
   start with an empty one.
+
+### To Record Schemes
+
+The migration from schema 2 to 3 pins every Record to `default@1`, the Scheme Version every Board
+has, which keeps what each Record and link means. It refuses nothing.
+
+- Links keep their Behaviour. `parent-child` becomes `child-of` and `initiative` becomes `part-of`,
+  in links and in the Update Log; an Update without a Kind stays without one.
+- Going back means restoring the schema-2 backup with the old build: see [Roll back](#roll-back).
+
+Protocol 3 comes with it:
+
+| Before | Now |
+| --- | --- |
+| `record relate … --kind initiative` | `--kind part-of` |
+| a relationship's `"kind":"parent-child"` and `"kind":"initiative"` | `child-of` and `part-of`, also in the Update Log |
+| a relationship's `parent_id` and `child_id` | gone; `behaviour`, and `from_id` is the dependent side |
+| a Record's header `task 44 (open)` | `task 44 (open, default@1)`, and `scheme` in its JSON |
+| `spec open`, `task open`, `wayfinder open`, `initiative open` and `record open` | `record open --type spec` (and `task`, `wayfinder`, `initiative`, `generic`) |
+| `task under-spec --spec 42`, `task under-wayfinder --wayfinder 43` and `grilling open --wayfinder 43` | `record open --type task --under 42`, and so on; a child takes its parent's scope, or part of it with `--project` |
+| `--generated-by 41` on open | `record relate <new> --kind generated-by --to 41` after it |
+| `spec-done`, `invalid-parent-type` and `empty-project-scope` on open | `parent-done`, `pair-not-allowed` and `scope-mismatch` |
+| the RPC methods `record_openSpec`, `record_openTask`, `record_openWayfinder`, `record_openInitiative`, `record_openTaskUnderSpec`, `record_openTaskUnderWayfinder` and `record_openGrillingUnderWayfinder` | `record_open` with `record_type`, and `parent_id`, `kind` and `project_scope` as needed |
+| `unsupported-relationship-kind`, and the pointer from `builds-on`, `depends-on` and `ordering-only-depends-on` to `waits-for` | `unknown-kind`, listing the deciding version's Kinds |
+| `invalid-relationship` from `relate` and `unrelate` | `pair-not-allowed`; `link-at-open-only` for a Task's or Grilling's parent; `scope-mismatch` for a Task waiting for a Grilling outside its Project; `relationship-cycle` for a link to itself |
+| `initiative-already-attached` | `group-already-set` |
+| `invalid-record-type` | `unknown-record-type`, naming the deciding version and its types |
+| `invalid-project-scope` and `missing-project` on open | `project-count` for the wrong number of Projects, `missing-project-scope` for a Record opened without a parent or a scope |
+| `parent-spec-open` from `start` | `parent-draft-open`, for an Open parent of any Draft Type |
+| `checkout-not-task` | `capability-not-enabled`, for any type without Checkout |
+| `ready --json`'s `open_parent_spec`, an id | `open_draft_parent`, an object `{"id":42,"record_type":"spec"}` |
+| `"task"` in the answer of `checkout set` and `checkout clear` | `"record"` |
+| `record list --type` took only the six types | any type some Scheme Version on the board declares, else `unknown-record-type` |
+| a Generic attached to a Task could not be detached, and a Generic child needed its parent's exact Project Scope | it can be detached, and its scope may be any part of its parent's that is not empty when the parent's is not; a Done Record gains no child (`parent-done`) |
 
 ## Stop and remove
 

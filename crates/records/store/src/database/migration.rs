@@ -3,10 +3,12 @@
 #[cfg(test)]
 mod tests;
 mod to_schema_2;
+mod to_schema_3;
 
 #[cfg(test)]
 pub(super) use to_schema_2::SCHEMA_1;
 pub(super) use to_schema_2::TO_SCHEMA_2;
+pub(super) use to_schema_3::{TO_SCHEMA_3, insert_default_1};
 
 use super::{
     BACKUPS, Location,
@@ -34,6 +36,8 @@ pub(super) struct Step {
     /// Refuses a database this step cannot move, and says why. It runs first, and only reads.
     pub(super) check: fn(&Connection) -> Result<(), Wrong>,
     pub(super) sql: &'static str,
+    /// Writes what SQL alone cannot, after `sql`, in the same transaction.
+    pub(super) then: fn(&Connection) -> Result<(), Wrong>,
 }
 
 /// Backs a database of an older schema up and migrates it.
@@ -119,6 +123,7 @@ fn apply(connection: &mut Connection, from: u32, schema: &Schema) -> Result<(), 
         if number >= from {
             (step.check)(&transaction)?;
             transaction.execute_batch(step.sql)?;
+            (step.then)(&transaction)?;
         }
     }
     transaction.pragma_update(None, "user_version", schema.number())?;

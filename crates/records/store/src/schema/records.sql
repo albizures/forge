@@ -1,14 +1,18 @@
 CREATE TABLE records (
     id INTEGER PRIMARY KEY NOT NULL,
-    record_type TEXT NOT NULL CHECK (record_type IN ('generic', 'spec', 'task', 'wayfinder', 'grilling', 'initiative')),
+    -- Its type, and the Scheme Version that declares it: both fixed when it opens.
+    record_type TEXT NOT NULL,
+    scheme_name TEXT NOT NULL,
+    scheme_version INTEGER NOT NULL,
     body TEXT NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('open', 'in_progress', 'done')),
     completion_resolution TEXT,
-    -- A Task's Checkout: where its work happens, as opaque data. Both or neither, Tasks only.
+    -- A Checkout: where a Record's work happens, as opaque data. Both or neither; which types
+    -- hold one is for the Record's Scheme Version.
     checkout_machine TEXT CHECK (checkout_machine IS NULL OR trim(checkout_machine) != ''),
     checkout_path TEXT CHECK (checkout_path IS NULL OR checkout_path != ''),
     CHECK ((checkout_machine IS NULL) = (checkout_path IS NULL)),
-    CHECK (checkout_machine IS NULL OR record_type = 'task')
+    FOREIGN KEY (scheme_name, scheme_version) REFERENCES scheme_versions(name, version)
 );
 -- Project Scope. A Project in any Record's scope cannot be removed.
 CREATE TABLE record_projects (
@@ -16,15 +20,18 @@ CREATE TABLE record_projects (
     project_id TEXT NOT NULL REFERENCES projects(id),
     PRIMARY KEY (record_id, project_id)
 );
+-- A link read from its dependent side: `from_id` is the child, the blocked Record, the member or
+-- the generated Record. A Kind keeps its Behaviour on a Board forever.
 CREATE TABLE record_relationships (
     from_id INTEGER NOT NULL REFERENCES records(id),
     to_id INTEGER NOT NULL REFERENCES records(id),
-    parent_id INTEGER REFERENCES records(id),
-    child_id INTEGER REFERENCES records(id) UNIQUE,
-    kind TEXT NOT NULL CHECK (kind IN ('parent-child', 'waits-for', 'generated-by', 'initiative')),
+    kind TEXT NOT NULL,
+    behaviour TEXT NOT NULL CHECK (behaviour IN ('tree', 'prerequisite', 'group', 'origin')),
     PRIMARY KEY (from_id, to_id, kind)
 );
-CREATE UNIQUE INDEX record_initiative_membership ON record_relationships(from_id) WHERE kind = 'initiative';
+-- One parent across every tree Kind, and one group per member per group Kind.
+CREATE UNIQUE INDEX record_tree_parent ON record_relationships(from_id) WHERE behaviour = 'tree';
+CREATE UNIQUE INDEX record_group_membership ON record_relationships(from_id, kind) WHERE behaviour = 'group';
 -- The Update Log.
 CREATE TABLE record_updates (
     id INTEGER PRIMARY KEY NOT NULL,
@@ -35,7 +42,7 @@ CREATE TABLE record_updates (
     to_status TEXT,
     related_record_id INTEGER REFERENCES records(id),
     comment_id INTEGER,
-    relationship_kind TEXT CHECK (relationship_kind IN ('parent-child', 'waits-for', 'generated-by', 'initiative')),
+    relationship_kind TEXT,
     message TEXT,
     previous_resolution TEXT,
     check_id INTEGER,

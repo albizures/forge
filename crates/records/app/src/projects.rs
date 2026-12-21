@@ -19,6 +19,15 @@ pub struct ProjectAdded {
     pub added: bool,
 }
 
+/// The refusal of a Project Id that is not registered.
+#[must_use]
+pub fn project_not_found(id: &ProjectId) -> RegistrationError {
+    RegistrationError::new(
+        "project-not-found",
+        format!("Project `{id}` is not registered; use forge-records project list"),
+    )
+}
+
 /// Durable Project registrations.
 #[allow(clippy::missing_errors_doc)]
 pub trait ProjectRepository: Send + Sync {

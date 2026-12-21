@@ -1,6 +1,4 @@
-use forge_records_rpc::{
-    ListRecordsRequest, OpenTaskRequest, OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest,
-};
+use forge_records_rpc::{ListRecordsRequest, OpenRecordRequest};
 use forge_records_rpc::{ProjectAddRequest, ReadyRecordsRequest};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -44,11 +42,18 @@ fn requests_name_no_workspace_and_no_cwd() {
     refuses_old_selectors::<ListRecordsRequest>(&json!({}));
     refuses_old_selectors::<ReadyRecordsRequest>(&json!({}));
     refuses_old_selectors::<ProjectAddRequest>(&json!({"id": "forge"}));
-    refuses_old_selectors::<OpenTaskRequest>(&json!({"body": "Work", "generated_by_ids": []}));
+    // Changed: one `record.open` replaces the typed opens, and takes no generators.
+    refuses_old_selectors::<OpenRecordRequest>(
+        &json!({"record_type": "task", "body": "Work", "project_scope": []}),
+    );
     refuses_old_selectors::<forge_records_rpc::CheckListRequest>(&json!({"record": 7}));
 }
 
 fn rejects_obsolete_classification<T: DeserializeOwned + Serialize>(valid: &Value) {
+    rejects_obsolete_fields::<T>(valid, &["task_kind", "kind"]);
+}
+
+fn rejects_obsolete_fields<T: DeserializeOwned + Serialize>(valid: &Value, fields: &[&str]) {
     let request: T = serde_json::from_value(valid.clone()).unwrap();
     assert!(
         serde_json::to_value(request)
@@ -56,7 +61,7 @@ fn rejects_obsolete_classification<T: DeserializeOwned + Serialize>(valid: &Valu
             .get("task_kind")
             .is_none()
     );
-    for obsolete in ["task_kind", "kind"] {
+    for obsolete in fields {
         for value in [json!("research"), Value::Null] {
             let mut invalid = valid.clone();
             invalid[obsolete] = value;
@@ -92,16 +97,110 @@ fn record_check_and_finding_selectors_have_no_task_aliases() {
     );
 }
 
+/// Checkout is a Capability of any type that turns it on, so it names a `record`, not a `task`.
+#[test]
+fn a_checkout_names_its_record_not_a_task() {
+    rejects_obsolete_owner_selector::<forge_records_rpc::CheckoutSetRequest>(
+        json!({"machine":"m","path":"/a","replace":false}),
+    );
+    rejects_obsolete_owner_selector::<forge_records_rpc::CheckoutClearRequest>(json!({}));
+}
+
 #[test]
 fn record_creation_and_discovery_reject_removed_classification_inputs() {
-    rejects_obsolete_classification::<OpenTaskRequest>(&json!({
-        "body":"Describe any deliverable", "generated_by_ids":[]
-    }));
-    rejects_obsolete_classification::<OpenTaskUnderSpecRequest>(&json!({
-        "body":"Describe any deliverable", "spec_id":1, "generated_by_ids":[]
-    }));
-    rejects_obsolete_classification::<OpenTaskUnderWayfinderRequest>(&json!({
-        "body":"Describe any deliverable", "wayfinder_id":1, "generated_by_ids":[]
-    }));
+    // Changed: the typed open requests are gone, and `kind` of `record.open` is now the `tree` Kind
+    // of the link.
+    rejects_obsolete_fields::<OpenRecordRequest>(
+        &json!({"record_type":"task", "body":"Describe any deliverable", "project_scope":[]}),
+        &["task_kind"],
+    );
     rejects_obsolete_classification::<ListRecordsRequest>(&json!({}));
+}
+
+/// One `record.open {record_type, parent_id?, kind?, project_scope?, body}` opens every type; the
+/// typed opens' parent and generator fields are refused.
+#[test]
+fn one_open_request_takes_a_type_an_optional_parent_kind_and_scope() {
+    let top: OpenRecordRequest = serde_json::from_value(
+        json!({"record_type":"spec", "project_scope":["forge"], "body":"Plan"}),
+    )
+    .unwrap();
+    assert_eq!(top.parent_id, None);
+    assert_eq!(top.project_scope, Some(vec!["forge".to_owned()]));
+    let child: OpenRecordRequest = serde_json::from_value(
+        json!({"record_type":"task", "parent_id":42, "kind":"child-of", "body":"Work"}),
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            child.parent_id,
+            child.kind.as_deref(),
+            child.project_scope.as_ref()
+        ),
+        (Some(42), Some("child-of"), None)
+    );
+    assert_eq!(
+        serde_json::to_value(&child).unwrap(),
+        json!({"record_type":"task", "parent_id":42, "kind":"child-of", "body":"Work"})
+    );
+    rejects_obsolete_fields::<OpenRecordRequest>(
+        &json!({"record_type":"task", "parent_id":42, "body":"Work"}),
+        &["generated_by_ids", "spec_id", "wayfinder_id", "project"],
+    );
+    assert!(serde_json::from_value::<OpenRecordRequest>(json!({"body":"Work"})).is_err());
+}
+
+/// A Record carries its Scheme Version, and a link is `{kind, behaviour, from_id, to_id}`, read from
+/// its dependent side: `parent_id` and `child_id` are gone.
+#[test]
+fn a_record_names_its_scheme_version_and_its_links_their_behaviour() {
+    use forge_records_app::{
+        Record, RecordRelationship, RecordRelationshipKind, RecordStatus, RecordType,
+        scheme::{Behaviour, SchemeDefinition, SchemeVersionId},
+    };
+    use forge_records_rpc::{RecordRelationshipResponse, RecordResponse};
+    let record = Record {
+        id: 49,
+        // Changed by ADR-0018: a Record Type is a validated name, and a Record carries its type
+        // as its version declares it, whose Capabilities its JSON carries.
+        record_type: RecordType::new("task").unwrap(),
+        scheme: SchemeVersionId::default_1(),
+        declared_type: SchemeDefinition::default_1()
+            .record_type(&RecordType::new("task").unwrap())
+            .cloned()
+            .unwrap(),
+        body: "Work".into(),
+        project_scope: vec![],
+        status: RecordStatus::Open,
+        completion_resolution: None,
+        // Changed: a Kind is a name, and a link carries its Behaviour.
+        relationships: vec![RecordRelationship::new(
+            RecordRelationshipKind::new("child-of").unwrap(),
+            Behaviour::Tree,
+            49,
+            42,
+        )],
+        checkout: None,
+    };
+
+    let sent = serde_json::to_value(RecordResponse::from(record)).unwrap();
+
+    assert_eq!(sent["scheme"], json!({"name": "default", "version": 1}));
+    assert_eq!(
+        sent["capabilities"],
+        json!(["checks", "findings", "checkout"])
+    );
+    assert_eq!(
+        sent["relationships"],
+        json!([{"kind": "child-of", "behaviour": "tree", "from_id": 49, "to_id": 42}])
+    );
+    let old = json!({
+        "kind": "child-of", "behaviour": "tree", "from_id": 49, "to_id": 42,
+        "parent_id": 42, "child_id": 49,
+    });
+    assert!(serde_json::from_value::<RecordRelationshipResponse>(old).is_err());
+    let mut unpinned = sent.clone();
+    unpinned.as_object_mut().unwrap().remove("scheme");
+    assert!(serde_json::from_value::<RecordResponse>(unpinned).is_err());
+    assert!(serde_json::from_value::<RecordResponse>(sent).is_ok());
 }

@@ -23,6 +23,9 @@ const SCHEMA_1: [&str; 5] = [
 const BOARD: &str = include_str!("migration/board.sql");
 
 /// What the release of schema 1 showed of that board, by command.
+// Changed: every Record names `default@1` and carries the `capabilities` of its type, links are
+// `{kind, behaviour, from_id, to_id}` without `parent_id` and `child_id`, and `parent-child` and
+// `initiative` are `child-of` and `part-of`, in links and in the Update Log.
 const SHOWN: &str = include_str!("migration/board.json");
 
 /// A World with no daemon yet, whose store is of schema 1 and holds `rows`.
@@ -108,6 +111,34 @@ fn everything_on_a_board_of_schema_1_is_kept() {
     assert_eq!(backups(&world).len(), 1);
 }
 
+/// A migrated Record names its Scheme Version, and its links read from the dependent side.
+#[test]
+fn a_migrated_record_is_shown_on_default_1() {
+    let mut world = world_with(BOARD);
+    world.start();
+
+    let shown = world.person().run(&["record", "show", "2"]).ok();
+
+    let lines: Vec<&str> = shown.lines().collect();
+    assert_eq!(lines[0], "wayfinder 2 (open, default@1)");
+    for link in [
+        "Relationship part-of 2 -> 1",
+        "Relationship child-of 3 -> 2",
+        "Relationship child-of 4 -> 2",
+        "Relationship generated-by 5 -> 2",
+    ] {
+        assert!(lines.contains(&link), "{link}: {shown}");
+    }
+    let listed = world
+        .person()
+        .run(&["record", "list", "--type", "wayfinder"])
+        .ok();
+    assert!(
+        listed.starts_with("wayfinder 2 (open, default@1)\n"),
+        "{listed}"
+    );
+}
+
 /// Every number is the one the older release would have given next.
 #[test]
 fn numbering_goes_on_after_the_migration() {
@@ -121,7 +152,17 @@ fn numbering_goes_on_after_the_migration() {
 
     let note = ["--message", "New"];
     let numbered = |command: &[&str]| person.json(command)["id"].clone();
-    let task = ["task", "open", "--body", "New", "--project", "notes"];
+    // Changed: every type opens with `record open --type`.
+    let task = [
+        "record",
+        "open",
+        "--type",
+        "task",
+        "--body",
+        "New",
+        "--project",
+        "notes",
+    ];
     assert_eq!(numbered(&task), 45);
     person.json(&[&["record", "comment", "45"], &note[..]].concat());
     let comments = shown(&world, "record comments 45");
@@ -167,7 +208,8 @@ fn slugs_in_several_workspaces_refuse_the_migration_and_are_all_named() {
         .find_map(|line| line.strip_prefix("forge-records: migration-failed: "))
         .unwrap_or_else(|| panic!("{message:?}"));
     let expected = format!(
-        "records.sqlite3 could not be moved from schema 1 to schema 2 (a Slug becomes a Project Id, \
+        // Changed: the migration now goes on to schema 3.
+        "records.sqlite3 could not be moved from schema 1 to schema 3 (a Slug becomes a Project Id, \
          and these Slugs are each in several Workspaces: \
          api in factory with Remote URL \"git@example.test:api.git\" \
          and in personal with Remote URL \"git@example.test:api.git\"; \

@@ -463,8 +463,10 @@ mod tests {
         })
         .unwrap();
 
+        // Changed: schema 3 came after it, so the database set aside is of the current schema, not
+        // 2.
         let Restored::Replaced {
-            schema: 2,
+            schema: SCHEMA,
             backup,
             set_aside,
         } = restored

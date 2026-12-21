@@ -4,6 +4,7 @@ mod checkout;
 mod help;
 mod notes;
 mod projects;
+mod scheme;
 
 pub(crate) use help::recursive as recursive_help;
 
@@ -16,15 +17,13 @@ use crate::{
         completion_notice, render_record, render_record_comments, render_record_list,
         render_record_opened, render_record_updates, request_add_record_comment,
         request_delete_record_comment, request_done_record, request_edit_record,
-        request_list_records, request_open_grilling_under_wayfinder, request_open_initiative,
-        request_open_record, request_open_spec, request_open_task, request_open_task_under_spec,
-        request_open_task_under_wayfinder, request_open_wayfinder, request_ready_records,
-        request_record_comments, request_record_updates, request_relate_record,
-        request_reopen_record, request_show_record, request_start_record, request_unrelate_record,
+        request_list_records, request_open_record, request_ready_records, request_record_comments,
+        request_record_updates, request_relate_record, request_reopen_record, request_show_record,
+        request_start_record, request_unrelate_record,
     },
 };
 use clap::{Args, Parser, Subcommand};
-use forge_records_rpc::ScopeFilter;
+use forge_records_rpc::{OpenRecordRequest, ScopeFilter};
 use serde_json::json;
 
 #[derive(Debug, Parser)]
@@ -49,45 +48,17 @@ pub(crate) enum Command {
     Daemon(DaemonArgs),
     /// The Tool Contract's commands, for forgeup
     Contract(ContractArgs),
-    /// Manage generic Records.
+    /// Manage Records of every type the Board's Scheme declares.
     Record {
         #[command(subcommand)]
         command: RecordCommand,
     },
-    /// List workflow-ready work: the Open Tasks that may start, and with flags other Records.
+    /// List workflow-ready work: the Open Records that may start, by their type's Ready Group.
     Ready(ReadyRecordsArgs),
-    /// Manage Initiatives.
-    Initiative {
-        #[command(subcommand)]
-        command: InitiativeCommand,
-    },
-    /// Manage Specs.
-    Spec {
-        #[command(subcommand)]
-        command: SpecCommand,
-    },
-    /// Manage Wayfinders.
-    Wayfinder {
-        #[command(subcommand)]
-        command: WayfinderCommand,
-    },
-    /// Manage Grillings.
-    Grilling {
-        #[command(subcommand)]
-        command: GrillingCommand,
-    },
-    /// Manage Tasks.
-    Task {
-        #[command(subcommand)]
-        command: TaskCommand,
-    },
-    /// Record or clear where a Task's work happens: a Machine and a folder on it.
+    /// Record or clear where a Record's work happens: a Machine and a folder on it.
     Checkout(checkout::CheckoutArgs),
-}
-#[derive(Debug, Subcommand)]
-pub(crate) enum InitiativeCommand {
-    /// Open an Initiative in one or more Projects, or --no-projects.
-    Open(OpenScopedArgs),
+    /// Register, check, list and show the Board's Scheme Versions, which declare its Record Types.
+    Scheme(scheme::SchemeArgs),
 }
 #[derive(Args, Debug)]
 #[allow(clippy::struct_excessive_bools)] // Independent workflow and output switches, not state.
@@ -102,30 +73,6 @@ pub(crate) struct ReadyRecordsArgs {
     blocked: bool,
 }
 #[derive(Debug, Subcommand)]
-pub(crate) enum SpecCommand {
-    /// Open a Spec with exactly one Project.
-    Open(OpenSpecArgs),
-}
-#[derive(Debug, Subcommand)]
-pub(crate) enum WayfinderCommand {
-    /// Open a Wayfinder in one or more Projects, or --no-projects.
-    Open(OpenScopedArgs),
-}
-#[derive(Debug, Subcommand)]
-pub(crate) enum GrillingCommand {
-    /// Open a Grilling beneath a Wayfinder, inheriting or selecting its Project Scope.
-    Open(OpenGrillingUnderWayfinderArgs),
-}
-#[derive(Debug, Subcommand)]
-pub(crate) enum TaskCommand {
-    /// Open a standalone Task in one Project, or --no-projects.
-    Open(OpenTaskArgs),
-    /// Open a Task beneath a Spec, inheriting the Spec's Project Scope.
-    UnderSpec(OpenTaskUnderSpecArgs),
-    /// Open a Task beneath a Wayfinder, selecting one scoped Project.
-    UnderWayfinder(OpenTaskUnderWayfinderArgs),
-}
-#[derive(Debug, Subcommand)]
 pub(crate) enum RecordCommand {
     /// Optional Finding notes on any Record: problems, Open or Resolved. They refuse nothing.
     Finding {
@@ -137,23 +84,23 @@ pub(crate) enum RecordCommand {
         #[command(subcommand)]
         command: notes::CheckCommand,
     },
-    /// Open a generic Record in one or more Projects, or --no-projects.
-    Open(OpenScopedArgs),
+    /// Open a Record of any type: alone in one or more Projects or --no-projects, or --under a parent.
+    Open(OpenRecordArgs),
     /// Show a Record.
     Show(RecordIdArgs),
     /// List Records, optionally by Project Scope, status and Record Type.
     List(ListRecordsArgs),
     /// Edit a non-Done Record Body.
     Edit(EditRecordArgs),
-    /// Start an Open Record. Refused while a direct prerequisite is unfinished or its parent Spec is Open.
+    /// Start an Open Record. Refused while a direct prerequisite is unfinished or its parent is an Open Draft Type, such as a Spec on default@1.
     Start(RecordIdArgs),
     /// Complete an Open or In Progress Record. Refused while a child is unfinished.
     Done(DoneRecordArgs),
     /// Return an In Progress or Done Record to Open, clearing its resolution into the Update Log.
     Reopen(ReopenRecordArgs),
-    /// Link Records with child-of, waits-for, generated-by, or initiative membership.
+    /// Link Records through a Kind the deciding Scheme Version declares, such as child-of, waits-for, generated-by or part-of on default@1.
     Relate(RelationshipArgs),
-    /// Remove a child-of, waits-for, generated-by, or initiative Relationship.
+    /// Remove a Relationship of a Kind the deciding Scheme Version declares, such as child-of on default@1.
     Unrelate(RelationshipArgs),
     /// Add an immutable Comment to a Record.
     Comment(AddRecordCommentArgs),
@@ -190,8 +137,8 @@ pub(crate) struct ListRecordsArgs {
     /// Restrict results to open, in-progress, or done Records.
     #[arg(long, value_parser = ["open", "in-progress", "done"])]
     status: Option<String>,
-    /// Restrict results to a Record Type.
-    #[arg(long = "type", value_parser = ["generic", "spec", "task", "wayfinder", "grilling", "initiative"])]
+    /// Restrict results to a Record Type, by its name on every Scheme Version.
+    #[arg(long = "type")]
     record_type: Option<String>,
 }
 #[derive(Args, Debug)]
@@ -231,107 +178,61 @@ pub(crate) struct DoneRecordArgs {
     #[arg(long)]
     message: Option<String>,
 }
-fn parse_relationship_kind(kind: &str) -> Result<String, String> {
-    match kind {
-        "child-of" | "waits-for" | "generated-by" | "initiative" => Ok(kind.into()),
-        "builds-on" | "depends-on" | "ordering-only-depends-on" => Err(format!(
-            "{kind} is no longer a Relationship kind; use waits-for"
-        )),
-        _ => {
-            Err("relationship kind must be child-of, waits-for, generated-by, or initiative".into())
-        }
-    }
-}
-
 #[derive(Args, Debug)]
 pub(crate) struct RelationshipArgs {
     from_id: u64,
-    /// child-of, waits-for (the only prerequisite link), generated-by, or initiative.
-    #[arg(long, value_parser = parse_relationship_kind)]
+    /// A Kind of the deciding Scheme Version (`child-of`, `waits-for`, `part-of` and
+    /// `generated-by` on default@1); see `forge-records scheme show`.
+    #[arg(long)]
     kind: String,
     #[arg(long = "to")]
     to_id: u64,
 }
+/// What `record open` takes: a type, an optional parent, and a Project Scope.
 #[derive(Args, Debug)]
-pub(crate) struct OpenSpecArgs {
-    #[command(flatten)]
-    body: BodyArgs,
-    /// The Spec's required Project.
-    #[arg(long, value_name = "PROJECT_ID")]
-    project: String,
-    /// Record that generated this Record. Repeat for multiple generators.
-    #[arg(long = "generated-by", value_name = "ID")]
-    generated_by_ids: Vec<u64>,
-}
-#[derive(Args, Debug)]
-#[command(group(clap::ArgGroup::new("scope").required(true).args(["project", "no_projects"])))]
-pub(crate) struct OpenTaskArgs {
-    #[command(flatten)]
-    body: BodyArgs,
-    /// The standalone Task's one Project, immutable once opened.
-    #[arg(long, value_name = "PROJECT_ID")]
-    project: Option<String>,
-    /// Explicitly select no Project.
-    #[arg(long = "no-projects")]
-    no_projects: bool,
-    /// Record that generated this Record. Repeat for multiple generators.
-    #[arg(long = "generated-by", value_name = "ID")]
-    generated_by_ids: Vec<u64>,
-}
-#[derive(Args, Debug)]
-pub(crate) struct OpenTaskUnderSpecArgs {
-    #[command(flatten)]
-    body: BodyArgs,
-    /// The parent Spec's ID.
-    #[arg(long)]
-    spec: u64,
-    /// Record that generated this Record. Repeat for multiple generators.
-    #[arg(long = "generated-by", value_name = "ID")]
-    generated_by_ids: Vec<u64>,
-}
-#[derive(Args, Debug)]
-pub(crate) struct OpenGrillingUnderWayfinderArgs {
-    #[command(flatten)]
-    body: BodyArgs,
-    /// The parent Wayfinder's ID.
-    #[arg(long)]
-    wayfinder: u64,
-    /// A Project in the Grilling's scope. Omit to inherit the whole Wayfinder scope.
-    #[arg(long = "project", value_name = "PROJECT_ID")]
-    project: Option<Vec<String>>,
-    /// Record that generated this Record. Repeat for multiple generators.
-    #[arg(long = "generated-by", value_name = "ID")]
-    generated_by_ids: Vec<u64>,
-}
-#[derive(Args, Debug)]
-pub(crate) struct OpenTaskUnderWayfinderArgs {
-    #[command(flatten)]
-    body: BodyArgs,
-    /// The parent Wayfinder's ID.
-    #[arg(long)]
-    wayfinder: u64,
-    /// The selected Project; inferred only for a single-Project Wayfinder.
-    #[arg(long, value_name = "PROJECT_ID")]
-    project: Option<String>,
-    /// Record that generated this Record. Repeat for multiple generators.
-    #[arg(long = "generated-by", value_name = "ID")]
-    generated_by_ids: Vec<u64>,
-}
-/// What opens a Record with any number of Projects: a generic Record, a Wayfinder, an Initiative.
-#[derive(Args, Debug)]
-#[command(group(clap::ArgGroup::new("scope").required(true).args(["project", "no_projects"])))]
-pub(crate) struct OpenScopedArgs {
+#[command(group(
+    clap::ArgGroup::new("scope")
+        .required(true)
+        .multiple(true)
+        .args(["project", "no_projects", "under"])
+))]
+pub(crate) struct OpenRecordArgs {
+    /// A type of the Current Scheme Version; see `forge-records scheme show`.
+    #[arg(long = "type", value_name = "TYPE")]
+    record_type: String,
+    /// The parent's id. The new Record is its child through the tree Kind that allows the pair,
+    /// and takes the parent's whole Project Scope unless --project or --no-projects narrows it.
+    #[arg(long, value_name = "ID")]
+    under: Option<u64>,
+    /// A tree Kind of the Current Scheme Version, needed only when more than one allows the pair;
+    /// see `forge-records scheme show`.
+    #[arg(long, value_name = "KIND", requires = "under")]
+    kind: Option<String>,
     #[command(flatten)]
     body: BodyArgs,
     /// A Project in the Record's immutable Project Scope. Repeat for several.
-    #[arg(long = "project", value_name = "PROJECT_ID")]
+    #[arg(
+        long = "project",
+        value_name = "PROJECT_ID",
+        conflicts_with = "no_projects"
+    )]
     project: Vec<String>,
     /// Explicitly select no Projects.
     #[arg(long = "no-projects")]
     no_projects: bool,
-    /// Record that generated this Record. Repeat for multiple generators.
-    #[arg(long = "generated-by", value_name = "ID")]
-    generated_by_ids: Vec<u64>,
+}
+
+impl OpenRecordArgs {
+    /// The Project Scope asked for: none given takes the parent's.
+    fn project_scope(&self) -> Option<Vec<String>> {
+        if self.no_projects {
+            Some(vec![])
+        } else if self.project.is_empty() {
+            None
+        } else {
+            Some(self.project.clone())
+        }
+    }
 }
 
 /// Runs a command that talks to the daemon.
@@ -340,61 +241,8 @@ pub(crate) async fn run(command: Command, caller: &mut Caller<'_>) -> Result<(),
         Command::Project(args) => projects::run(args, caller).await,
         Command::Record { command } => run_record(command, caller).await,
         Command::Ready(args) => ready_records(args, caller).await,
-        Command::Initiative {
-            command: InitiativeCommand::Open(args),
-        } => {
-            let body = args.body.read()?;
-            let record = request_open_initiative(
-                &caller.client()?,
-                &body,
-                args.project,
-                args.generated_by_ids,
-            )
-            .await?;
-            opened(&record, caller)
-        }
-        Command::Spec {
-            command: SpecCommand::Open(args),
-        } => {
-            let body = args.body.read()?;
-            let record = request_open_spec(
-                &caller.client()?,
-                &body,
-                args.project,
-                args.generated_by_ids,
-            )
-            .await?;
-            opened(&record, caller)
-        }
-        Command::Wayfinder {
-            command: WayfinderCommand::Open(args),
-        } => {
-            let body = args.body.read()?;
-            let record = request_open_wayfinder(
-                &caller.client()?,
-                &body,
-                args.project,
-                args.generated_by_ids,
-            )
-            .await?;
-            opened(&record, caller)
-        }
-        Command::Grilling {
-            command: GrillingCommand::Open(args),
-        } => {
-            let body = args.body.read()?;
-            let record = request_open_grilling_under_wayfinder(
-                &caller.client()?,
-                &body,
-                args.wayfinder,
-                args.project,
-                args.generated_by_ids,
-            )
-            .await?;
-            opened(&record, caller)
-        }
-        Command::Task { command } => open_task(command, caller).await,
         Command::Checkout(args) => checkout::run(args, caller).await,
+        Command::Scheme(args) => scheme::run(args, caller).await,
         // Run before, outside this runtime.
         Command::Daemon(_) | Command::Contract(_) => {
             Err(Failure::unknown("this command is not run here."))
@@ -402,46 +250,21 @@ pub(crate) async fn run(command: Command, caller: &mut Caller<'_>) -> Result<(),
     }
 }
 
-async fn open_task(command: TaskCommand, caller: &mut Caller<'_>) -> Result<(), Failure> {
-    let record = match command {
-        TaskCommand::Open(args) => {
-            let body = args.body.read()?;
-            let client = caller.client()?;
-            request_open_task(&client, &body, args.project, args.generated_by_ids).await?
-        }
-        TaskCommand::UnderSpec(args) => {
-            let body = args.body.read()?;
-            request_open_task_under_spec(&caller.client()?, &body, args.spec, args.generated_by_ids)
-                .await?
-        }
-        TaskCommand::UnderWayfinder(args) => {
-            let body = args.body.read()?;
-            request_open_task_under_wayfinder(
-                &caller.client()?,
-                &body,
-                args.wayfinder,
-                args.project,
-                args.generated_by_ids,
-            )
-            .await?
-        }
-    };
-    opened(&record, caller)
-}
-
 async fn run_record(command: RecordCommand, caller: &mut Caller<'_>) -> Result<(), Failure> {
     match command {
         RecordCommand::Finding { command } => notes::run_finding(command, caller).await,
         RecordCommand::Check { command } => notes::run_check(command, caller).await,
         RecordCommand::Open(args) => {
+            let project_scope = args.project_scope();
             let body = args.body.read()?;
-            let record = request_open_record(
-                &caller.client()?,
-                &body,
-                args.project,
-                args.generated_by_ids,
-            )
-            .await?;
+            let request = OpenRecordRequest {
+                project_scope,
+                record_type: args.record_type,
+                parent_id: args.under,
+                kind: args.kind,
+                body,
+            };
+            let record = request_open_record(&caller.client()?, request).await?;
             opened(&record, caller)
         }
         RecordCommand::List(args) => {
@@ -542,9 +365,11 @@ async fn ready_records(args: ReadyRecordsArgs, caller: &mut Caller<'_>) -> Resul
                     } else {
                         format!(" blocked by {:?}", item.blocked_by)
                     },
-                    item.open_parent_spec
-                        .map_or_else(String::new, |spec| format!(
-                            " waiting for Spec {spec} to start"
+                    item.open_draft_parent
+                        .as_ref()
+                        .map_or_else(String::new, |parent| format!(
+                            " waiting for {} {} to start",
+                            parent.record_type, parent.id
                         ))
                 )
             })
@@ -581,7 +406,7 @@ fn opened(
 
 #[cfg(test)]
 mod tests {
-    use super::{Cli, Command, RecordCommand, SpecCommand, TaskCommand, WayfinderCommand};
+    use super::{Cli, Command, RecordCommand};
     use clap::Parser;
 
     /// Where a line of a document sits: in running text, in a `sh` block, or in another block.
@@ -736,7 +561,14 @@ mod tests {
     /// Splits a line into words at whitespace, keeping what single quotes hold as one word.
     /// `None` when a quote is unclosed or a word outside quotes holds a character the shell
     /// would change. A word such as `<id>` is kept, for the caller to judge.
+    ///
+    /// Changed: a command may end by sending its output to one plain file, as `scheme show
+    /// default@1 > board.toml` starts a Scheme file.
     fn plain_words(line: &str) -> Option<Vec<String>> {
+        if let Some((command, file)) = line.rsplit_once(" > ") {
+            let file = plain_words(file)?;
+            return (file.len() == 1).then_some(()).and(plain_words(command));
+        }
         if !line.matches('\'').count().is_multiple_of(2) {
             return None;
         }
@@ -1025,109 +857,106 @@ mod tests {
         assert_eq!(args.id, 42);
     }
 
+    // Changed: the typed open commands are gone; `record open --type` takes a scope or a parent,
+    // and `--kind` only with `--under`.
     #[test]
-    fn typed_open_commands_require_their_valid_scope_or_parent_arguments() {
-        let cli = Cli::try_parse_from([
-            "forge",
-            "spec",
-            "open",
-            "--body",
-            "Spec",
-            "--project",
-            "alpha",
-        ])
-        .unwrap();
-        let Command::Spec {
-            command: SpecCommand::Open(args),
-        } = cli.command
-        else {
-            panic!("expected spec open command");
+    fn record_open_requires_a_type_and_a_scope_or_a_parent() {
+        let open = |extra: &[&str]| {
+            let args = [&["forge", "record", "open", "--body", "Work"][..], extra].concat();
+            Cli::try_parse_from(args).map(|cli| match cli.command {
+                Command::Record {
+                    command: RecordCommand::Open(args),
+                } => args,
+                _ => panic!("expected record open"),
+            })
         };
-        assert_eq!(args.project, "alpha");
-
-        let cli = Cli::try_parse_from([
-            "forge",
+        let args = open(&[
+            "--type",
             "wayfinder",
-            "open",
-            "--body",
-            "Map",
             "--project",
             "alpha",
             "--project",
             "beta",
         ])
         .unwrap();
-        let Command::Wayfinder {
-            command: WayfinderCommand::Open(args),
-        } = cli.command
-        else {
-            panic!("expected wayfinder open command");
-        };
-        assert_eq!(args.project, ["alpha", "beta"]);
+        assert_eq!(args.record_type, "wayfinder");
+        assert_eq!(
+            args.project_scope(),
+            Some(vec!["alpha".into(), "beta".into()])
+        );
+        let args = open(&["--type", "task", "--no-projects"]).unwrap();
+        assert_eq!(args.project_scope(), Some(vec![]));
+        let args = open(&["--type", "task", "--under", "42", "--kind", "child-of"]).unwrap();
+        assert_eq!(
+            (args.under, args.kind.as_deref()),
+            (Some(42), Some("child-of"))
+        );
+        assert_eq!(args.project_scope(), None);
+        let args = open(&["--type", "task", "--under", "42", "--project", "alpha"]).unwrap();
+        assert_eq!(args.project_scope(), Some(vec!["alpha".into()]));
 
-        let cli = Cli::try_parse_from(["forge", "task", "open", "--body", "Task", "--no-projects"])
-            .unwrap();
-        let Command::Task {
-            command: TaskCommand::Open(args),
-        } = cli.command
-        else {
-            panic!("expected task open command");
-        };
-        assert!(args.project.is_none());
-        assert!(
-            Cli::try_parse_from([
+        assert!(open(&["--type", "task"]).is_err());
+        assert!(open(&["--no-projects"]).is_err());
+        assert!(open(&["--type", "task", "--no-projects", "--project", "alpha"]).is_err());
+        assert!(open(&["--type", "task", "--no-projects", "--kind", "child-of"]).is_err());
+        assert!(open(&["--type", "task", "--no-projects", "--generated-by", "1"]).is_err());
+        for removed in [
+            &[
                 "forge",
-                "task",
+                "spec",
                 "open",
                 "--body",
-                "Task",
+                "Spec",
                 "--project",
                 "alpha",
-                "--project",
-                "beta",
-            ])
-            .is_err()
-        );
-
-        let cli = Cli::try_parse_from([
-            "forge",
-            "task",
-            "under-spec",
-            "--body",
-            "Child",
-            "--spec",
-            "42",
-        ])
-        .unwrap();
-        let Command::Task {
-            command: TaskCommand::UnderSpec(args),
-        } = cli.command
-        else {
-            panic!("expected task under-spec command");
-        };
-        assert_eq!(args.spec, 42);
-        assert!(Cli::try_parse_from(["forge", "task", "under-spec", "--body", "Child"]).is_err());
-
-        let cli = Cli::try_parse_from([
-            "forge",
-            "task",
-            "under-wayfinder",
-            "--body",
-            "Child",
-            "--wayfinder",
-            "43",
-            "--project",
-            "alpha",
-        ])
-        .unwrap();
-        let Command::Task {
-            command: TaskCommand::UnderWayfinder(args),
-        } = cli.command
-        else {
-            panic!("expected task under-wayfinder command");
-        };
-        assert_eq!(args.wayfinder, 43);
-        assert_eq!(args.project.as_deref(), Some("alpha"));
+            ][..],
+            &["forge", "task", "open", "--body", "Task", "--no-projects"],
+            &[
+                "forge",
+                "task",
+                "under-spec",
+                "--body",
+                "Child",
+                "--spec",
+                "42",
+            ],
+            &[
+                "forge",
+                "task",
+                "under-wayfinder",
+                "--body",
+                "Child",
+                "--wayfinder",
+                "43",
+            ],
+            &[
+                "forge",
+                "wayfinder",
+                "open",
+                "--body",
+                "Map",
+                "--no-projects",
+            ],
+            &[
+                "forge",
+                "grilling",
+                "open",
+                "--body",
+                "Ask",
+                "--wayfinder",
+                "43",
+            ],
+            &[
+                "forge",
+                "initiative",
+                "open",
+                "--body",
+                "Aim",
+                "--no-projects",
+            ],
+        ] {
+            assert!(Cli::try_parse_from(removed).is_err(), "{removed:?}");
+        }
     }
 
     #[test]
@@ -1155,6 +984,8 @@ mod tests {
         assert_eq!(args.scope.project.as_deref(), Some("alpha"));
         assert_eq!(args.status.as_deref(), Some("in-progress"));
         assert_eq!(args.record_type.as_deref(), Some("spec"));
-        assert!(Cli::try_parse_from(["forge", "record", "list", "--type", "invalid"]).is_err());
+        // Changed: `--type` takes any name, and only the daemon knows which names the Board's
+        // versions declare.
+        assert!(Cli::try_parse_from(["forge", "record", "list", "--type", "epic"]).is_ok());
     }
 }

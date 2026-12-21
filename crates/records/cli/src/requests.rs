@@ -7,56 +7,27 @@ use crate::{
 use forge_records_rpc::{
     AddRecordCommentRequest, DeleteRecordCommentRequest, DoneRecordRequest, EditRecordRequest,
     ListRecordCommentsResponse, ListRecordUpdatesResponse, ListRecordsRequest, ListRecordsResponse,
-    OpenGrillingUnderWayfinderRequest, OpenRecordRequest, OpenSpecRequest, OpenTaskRequest,
-    OpenTaskUnderSpecRequest, OpenTaskUnderWayfinderRequest, OpenWayfinderRequest, RecordApiClient,
-    RecordIdRequest, RecordResponse, RelateRecordRequest, ScopeFilter,
+    OpenRecordRequest, RecordApiClient, RecordIdRequest, RecordResponse, RelateRecordRequest,
+    ScopeFilter,
 };
 
-/// Opens a generic Record through the daemon.
+/// Opens a Record of any type through the daemon.
 ///
 /// # Errors
 ///
 /// Returns an endpoint or daemon validation error.
 pub(crate) async fn request_open_record(
     client: &Client,
-    body: &str,
-    project_scope: Vec<String>,
-    generated_by_ids: Vec<u64>,
+    request: OpenRecordRequest,
 ) -> Result<RecordResponse, Failure> {
-    client
-        .open(OpenRecordRequest {
-            body: body.into(),
-            project_scope,
-            generated_by_ids,
-        })
-        .await
-        .map_err(from_call)
+    client.open(request).await.map_err(from_call)
 }
 #[must_use]
 pub(crate) fn render_record_opened(record: &RecordResponse) -> String {
     format!(
-        "Opened {} {} ({})",
-        record.record_type, record.id, record.status
+        "Opened {} {} ({}, {})",
+        record.record_type, record.id, record.status, record.scheme
     )
-}
-
-/// Opens an Initiative through the daemon.
-/// # Errors
-/// Returns endpoint or validation errors.
-pub(crate) async fn request_open_initiative(
-    client: &Client,
-    body: &str,
-    project_scope: Vec<String>,
-    generated_by_ids: Vec<u64>,
-) -> Result<RecordResponse, Failure> {
-    client
-        .open_initiative(OpenRecordRequest {
-            body: body.into(),
-            project_scope,
-            generated_by_ids,
-        })
-        .await
-        .map_err(from_call)
 }
 
 /// Lists workflow readiness without requiring provider configuration.
@@ -75,136 +46,6 @@ pub(crate) async fn request_ready_records(
             planning,
             include_hitl,
             blocked,
-        })
-        .await
-        .map_err(from_call)
-}
-
-/// Opens a Spec through the daemon.
-///
-/// # Errors
-///
-/// Returns an endpoint or daemon validation error.
-pub(crate) async fn request_open_spec(
-    client: &Client,
-    body: &str,
-    project: String,
-    generated_by_ids: Vec<u64>,
-) -> Result<RecordResponse, Failure> {
-    client
-        .open_spec(OpenSpecRequest {
-            body: body.into(),
-            project,
-            generated_by_ids,
-        })
-        .await
-        .map_err(from_call)
-}
-
-/// Opens a Wayfinder through the daemon.
-///
-/// # Errors
-///
-/// Returns an endpoint or daemon validation error.
-pub(crate) async fn request_open_wayfinder(
-    client: &Client,
-    body: &str,
-    project_scope: Vec<String>,
-    generated_by_ids: Vec<u64>,
-) -> Result<RecordResponse, Failure> {
-    client
-        .open_wayfinder(OpenWayfinderRequest {
-            body: body.into(),
-            project_scope,
-            generated_by_ids,
-        })
-        .await
-        .map_err(from_call)
-}
-
-/// Opens a standalone Task through the daemon.
-///
-/// # Errors
-///
-/// Returns an endpoint or daemon validation error.
-pub(crate) async fn request_open_task(
-    client: &Client,
-    body: &str,
-    project: Option<String>,
-    generated_by_ids: Vec<u64>,
-) -> Result<RecordResponse, Failure> {
-    client
-        .open_task(OpenTaskRequest {
-            body: body.into(),
-            project,
-            generated_by_ids,
-        })
-        .await
-        .map_err(from_call)
-}
-
-/// Opens a Task under a Spec through the daemon.
-///
-/// # Errors
-///
-/// Returns an endpoint or daemon validation error.
-pub(crate) async fn request_open_task_under_spec(
-    client: &Client,
-    body: &str,
-    spec_id: u64,
-    generated_by_ids: Vec<u64>,
-) -> Result<RecordResponse, Failure> {
-    client
-        .open_task_under_spec(OpenTaskUnderSpecRequest {
-            body: body.into(),
-            spec_id,
-            generated_by_ids,
-        })
-        .await
-        .map_err(from_call)
-}
-
-/// Opens a Task under a Wayfinder through the daemon.
-///
-/// # Errors
-///
-/// Returns an endpoint or daemon validation error.
-pub(crate) async fn request_open_task_under_wayfinder(
-    client: &Client,
-    body: &str,
-    wayfinder_id: u64,
-    project: Option<String>,
-    generated_by_ids: Vec<u64>,
-) -> Result<RecordResponse, Failure> {
-    client
-        .open_task_under_wayfinder(OpenTaskUnderWayfinderRequest {
-            body: body.into(),
-            wayfinder_id,
-            project,
-            generated_by_ids,
-        })
-        .await
-        .map_err(from_call)
-}
-
-/// Opens a Grilling under a Wayfinder through the daemon.
-///
-/// # Errors
-///
-/// Returns an endpoint or daemon validation error.
-pub(crate) async fn request_open_grilling_under_wayfinder(
-    client: &Client,
-    body: &str,
-    wayfinder_id: u64,
-    project_scope: Option<Vec<String>>,
-    generated_by_ids: Vec<u64>,
-) -> Result<RecordResponse, Failure> {
-    client
-        .open_grilling_under_wayfinder(OpenGrillingUnderWayfinderRequest {
-            body: body.into(),
-            wayfinder_id,
-            project_scope,
-            generated_by_ids,
         })
         .await
         .map_err(from_call)
@@ -594,8 +435,8 @@ pub(crate) fn render_findings(findings: &[forge_records_rpc::Finding]) -> String
 pub(crate) fn render_record(record: &RecordResponse) -> String {
     use std::fmt::Write as _;
     let mut text = format!(
-        "{} {} ({})\n\n{}",
-        record.record_type, record.id, record.status, record.body
+        "{} {} ({}, {})\n\n{}",
+        record.record_type, record.id, record.status, record.scheme, record.body
     );
     render_completion(record, &mut text);
     for relationship in &record.relationships {
@@ -724,6 +565,12 @@ mod tests {
                 open_findings: None,
                 id: 4,
                 record_type: "generic".into(),
+                scheme: forge_records_rpc::SchemeVersionResponse {
+                    name: "default".into(),
+                    version: 1,
+                },
+                // Changed: every Record's JSON carries its `capabilities`.
+                capabilities: vec!["checks".into(), "findings".into()],
                 body: "body".into(),
                 project_scope: vec![],
                 status: "open".into(),
@@ -732,7 +579,11 @@ mod tests {
                 checkout: None,
             }],
         };
-        assert_eq!(render_record_list(&records), "generic 4 (open)\n\nbody");
+        // Changed: the header names the Record's Scheme Version.
+        assert_eq!(
+            render_record_list(&records),
+            "generic 4 (open, default@1)\n\nbody"
+        );
     }
 
     #[test]
@@ -768,6 +619,12 @@ mod tests {
                 open_findings: None,
                 id: 4,
                 record_type: "generic".into(),
+                scheme: forge_records_rpc::SchemeVersionResponse {
+                    name: "default".into(),
+                    version: 1,
+                },
+                // Changed: every Record's JSON carries its `capabilities`.
+                capabilities: vec!["checks".into(), "findings".into()],
                 body: "body".into(),
                 project_scope: vec![],
                 status: "open".into(),
@@ -775,7 +632,8 @@ mod tests {
                 relationships: vec![],
                 checkout: None,
             }),
-            "Opened generic 4 (open)"
+            // Changed: opening names the Record's Scheme Version.
+            "Opened generic 4 (open, default@1)"
         );
     }
 }

@@ -1,6 +1,6 @@
-//! A Task's Checkout: where its work happens, as a Machine and the canonical path of a folder on
+//! A Record's Checkout: where its work happens, as a Machine and the canonical path of a folder on
 //! it. Records stores and reports it, and never creates, checks or compares what it names.
-use crate::{Record, RecordStatus, RecordType, RegistrationError};
+use crate::{Record, RecordStatus, RegistrationError, scheme::Capability};
 
 /// A Machine and a path on it. Both are opaque: records never interprets or compares them
 /// beyond equality of the whole value.
@@ -12,7 +12,7 @@ pub struct Checkout {
     pub path: String,
 }
 
-/// A wanted change to a Task's Checkout.
+/// A wanted change to a Record's Checkout.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CheckoutChange {
     /// The new Checkout, or none to clear it.
@@ -21,7 +21,7 @@ pub struct CheckoutChange {
     pub replace: bool,
 }
 
-/// A Task after a Checkout change, and whether anything changed.
+/// A Record after a Checkout change, and whether anything changed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CheckoutChanged {
     pub record: Record,
@@ -29,27 +29,19 @@ pub struct CheckoutChanged {
 }
 
 impl CheckoutChange {
-    /// Whether `record` should change, by the rules a Checkout keeps: Tasks only,
+    /// Whether `record` should change, by the rules a Checkout keeps: types with Checkout only,
     /// while Open or In Progress; the same value again changes nothing;
     /// a different value needs `replace`; clearing nothing changes nothing.
     ///
     /// # Errors
-    /// `checkout-not-task`, `record-done` or `checkout-exists`.
+    /// `capability-not-enabled`, `record-done` or `checkout-exists`.
     pub fn applies_to(&self, record: &Record) -> Result<bool, RegistrationError> {
         let id = record.id;
-        if record.record_type != RecordType::Task {
-            return Err(RegistrationError::new(
-                "checkout-not-task",
-                format!(
-                    "Record {id} is a {} Record; only a Task holds a Checkout",
-                    record.record_type.as_str()
-                ),
-            ));
-        }
+        record.require(Capability::Checkout)?;
         if record.status == RecordStatus::Done {
             return Err(RegistrationError::new(
                 "record-done",
-                format!("Task {id} is Done; reopen it to change its Checkout"),
+                format!("Record {id} is Done; reopen it to change its Checkout"),
             ));
         }
         match (&record.checkout, &self.to) {
@@ -57,7 +49,7 @@ impl CheckoutChange {
             (Some(current), Some(_)) if !self.replace => Err(RegistrationError::new(
                 "checkout-exists",
                 format!(
-                    "Task {id} already has the Checkout {} {}; pass --replace to change it",
+                    "Record {id} already has the Checkout {} {}; pass --replace to change it",
                     current.machine, current.path
                 ),
             )),

@@ -24,6 +24,9 @@ pub struct Failure {
     pub word: String,
     /// Why, in words for the caller.
     pub message: String,
+    /// Every Problem of a refused Scheme file, one line each in human output.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<forge_records_rpc::ProblemData>,
     /// What the caller could run next, if anything. Human output only.
     #[serde(skip)]
     pub hint: Option<String>,
@@ -38,6 +41,7 @@ impl Failure {
         Self {
             word: word.into(),
             message: message.into(),
+            problems: Vec::new(),
             hint: None,
             exit_code,
         }
@@ -82,6 +86,13 @@ impl Failure {
 impl fmt::Display for Failure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{}: {}", self.word, self.message)?;
+        for problem in &self.problems {
+            write!(
+                formatter,
+                "\n{} {} {}",
+                problem.word, problem.location, problem.message
+            )?;
+        }
         if let Some(hint) = &self.hint {
             write!(formatter, "\nhint: {hint}")?;
         }
@@ -97,12 +108,19 @@ pub(crate) fn from_call(error: jsonrpsee::core::client::Error) -> Failure {
     use jsonrpsee::core::client::Error;
     match error {
         Error::Call(refusal) => {
-            let word = refusal
-                .data()
-                .and_then(|data| serde_json::from_str::<String>(data.get()).ok());
-            match word {
-                Some(word) => Failure::refused(word, refusal.message()),
-                None => Failure::unknown(format!(
+            // The data is the word, or, for a refused Scheme file, the word and its Problems.
+            let data = refusal.data().map(serde_json::value::RawValue::get);
+            let word = data.and_then(|data| serde_json::from_str::<String>(data).ok());
+            let refused = data.and_then(|data| {
+                serde_json::from_str::<forge_records_rpc::SchemeRefusedData>(data).ok()
+            });
+            match (word, refused) {
+                (Some(word), _) => Failure::refused(word, refusal.message()),
+                (None, Some(refused)) => Failure {
+                    problems: refused.problems,
+                    ..Failure::refused(refused.word, refusal.message())
+                },
+                (None, None) => Failure::unknown(format!(
                     "the daemon could not take the request ({}: {}).",
                     refusal.code(),
                     refusal.message()

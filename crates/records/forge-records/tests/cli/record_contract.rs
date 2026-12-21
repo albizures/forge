@@ -13,27 +13,25 @@ fn forge(args: &[&str]) -> Output {
 
 #[test]
 fn removed_classification_flags_are_rejected_before_contacting_a_daemon() {
-    for command in [
-        vec!["task", "open", "--body", "Research an API", "--no-projects"],
-        vec![
-            "task",
-            "under-spec",
-            "--spec",
-            "1",
-            "--body",
-            "Review a change",
-        ],
-        vec![
-            "task",
-            "under-wayfinder",
-            "--wayfinder",
-            "1",
-            "--body",
-            "Build a prototype",
-        ],
-        vec!["record", "list"],
+    // Changed: the typed opens are gone, and `record open` takes `--kind` as the `tree` Kind of its
+    // link, so only `--task-kind` is refused there.
+    let open = [
+        "record",
+        "open",
+        "--type",
+        "task",
+        "--body",
+        "Research an API",
+    ];
+    for (command, flags) in [
+        (
+            [&open[..], &["--no-projects"]].concat(),
+            &["--task-kind"][..],
+        ),
+        ([&open[..], &["--under", "1"]].concat(), &["--task-kind"]),
+        (vec!["record", "list"], &["--kind", "--task-kind"]),
     ] {
-        for flag in ["--kind", "--task-kind"] {
+        for &flag in flags {
             let mut args = command.clone();
             args.extend([flag, "research"]);
             let output = forge(&args);

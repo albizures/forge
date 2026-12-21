@@ -1,0 +1,60 @@
+# The Built-in Scheme, version 1: the six Record Types and four Relationship Kinds Forge has
+# always had. Boards get the frozen default-1.json beside this file, which a test keeps equal to
+# it. Neither file may change: registered versions are immutable.
+scheme = "default"
+
+[types.generic]
+capabilities = ["checks", "findings"]
+ready = "never"
+
+[types.spec]
+capabilities = ["checks", "findings"]
+projects = "one"
+ready = "planning"
+draft = true
+
+[types.task]
+capabilities = ["checks", "findings", "checkout"]
+projects = "at-most-one"
+
+[types.wayfinder]
+capabilities = ["checks", "findings"]
+ready = "planning"
+
+[types.grilling]
+capabilities = ["checks", "findings"]
+ready = "hitl"
+parent-required = true
+
+[types.initiative]
+capabilities = ["checks", "findings"]
+ready = "planning"
+
+[kinds.child-of]
+behaviour = "tree"
+pairs = [
+  { from = "task", to = "spec" },
+  { from = "task", to = "wayfinder" },
+  { from = "grilling", to = "wayfinder" },
+  { from = "generic", to = "generic", relink = true },
+  { from = "generic", to = "task", relink = true },
+]
+
+[kinds.waits-for]
+behaviour = "prerequisite"
+pairs = [
+  { from = "task", to = "task" },
+  { from = "spec", to = "spec" },
+  { from = "task", to = "grilling", scope = "within" },
+]
+
+[kinds.part-of]
+behaviour = "group"
+pairs = [
+  { from = "spec", to = "initiative" },
+  { from = "wayfinder", to = "initiative" },
+]
+
+[kinds.generated-by]
+behaviour = "origin"
+pairs = [{ from = "*", to = "*" }]
