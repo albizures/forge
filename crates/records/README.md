@@ -303,10 +303,10 @@ forge-records checkout set 44 /home/me/work/factory/forge --machine build-box --
 forge-records checkout clear 44
 ```
 
-- `checkout set <task> [<path>]` takes the current directory when no path is given. The path must
+- `checkout set <record> [<path>]` takes the current directory when no path is given. The path must
   be an existing directory (else `invalid-folder`), and is stored with links resolved.
 - The Machine is this host's short name in lowercase unless `--machine` names another.
-- Setting the Checkout the Task already has changes nothing (`"changed":false`). Another one is
+- Setting the Checkout the Record already has changes nothing (`"changed":false`). Another one is
   refused with `checkout-exists`, unless `--replace` is given.
 - Only an Open or In Progress Record whose type has the Checkout Capability takes a Checkout
   (`capability-not-enabled`, `record-done`); on `default@1` that is the Task. A Done Task keeps its
@@ -316,7 +316,7 @@ forge-records checkout clear 44
 With `--json`, `set` and `clear` answer
 
 ```json
-{"task":44,"checkout":{"machine":"al","path":"/home/me/work/factory/forge"},"changed":true}
+{"record":44,"checkout":{"machine":"al","path":"/home/me/work/factory/forge"},"changed":true}
 ```
 
 where `checkout` is `null` once cleared. The Record's own `checkout` field shows the same pair.
@@ -400,7 +400,8 @@ and reported alone. With `--json` the error carries them as
 With `--json`, `register` and `check` answer `{"name":"default","version":2}`, `list` answers
 `{"versions":[…]}` with `name`, `version`, `registered_at`, `built_in`, `current` and
 `open_records`, and `show` answers with the same fields, the canonical `definition` as JSON, the
-`canonical` Scheme file and the `source`, `null` for a built-in version.
+`canonical` Scheme file, without the header comment printed for people, and the `source`, `null`
+for a built-in version.
 
 ## Output and failures
 
@@ -596,6 +597,13 @@ Protocol 3 comes with it:
 | `unsupported-relationship-kind`, and the pointer from `builds-on`, `depends-on` and `ordering-only-depends-on` to `waits-for` | `unknown-kind`, listing the deciding version's Kinds |
 | `invalid-relationship` from `relate` and `unrelate` | `pair-not-allowed`; `link-at-open-only` for a Task's or Grilling's parent; `scope-mismatch` for a Task waiting for a Grilling outside its Project; `relationship-cycle` for a link to itself |
 | `initiative-already-attached` | `group-already-set` |
+| `invalid-record-type` | `unknown-record-type`, naming the deciding version and its types |
+| `invalid-project-scope` and `missing-project` on open | `project-count` for the wrong number of Projects, `missing-project-scope` for a Record opened without a parent or a scope |
+| `parent-spec-open` from `start` | `parent-draft-open`, for an Open parent of any Draft Type |
+| `checkout-not-task` | `capability-not-enabled`, for any type without Checkout |
+| `ready --json`'s `open_parent_spec`, an id | `open_draft_parent`, an object `{"id":42,"record_type":"spec"}` |
+| `"task"` in the answer of `checkout set` and `checkout clear` | `"record"` |
+| `record list --type` took only the six types | any type some Scheme Version on the board declares, else `unknown-record-type` |
 | a Generic attached to a Task could not be detached, and a Generic child needed its parent's exact Project Scope | it can be detached, and its scope may be any part of its parent's that is not empty when the parent's is not; a Done Record gains no child (`parent-done`) |
 
 ## Stop and remove

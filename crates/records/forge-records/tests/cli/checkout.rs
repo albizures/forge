@@ -73,10 +73,11 @@ fn set_records_the_canonical_path_defaulting_to_the_cwd() {
 
     // The current directory by default.
     let inside = checkouts.caller.clone().in_directory(&folder);
+    // Changed: a Checkout names its Record, whatever its type.
     assert_eq!(
         inside.json(&["checkout", "set", task, "--machine", "laptop"]),
         json!({
-            "task": task.parse::<u64>().unwrap(),
+            "record": task.parse::<u64>().unwrap(),
             "checkout": {"machine": "laptop", "path": folder},
             "changed": true,
         })
@@ -240,13 +241,14 @@ fn the_same_value_is_a_no_op_and_a_different_one_needs_replace() {
             .concat(),
         )
     };
+    // Changed: a Checkout names its Record, whatever its type.
     assert_eq!(
         set(&first, "m", &[]).ok(),
-        format!("Task {task} Checkout m {}\n", first.display())
+        format!("Record {task} Checkout m {}\n", first.display())
     );
     assert_eq!(
         set(&first, "m", &[]).ok(),
-        format!("Task {task} already has Checkout m {}\n", first.display())
+        format!("Record {task} already has Checkout m {}\n", first.display())
     );
     // `--replace` with the same value changes nothing either.
     let again: Value =
@@ -273,7 +275,7 @@ fn the_same_value_is_a_no_op_and_a_different_one_needs_replace() {
 
     assert_eq!(
         checkouts.caller.run(&["checkout", "clear", task]).ok(),
-        format!("Cleared Task {task}'s Checkout\n")
+        format!("Cleared Record {task}'s Checkout\n")
     );
     assert_eq!(checkouts.show(task)["checkout"], Value::Null);
     assert_eq!(
@@ -282,7 +284,7 @@ fn the_same_value_is_a_no_op_and_a_different_one_needs_replace() {
     );
     assert_eq!(
         checkouts.caller.run(&["checkout", "clear", task]).ok(),
-        format!("Task {task} has no Checkout\n")
+        format!("Record {task} has no Checkout\n")
     );
 }
 

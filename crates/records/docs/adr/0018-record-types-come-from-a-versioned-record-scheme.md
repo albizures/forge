@@ -38,7 +38,7 @@ Every Record is pinned to one Scheme Version when it opens and is never re-pinne
 ## Consequences
 
 - Typed commands and typed RPC methods give way to one generic open, `record open --type`. Error words stop naming fixed types and name the deciding Scheme Version instead.
-- Every Board migrates once (`to-schema-3`). Every Record is pinned to `default@1`, and the CHECKs on type, Kind and Task-only Checkout are dropped. The stored `parent-child` Kind becomes `child-of`.
+- Every Board migrates once (`to-schema-3`). Every Record is pinned to `default@1`, and the CHECKs on type, Kind and Task-only Checkout are dropped. The stored `parent-child` Kind becomes `child-of`, and `initiative` becomes `part-of`.
 - Under `default@1`, three rules loosen: a Generic child's scope may be any subset of its parent's, a Generic may open under a Generic or a Task, and a Generic may be detached from a Task. A Done Record never gains a child on any `tree` Kind, which closes a gap under Wayfinders and Generics.
 - Skills that assume `spec` and `task` keep working on every version that still declares those type names. Skills for custom types are the user's to write.
 - Old Scheme Versions accumulate on a Board. That is cheap, and they stay readable through `scheme list` and `scheme show`.

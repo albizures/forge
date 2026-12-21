@@ -12,7 +12,7 @@ pub struct Checkout {
     pub path: String,
 }
 
-/// A wanted change to a Task's Checkout.
+/// A wanted change to a Record's Checkout.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CheckoutChange {
     /// The new Checkout, or none to clear it.
@@ -21,7 +21,7 @@ pub struct CheckoutChange {
     pub replace: bool,
 }
 
-/// A Task after a Checkout change, and whether anything changed.
+/// A Record after a Checkout change, and whether anything changed.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CheckoutChanged {
     pub record: Record,
@@ -41,7 +41,7 @@ impl CheckoutChange {
         if record.status == RecordStatus::Done {
             return Err(RegistrationError::new(
                 "record-done",
-                format!("Task {id} is Done; reopen it to change its Checkout"),
+                format!("Record {id} is Done; reopen it to change its Checkout"),
             ));
         }
         match (&record.checkout, &self.to) {
@@ -49,7 +49,7 @@ impl CheckoutChange {
             (Some(current), Some(_)) if !self.replace => Err(RegistrationError::new(
                 "checkout-exists",
                 format!(
-                    "Task {id} already has the Checkout {} {}; pass --replace to change it",
+                    "Record {id} already has the Checkout {} {}; pass --replace to change it",
                     current.machine, current.path
                 ),
             )),

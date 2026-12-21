@@ -443,11 +443,11 @@ impl RecordRepository for SqliteStore {
 
     fn change_checkout(
         &self,
-        task: u64,
+        id: u64,
         change: &CheckoutChange,
     ) -> Result<CheckoutChanged, RegistrationError> {
         self.immediate_writer(|transaction| {
-            let record = load_record(transaction, &self.schemes, task)?;
+            let record = load_record(transaction, &self.schemes, id)?;
             if !change.applies_to(&record)? {
                 return Ok(CheckoutChanged {
                     record,
@@ -458,19 +458,19 @@ impl RecordRepository for SqliteStore {
             transaction
                 .execute(
                     "UPDATE records SET checkout_machine = ?1, checkout_path = ?2 WHERE id = ?3",
-                    params![machine, path, task.cast_signed()],
+                    params![machine, path, id.cast_signed()],
                 )
                 .map_err(storage_error)?;
             insert_update(
                 transaction,
-                task,
+                id,
                 RecordUpdateKind::Checkout {
                     from: record.checkout,
                     to: change.to.clone(),
                 },
             )?;
             Ok(CheckoutChanged {
-                record: load_record(transaction, &self.schemes, task)?,
+                record: load_record(transaction, &self.schemes, id)?,
                 changed: true,
             })
         })

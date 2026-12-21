@@ -299,7 +299,7 @@ pub enum RecordUpdateKind {
     CommentDeleted {
         comment_id: RecordCommentId,
     },
-    /// A Task's Checkout was set, replaced or cleared: the old and new values, either empty.
+    /// A Record's Checkout was set, replaced or cleared: the old and new values, either empty.
     Checkout {
         from: Option<checkout::Checkout>,
         to: Option<checkout::Checkout>,
@@ -506,7 +506,7 @@ pub trait RecordRepository: ProjectRepository {
         to_id: u64,
         kind: RecordRelationshipKind,
     ) -> Result<Record, RegistrationError>;
-    /// Reads the Task, decides by [`checkout::CheckoutChange::applies_to`], and writes the
+    /// Reads the Record, decides by [`checkout::CheckoutChange::applies_to`], and writes the
     /// change with its `checkout` Update in one transaction.
     ///
     /// # Errors
@@ -514,10 +514,10 @@ pub trait RecordRepository: ProjectRepository {
     /// Returns `record-not-found`, the change's refusals, or a storage failure.
     fn change_checkout(
         &self,
-        task: u64,
+        record: u64,
         change: &checkout::CheckoutChange,
     ) -> Result<checkout::CheckoutChanged, RegistrationError> {
-        let _ = (task, change);
+        let _ = (record, change);
         Err(RegistrationError::new(
             "unsupported",
             "Checkouts are not supported",
@@ -783,7 +783,7 @@ impl Application {
         Ok(projects)
     }
 
-    /// Sets a Task's Checkout, or replaces it with `replace`.
+    /// Sets a Record's Checkout, or replaces it with `replace`.
     ///
     /// # Errors
     ///
@@ -791,13 +791,13 @@ impl Application {
     /// `record-done`, `checkout-exists` or a storage failure.
     pub fn set_checkout(
         &self,
-        task: u64,
+        record: u64,
         to: checkout::Checkout,
         replace: bool,
     ) -> Result<checkout::CheckoutChanged, RegistrationError> {
         checkout::check(&to)?;
         self.records.change_checkout(
-            task,
+            record,
             &checkout::CheckoutChange {
                 to: Some(to),
                 replace,
@@ -805,17 +805,17 @@ impl Application {
         )
     }
 
-    /// Clears a Task's Checkout; clearing none changes nothing.
+    /// Clears a Record's Checkout; clearing none changes nothing.
     ///
     /// # Errors
     ///
     /// Returns `record-not-found`, `capability-not-enabled`, `record-done` or a storage failure.
     pub fn clear_checkout(
         &self,
-        task: u64,
+        record: u64,
     ) -> Result<checkout::CheckoutChanged, RegistrationError> {
         self.records.change_checkout(
-            task,
+            record,
             &checkout::CheckoutChange {
                 to: None,
                 replace: true,

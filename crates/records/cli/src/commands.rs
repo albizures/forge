@@ -53,9 +53,9 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: RecordCommand,
     },
-    /// List workflow-ready work: the Open Tasks that may start, and with flags other Records.
+    /// List workflow-ready work: the Open Records that may start, by their type's Ready Group.
     Ready(ReadyRecordsArgs),
-    /// Record or clear where a Task's work happens: a Machine and a folder on it.
+    /// Record or clear where a Record's work happens: a Machine and a folder on it.
     Checkout(checkout::CheckoutArgs),
     /// Register, check, list and show the Board's Scheme Versions, which declare its Record Types.
     Scheme(scheme::SchemeArgs),
