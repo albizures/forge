@@ -606,6 +606,13 @@ Protocol 3 comes with it:
 | `record list --type` took only the six types | any type some Scheme Version on the board declares, else `unknown-record-type` |
 | a Generic attached to a Task could not be detached, and a Generic child needed its parent's exact Project Scope | it can be detached, and its scope may be any part of its parent's that is not empty when the parent's is not; a Done Record gains no child (`parent-done`) |
 
+### To Project Scope changes in the Update Log
+
+The migration from schema 3 to 4 lets the Update Log hold a Project added to a Record's scope
+(`project-added`) and one removed from it (`project-removed`), each with its `project_id`. No command
+writes these entries yet. It refuses nothing, changes no Record, link or entry, and the protocol stays
+at 3. Going back means restoring the schema-3 backup with the old build: see [Roll back](#roll-back).
+
 ## Stop and remove
 
 ```sh

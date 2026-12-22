@@ -1,5 +1,5 @@
-//! A database of schema 1, which split Records and Projects by Workspace, becomes one board when
-//! the daemon starts.
+//! A database of an older schema is moved to the current one when the daemon starts. Schema 1, which
+//! split Records and Projects by Workspace, becomes one board.
 use crate::support::World;
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -28,20 +28,54 @@ const BOARD: &str = include_str!("migration/board.sql");
 // `initiative` are `child-of` and `part-of`, in links and in the Update Log.
 const SHOWN: &str = include_str!("migration/board.json");
 
+/// Schema 3 as its release made it, frozen.
+const SCHEMA_3: [&str; 5] = [
+    include_str!("../../../store/src/database/migration/schema-3/projects.sql"),
+    include_str!("../../../store/src/database/migration/schema-3/schemes.sql"),
+    include_str!("../../../store/src/database/migration/schema-3/records.sql"),
+    include_str!("../../../store/src/database/migration/schema-3/notes.sql"),
+    include_str!("../../../store/src/database/migration/schema-3/forced_completions.sql"),
+];
+
+/// A board with some of everything that schema 3 could hold.
+const BOARD_3: &str = include_str!("../../../store/src/database/migration/schema-3/board.sql");
+
+/// What the release of schema 3 showed of that board, by command.
+const SHOWN_3: &str = include_str!("migration/board-3.json");
+
+/// The definition of `default@1`, which every board of schema 3 has.
+const DEFAULT_1: &str = include_str!("../../../app/src/scheme/default-1.json");
+
 /// A World with no daemon yet, whose store is of schema 1 and holds `rows`.
 fn world_with(rows: &str) -> World {
+    world_of(1, &SCHEMA_1, rows)
+}
+
+/// A World with no daemon yet, whose store is of schema 3 and holds [`BOARD_3`].
+fn world_of_schema_3() -> World {
+    let rows = format!(
+        "INSERT INTO scheme_versions
+             VALUES ('default', 1, '2026-12-01T00:00:00.000Z', '{DEFAULT_1}', NULL);
+         {BOARD_3}"
+    );
+    world_of(3, &SCHEMA_3, &rows)
+}
+
+fn world_of(schema: u32, tables: &[&str], rows: &str) -> World {
     let world = World::without_daemon();
     DirBuilder::new()
         .mode(0o700)
         .create(world.daemon_directory())
         .unwrap();
     let connection = Connection::open(world.database()).unwrap();
-    for tables in SCHEMA_1 {
+    for tables in tables {
         connection.execute_batch(tables).unwrap();
     }
     connection.execute_batch(rows).unwrap();
     connection
-        .execute_batch("PRAGMA application_id = 0x52434453; PRAGMA user_version = 1;")
+        .execute_batch(&format!(
+            "PRAGMA application_id = 0x52434453; PRAGMA user_version = {schema};"
+        ))
         .unwrap();
     connection.close().unwrap();
     world
@@ -109,6 +143,74 @@ fn everything_on_a_board_of_schema_1_is_kept() {
     world.stop();
     world.start();
     assert_eq!(backups(&world).len(), 1);
+}
+
+#[test]
+fn everything_on_a_board_of_schema_3_is_kept() {
+    let mut world = world_of_schema_3();
+    let old = fs::read(world.database()).unwrap();
+
+    world.start();
+
+    let expected: BTreeMap<String, Value> = serde_json::from_str(SHOWN_3).unwrap();
+    assert_eq!(expected.len(), 6 + 13 * 5);
+    for (command, expected) in &expected {
+        assert_eq!(&shown(&world, command), expected, "{command}");
+    }
+
+    // The old database is kept whole.
+    let [backup] = &backups(&world)[..] else {
+        panic!("{:?}", backups(&world));
+    };
+    let name = backup.file_name().unwrap().to_str().unwrap();
+    assert!(name.starts_with("schema-3-"), "{name}");
+    assert!(
+        contents(&fs::read(backup).unwrap()) == contents(&old),
+        "the backup is another database"
+    );
+}
+
+/// The entries name the Project as history, and don't hold on to it.
+#[test]
+fn a_project_named_only_by_the_update_log_can_be_removed() {
+    let mut world = world_of_schema_3();
+    world.start();
+    // No command writes these entries yet.
+    world.stop();
+    Connection::open(world.database())
+        .unwrap()
+        .execute_batch(
+            "INSERT INTO record_updates (record_id, created_at_millis, kind, project_id) VALUES
+                 (9, 1700000090000, 'project-added', 'unused'),
+                 (9, 1700000091000, 'project-removed', 'unused');",
+        )
+        .unwrap();
+    world.start();
+
+    let newest = || -> Vec<Value> {
+        let updates = shown(&world, "record updates 9");
+        updates["updates"].as_array().unwrap()[..2]
+            .iter()
+            .map(|update| json!([update["kind"], update["project_id"]]))
+            .collect()
+    };
+    let entries = [
+        json!(["project-removed", "unused"]),
+        json!(["project-added", "unused"]),
+    ];
+    assert_eq!(newest(), entries);
+    let printed = world.person().run(&["record", "updates", "9"]).ok();
+    let lines: Vec<&str> = printed.lines().take(2).collect();
+    assert_eq!(
+        lines,
+        [
+            "Update 64 1700000091000 project-removed Project unused",
+            "Update 63 1700000090000 project-added Project unused",
+        ]
+    );
+
+    world.person().run(&["project", "remove", "unused"]).ok();
+    assert_eq!(newest(), entries);
 }
 
 /// A migrated Record names its Scheme Version, and its links read from the dependent side.
@@ -208,8 +310,8 @@ fn slugs_in_several_workspaces_refuse_the_migration_and_are_all_named() {
         .find_map(|line| line.strip_prefix("forge-records: migration-failed: "))
         .unwrap_or_else(|| panic!("{message:?}"));
     let expected = format!(
-        // Changed: the migration now goes on to schema 3.
-        "records.sqlite3 could not be moved from schema 1 to schema 3 (a Slug becomes a Project Id, \
+        // Changed: the migration now goes on to schema 4.
+        "records.sqlite3 could not be moved from schema 1 to schema 4 (a Slug becomes a Project Id, \
          and these Slugs are each in several Workspaces: \
          api in factory with Remote URL \"git@example.test:api.git\" \
          and in personal with Remote URL \"git@example.test:api.git\"; \

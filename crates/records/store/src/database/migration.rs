@@ -4,11 +4,13 @@
 mod tests;
 mod to_schema_2;
 mod to_schema_3;
+mod to_schema_4;
 
 #[cfg(test)]
 pub(super) use to_schema_2::SCHEMA_1;
 pub(super) use to_schema_2::TO_SCHEMA_2;
 pub(super) use to_schema_3::{TO_SCHEMA_3, insert_default_1};
+pub(super) use to_schema_4::TO_SCHEMA_4;
 
 use super::{
     BACKUPS, Location,

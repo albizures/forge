@@ -627,6 +627,22 @@ fn insert_note_update(
     Ok(())
 }
 
+/// A Project Scope change's Update: only the Project's id.
+fn insert_scope_update(
+    connection: &Connection,
+    record_id: u64,
+    kind: &str,
+    project_id: &ProjectId,
+) -> Result<(), RegistrationError> {
+    connection
+        .execute(
+            "INSERT INTO record_updates (record_id, created_at_millis, kind, project_id) VALUES (?1, ?2, ?3, ?4)",
+            params![record_id.cast_signed(), now_millis()?, kind, project_id.as_str()],
+        )
+        .map_err(storage_error)?;
+    Ok(())
+}
+
 #[allow(clippy::needless_pass_by_value)]
 fn insert_update(
     connection: &Connection,
@@ -655,6 +671,12 @@ fn insert_update(
                 let (to_machine, to_path) = checkout_columns(to);
                 connection.execute("INSERT INTO record_updates (record_id, created_at_millis, kind, from_machine, from_path, to_machine, to_path) VALUES (?1, ?2, 'checkout', ?3, ?4, ?5, ?6)", params![record_id.cast_signed(), now_millis()?, from_machine, from_path, to_machine, to_path]).map_err(storage_error)?;
                 return Ok(());
+            }
+            RecordUpdateKind::ProjectAdded { project_id } => {
+                return insert_scope_update(connection, record_id, "project-added", &project_id);
+            }
+            RecordUpdateKind::ProjectRemoved { project_id } => {
+                return insert_scope_update(connection, record_id, "project-removed", &project_id);
             }
             RecordUpdateKind::Created => ("created", None, None, None, None, None),
             RecordUpdateKind::BodyEdited => ("body-edited", None, None, None, None, None),
@@ -716,7 +738,7 @@ fn insert_update(
 }
 
 /// The `record_updates` columns `update_from_row` reads, in its order.
-pub(crate) const UPDATE_COLUMNS: &str = "id, created_at_millis, kind, from_status, to_status, related_record_id, comment_id, relationship_kind, message, previous_resolution, check_id, finding_id, from_machine, from_path, to_machine, to_path";
+pub(crate) const UPDATE_COLUMNS: &str = "id, created_at_millis, kind, from_status, to_status, related_record_id, comment_id, relationship_kind, message, previous_resolution, check_id, finding_id, from_machine, from_path, to_machine, to_path, project_id";
 
 fn update_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RecordUpdate> {
     update_from_row_at(row, 0, 1)
@@ -761,6 +783,12 @@ fn update_from_row_at(
             finding_id: row.get::<_, i64>(created_at_index + 10)?.cast_unsigned(),
         },
         "checkout" => checkout_update(row, created_at_index + 11)?,
+        "project-added" => RecordUpdateKind::ProjectAdded {
+            project_id: projects::row_id(row, created_at_index + 15)?,
+        },
+        "project-removed" => RecordUpdateKind::ProjectRemoved {
+            project_id: projects::row_id(row, created_at_index + 15)?,
+        },
         "created" => RecordUpdateKind::Created,
         "body-edited" => RecordUpdateKind::BodyEdited,
         "status-transition" => RecordUpdateKind::StatusTransition {
@@ -1074,6 +1102,38 @@ mod tests {
             id: id.parse().unwrap(),
             remote_url: None,
         }
+    }
+
+    // No command changes a scope yet, so this writes the entries itself.
+    #[test]
+    fn an_update_log_entry_keeps_the_project_that_joined_or_left_a_scope() {
+        let store = SqliteStore::in_memory().unwrap();
+        let record = store
+            .open_record(&NewRecord {
+                record_type: RecordType::new("wayfinder").unwrap(),
+                body: "Map".into(),
+                project_scope: Some(vec![]),
+                parent: None,
+            })
+            .unwrap();
+        let entries = [
+            RecordUpdateKind::ProjectAdded {
+                project_id: "alpha".parse().unwrap(),
+            },
+            RecordUpdateKind::ProjectRemoved {
+                project_id: "alpha".parse().unwrap(),
+            },
+        ];
+        for entry in &entries {
+            super::insert_update(&store.lock().unwrap(), record.id, entry.clone()).unwrap();
+        }
+
+        let updates = store.list_record_updates(record.id).unwrap();
+
+        let [removed, added, _created] = &updates[..] else {
+            panic!("{updates:?}");
+        };
+        assert_eq!([&added.kind, &removed.kind], [&entries[0], &entries[1]]);
     }
 
     #[test]

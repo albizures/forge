@@ -315,6 +315,9 @@ pub struct RecordUpdateResponse {
     /// A Checkout entry's old and new values.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkout: Option<CheckoutUpdateResponse>,
+    /// The Project a Project Scope entry names, which may be gone since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
 }
 impl From<RecordUpdate> for RecordUpdateResponse {
     fn from(update: RecordUpdate) -> Self {
@@ -332,6 +335,7 @@ impl From<RecordUpdate> for RecordUpdateResponse {
             check_id: None,
             finding_id: None,
             checkout: None,
+            project_id: None,
         };
         (response.check_id, response.finding_id) = note_ids(&update.kind);
         response.checkout = checkout_update(&update.kind);
@@ -384,6 +388,14 @@ impl From<RecordUpdate> for RecordUpdateResponse {
                 "comment-deleted"
             }
             RecordUpdateKind::Checkout { .. } => "checkout",
+            RecordUpdateKind::ProjectAdded { project_id } => {
+                response.project_id = Some(project_id.to_string());
+                "project-added"
+            }
+            RecordUpdateKind::ProjectRemoved { project_id } => {
+                response.project_id = Some(project_id.to_string());
+                "project-removed"
+            }
         };
         response.kind = kind.into();
         response

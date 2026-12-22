@@ -303,6 +303,14 @@ pub enum RecordUpdateKind {
         from: Option<checkout::Checkout>,
         to: Option<checkout::Checkout>,
     },
+    /// A Project joined the Record's scope. The id is history: the Project may be gone since.
+    ProjectAdded {
+        project_id: ProjectId,
+    },
+    /// A Project left the Record's scope. The id is history: the Project may be gone since.
+    ProjectRemoved {
+        project_id: ProjectId,
+    },
 }
 
 /// A domain error which can safely be shown to a user.

@@ -517,6 +517,8 @@ pub(crate) fn render_record_updates(updates: &ListRecordUpdatesResponse) -> Stri
                 format!(" Check {id}")
             } else if let Some(id) = update.finding_id {
                 format!(" Finding {id}")
+            } else if let Some(id) = &update.project_id {
+                format!(" Project {id}")
             } else if let Some(message) = &update.message {
                 format!(
                     " {} -> open: {message}{}",
@@ -604,6 +606,7 @@ mod tests {
                     relationship_kind: None,
                     comment_id: None,
                     checkout: None,
+                    project_id: None,
                 }],
             }),
             "Update 7 42 status-transition open -> in_progress"
