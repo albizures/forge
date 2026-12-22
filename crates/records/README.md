@@ -659,7 +659,12 @@ Protocol 3 comes with it:
 The migration from schema 3 to 4 lets the Update Log hold a Project added to a Record's scope
 (`project-added`) and one removed from it (`project-removed`), each with its `project_id`. Records
 opened before it can change their scope too: see [Change the Project Scope](#change-the-project-scope).
-It refuses nothing, changes no Record, link or entry, and the protocol stays at 3. Going back means restoring the schema-3 backup with the old build: see [Roll back](#roll-back).
+It refuses nothing, and changes no Record, link or entry.
+
+- Restart the daemon before using `record project`. The protocol stays at 3, so nothing reports
+  `version-mismatch`: until the restart, `record project add` and `remove` fail with `unknown`
+  (exit 7, `Method not found`) and change nothing, while the other commands work.
+- Going back means restoring the schema-3 backup with the old build: see [Roll back](#roll-back).
 
 ## Stop and remove
 
@@ -844,7 +849,8 @@ hand: delete any `records.sqlite3.new`, then copy the backup the restore chose, 
   read and change every Record, and a stated author is only a claim.
 - **A Checkout is what the caller said.** Nothing checks that its folder has to do with the Task,
   later that it still exists, or that its Machine is named right.
-- **Records are never deleted.** A Project that a Record names stays registered.
+- **Records are never deleted.** A Project in a Record's Project Scope stays registered; one
+  that only an Update Log names can be removed from the board.
 - **A rollback across a migration loses every change since it. Losing the disk loses them all.**
 - Linux only. forgeup does not run elsewhere, and on other platforms the program reports
   `unsupported`.
