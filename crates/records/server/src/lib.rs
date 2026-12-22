@@ -262,6 +262,16 @@ impl RecordApiServer for Service {
             .map_err(rpc_error)
     }
 
+    async fn project_remove(
+        &self,
+        request: forge_records_rpc::RecordProjectRequest,
+    ) -> RpcResult<forge_records_rpc::ProjectScopeChangedResponse> {
+        self.application
+            .remove_record_project(request.record, &project_id(&request.project)?)
+            .map(Into::into)
+            .map_err(rpc_error)
+    }
+
     async fn updates(&self, request: RecordIdRequest) -> RpcResult<ListRecordUpdatesResponse> {
         self.application
             .list_record_updates(request.id)

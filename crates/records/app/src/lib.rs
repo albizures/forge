@@ -548,6 +548,23 @@ pub trait RecordRepository: ProjectRepository {
             "Project Scope changes are not supported",
         ))
     }
+    /// Reads the Record and those that link to it, decides by [`project_scope::decide_removal`],
+    /// and removes the Project with its `project-removed` Update in one transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns `record-not-found`, the removal's refusals, or a storage failure.
+    fn remove_record_project(
+        &self,
+        record: u64,
+        project: &ProjectId,
+    ) -> Result<project_scope::ProjectScopeChanged, RegistrationError> {
+        let _ = (record, project);
+        Err(RegistrationError::new(
+            "unsupported",
+            "Project Scope changes are not supported",
+        ))
+    }
     /// Lists the Record's updates newest first, using identity to break timestamp ties.
     ///
     /// # Errors

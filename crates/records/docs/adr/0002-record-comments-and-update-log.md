@@ -8,4 +8,4 @@ Forge will keep non-editable, deletable Comments and a Forge-authored Update Log
 - Any Forge client may delete a Comment. The deleted content is not retained; its `comment-deleted` Record Update remains.
 - Record Updates are authored only by Forge and contain a timestamp, type, and minimal type-specific references (such as a related Record or Comment identifier), rather than prior values or full content.
 - Comments and Record Updates have stable numeric identifiers. Identifiers define their order when timestamps tie; list interfaces display newest first.
-- Project Scope remains immutable and therefore has no scope-change Record Updates.
+- Project Scope remains immutable and therefore has no scope-change Record Updates. *Superseded by [ADR-019](0019-project-scope-can-change-until-done.md): a Project Scope can change until its Record is Done, and each change has its Record Update.*

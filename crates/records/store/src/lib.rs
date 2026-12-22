@@ -12,7 +12,7 @@ use forge_records_app::{
     RecordUpdate, RecordUpdateId, RecordUpdateKind, RegistrationError, ScopeFilter,
     checkout::{Checkout, CheckoutChange, CheckoutChanged},
     opening,
-    project_scope::{OutwardLink, ProjectScopeChanged, decide_addition},
+    project_scope::{ProjectScopeChanged, ScopeLink, decide_addition, decide_removal},
     relationships::{self, LinkChange},
     scheme::{Behaviour, SchemeVersionId},
 };
@@ -485,7 +485,7 @@ impl RecordRepository for SqliteStore {
         self.immediate_writer(|transaction| {
             let record = load_record(transaction, &self.schemes, id)?;
             let registered = projects::exists(transaction, project)?;
-            let links = self.outward_links(transaction, &record)?;
+            let links = self.scope_links(transaction, &record, |link| link.from_id == id)?;
             let changed = decide_addition(&record, project, registered, &links)?;
             if !changed {
                 return Ok(ProjectScopeChanged { record, changed });
@@ -501,6 +501,31 @@ impl RecordRepository for SqliteStore {
             Ok(ProjectScopeChanged {
                 record: load_record(transaction, &self.schemes, id)?,
                 changed,
+            })
+        })
+    }
+
+    fn remove_record_project(
+        &self,
+        id: u64,
+        project: &ProjectId,
+    ) -> Result<ProjectScopeChanged, RegistrationError> {
+        self.immediate_writer(|transaction| {
+            let record = load_record(transaction, &self.schemes, id)?;
+            let registered = projects::exists(transaction, project)?;
+            let links = self.scope_links(transaction, &record, |link| link.to_id == id)?;
+            decide_removal(&record, project, registered, &links)?;
+            projects::remove_from_scope(transaction, id, project)?;
+            insert_update(
+                transaction,
+                id,
+                RecordUpdateKind::ProjectRemoved {
+                    project_id: project.clone(),
+                },
+            )?;
+            Ok(ProjectScopeChanged {
+                record: load_record(transaction, &self.schemes, id)?,
+                changed: true,
             })
         })
     }
@@ -551,25 +576,31 @@ impl SqliteStore {
         Ok((from, to, behaviour))
     }
 
-    /// The links `record` is the dependent side of, each with the Record at its other side and the
+    /// The links of `record` that `wanted` picks, each with the Record at its other side and the
     /// Scheme Version that decides it.
-    fn outward_links(
+    fn scope_links(
         &self,
         connection: &Connection,
         record: &Record,
-    ) -> Result<Vec<OutwardLink>, RegistrationError> {
+        wanted: impl Fn(&RecordRelationship) -> bool,
+    ) -> Result<Vec<ScopeLink>, RegistrationError> {
         record
             .relationships
             .iter()
-            .filter(|link| link.from_id == record.id)
+            .filter(|link| wanted(link))
             .map(|link| {
-                let to = load_record(connection, &self.schemes, link.to_id)?;
+                let other_id = if link.from_id == record.id {
+                    link.to_id
+                } else {
+                    link.from_id
+                };
+                let other = load_record(connection, &self.schemes, other_id)?;
                 let version = self
                     .schemes
-                    .version(connection, relationships::deciding_version(record, &to))?;
-                Ok(OutwardLink {
+                    .version(connection, relationships::deciding_version(record, &other))?;
+                Ok(ScopeLink {
                     link: link.clone(),
-                    to,
+                    other,
                     version,
                 })
             })

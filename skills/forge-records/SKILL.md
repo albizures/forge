@@ -80,6 +80,14 @@ forge-records record project add 43 life-engine
 
 It changes only that Record. `scope-mismatch` names the parent or prerequisite that lacks the Project: add it there first. `project-count` and `record-projectless` mean the Record can't take it: open another Record.
 
+Undo a mistaken addition with `remove`:
+
+```sh
+forge-records record project remove 43 life-engine
+```
+
+Here `scope-mismatch` names a child or waiting Record that has the Project: while it does, even Done, the Project stays. `last-project` means a Record keeps at least one. To correct a Done Record, reopen it, change its scope and finish it again.
+
 ## Register a Project
 
 You may register a Project whose id the user confirmed. An id that forge-workspaces already links is confirmed.
@@ -238,7 +246,7 @@ A failure prints `forge-records: <word>: <message>` on standard error, maybe wit
 
 Ask the Operator, naming the command, rather than running any of these:
 
-- removing a Project, `forge-records project remove <project-id>`, or changing its Remote URL, `forge-records project edit <project-id> --remote-url <url>` or `--clear-remote-url`;
+- removing a Project from the board, `forge-records project remove <project-id>`, or changing its Remote URL, `forge-records project edit <project-id> --remote-url <url>` or `--clear-remote-url`;
 - the worktree actions the `forge-workspaces` skill leaves to them: Setup Hook edits, forced removal and `recover`;
 - starting, stopping and upgrading either daemon, through forgeup.
 

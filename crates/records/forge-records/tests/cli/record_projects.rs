@@ -1,5 +1,5 @@
-//! Changing a Record's Project Scope after it opens: `record project add`, what it answers, whom it
-//! leaves alone, and every refusal.
+//! Changing a Record's Project Scope after it opens: `record project add` and `remove`, what they
+//! answer, whom they leave alone, and every refusal.
 use crate::support::{Board, Ran};
 use serde_json::{Value, json};
 
@@ -21,12 +21,28 @@ impl Board {
         self.json(&["record", "project", "add", record, project])
     }
 
+    #[track_caller]
+    fn remove_project(&self, record: &str, project: &str) -> Value {
+        self.json(&["record", "project", "remove", record, project])
+    }
+
     /// Refuses the addition with `word`, having changed and logged nothing. Returns the message.
     #[track_caller]
     fn refuses_project(&self, record: &str, project: &str, word: &str) -> String {
+        self.refuses_change("add", record, project, word)
+    }
+
+    /// Refuses the removal with `word`, having changed and logged nothing. Returns the message.
+    #[track_caller]
+    fn refuses_removal(&self, record: &str, project: &str, word: &str) -> String {
+        self.refuses_change("remove", record, project, word)
+    }
+
+    #[track_caller]
+    fn refuses_change(&self, verb: &str, record: &str, project: &str, word: &str) -> String {
         let before = (self.show(record), self.updates(record));
-        let add = ["record", "project", "add", record, project];
-        let message = Ran::from(self.forge(&add)).refused_json(1, word);
+        let change = ["record", "project", verb, record, project];
+        let message = Ran::from(self.forge(&change)).refused_json(1, word);
         assert_eq!((self.show(record), self.updates(record)), before);
         message
     }
@@ -326,5 +342,253 @@ fn a_link_between_scheme_versions_keeps_to_the_rule_of_the_later_one() {
     assert!(message.contains(&format!("job {first_on_3}")), "{message}");
     board.relate(&on_3, &on_4);
     board.add_project(&on_3, "web");
+    board.stop();
+}
+
+const BOTH: [&str; 4] = ["--project", "api", "--project", "web"];
+
+#[test]
+fn a_project_added_by_mistake_leaves_the_record_and_then_the_board() {
+    let board = Board::of_two_projects();
+    let map = board.open_work("wayfinder", &["--project", "api"]);
+    board.start(&map);
+    board.add_project(&map, "web");
+    let unregister = ["project", "remove", "web"];
+    Ran::from(board.forge(&unregister)).refused_json(1, "project-in-use");
+
+    assert_eq!(
+        board.remove_project(&map, "web"),
+        json!({"record": id(&map), "project_scope": ["api"], "changed": true})
+    );
+
+    board.has_scope(&map, &["api"]);
+    let listed = |command: &[&str]| {
+        let answer = board.json(&[command, &["--project", "web"]].concat());
+        answer["records"].as_array().unwrap().len()
+    };
+    assert_eq!(listed(&["record", "list"]), 0);
+    let updates = board.updates(&map);
+    assert_eq!(
+        [&updates[0]["kind"], &updates[0]["project_id"]],
+        ["project-removed", "web"]
+    );
+    board.json(&unregister);
+    // The log keeps the id of a Project the board no longer has.
+    assert_eq!(board.updates(&map), updates);
+    let printed = Ran::from(board.human(&["record", "updates", &map])).ok();
+    let newest = printed.lines().next().unwrap();
+    assert!(
+        newest.ends_with(" project-removed Project web"),
+        "{printed}"
+    );
+    board.stop();
+}
+
+#[test]
+fn a_removal_says_what_the_record_still_concerns() {
+    let board = Board::of_two_projects();
+    let map = board.open_work("wayfinder", &BOTH);
+    let remove = ["record", "project", "remove", &map, "api"];
+    assert_eq!(
+        Ran::from(board.human(&remove)).ok(),
+        format!("Removed api from Record {map}; its Projects are web\n")
+    );
+    // Unlike an addition, a repeat is refused: the Record no longer has it.
+    board.refuses_removal(&map, "api", "project-not-in-scope");
+    board.stop();
+}
+
+#[test]
+fn a_project_stays_while_a_child_has_it() {
+    let board = Board::of_two_projects();
+    let map = board.open_work("wayfinder", &BOTH);
+    let grilling = board.open_work("grilling", &["--under", &map]);
+    let message = board.refuses_removal(&map, "web", "scope-mismatch");
+    assert!(
+        message.starts_with(&format!("grilling {grilling} has web")),
+        "{message}"
+    );
+    board.remove_project(&grilling, "web");
+    board.remove_project(&map, "web");
+
+    // A Done child counts too: the map shows every Project its work involved.
+    board.add_project(&map, "web");
+    let task = board.open_work("task", &["--under", &map, "--project", "web"]);
+    board.json(&["record", "done", &task, "--message", "Done"]);
+    let message = board.refuses_removal(&map, "web", "scope-mismatch");
+    assert!(
+        message.starts_with(&format!("task {task} has web")),
+        "{message}"
+    );
+    // Each child holds only its own Projects there.
+    let message = board.refuses_removal(&map, "api", "scope-mismatch");
+    assert!(
+        message.starts_with(&format!("grilling {grilling} has api")),
+        "{message}"
+    );
+    board.stop();
+}
+
+#[test]
+fn a_project_stays_while_a_record_waiting_within_it_has_it() {
+    let board = Board::of_two_projects();
+    board.register(JOBS);
+    let job = || board.open_work("job", &BOTH);
+    let (first, waiting, source) = (job(), job(), job());
+    board.relate(&waiting, &first);
+    board.json(&[
+        "record", "relate", &waiting, "--kind", "about", "--to", &source,
+    ]);
+    // Provenance asks nothing of the Projects.
+    board.remove_project(&source, "web");
+
+    let held = |status: &str| {
+        let message = board.refuses_removal(&first, "web", "scope-mismatch");
+        assert!(
+            message.starts_with(&format!("job {waiting} has web")),
+            "{status}: {message}"
+        );
+    };
+    held("open");
+    board.json(&["record", "done", &waiting, "--message", "Skipped"]);
+    held("done");
+
+    board.json(&["record", "reopen", &waiting, "--message", "Only api"]);
+    board.remove_project(&waiting, "web");
+    board.has_scope(&first, &["api", "web"]);
+    board.remove_project(&first, "web");
+    board.stop();
+}
+
+/// As when they were linked, the later of the two Records' versions decides.
+#[test]
+fn a_waiting_record_on_another_scheme_version_holds_a_project_by_the_later_one() {
+    let board = Board::of_two_projects();
+    let job = || board.open_work("job", &BOTH);
+    let anywhere = JOBS.replace(r#", scope = "within""#, "");
+    board.register(&anywhere);
+    let on_2 = job();
+    board.register(JOBS);
+    let (waiting_on_3, first_on_3) = (job(), job());
+    board.register(&anywhere);
+    let on_4 = job();
+
+    // Version 2 alone would let it go, and version 3 alone would keep it.
+    board.relate(&waiting_on_3, &on_2);
+    let message = board.refuses_removal(&on_2, "web", "scope-mismatch");
+    assert!(
+        message.contains(&format!("job {waiting_on_3}")),
+        "{message}"
+    );
+    board.relate(&on_4, &first_on_3);
+    board.remove_project(&first_on_3, "web");
+    board.stop();
+}
+
+#[test]
+fn every_type_of_several_projects_loses_one_but_never_the_last() {
+    let board = Board::of_two_projects();
+    let old = board.open_work("wayfinder", &BOTH);
+    for record_type in ["initiative", "generic"] {
+        let record = board.open_work(record_type, &BOTH);
+        board.remove_project(&record, "api");
+        board.has_scope(&record, &["web"]);
+    }
+    let task = board.task("Work");
+    let message = board.refuses_removal(&task, "api", "last-project");
+    assert!(message.contains(&format!("Record {task}")), "{message}");
+    // Belonging to an Initiative doesn't tie its Projects to the member's.
+    let initiative = board.open_work("initiative", &BOTH);
+    board.json(&[
+        "record",
+        "relate",
+        &old,
+        "--kind",
+        "part-of",
+        "--to",
+        &initiative,
+    ]);
+    board.remove_project(&initiative, "web");
+
+    // A Record pinned to a version that is no longer current, and one of a type of the board's own.
+    board.register(JOBS);
+    for record in [old, board.open_work("job", &BOTH)] {
+        board.remove_project(&record, "web");
+        board.refuses_removal(&record, "api", "last-project");
+    }
+    board.stop();
+}
+
+#[test]
+fn a_removal_of_what_is_not_there_is_refused() {
+    let board = Board::of_two_projects();
+    let map = board.open_work("wayfinder", &["--project", "api"]);
+    let bare = board.open_work("wayfinder", &["--no-projects"]);
+
+    let remove = ["record", "project", "remove", "99", "web"];
+    let message = Ran::from(board.forge(&remove)).refused_json(1, "record-not-found");
+    assert!(message.contains("99"), "{message}");
+    let message = board.refuses_removal(&map, "wbe", "project-not-found");
+    assert!(message.contains("wbe"), "{message}");
+    let message = board.refuses_removal(&map, "factory/web", "invalid-id");
+    assert!(message.contains("factory/web"), "{message}");
+    for record in [&map, &bare] {
+        let message = board.refuses_removal(record, "web", "project-not-in-scope");
+        assert!(
+            message.contains(&format!("Record {record}")) && message.contains("web"),
+            "{message}"
+        );
+    }
+    board.stop();
+}
+
+#[test]
+fn a_done_record_is_reopened_to_lose_a_project_and_finished_again() {
+    let board = Board::of_two_projects();
+    let map = board.open_work("wayfinder", &BOTH);
+    board.json(&["record", "done", &map, "--message", "Finished"]);
+    let message = board.refuses_removal(&map, "web", "record-done");
+    assert!(message.contains("reopen"), "{message}");
+    let remove = ["record", "project", "remove", &map, "web"];
+    let said = Ran::from(board.human(&remove)).refused(1, "record-done");
+    assert!(
+        said.contains(&format!("hint: forge-records record reopen {map}")),
+        "{said}"
+    );
+
+    board.json(&["record", "reopen", &map, "--message", "It never needed web"]);
+    board.remove_project(&map, "web");
+    board.json(&["record", "done", &map, "--message", "Finished"]);
+    let shown = board.show(&map);
+    assert_eq!(shown["status"], "done");
+    assert_eq!(shown["project_scope"], json!(["api"]));
+    board.stop();
+}
+
+/// Of two callers who each remove one of the last two Projects, one finds it is the last.
+#[test]
+fn simultaneous_removals_never_empty_a_scope() {
+    let board = Board::of_two_projects();
+    let map = board.open_work("wayfinder", &BOTH);
+    let ran: Vec<_> = std::thread::scope(|threads| {
+        let removing = ["api", "web"].map(|project| {
+            let (board, map) = (&board, &map);
+            threads.spawn(move || {
+                Ran::from(board.forge(&["record", "project", "remove", map, project]))
+            })
+        });
+        removing
+            .into_iter()
+            .map(|one| one.join().unwrap())
+            .collect()
+    });
+    let (removed, refused): (Vec<_>, Vec<_>) = ran.into_iter().partition(|one| one.code == 0);
+    assert_eq!((removed.len(), refused.len()), (1, 1));
+    for one in refused {
+        one.refused_json(1, "last-project");
+    }
+    let scope = board.show(&map)["project_scope"].clone();
+    assert_eq!(scope.as_array().unwrap().len(), 1);
+    assert_eq!(board.updates(&map).len(), 2);
     board.stop();
 }

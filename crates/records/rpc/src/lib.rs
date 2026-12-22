@@ -77,6 +77,12 @@ pub trait RecordApi {
         &self,
         request: RecordProjectRequest,
     ) -> RpcResult<ProjectScopeChangedResponse>;
+    /// Removes a Project from a Record's Project Scope; the answer always says `changed: true`.
+    #[method(name = "projectRemove")]
+    async fn project_remove(
+        &self,
+        request: RecordProjectRequest,
+    ) -> RpcResult<ProjectScopeChangedResponse>;
     #[method(name = "updates")]
     async fn updates(&self, request: RecordIdRequest) -> RpcResult<ListRecordUpdatesResponse>;
     #[method(name = "comment")]

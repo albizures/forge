@@ -171,48 +171,14 @@ fn everything_on_a_board_of_schema_3_is_kept() {
 }
 
 /// Records opened before scopes could change can change theirs too, whatever their Scheme Version.
+/// Their logs name the Project as history, and don't hold on to it.
 #[test]
-fn a_record_from_a_board_of_schema_3_can_gain_a_project() {
+fn a_record_from_a_board_of_schema_3_can_gain_and_lose_a_project() {
     let mut world = world_of_schema_3();
     world.start();
-    for (record, version) in [(4, 1), (9, 2)] {
-        let before = shown(&world, &format!("record show {record}"));
-        assert_eq!(before["scheme"]["version"], version);
-        assert_eq!(before["project_scope"], json!(["api", "web"]));
-
-        let added = shown(&world, &format!("record project add {record} unused"));
-
-        let scope = json!(["api", "unused", "web"]);
-        assert_eq!(
-            added,
-            json!({"record": record, "project_scope": scope, "changed": true})
-        );
-        let after = shown(&world, &format!("record show {record}"));
-        assert_eq!(after["project_scope"], scope);
+    let records = [(4, 1), (9, 2)];
+    let newest = |record: u64| -> Vec<Value> {
         let updates = shown(&world, &format!("record updates {record}"));
-        assert_eq!(updates["updates"][0]["kind"], "project-added");
-    }
-}
-
-/// The entries name the Project as history, and don't hold on to it.
-#[test]
-fn a_project_named_only_by_the_update_log_can_be_removed() {
-    let mut world = world_of_schema_3();
-    world.start();
-    // Written here, since a Project that a command added is still in the Record's scope.
-    world.stop();
-    Connection::open(world.database())
-        .unwrap()
-        .execute_batch(
-            "INSERT INTO record_updates (record_id, created_at_millis, kind, project_id) VALUES
-                 (9, 1700000090000, 'project-added', 'unused'),
-                 (9, 1700000091000, 'project-removed', 'unused');",
-        )
-        .unwrap();
-    world.start();
-
-    let newest = || -> Vec<Value> {
-        let updates = shown(&world, "record updates 9");
         updates["updates"].as_array().unwrap()[..2]
             .iter()
             .map(|update| json!([update["kind"], update["project_id"]]))
@@ -222,19 +188,30 @@ fn a_project_named_only_by_the_update_log_can_be_removed() {
         json!(["project-removed", "unused"]),
         json!(["project-added", "unused"]),
     ];
-    assert_eq!(newest(), entries);
-    let printed = world.person().run(&["record", "updates", "9"]).ok();
-    let lines: Vec<&str> = printed.lines().take(2).collect();
-    assert_eq!(
-        lines,
-        [
-            "Update 64 1700000091000 project-removed Project unused",
-            "Update 63 1700000090000 project-added Project unused",
-        ]
-    );
+    for (record, version) in records {
+        let before = shown(&world, &format!("record show {record}"));
+        assert_eq!(before["scheme"]["version"], version);
+        assert_eq!(before["project_scope"], json!(["api", "web"]));
+
+        for (verb, scope) in [
+            ("add", json!(["api", "unused", "web"])),
+            ("remove", json!(["api", "web"])),
+        ] {
+            let changed = shown(&world, &format!("record project {verb} {record} unused"));
+            assert_eq!(
+                changed,
+                json!({"record": record, "project_scope": scope, "changed": true})
+            );
+            let after = shown(&world, &format!("record show {record}"));
+            assert_eq!(after["project_scope"], scope);
+        }
+        assert_eq!(newest(record), entries);
+    }
 
     world.person().run(&["project", "remove", "unused"]).ok();
-    assert_eq!(newest(), entries);
+    for (record, _) in records {
+        assert_eq!(newest(record), entries);
+    }
 }
 
 /// A migrated Record names its Scheme Version, and its links read from the dependent side.

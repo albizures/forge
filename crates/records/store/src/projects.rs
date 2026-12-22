@@ -57,6 +57,21 @@ pub(super) fn add_to_scope(
     Ok(())
 }
 
+/// Takes a Project out of a Record's Project Scope.
+pub(super) fn remove_from_scope(
+    connection: &Connection,
+    record: u64,
+    project: &ProjectId,
+) -> Result<(), RegistrationError> {
+    connection
+        .execute(
+            "DELETE FROM record_projects WHERE record_id = ?1 AND project_id = ?2",
+            params![record.cast_signed(), project.as_str()],
+        )
+        .map_err(storage_error)?;
+    Ok(())
+}
+
 /// The Project Ids in a Record's Project Scope, in order.
 pub(super) fn scope(
     connection: &Connection,

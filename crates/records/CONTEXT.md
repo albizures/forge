@@ -86,7 +86,7 @@ A planning-map Record Type of the Built-in Scheme with zero or more Projects in 
 _Avoid_: plan, container
 
 **Grilling**:
-A human-in-the-loop decision Record Type of the Built-in Scheme that is a leaf child of one Wayfinder; it is Parent Required. Its immutable Project Scope selects one or more Projects from a Project-scoped parent, or remains empty under a Projectless Wayfinder. Its Ready Group is human-in-the-loop, so `ready` lists it only when a caller asks for that work.
+A human-in-the-loop decision Record Type of the Built-in Scheme that is a leaf child of one Wayfinder; it is Parent Required. Its Project Scope selects one or more Projects from a Project-scoped parent, or remains empty under a Projectless Wayfinder. Its Ready Group is human-in-the-loop, so `ready` lists it only when a caller asks for that work.
 _Avoid_: question, approval
 
 **Comment**:
@@ -98,7 +98,7 @@ An opaque stable numeric identity that uniquely references a Comment across Forg
 _Avoid_: comment number
 
 **Record Update**:
-A Forge-authored entry recorded atomically with one successful change to a Record, including Record opening, Body edits, lifecycle transitions including reopening, Relationship changes, Comment additions or deletions, Checkout changes, and Check and Finding writes. It has a timestamp, a type, and only the type-specific references needed to identify the changed entity.
+A Forge-authored entry recorded atomically with one successful change to a Record, including Record opening, Body edits, lifecycle transitions including reopening, Relationship changes, Project Scope changes, Comment additions or deletions, Checkout changes, and Check and Finding writes. It has a timestamp, a type, and only the type-specific references needed to identify the changed entity.
 _Avoid_: event, activity
 
 **Record Update Identifier**:
@@ -154,7 +154,7 @@ A Record that represents work forming part of a Parent Record’s work and may i
 _Avoid_: subtask
 
 **Project Scope**:
-The distinct zero or more Projects to which a Record’s work relates, explicitly selected and fixed when the Record is opened. An empty Project Scope identifies work outside any Project context; a non-empty scope tells agents which Projects may supply relevant context or receive changes. A Child Record's scope is a subset of its parent's, and its type's Project Count limits how many Projects it holds.
+The distinct zero or more Projects to which a Record’s work relates, explicitly selected when the Record is opened. Until the Record is Done, Projects may be added or removed, but a Projectless Record stays Projectless and a scope never becomes empty. An empty Project Scope identifies work outside any Project context; a non-empty scope tells agents which Projects may supply relevant context or receive changes. A Child Record's scope is always a subset of its parent's, and its type's Project Count limits how many Projects it holds.
 _Avoid_: project ownership, project assignment
 
 ### Record Schemes

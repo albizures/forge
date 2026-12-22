@@ -3,9 +3,10 @@
 For the Operator: the person who runs forge-records on a machine, and for whoever writes the agents'
 instructions for it. Terms are in its [glossary](CONTEXT.md); why it is one local daemon behind an
 owner-only socket is in [ADR-0015](docs/adr/0015-one-local-daemon-over-an-owner-only-unix-socket.md),
-why a Profile has one board is in [ADR-0017](docs/adr/0017-one-board-per-profile.md), and why
-Projects have no folders is in
-[ADR-0016](docs/adr/0016-workspaces-are-ids-and-projects-have-no-folders.md).
+why a Profile has one board is in [ADR-0017](docs/adr/0017-one-board-per-profile.md), why Projects
+have no folders is in [ADR-0016](docs/adr/0016-workspaces-are-ids-and-projects-have-no-folders.md),
+and why a Project Scope can change is in
+[ADR-0019](docs/adr/0019-project-scope-can-change-until-done.md).
 
 forge-records tracks work from planning to completion, on one board per Profile. The board holds
 Records: Specs, Tasks, Wayfinders, Grillings, Initiatives and generic Records, with their
@@ -99,7 +100,7 @@ forge-records project remove life-engine
 - The Remote URL is a label for the repository, stored as typed. Records never checks it against
   git, and two Projects may share one.
 - `project remove` is refused with `project-in-use` while any Record has the Project in its Project
-  Scope.
+  Scope. [`record project remove`](#change-the-project-scope) takes it out of one.
 
 With `--json`, `project add` answers with the Project and `added` (`false` on a repeat),
 `project edit` with the Project alone, `project list` with `{"projects":[…]}`, and `project remove`
@@ -112,8 +113,8 @@ with `{"project":"life-engine","removed":true}`:
 ## Records
 
 A Record has a numeric id, a nonblank Markdown Body, a Record Type that never changes, and a Project
-Scope that [can gain Projects](#change-the-project-scope). It is Open, In Progress or Done. Its id is
-enough to find it, from any folder.
+Scope that [can change until it is Done](#change-the-project-scope). It is Open, In Progress or Done.
+Its id is enough to find it, from any folder.
 
 ### Open work
 
@@ -195,31 +196,44 @@ forge-records record updates 44
 
 ### Change the Project Scope
 
-When work turns out to concern another Project, add it to the Record:
+When work turns out to concern another Project, add it to the Record. Remove one that was added by
+mistake:
 
 ```sh
 forge-records record project add 43 billing
 forge-records record open --type task --body 'Bill for it' --under 43 --project billing
+forge-records record project remove 43 life-engine
 ```
 
 - `record project add <id> <project>` adds one registered Project to an Open or In Progress Record of
-  any type. The top-level `project add` registers a Project on the board, and is another command.
+  any type. `record project remove <id> <project>` removes one, to undo a mistaken addition. The
+  top-level `project add` and `project remove` are other commands: they register a Project on the
+  board and remove it from there.
 - Only that Record changes. Its children keep their scopes, and new ones take the grown scope unless
   `--project` narrows it.
 - Adding a Project the Record already holds changes nothing (`"changed":false`), so a resend is safe.
-- The first of these rules that applies refuses it: a Done Record takes no change, even one that
+  A removal that succeeds always changed something: a repeat is refused, since it can't be told from
+  a typo.
+- The first of these rules that applies refuses an addition: a Done Record takes no change, even one that
   would do nothing (`record-done`); the Project must be registered (`project-not-found`); a
   Projectless Record stays Projectless (`record-projectless`); the type's Project Count limits how
   many it holds (`project-count`); and the Record's parent, and each Record it waits for through a
   `scope = "within"` pair, must hold the Project already, whatever their status (`scope-mismatch`,
   which names the Record that lacks it). Add the Project there first.
-- Each addition is a `project-added` entry in the Update Log, with its `project_id`. A refused or
-  repeated one writes none. Over RPC, `record_projectAdd` takes `record` and `project`.
+- The first of these rules that applies refuses a removal: a Done Record takes no change
+  (`record-done`); the Project must be registered (`project-not-found`) and in the Record's scope
+  (`project-not-in-scope`); the last Project stays (`last-project`); and no child, and no Record
+  waiting for this one through a `scope = "within"` pair, may hold the Project, not even a Done one
+  (`scope-mismatch`, which names the Record that holds it).
+- To correct a Done Record, reopen it, change its scope and finish it again.
+- Each addition is a `project-added` entry in the Update Log and each removal a `project-removed`
+  one, with its `project_id`. A refused or repeated change writes none. Over RPC, `record_projectAdd`
+  and `record_projectRemove` take `record` and `project`.
 
-With `--json` it answers with the Record's id and its resulting Project Scope:
+With `--json` both answer with the Record's id, its resulting Project Scope and whether it changed:
 
 ```json
-{"record":43,"project_scope":["billing","forge","life-engine"],"changed":true}
+{"record":43,"project_scope":["billing","forge"],"changed":true}
 ```
 
 ### Relationships
@@ -466,7 +480,7 @@ The failure words are stable, and skills may test for them:
 | `project-count` | 1 | the Project Scope has the wrong number of Projects for its type's Project Count, such as a Task under a Wayfinder of several Projects that names none |
 | `duplicate-project` | 1 | a Project named twice in one Project Scope |
 | `missing-project-scope` | 1 | `record.open` over RPC without a parent or a Project Scope |
-| `scope-mismatch` | 1 | the Project Scope is not part of the parent's, or is empty under a parent with Projects; or, for a `scope = "within"` prerequisite pair, the waiting Record's is not part of the prerequisite's; or `record project add` of a Project that such a parent or prerequisite lacks |
+| `scope-mismatch` | 1 | the Project Scope is not part of the parent's, or is empty under a parent with Projects; or, for a `scope = "within"` prerequisite pair, the waiting Record's is not part of the prerequisite's; or `record project add` of a Project that such a parent or prerequisite lacks, or `record project remove` of one that a child or such a waiting Record holds |
 | `parent-required` | 1 | opening a Parent Required type without a parent |
 | `unknown-kind` | 1 | the deciding Scheme Version declares no such Kind; the message lists its Kinds |
 | `pair-not-allowed` | 1 | the Kind does not allow this pair of Record Types on the deciding Scheme Version, or, at open, no `tree` Kind does or `--kind` names no `tree` Kind |
@@ -499,6 +513,8 @@ The failure words are stable, and skills may test for them:
 | `capability-not-enabled` | 1 | a Check, a Finding or a Checkout on a Record whose type has no such Capability in its Scheme Version |
 | `record-done` | 1 | a Checkout or Project Scope change on a Done Record |
 | `record-projectless` | 1 | `record project add` to a Projectless Record |
+| `project-not-in-scope` | 1 | `record project remove` of a Project the Record doesn't hold |
+| `last-project` | 1 | `record project remove` of the Record's only Project |
 | `checkout-exists` | 1 | `checkout set` of another Checkout without `--replace` |
 | `invalid-machine` | 1 | the Machine is blank |
 | `invalid-path` | 1 | the Checkout's path is not absolute |

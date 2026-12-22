@@ -1,6 +1,6 @@
 //! Changing a Record's Project Scope after it opens, one Project at a time. Pure: the store reads
-//! the Record and those it relies on in its IMMEDIATE transaction, asks [`decide_addition`], and
-//! writes the change with its Update in the same transaction.
+//! the Record and those it relies on in its IMMEDIATE transaction, asks [`decide_addition`] or
+//! [`decide_removal`], and writes the change with its Update in the same transaction.
 use crate::{
     Application, ProjectId, Record, RecordRelationship, RecordStatus, RegistrationError, opening,
     project_not_found, relationships, scheme::SchemeVersion,
@@ -13,19 +13,33 @@ pub struct ProjectScopeChanged {
     pub changed: bool,
 }
 
-/// A link from the Record that changes to another Record, which it may have to stay within.
+/// A link between the Record that changes and another Record, one of which may have to stay within
+/// the other.
 #[derive(Clone, Debug)]
-pub struct OutwardLink {
+pub struct ScopeLink {
     pub link: RecordRelationship,
-    /// The Record at the other side: a parent, a prerequisite, a group or a generator.
-    pub to: Record,
+    /// The Record at the other side.
+    pub other: Record,
     /// The Scheme Version that decides the link.
     pub version: SchemeVersion,
 }
 
+fn refuse_done(record: &Record) -> Result<(), RegistrationError> {
+    if record.status == RecordStatus::Done {
+        return Err(RegistrationError::new(
+            "record-done",
+            format!(
+                "Record {} is Done; reopen it to change its Project Scope",
+                record.id
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// Decides whether `project` joins the Project Scope of `record`: `false` when it is there
 /// already. `registered` says whether the Project is on the Board, and `links` are the Record's
-/// links to other Records.
+/// links to the Records it depends on: a parent, a prerequisite, a group or a generator.
 ///
 /// # Errors
 ///
@@ -35,15 +49,10 @@ pub fn decide_addition(
     record: &Record,
     project: &ProjectId,
     registered: bool,
-    links: &[OutwardLink],
+    links: &[ScopeLink],
 ) -> Result<bool, RegistrationError> {
     let id = record.id;
-    if record.status == RecordStatus::Done {
-        return Err(RegistrationError::new(
-            "record-done",
-            format!("Record {id} is Done; reopen it to change its Project Scope"),
-        ));
-    }
+    refuse_done(record)?;
     if !registered {
         return Err(project_not_found(project));
     }
@@ -69,10 +78,13 @@ pub fn decide_addition(
         ));
     }
     let outside = links.iter().find(|outward| {
-        relationships::keeps_within(&outward.version, &outward.link, record, &outward.to)
-            && !outward.to.project_scope.contains(project)
+        relationships::keeps_within(&outward.version, &outward.link, record, &outward.other)
+            && !outward.other.project_scope.contains(project)
     });
-    if let Some(OutwardLink { link, to, .. }) = outside {
+    if let Some(ScopeLink {
+        link, other: to, ..
+    }) = outside
+    {
         return Err(RegistrationError::new(
             "scope-mismatch",
             format!(
@@ -82,6 +94,58 @@ pub fn decide_addition(
         ));
     }
     Ok(true)
+}
+
+/// Decides whether `project` may leave the Project Scope of `record`. `registered` says whether the
+/// Project is on the Board, and `links` are the links of the Records that depend on this one: its
+/// children, those waiting for it, its members and what it generated.
+///
+/// # Errors
+///
+/// `record-done`, `project-not-found`, `project-not-in-scope`, `last-project` or `scope-mismatch`,
+/// in that order.
+pub fn decide_removal(
+    record: &Record,
+    project: &ProjectId,
+    registered: bool,
+    links: &[ScopeLink],
+) -> Result<(), RegistrationError> {
+    let id = record.id;
+    refuse_done(record)?;
+    if !registered {
+        return Err(project_not_found(project));
+    }
+    if !record.project_scope.contains(project) {
+        return Err(RegistrationError::new(
+            "project-not-in-scope",
+            format!("Record {id} does not have {project} in its Project Scope"),
+        ));
+    }
+    if record.project_scope.len() == 1 {
+        return Err(RegistrationError::new(
+            "last-project",
+            format!(
+                "{project} is the only Project of Record {id}, and a Project Scope never becomes empty"
+            ),
+        ));
+    }
+    let holder = links.iter().find(|inward| {
+        relationships::keeps_within(&inward.version, &inward.link, &inward.other, record)
+            && inward.other.project_scope.contains(project)
+    });
+    if let Some(ScopeLink {
+        link, other: from, ..
+    }) = holder
+    {
+        return Err(RegistrationError::new(
+            "scope-mismatch",
+            format!(
+                "{} {} has {project}, and is linked to Record {id} by {}, which keeps its Projects among that Record's; Record {id} keeps {project} as long as Record {} has it",
+                from.record_type, from.id, link.kind, from.id
+            ),
+        ));
+    }
+    Ok(())
 }
 
 impl Application {
@@ -97,5 +161,19 @@ impl Application {
         project: &ProjectId,
     ) -> Result<ProjectScopeChanged, RegistrationError> {
         self.records.add_record_project(record, project)
+    }
+
+    /// Removes a Project from a Record's Project Scope.
+    ///
+    /// # Errors
+    ///
+    /// Returns `record-not-found`, `record-done`, `project-not-found`, `project-not-in-scope`,
+    /// `last-project`, `scope-mismatch` or a storage failure.
+    pub fn remove_record_project(
+        &self,
+        record: u64,
+        project: &ProjectId,
+    ) -> Result<ProjectScopeChanged, RegistrationError> {
+        self.records.remove_record_project(record, project)
     }
 }
