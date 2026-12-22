@@ -12,6 +12,7 @@ use forge_records_app::{
     RecordUpdate, RecordUpdateId, RecordUpdateKind, RegistrationError, ScopeFilter,
     checkout::{Checkout, CheckoutChange, CheckoutChanged},
     opening,
+    project_scope::{ProjectScopeChanged, ScopeLink, decide_addition, decide_removal},
     relationships::{self, LinkChange},
     scheme::{Behaviour, SchemeVersionId},
 };
@@ -476,6 +477,60 @@ impl RecordRepository for SqliteStore {
         })
     }
 
+    fn add_record_project(
+        &self,
+        id: u64,
+        project: &ProjectId,
+    ) -> Result<ProjectScopeChanged, RegistrationError> {
+        self.immediate_writer(|transaction| {
+            let record = load_record(transaction, &self.schemes, id)?;
+            let registered = projects::exists(transaction, project)?;
+            let changed = decide_addition(&record, project, registered, |record| {
+                self.scope_links(transaction, record, |link| link.from_id == record.id)
+            })?;
+            if !changed {
+                return Ok(ProjectScopeChanged { record, changed });
+            }
+            projects::add_to_scope(transaction, id, project)?;
+            insert_update(
+                transaction,
+                id,
+                RecordUpdateKind::ProjectAdded {
+                    project_id: project.clone(),
+                },
+            )?;
+            Ok(ProjectScopeChanged {
+                record: load_record(transaction, &self.schemes, id)?,
+                changed,
+            })
+        })
+    }
+
+    fn remove_record_project(
+        &self,
+        id: u64,
+        project: &ProjectId,
+    ) -> Result<ProjectScopeChanged, RegistrationError> {
+        self.immediate_writer(|transaction| {
+            let record = load_record(transaction, &self.schemes, id)?;
+            let registered = projects::exists(transaction, project)?;
+            let links = self.scope_links(transaction, &record, |link| link.to_id == id)?;
+            decide_removal(&record, project, registered, &links)?;
+            projects::remove_from_scope(transaction, id, project)?;
+            insert_update(
+                transaction,
+                id,
+                RecordUpdateKind::ProjectRemoved {
+                    project_id: project.clone(),
+                },
+            )?;
+            Ok(ProjectScopeChanged {
+                record: load_record(transaction, &self.schemes, id)?,
+                changed: true,
+            })
+        })
+    }
+
     fn list_record_updates(&self, id: u64) -> Result<Vec<RecordUpdate>, RegistrationError> {
         let connection = self
             .connection
@@ -520,6 +575,37 @@ impl SqliteStore {
             .version(connection, relationships::deciding_version(&from, &to))?;
         let behaviour = relationships::judge(&version, kind, &from, &to, change)?;
         Ok((from, to, behaviour))
+    }
+
+    /// The links of `record` that `wanted` picks, each with the Record at its other side and the
+    /// Scheme Version that decides it.
+    fn scope_links(
+        &self,
+        connection: &Connection,
+        record: &Record,
+        wanted: impl Fn(&RecordRelationship) -> bool,
+    ) -> Result<Vec<ScopeLink>, RegistrationError> {
+        record
+            .relationships
+            .iter()
+            .filter(|link| wanted(link))
+            .map(|link| {
+                let other_id = if link.from_id == record.id {
+                    link.to_id
+                } else {
+                    link.from_id
+                };
+                let other = load_record(connection, &self.schemes, other_id)?;
+                let version = self
+                    .schemes
+                    .version(connection, relationships::deciding_version(record, &other))?;
+                Ok(ScopeLink {
+                    link: link.clone(),
+                    other,
+                    version,
+                })
+            })
+            .collect()
     }
 }
 
@@ -627,6 +713,22 @@ fn insert_note_update(
     Ok(())
 }
 
+/// A Project Scope change's Update: only the Project's id.
+fn insert_scope_update(
+    connection: &Connection,
+    record_id: u64,
+    kind: &str,
+    project_id: &ProjectId,
+) -> Result<(), RegistrationError> {
+    connection
+        .execute(
+            "INSERT INTO record_updates (record_id, created_at_millis, kind, project_id) VALUES (?1, ?2, ?3, ?4)",
+            params![record_id.cast_signed(), now_millis()?, kind, project_id.as_str()],
+        )
+        .map_err(storage_error)?;
+    Ok(())
+}
+
 #[allow(clippy::needless_pass_by_value)]
 fn insert_update(
     connection: &Connection,
@@ -655,6 +757,12 @@ fn insert_update(
                 let (to_machine, to_path) = checkout_columns(to);
                 connection.execute("INSERT INTO record_updates (record_id, created_at_millis, kind, from_machine, from_path, to_machine, to_path) VALUES (?1, ?2, 'checkout', ?3, ?4, ?5, ?6)", params![record_id.cast_signed(), now_millis()?, from_machine, from_path, to_machine, to_path]).map_err(storage_error)?;
                 return Ok(());
+            }
+            RecordUpdateKind::ProjectAdded { project_id } => {
+                return insert_scope_update(connection, record_id, "project-added", &project_id);
+            }
+            RecordUpdateKind::ProjectRemoved { project_id } => {
+                return insert_scope_update(connection, record_id, "project-removed", &project_id);
             }
             RecordUpdateKind::Created => ("created", None, None, None, None, None),
             RecordUpdateKind::BodyEdited => ("body-edited", None, None, None, None, None),
@@ -716,7 +824,7 @@ fn insert_update(
 }
 
 /// The `record_updates` columns `update_from_row` reads, in its order.
-pub(crate) const UPDATE_COLUMNS: &str = "id, created_at_millis, kind, from_status, to_status, related_record_id, comment_id, relationship_kind, message, previous_resolution, check_id, finding_id, from_machine, from_path, to_machine, to_path";
+pub(crate) const UPDATE_COLUMNS: &str = "id, created_at_millis, kind, from_status, to_status, related_record_id, comment_id, relationship_kind, message, previous_resolution, check_id, finding_id, from_machine, from_path, to_machine, to_path, project_id";
 
 fn update_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RecordUpdate> {
     update_from_row_at(row, 0, 1)
@@ -761,6 +869,12 @@ fn update_from_row_at(
             finding_id: row.get::<_, i64>(created_at_index + 10)?.cast_unsigned(),
         },
         "checkout" => checkout_update(row, created_at_index + 11)?,
+        "project-added" => RecordUpdateKind::ProjectAdded {
+            project_id: projects::row_id(row, created_at_index + 15)?,
+        },
+        "project-removed" => RecordUpdateKind::ProjectRemoved {
+            project_id: projects::row_id(row, created_at_index + 15)?,
+        },
         "created" => RecordUpdateKind::Created,
         "body-edited" => RecordUpdateKind::BodyEdited,
         "status-transition" => RecordUpdateKind::StatusTransition {
@@ -1074,6 +1188,38 @@ mod tests {
             id: id.parse().unwrap(),
             remote_url: None,
         }
+    }
+
+    // Both kinds are read back as they were written, whichever command writes them.
+    #[test]
+    fn an_update_log_entry_keeps_the_project_that_joined_or_left_a_scope() {
+        let store = SqliteStore::in_memory().unwrap();
+        let record = store
+            .open_record(&NewRecord {
+                record_type: RecordType::new("wayfinder").unwrap(),
+                body: "Map".into(),
+                project_scope: Some(vec![]),
+                parent: None,
+            })
+            .unwrap();
+        let entries = [
+            RecordUpdateKind::ProjectAdded {
+                project_id: "alpha".parse().unwrap(),
+            },
+            RecordUpdateKind::ProjectRemoved {
+                project_id: "alpha".parse().unwrap(),
+            },
+        ];
+        for entry in &entries {
+            super::insert_update(&store.lock().unwrap(), record.id, entry.clone()).unwrap();
+        }
+
+        let updates = store.list_record_updates(record.id).unwrap();
+
+        let [removed, added, _created] = &updates[..] else {
+            panic!("{updates:?}");
+        };
+        assert_eq!([&added.kind, &removed.kind], [&entries[0], &entries[1]]);
     }
 
     #[test]

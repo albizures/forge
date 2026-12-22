@@ -47,6 +47,9 @@ fn requests_name_no_workspace_and_no_cwd() {
         &json!({"record_type": "task", "body": "Work", "project_scope": []}),
     );
     refuses_old_selectors::<forge_records_rpc::CheckListRequest>(&json!({"record": 7}));
+    refuses_old_selectors::<forge_records_rpc::RecordProjectRequest>(
+        &json!({"record": 7, "project": "forge"}),
+    );
 }
 
 fn rejects_obsolete_classification<T: DeserializeOwned + Serialize>(valid: &Value) {

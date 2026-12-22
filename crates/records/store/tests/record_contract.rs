@@ -143,3 +143,48 @@ fn the_database_keeps_a_checkout_whole() {
     assert!(entry("checkout", [None, None], [Some("m"), Some("/p")]).is_ok());
     assert!(entry("checkout", [Some("m"), Some("/p")], [None, None]).is_ok());
 }
+
+/// The Project Id is history, so it needs no registered Project.
+#[test]
+fn only_a_project_scope_entry_names_a_project_and_it_always_does() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("records.sqlite3");
+    drop(SqliteStore::open(&path).unwrap());
+    let connection = Connection::open(&path).unwrap();
+    connection
+        .execute_batch(
+            "INSERT INTO records (id, record_type, scheme_name, scheme_version, body, status)
+             VALUES (1, 'wayfinder', 'default', 1, 'Map', 'open');",
+        )
+        .unwrap();
+    let entry = |kind: &str, project: Option<&str>| {
+        connection.execute(
+            "INSERT INTO record_updates (record_id, created_at_millis, kind, project_id)
+             VALUES (1, 0, ?1, ?2)",
+            rusqlite::params![kind, project],
+        )
+    };
+    for kind in ["project-added", "project-removed"] {
+        assert_eq!(entry(kind, Some("gone")).unwrap(), 1);
+        assert!(entry(kind, None).is_err(), "{kind}");
+    }
+    for kind in [
+        "created",
+        "body-edited",
+        "status-transition",
+        "relationship-added",
+        "relationship-removed",
+        "comment-added",
+        "comment-deleted",
+        "reopened",
+        "check-added",
+        "check-deleted",
+        "finding-raised",
+        "finding-resolved",
+        "finding-reopened",
+        "checkout",
+    ] {
+        assert_eq!(entry(kind, None).unwrap(), 1);
+        assert!(entry(kind, Some("gone")).is_err(), "{kind}");
+    }
+}

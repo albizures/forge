@@ -6,17 +6,17 @@ use forge_records_app::{
 use rusqlite::{Connection, OptionalExtension, params, types::Type};
 
 /// A stored Project Id, parsed. Only a valid one is ever written, so another is damage.
-fn row_id(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectId> {
-    row.get::<_, String>(0)?
+pub(super) fn row_id(row: &rusqlite::Row<'_>, at: usize) -> rusqlite::Result<ProjectId> {
+    row.get::<_, String>(at)?
         .parse()
         .map_err(|error: RegistrationError| {
-            rusqlite::Error::FromSqlConversionFailure(0, Type::Text, error.message.into())
+            rusqlite::Error::FromSqlConversionFailure(at, Type::Text, error.message.into())
         })
 }
 
 fn row_project(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
     Ok(Project {
-        id: row_id(row)?,
+        id: row_id(row, 0)?,
         remote_url: row.get(1)?,
     })
 }
@@ -57,6 +57,21 @@ pub(super) fn add_to_scope(
     Ok(())
 }
 
+/// Takes a Project out of a Record's Project Scope.
+pub(super) fn remove_from_scope(
+    connection: &Connection,
+    record: u64,
+    project: &ProjectId,
+) -> Result<(), RegistrationError> {
+    connection
+        .execute(
+            "DELETE FROM record_projects WHERE record_id = ?1 AND project_id = ?2",
+            params![record.cast_signed(), project.as_str()],
+        )
+        .map_err(storage_error)?;
+    Ok(())
+}
+
 /// The Project Ids in a Record's Project Scope, in order.
 pub(super) fn scope(
     connection: &Connection,
@@ -65,7 +80,7 @@ pub(super) fn scope(
     connection
         .prepare("SELECT project_id FROM record_projects WHERE record_id = ?1 ORDER BY project_id")
         .map_err(storage_error)?
-        .query_map([record.cast_signed()], row_id)
+        .query_map([record.cast_signed()], |row| row_id(row, 0))
         .map_err(storage_error)?
         .collect::<Result<_, _>>()
         .map_err(storage_error)
@@ -148,7 +163,7 @@ impl ProjectRepository for SqliteStore {
                 return Err(RegistrationError::new(
                     "project-in-use",
                     format!(
-                        "Project `{id}` is in the Project Scope of Record {record}, and a Record's Project Scope never changes; Projects in use stay registered"
+                        "Project `{id}` is in the Project Scope of Record {record}; a Project stays registered while any Record has it"
                     ),
                 ));
             }

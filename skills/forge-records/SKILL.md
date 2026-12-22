@@ -35,7 +35,7 @@ forge-records project list --json
 
 If it is missing from `projects`, [register it](#register-a-project).
 
-**State the scope every time.** `record open --type <type>` opens a Record of any type, and takes either `--project` or `--no-projects`, since a Project Scope never changes. Use `--no-projects` only for work deliberately outside every Project:
+**State the scope every time.** `record open --type <type>` opens a Record of any type, and takes either `--project` or `--no-projects`. A Record opened with `--no-projects` never gains a Project. Use `--no-projects` only for work deliberately outside every Project:
 
 ```sh
 forge-records record open --type task --project forge --body -
@@ -70,7 +70,25 @@ The types and the Kinds of link come from the Board's Record Scheme, so a Board 
 - Grilling: human-in-the-loop leaf, opened only under a Wayfinder; takes its Project Scope or a nonempty part of it.
 - Generic Record: an explicit Project Scope, possibly deliberately empty; may open under a Generic Record or a Task.
 
-The Record Body holds the Markdown work content, including research, prototype and review deliverables; its heading is the title. `record open` and `record edit` take `--body -` to read it from standard input. Project Scope never changes once opened, and neither does the parent of a Task, Grilling or other child opened with `--under`.
+The Record Body holds the Markdown work content, including research, prototype and review deliverables; its heading is the title. `record open` and `record edit` take `--body -` to read it from standard input.
+
+A child's parent can change after it opens only if the Scheme Version that decides the link marks the pair `relink = true`; else `record relate` and `unrelate` are refused with `link-at-open-only`. That version is the one both Records are on, or the later of the two: `record show` gives each Record's, and `forge-records scheme show default@1` prints one. On `default@1` a Generic Record's parent can change, through `--kind child-of` and at any status, though a Done Record gains no child; a Task's or Grilling's never does.
+
+When a Record turns out to concern another Project, as a Wayfinder's work can, add it while the Record is Open or In Progress, then open the new Project's Task under it:
+
+```sh
+forge-records record project add 43 life-engine
+```
+
+It changes only that Record. `scope-mismatch` names the parent or prerequisite that lacks the Project, and lists what to do first, such as reopening that Record and adding the Project to it. If no steps would work while the Records stay linked, it says to open another Record instead. `project-count` and `record-projectless` mean the Record can't take it: open another Record.
+
+Undo a mistaken addition with `remove`:
+
+```sh
+forge-records record project remove 43 life-engine
+```
+
+Here `scope-mismatch` names a child or waiting Record that has the Project: while it does and is linked, even Done, the Project stays. `last-project` means a Record keeps at least one. To correct a Done Record, reopen it, change its scope and finish it again.
 
 ## Register a Project
 
@@ -230,7 +248,7 @@ A failure prints `forge-records: <word>: <message>` on standard error, maybe wit
 
 Ask the Operator, naming the command, rather than running any of these:
 
-- removing a Project, `forge-records project remove <project-id>`, or changing its Remote URL, `forge-records project edit <project-id> --remote-url <url>` or `--clear-remote-url`;
+- removing a Project from the board, `forge-records project remove <project-id>`, or changing its Remote URL, `forge-records project edit <project-id> --remote-url <url>` or `--clear-remote-url`;
 - the worktree actions the `forge-workspaces` skill leaves to them: Setup Hook edits, forced removal and `recover`;
 - starting, stopping and upgrading either daemon, through forgeup.
 

@@ -22,9 +22,9 @@ fn it_shows_both_builds_the_uptime_and_the_directory() {
         .ok();
     let lines: Vec<&str> = shown.lines().collect();
     // Changed: schema 3 pins Records to a Scheme Version, and Record payloads changed shape, so the
-    // protocol is 3.
-    assert_eq!(lines[0], "cli     0.1.0  aaaaaaa  protocol 3  schema 3");
-    let start = "daemon  0.2.0  bbbbbbb  protocol 3  schema 3  up ";
+    // protocol is 3. Schema 4 only adds kinds of Update Log entry.
+    assert_eq!(lines[0], "cli     0.1.0  aaaaaaa  protocol 3  schema 4");
+    let start = "daemon  0.2.0  bbbbbbb  protocol 3  schema 4  up ";
     let rest = lines[1].strip_prefix(start).unwrap();
     let (uptime, directory) = rest.split_once("  ").unwrap();
     assert!(
@@ -45,9 +45,9 @@ fn it_shows_both_builds_the_uptime_and_the_directory() {
     assert_eq!(
         status,
         json!({
-            "cli": {"version": "0.1.0", "commit": "aaaaaaaaaaaa", "dirty": dirty, "protocol": 3, "schema": 3},
+            "cli": {"version": "0.1.0", "commit": "aaaaaaaaaaaa", "dirty": dirty, "protocol": 3, "schema": 4},
             "daemon": {
-                "build": {"version": "0.2.0", "commit": "bbbbbbbbbbbb", "dirty": dirty, "protocol": 3, "schema": 3},
+                "build": {"version": "0.2.0", "commit": "bbbbbbbbbbbb", "dirty": dirty, "protocol": 3, "schema": 4},
                 "directory": world.daemon_directory().to_str().unwrap(),
             },
         })

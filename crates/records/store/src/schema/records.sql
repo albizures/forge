@@ -37,7 +37,7 @@ CREATE TABLE record_updates (
     id INTEGER PRIMARY KEY NOT NULL,
     record_id INTEGER NOT NULL REFERENCES records(id),
     created_at_millis INTEGER NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('created', 'body-edited', 'status-transition', 'relationship-added', 'relationship-removed', 'comment-added', 'comment-deleted', 'reopened', 'check-added', 'check-deleted', 'finding-raised', 'finding-resolved', 'finding-reopened', 'checkout')),
+    kind TEXT NOT NULL CHECK (kind IN ('created', 'body-edited', 'status-transition', 'relationship-added', 'relationship-removed', 'comment-added', 'comment-deleted', 'reopened', 'check-added', 'check-deleted', 'finding-raised', 'finding-resolved', 'finding-reopened', 'checkout', 'project-added', 'project-removed')),
     from_status TEXT,
     to_status TEXT,
     related_record_id INTEGER REFERENCES records(id),
@@ -52,9 +52,13 @@ CREATE TABLE record_updates (
     from_path TEXT,
     to_machine TEXT,
     to_path TEXT,
+    -- The Project that joined or left the Record's scope. It is history, so it references nothing
+    -- and doesn't keep the Project on the board.
+    project_id TEXT,
     CHECK ((from_machine IS NULL) = (from_path IS NULL)),
     CHECK ((to_machine IS NULL) = (to_path IS NULL)),
-    CHECK (kind = 'checkout' OR (from_machine IS NULL AND to_machine IS NULL))
+    CHECK (kind = 'checkout' OR (from_machine IS NULL AND to_machine IS NULL)),
+    CHECK ((kind IN ('project-added', 'project-removed')) = (project_id IS NOT NULL))
 );
 CREATE TABLE record_comments (
     id INTEGER PRIMARY KEY NOT NULL,
@@ -64,7 +68,7 @@ CREATE TABLE record_comments (
     body TEXT NOT NULL
 );
 
--- What a Record's scope and links name never changes.
+-- A scope changes only by adding or removing a row, and what a link names never changes.
 CREATE TRIGGER record_project_scope_immutable
 BEFORE UPDATE ON record_projects
 BEGIN SELECT RAISE(ABORT, 'Record Project scope is immutable'); END;

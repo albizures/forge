@@ -231,7 +231,7 @@ fn parse(args: Vec<String>, build: &Build) -> Result<Parsed, Failure> {
 }
 
 /// What to do about a command that opens a Record and was told no Project Scope.
-const SCOPE_ADVICE: &str = "Name the Project with --project: where forge-workspaces is in use, `forge-workspaces here` shows the one the current folder belongs to. Pass --no-projects only for work outside every Project; a Record's Project Scope never changes.";
+const SCOPE_ADVICE: &str = "Name the Project with --project: where forge-workspaces is in use, `forge-workspaces here` shows the one the current folder belongs to. Pass --no-projects only for work outside every Project; a Record opened without Projects never gains one.";
 
 /// Whether the arguments lack the choice between `--project` and `--no-projects`.
 fn misses_scope(error: &clap::Error) -> bool {

@@ -2,8 +2,8 @@
 //! Version's Kind, its pairs, and the fixed rules of the Kind's Behaviour. The rules that need
 //! other links (cycles, one parent, one group) are the store's, which can see them.
 use crate::{
-    ProjectId, Record, RecordRelationshipKind, RecordStatus, RegistrationError,
-    scheme::{Behaviour, PairScope, SchemeVersion, SchemeVersionId},
+    ProjectId, Record, RecordRelationship, RecordRelationshipKind, RecordStatus, RegistrationError,
+    scheme::{AllowedKind, Behaviour, PairScope, SchemeVersion, SchemeVersionId},
 };
 
 /// Whether a link is being added or removed.
@@ -41,12 +41,7 @@ pub fn judge(
 ) -> Result<Behaviour, RegistrationError> {
     version.kind(kind)?;
     let (from_type, to_type) = (&from.record_type, &to.record_type);
-    let Some(allowed) = version
-        .definition
-        .kinds_allowing(from_type, to_type)
-        .into_iter()
-        .find(|allowed| allowed.name == kind.as_str())
-    else {
+    let Some(allowed) = allowed_kind(version, kind, from, to) else {
         return Err(RegistrationError::new(
             "pair-not-allowed",
             format!("{} does not allow {from_type} {kind} {to_type}", version.id),
@@ -73,33 +68,12 @@ pub fn judge(
             if relating {
                 refuse_done_parent(to)?;
             }
-            if relating && !is_within(&from.project_scope, &to.project_scope) {
-                return Err(RegistrationError::new(
-                    "scope-mismatch",
-                    format!(
-                        "Record {}'s Project Scope must be a subset of its parent {}'s, and not empty when the parent's is not",
-                        from.id, to.id
-                    ),
-                ));
-            }
         }
         Behaviour::Prerequisite => {
             if from.status != RecordStatus::Open {
                 return Err(RegistrationError::new(
                     "blocked-record-not-open",
                     "a prerequisite link may change only while its waiting Record is Open",
-                ));
-            }
-            if relating
-                && allowed.scope == PairScope::Within
-                && !is_within(&from.project_scope, &to.project_scope)
-            {
-                return Err(RegistrationError::new(
-                    "scope-mismatch",
-                    format!(
-                        "{} links {from_type} {kind} {to_type} only within its Projects: Record {}'s Project Scope must be a subset of Record {}'s, and not empty when that is not",
-                        version.id, from.id, to.id
-                    ),
                 ));
             }
         }
@@ -113,7 +87,34 @@ pub fn judge(
             }
         }
     }
+    if relating
+        && ties_scopes(allowed.behaviour, allowed.scope)
+        && !is_within(&from.project_scope, &to.project_scope)
+    {
+        let message = if allowed.behaviour == Behaviour::Tree {
+            format!(
+                "Record {}'s Project Scope must be a subset of its parent {}'s, and not empty when the parent's is not",
+                from.id, to.id
+            )
+        } else {
+            format!(
+                "{} links {from_type} {kind} {to_type} only within its Projects: Record {}'s Project Scope must be a subset of Record {}'s, and not empty when that is not",
+                version.id, from.id, to.id
+            )
+        };
+        return Err(RegistrationError::new("scope-mismatch", message));
+    }
     Ok(allowed.behaviour)
+}
+
+/// Which links keep the Project Scope of their dependent side within the other side's: every
+/// `tree` link, and a `prerequisite` link whose pair is `within`.
+fn ties_scopes(behaviour: Behaviour, scope: PairScope) -> bool {
+    match behaviour {
+        Behaviour::Tree => true,
+        Behaviour::Prerequisite => scope == PairScope::Within,
+        Behaviour::Group | Behaviour::Origin => false,
+    }
 }
 
 /// Refuses a child for a Done `parent`, whether it opens under the parent or is related to it.
@@ -132,6 +133,34 @@ pub(crate) fn refuse_done_parent(parent: &Record) -> Result<(), RegistrationErro
         ));
     }
     Ok(())
+}
+
+/// `kind` with the settings `version` gives it from `from` to `to`, if it allows the pair.
+fn allowed_kind<'a>(
+    version: &'a SchemeVersion,
+    kind: &RecordRelationshipKind,
+    from: &Record,
+    to: &Record,
+) -> Option<AllowedKind<'a>> {
+    version
+        .definition
+        .kinds_allowing(&from.record_type, &to.record_type)
+        .into_iter()
+        .find(|allowed| allowed.name == kind.as_str())
+}
+
+/// Whether an existing `link` keeps the Project Scope of `from` within that of `to`, by `version`,
+/// the deciding version. That version may no longer allow the pair of an older link.
+#[must_use]
+pub fn keeps_within(
+    version: &SchemeVersion,
+    link: &RecordRelationship,
+    from: &Record,
+    to: &Record,
+) -> bool {
+    let scope =
+        allowed_kind(version, &link.kind, from, to).map_or(PairScope::Any, |allowed| allowed.scope);
+    ties_scopes(link.behaviour, scope)
 }
 
 /// The subset rule: `inner` is a subset of `outer`, and empty only if `outer` is.

@@ -59,7 +59,7 @@ writes new rows.
 
 ## Entity Relationship Diagrams
 
-These two views describe the schema 3 tables. Boxes without attributes are
+These two views describe the schema 4 tables. Boxes without attributes are
 references to a table defined in another view, not incomplete definitions.
 
 - Attribute comments beginning with `NULL` mark nullable columns. All other
@@ -127,6 +127,7 @@ erDiagram
         TEXT from_path "NULL"
         TEXT to_machine "NULL"
         TEXT to_path "NULL"
+        TEXT project_id "NULL; no FK; survives Project removal"
     }
     record_comments {
         INTEGER id PK
@@ -234,7 +235,9 @@ it, and nothing checks the folder.
 - Composite PK: `(record_id, project_id)`.
 
 Represents a Record's Project scope, including multi-Project Records. A Record
-with no rows here is Projectless. A trigger rejects all updates to these rows.
+with no rows here is Projectless, and stays so. Adding a Project to a Record that isn't Done
+inserts a row and removing one deletes it, but never the last; a trigger rejects all updates to these
+rows.
 A Project named here cannot be removed: `project remove` refuses it in the same transaction, and the
 foreign key backs that up.
 
@@ -266,7 +269,7 @@ repository/application rules rather than SQL checks.
 | `id` | INTEGER, PK |
 | `record_id` | INTEGER, FK → `records.id` |
 | `created_at_millis` | INTEGER |
-| `kind` | TEXT: `created`, `body-edited`, `status-transition`, `relationship-added`, `relationship-removed`, `comment-added`, `comment-deleted`, `reopened`, `check-added`, `check-deleted`, `finding-raised`, `finding-resolved`, `finding-reopened`, `checkout` |
+| `kind` | TEXT: `created`, `body-edited`, `status-transition`, `relationship-added`, `relationship-removed`, `comment-added`, `comment-deleted`, `reopened`, `check-added`, `check-deleted`, `finding-raised`, `finding-resolved`, `finding-reopened`, `checkout`, `project-added`, `project-removed` |
 | `from_status`, `to_status` | TEXT? |
 | `related_record_id` | INTEGER?, FK → `records.id` |
 | `comment_id` | INTEGER?, deliberately no FK |
@@ -277,11 +280,15 @@ repository/application rules rather than SQL checks.
 | `finding_id` | INTEGER?, deliberately no FK; used by the `finding-*` kinds |
 | `from_machine`, `from_path` | TEXT?; a `checkout` Update's previous Checkout, null when there was none |
 | `to_machine`, `to_path` | TEXT?; a `checkout` Update's new Checkout, null when cleared |
+| `project_id` | TEXT?, deliberately no FK; the Project a `project-added` or `project-removed` Update names |
 
 Stores durable update history. Each Check and Finding write and its Update are
 written in the same transaction; a `check-deleted` Update keeps only the ID. A comment reference can survive deletion of the
 comment itself. Status fields have no SQL enum check. Each side of a Checkout is both set or both
-null, and only a `checkout` Update has one.
+null, and only a `checkout` Update has one. A `project-added` or `project-removed` Update always has a
+`project_id`, and no other does. It is history: the Project may have been removed since. `record project
+add` and `record project remove` write them in the transaction that adds or deletes the
+`record_projects` row.
 
 ### `record_comments`
 

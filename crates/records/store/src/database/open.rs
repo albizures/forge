@@ -27,7 +27,11 @@ const TABLES: &[&str] = &[
 
 pub(super) const CURRENT: Schema = Schema {
     tables: TABLES,
-    migrations: &[migration::TO_SCHEMA_2, migration::TO_SCHEMA_3],
+    migrations: &[
+        migration::TO_SCHEMA_2,
+        migration::TO_SCHEMA_3,
+        migration::TO_SCHEMA_4,
+    ],
     seed: migration::insert_default_1,
 };
 
