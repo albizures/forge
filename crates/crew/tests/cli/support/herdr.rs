@@ -23,13 +23,16 @@ use std::{
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// The pane the fake's tab has.
 pub const PANE: &str = "w1:p7";
 /// The fake's tab.
 pub const TAB: &str = "w1:t7";
+
+/// The longest it waits for what it ran in a tab to end.
+const END: Duration = Duration::from_secs(30);
 
 /// Makes a line of an answer from a request. `None` leaves it unanswered, and no text ends the
 /// connection.
@@ -199,11 +202,10 @@ impl Drop for FakeHerdr {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         let worked = self.worker.take().unwrap().join();
-        for child in &mut lock(&self.state).ran {
-            end(child);
-        }
+        let ended = end_ran(&mut lock(&self.state));
         if !thread::panicking() {
             worked.unwrap();
+            ended.unwrap();
         }
     }
 }
@@ -283,19 +285,35 @@ fn run_in_pane(state: &mut State, params: &Value) {
 
 /// Ends what runs in the tab, as herdr does when it closes it.
 fn close_tab(state: &mut State) {
-    for child in &mut state.ran {
-        end(child);
-    }
+    end_ran(state).unwrap();
     state.agents.clear();
 }
 
-/// Ends a command it ran, with its process group.
-fn end(child: &mut Child) {
-    if let Some(group) = rustix::process::Pid::from_raw(child.id().cast_signed()) {
-        // It may have ended since.
-        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
-    }
+/// Ends everything it ran, and forgets it. An error says what had not ended in time.
+fn end_ran(state: &mut State) -> Result<(), String> {
+    // Every one is ended, even after one that did not end in time.
+    let ended: Vec<_> = state.ran.drain(..).map(end).collect();
+    ended.into_iter().collect()
+}
+
+/// Ends a command it ran, and returns once its whole process group has gone.
+fn end(mut child: Child) -> Result<(), String> {
+    let group = rustix::process::Pid::from_child(&child);
+    // It may have ended since.
+    let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
     let _ = child.wait();
+    // The rest of the group, such as the fake Kind, may still be dying after its leader.
+    let deadline = Instant::now() + END;
+    while rustix::process::test_kill_process_group(group).is_ok() {
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "process group {group}, which the fake herdr ran in its tab, was killed but has \
+                 not ended"
+            ));
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    Ok(())
 }
 
 fn by_itself(state: &mut State, request: &Value) -> String {

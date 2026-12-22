@@ -1,6 +1,11 @@
 //! Observing Agents in herdr tabs when asked, and stopping them by closing their tab.
-use crate::support::{Shell, TAB, World};
+use crate::support::{Ran, Shell, TAB, World, system_program};
 use serde_json::{Value, json};
+use std::{
+    os::unix::process::CommandExt,
+    process::{Command, Stdio},
+    time::Duration,
+};
 
 #[test]
 fn an_agent_herdr_no_longer_shows_is_ended_on_the_next_look() {
@@ -113,6 +118,39 @@ fn stop_closes_the_tab_and_records_it_stopped() {
     assert_eq!(shown["start"]["state"], "stopped");
     assert!(shown["start"]["stopped_at"].is_i64());
     assert_eq!(shown["start"]["ended_at"], Value::Null);
+}
+
+#[test]
+fn stop_returns_only_once_everything_in_the_tab_has_ended() {
+    let world = World::new();
+    let shell = Shell::at_prompt();
+    let _herdr = world.herdr(&shell);
+    world
+        .in_herdr()
+        .run(&["start", "claude", "--label", "fixer"])
+        .ok();
+    let (group, _) = world.record("s1").group_and_session();
+    // Another process in the tab. Killed with it, it stays in the group until it is waited for
+    // here, so it stands for one that is slow to die.
+    let mut slow = Command::new(system_program("sleep"))
+        .arg("60")
+        .process_group(group)
+        .spawn()
+        .unwrap();
+
+    let mut stop = world
+        .person()
+        .command(&["stop", "fixer"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let early = stop.try_wait().unwrap();
+    slow.wait().unwrap();
+    assert_eq!(early, None, "stopped before the tab's processes had ended");
+    let ran = Ran::from(stop.wait_with_output().unwrap());
+    assert_eq!(ran.ok(), "s1 stopped\n");
 }
 
 #[test]

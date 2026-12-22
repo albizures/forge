@@ -75,6 +75,17 @@ fn a_kind_that_writes_and_ends_at_once_started_and_its_log_says_what_it_did() {
 }
 
 #[test]
+fn an_agent_slow_to_settle_is_alive_once_recorded() {
+    let world = World::new();
+    world
+        .person()
+        .env("FAKE_KIND_CUE", "late-stay")
+        .run(&headless("slow", &[]))
+        .ok();
+    assert!(world.record("s1").alive());
+}
+
+#[test]
 fn the_agent_survives_the_cli_exiting_and_the_daemon_restarting() {
     let mut world = World::new();
     let started: Value = world.person().json(&headless("stayer", &[]));

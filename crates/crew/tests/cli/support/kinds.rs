@@ -6,7 +6,9 @@
 //! - `exit:<n>`: exits at once with status `n`, writing nothing;
 //! - `say-exit:<n>`: writes a line to standard output, then exits with status `n`;
 //! - `say-stay`: writes a line to standard output, then stays alive;
-//! - `ignore-term`: stays alive, ignoring SIGTERM.
+//! - `ignore-term`: stays alive, ignoring SIGTERM;
+//! - `late-stay`: stays alive, but becomes the process known as a fake only after `start`
+//!   has returned.
 //!
 //! The World ends every fake that stays alive when it is dropped.
 
@@ -41,6 +43,7 @@ case "$cue" in
   stay) exec {sleep} {STAY} ;;
   say-stay) echo "the fake ${{0##*/}} is at work"; exec {sleep} {STAY} ;;
   ignore-term) trap '' TERM; exec {sleep} {STAY} ;;
+  late-stay) {sleep} 1; exec {sleep} {STAY} ;;
   exit:*) exit "${{cue#exit:}}" ;;
   say-exit:*) echo "the fake ${{0##*/}} says hello"; exit "${{cue#say-exit:}}" ;;
 esac
@@ -65,6 +68,9 @@ pub fn system_program(name: &str) -> PathBuf {
         .unwrap_or_else(|| panic!("no {name} on PATH"))
 }
 
+/// The longest a test waits for a fake to do what it was cued to.
+const WAIT: Duration = Duration::from_secs(30);
+
 /// What a fake Kind recorded about itself.
 #[derive(Debug)]
 pub struct Record {
@@ -76,12 +82,13 @@ pub struct Record {
 }
 
 impl Record {
-    /// Waits until the fake started for this Start has recorded itself.
+    /// Waits until the fake started for this Start has recorded itself and, unless it was cued to
+    /// exit, is [`alive`](Self::alive).
     #[track_caller]
     pub fn wait(records: &Path, start: &str) -> Self {
         let base = records.join(start);
         let file = |suffix: &str| base.with_extension(suffix);
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + WAIT;
         let pid = loop {
             if let Ok(text) = fs::read_to_string(file("pid"))
                 && let Some(pid) = text.strip_suffix('\n')
@@ -108,7 +115,7 @@ impl Record {
             })
             .collect();
         let cwd = fs::read(file("cwd")).unwrap();
-        Self {
+        let record = Self {
             kind: fs::read_to_string(file("kind")).unwrap(),
             args: split(fs::read(file("args")).unwrap()),
             env,
@@ -116,7 +123,23 @@ impl Record {
                 cwd.strip_suffix(b"\n").unwrap().to_vec(),
             )),
             pid,
+        };
+        // It records itself before it becomes the process that `alive` knows.
+        while record.stays() && !record.alive() {
+            assert!(
+                Instant::now() < deadline,
+                "the fake Kind for {start} (process {pid}) recorded itself, but was not seen alive"
+            );
+            std::thread::sleep(Duration::from_millis(1));
         }
+        record
+    }
+
+    /// Whether its cue has it stay alive.
+    fn stays(&self) -> bool {
+        self.env
+            .get("FAKE_KIND_CUE")
+            .is_none_or(|cue| !cue.starts_with("exit:") && !cue.starts_with("say-exit:"))
     }
 
     /// Whether the fake's process still runs (a zombie does not count).

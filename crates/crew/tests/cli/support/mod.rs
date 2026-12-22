@@ -9,7 +9,7 @@ mod shell;
 mod workshop;
 
 pub use herdr::{FakeHerdr, PANE, TAB};
-pub use kinds::Record;
+pub use kinds::{Record, system_program};
 pub use process::DaemonProcess;
 pub use proxy::{Loses, Proxy};
 pub use shell::Shell;
@@ -108,7 +108,8 @@ impl World {
         self.root.path().join("work")
     }
 
-    /// What the fake Kind started for this Start recorded, once it has.
+    /// What the fake Kind started for this Start recorded, once it has and, unless it was cued to
+    /// exit, is alive.
     #[track_caller]
     pub fn record(&self, start: &str) -> Record {
         Record::wait(&self.records(), start)
