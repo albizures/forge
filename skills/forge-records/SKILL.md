@@ -35,7 +35,7 @@ forge-records project list --json
 
 If it is missing from `projects`, [register it](#register-a-project).
 
-**State the scope every time.** `record open --type <type>` opens a Record of any type, and takes either `--project` or `--no-projects`, since a Project Scope never changes. Use `--no-projects` only for work deliberately outside every Project:
+**State the scope every time.** `record open --type <type>` opens a Record of any type, and takes either `--project` or `--no-projects`. A Record opened with `--no-projects` never gains a Project. Use `--no-projects` only for work deliberately outside every Project:
 
 ```sh
 forge-records record open --type task --project forge --body -
@@ -70,7 +70,15 @@ The types and the Kinds of link come from the Board's Record Scheme, so a Board 
 - Grilling: human-in-the-loop leaf, opened only under a Wayfinder; takes its Project Scope or a nonempty part of it.
 - Generic Record: an explicit Project Scope, possibly deliberately empty; may open under a Generic Record or a Task.
 
-The Record Body holds the Markdown work content, including research, prototype and review deliverables; its heading is the title. `record open` and `record edit` take `--body -` to read it from standard input. Project Scope never changes once opened, and neither does the parent of a Task, Grilling or other child opened with `--under`.
+The Record Body holds the Markdown work content, including research, prototype and review deliverables; its heading is the title. `record open` and `record edit` take `--body -` to read it from standard input. The parent of a Task, Grilling or other child opened with `--under` never changes.
+
+When a Record turns out to concern another Project, as a Wayfinder's work can, add it while the Record is Open or In Progress, then open the new Project's Task under it:
+
+```sh
+forge-records record project add 43 life-engine
+```
+
+It changes only that Record. `scope-mismatch` names the parent or prerequisite that lacks the Project: add it there first. `project-count` and `record-projectless` mean the Record can't take it: open another Record.
 
 ## Register a Project
 

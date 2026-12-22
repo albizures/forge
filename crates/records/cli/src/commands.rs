@@ -3,6 +3,7 @@ mod body;
 mod checkout;
 mod help;
 mod notes;
+mod project_scope;
 mod projects;
 mod scheme;
 
@@ -84,6 +85,8 @@ pub(crate) enum RecordCommand {
         #[command(subcommand)]
         command: notes::CheckCommand,
     },
+    /// Change which Projects an Open or In Progress Record concerns: its Project Scope.
+    Project(project_scope::RecordProjectArgs),
     /// Open a Record of any type: alone in one or more Projects or --no-projects, or --under a parent.
     Open(OpenRecordArgs),
     /// Show a Record.
@@ -210,7 +213,7 @@ pub(crate) struct OpenRecordArgs {
     kind: Option<String>,
     #[command(flatten)]
     body: BodyArgs,
-    /// A Project in the Record's immutable Project Scope. Repeat for several.
+    /// A Project in the Record's Project Scope. Repeat for several.
     #[arg(
         long = "project",
         value_name = "PROJECT_ID",
@@ -254,6 +257,7 @@ async fn run_record(command: RecordCommand, caller: &mut Caller<'_>) -> Result<(
     match command {
         RecordCommand::Finding { command } => notes::run_finding(command, caller).await,
         RecordCommand::Check { command } => notes::run_check(command, caller).await,
+        RecordCommand::Project(args) => project_scope::run(args, caller).await,
         RecordCommand::Open(args) => {
             let project_scope = args.project_scope();
             let body = args.body.read()?;

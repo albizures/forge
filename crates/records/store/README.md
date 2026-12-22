@@ -235,7 +235,8 @@ it, and nothing checks the folder.
 - Composite PK: `(record_id, project_id)`.
 
 Represents a Record's Project scope, including multi-Project Records. A Record
-with no rows here is Projectless. A trigger rejects all updates to these rows.
+with no rows here is Projectless, and stays so. Adding a Project to an open Record inserts a row; a
+trigger rejects all updates to these rows.
 A Project named here cannot be removed: `project remove` refuses it in the same transaction, and the
 foreign key backs that up.
 
@@ -284,8 +285,9 @@ Stores durable update history. Each Check and Finding write and its Update are
 written in the same transaction; a `check-deleted` Update keeps only the ID. A comment reference can survive deletion of the
 comment itself. Status fields have no SQL enum check. Each side of a Checkout is both set or both
 null, and only a `checkout` Update has one. A `project-added` or `project-removed` Update always has a
-`project_id`, and no other does. It is history: the Project may have been removed since. No command
-writes these two kinds yet.
+`project_id`, and no other does. It is history: the Project may have been removed since. `record project
+add` writes `project-added` in the transaction that adds the `record_projects` row; no command writes
+`project-removed` yet.
 
 ### `record_comments`
 

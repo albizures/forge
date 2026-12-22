@@ -1,0 +1,308 @@
+//! Changing a Record's Project Scope after it opens: `record project add`, what it answers, whom it
+//! leaves alone, and every refusal.
+use crate::support::{Board, Ran};
+use serde_json::{Value, json};
+
+impl Board {
+    /// A board with the Projects `api` and `web`.
+    fn of_two_projects() -> Self {
+        let board = Self::new();
+        board.json(&["project", "add", "web"]);
+        board
+    }
+
+    fn open_work(&self, record_type: &str, extra: &[&str]) -> String {
+        let open = ["record", "open", "--type", record_type, "--body", "Work"];
+        self.open(&[&open[..], extra].concat())
+    }
+
+    #[track_caller]
+    fn add_project(&self, record: &str, project: &str) -> Value {
+        self.json(&["record", "project", "add", record, project])
+    }
+
+    /// Refuses the addition with `word`, having changed and logged nothing. Returns the message.
+    #[track_caller]
+    fn refuses_project(&self, record: &str, project: &str, word: &str) -> String {
+        let before = (self.show(record), self.updates(record));
+        let add = ["record", "project", "add", record, project];
+        let message = Ran::from(self.forge(&add)).refused_json(1, word);
+        assert_eq!((self.show(record), self.updates(record)), before);
+        message
+    }
+
+    #[track_caller]
+    fn has_scope(&self, record: &str, projects: &[&str]) {
+        assert_eq!(self.show(record)["project_scope"], json!(projects));
+    }
+}
+
+fn id(record: &str) -> u64 {
+    record.parse().unwrap()
+}
+
+#[test]
+fn a_started_map_gains_a_project_and_a_task_for_it() {
+    let board = Board::of_two_projects();
+    let map = board.open_work("wayfinder", &["--project", "api"]);
+    board.start(&map);
+    let earlier = board.open_work("grilling", &["--under", &map]);
+
+    assert_eq!(
+        board.add_project(&map, "web"),
+        json!({"record": id(&map), "project_scope": ["api", "web"], "changed": true})
+    );
+
+    board.has_scope(&map, &["api", "web"]);
+    let task = board.open_work("task", &["--under", &map, "--project", "web"]);
+    board.has_scope(&task, &["web"]);
+    let later = board.open_work("grilling", &["--under", &map]);
+    board.has_scope(&later, &["api", "web"]);
+    // Nothing cascades, and the child's own log says so too.
+    board.has_scope(&earlier, &["api"]);
+    assert_eq!(board.updates(&earlier).len(), 2);
+    board.stop();
+}
+
+#[test]
+fn a_task_waits_for_an_earlier_grilling_once_both_gain_its_project() {
+    let board = Board::of_two_projects();
+    let map = board.open_work("wayfinder", &["--project", "api"]);
+    let grilling = board.open_work("grilling", &["--under", &map]);
+
+    let message = board.refuses_project(&grilling, "web", "scope-mismatch");
+    assert!(message.contains(&format!("wayfinder {map}")), "{message}");
+
+    board.add_project(&map, "web");
+    let task = board.open_work("task", &["--under", &map, "--project", "web"]);
+    let wait = [
+        "record",
+        "relate",
+        &task,
+        "--kind",
+        "waits-for",
+        "--to",
+        &grilling,
+    ];
+    Ran::from(board.forge(&wait)).refused_json(1, "scope-mismatch");
+    board.add_project(&grilling, "web");
+    board.relate(&task, &grilling);
+    board.stop();
+}
+
+#[test]
+fn listings_and_the_update_log_follow_the_new_scope() {
+    let board = Board::of_two_projects();
+    let map = board.open_work("wayfinder", &["--project", "api"]);
+    let ids = |args: &[&str]| -> Vec<Value> {
+        let listed = board.json(&[args, &["--project", "web"]].concat());
+        let records = listed["records"].as_array().unwrap().iter();
+        records
+            .map(|entry| entry.get("record").unwrap_or(entry)["id"].clone())
+            .collect()
+    };
+    let (list, ready) = (&["record", "list"][..], &["ready", "--planning"][..]);
+    assert!(ids(list).is_empty() && ids(ready).is_empty());
+
+    let add = ["record", "project", "add", &map, "web"];
+    assert_eq!(
+        Ran::from(board.human(&add)).ok(),
+        format!("Added web to Record {map}; its Projects are api, web\n")
+    );
+
+    assert_eq!(ids(list), [id(&map)]);
+    assert_eq!(ids(ready), [id(&map)]);
+    let updates = board.updates(&map);
+    assert_eq!(updates.len(), 2);
+    assert_eq!(
+        [&updates[0]["kind"], &updates[0]["project_id"]],
+        ["project-added", "web"]
+    );
+    let printed = Ran::from(board.human(&["record", "updates", &map])).ok();
+    let newest = printed.lines().next().unwrap();
+    assert!(newest.ends_with(" project-added Project web"), "{printed}");
+    board.stop();
+}
+
+#[test]
+fn adding_a_project_again_changes_and_logs_nothing() {
+    let board = Board::of_two_projects();
+    // A Task that holds its one Project: the repeat comes before the Project Count.
+    let task = board.task("Work");
+    assert_eq!(
+        board.add_project(&task, "api"),
+        json!({"record": id(&task), "project_scope": ["api"], "changed": false})
+    );
+    let again = ["record", "project", "add", &task, "api"];
+    assert_eq!(
+        Ran::from(board.human(&again)).ok(),
+        format!("Record {task} already has api; nothing changed. Its Projects are api\n")
+    );
+    assert_eq!(board.updates(&task).len(), 1);
+    board.stop();
+}
+
+/// However many callers add the same Project at once, one of them changes the scope.
+#[test]
+fn simultaneous_additions_of_one_project_change_the_scope_once() {
+    let board = Board::of_two_projects();
+    let map = board.open_work("wayfinder", &["--project", "api"]);
+    let answers: Vec<Value> = std::thread::scope(|threads| {
+        let adding: Vec<_> = (0..6)
+            .map(|_| threads.spawn(|| board.add_project(&map, "web")))
+            .collect();
+        adding.into_iter().map(|one| one.join().unwrap()).collect()
+    });
+    let changed = answers.iter().filter(|answer| answer["changed"] == true);
+    assert_eq!(changed.count(), 1);
+    assert!(
+        answers
+            .iter()
+            .all(|answer| answer["project_scope"] == json!(["api", "web"]))
+    );
+    assert_eq!(board.updates(&map).len(), 2);
+    board.stop();
+}
+
+#[test]
+fn an_unknown_record_or_project_is_refused() {
+    let board = Board::of_two_projects();
+    let map = board.open_work("wayfinder", &["--project", "api"]);
+
+    let add = ["record", "project", "add", "99", "web"];
+    let message = Ran::from(board.forge(&add)).refused_json(1, "record-not-found");
+    assert!(message.contains("99"), "{message}");
+    let message = board.refuses_project(&map, "wbe", "project-not-found");
+    assert!(message.contains("wbe"), "{message}");
+    let message = board.refuses_project(&map, "factory/web", "invalid-id");
+    assert!(message.contains("factory/web"), "{message}");
+    board.stop();
+}
+
+#[test]
+fn a_done_record_takes_no_project_until_it_is_reopened() {
+    let board = Board::of_two_projects();
+    let map = board.open_work("wayfinder", &["--project", "api"]);
+    board.json(&["record", "done", &map, "--message", "Not needed"]);
+
+    // Even one it holds, which would change nothing.
+    for project in ["web", "api"] {
+        let message = board.refuses_project(&map, project, "record-done");
+        assert!(message.contains("reopen"), "{message}");
+    }
+    let add = ["record", "project", "add", &map, "web"];
+    let said = Ran::from(board.human(&add)).refused(1, "record-done");
+    assert!(
+        said.contains(&format!("hint: forge-records record reopen {map}")),
+        "{said}"
+    );
+
+    board.json(&["record", "reopen", &map, "--message", "It needs web too"]);
+    board.add_project(&map, "web");
+    board.has_scope(&map, &["api", "web"]);
+    board.stop();
+}
+
+#[test]
+fn a_projectless_record_stays_projectless() {
+    let board = Board::of_two_projects();
+    for record_type in ["wayfinder", "task", "initiative", "generic"] {
+        let record = board.open_work(record_type, &["--no-projects"]);
+        let message = board.refuses_project(&record, "api", "record-projectless");
+        assert!(message.contains(&format!("Record {record}")), "{message}");
+    }
+    board.stop();
+}
+
+#[test]
+fn a_type_keeps_its_project_count() {
+    let board = Board::of_two_projects();
+    let message = board.refuses_project(&board.task("Work"), "web", "project-count");
+    assert!(message.contains("at most one Project"), "{message}");
+    let message = board.refuses_project(&board.spec("Plan"), "web", "project-count");
+    assert!(message.contains("exactly one Project"), "{message}");
+
+    for record_type in ["initiative", "generic"] {
+        let record = board.open_work(record_type, &["--project", "api"]);
+        board.add_project(&record, "web");
+        board.has_scope(&record, &["api", "web"]);
+    }
+    board.stop();
+}
+
+/// Types of a board's own, whose Records may wait for one another within their Projects.
+const JOBS: &str = r#"
+scheme = "default"
+
+[types.job]
+projects = "any"
+
+[types.fix]
+projects = "one"
+
+[kinds.child-of]
+behaviour = "tree"
+pairs = [{ from = "job", to = "job" }]
+
+[kinds.waits-for]
+behaviour = "prerequisite"
+pairs = [
+  { from = "job", to = "job", scope = "within" },
+  { from = "job", to = "fix" },
+]
+
+[kinds.about]
+behaviour = "origin"
+pairs = [{ from = "*", to = "*" }]
+"#;
+
+#[test]
+fn records_on_older_and_later_scheme_versions_gain_projects_by_their_own_rules() {
+    let board = Board::of_two_projects();
+    let old = board.open_work("wayfinder", &["--project", "api"]);
+    assert_eq!(board.register(JOBS), 2);
+
+    // The current version no longer declares this Record's type.
+    board.add_project(&old, "web");
+    board.has_scope(&old, &["api", "web"]);
+
+    let job = board.open_work("job", &["--project", "api"]);
+    board.add_project(&job, "web");
+    board.has_scope(&job, &["api", "web"]);
+    let fix = board.open_work("fix", &["--project", "api"]);
+    let message = board.refuses_project(&fix, "web", "project-count");
+    assert!(message.contains("default@2"), "{message}");
+    board.stop();
+}
+
+#[test]
+fn a_prerequisite_keeps_a_project_out_only_through_a_within_pair() {
+    let board = Board::of_two_projects();
+    board.register(JOBS);
+    let job = |scope: &[&str]| board.open_work("job", scope);
+    let (first, waiting) = (job(&["--project", "api"]), job(&["--project", "api"]));
+    let fix = board.open_work("fix", &["--project", "api"]);
+    board.relate(&waiting, &first);
+    // Neither a pair of any scope nor provenance asks anything of the Projects.
+    board.relate(&waiting, &fix);
+    board.json(&[
+        "record", "relate", &waiting, "--kind", "about", "--to", &fix,
+    ]);
+    // The rule holds whatever the statuses.
+    board.json(&["record", "done", &first, "--message", "Done"]);
+    board.json(&["record", "done", &fix, "--message", "Done"]);
+    board.start(&waiting);
+
+    let message = board.refuses_project(&waiting, "web", "scope-mismatch");
+    assert!(
+        message.contains(&format!("waits-for job {first}")),
+        "{message}"
+    );
+
+    // The Record waited for may grow by itself, and then the waiting one may follow.
+    board.json(&["record", "reopen", &first, "--message", "It needs web too"]);
+    board.add_project(&first, "web");
+    board.has_scope(&waiting, &["api"]);
+    board.add_project(&waiting, "web");
+    board.stop();
+}

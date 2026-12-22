@@ -12,6 +12,7 @@ use forge_records_app::{
     RecordUpdate, RecordUpdateId, RecordUpdateKind, RegistrationError, ScopeFilter,
     checkout::{Checkout, CheckoutChange, CheckoutChanged},
     opening,
+    project_scope::{OutwardLink, ProjectScopeChanged, decide_addition},
     relationships::{self, LinkChange},
     scheme::{Behaviour, SchemeVersionId},
 };
@@ -476,6 +477,34 @@ impl RecordRepository for SqliteStore {
         })
     }
 
+    fn add_record_project(
+        &self,
+        id: u64,
+        project: &ProjectId,
+    ) -> Result<ProjectScopeChanged, RegistrationError> {
+        self.immediate_writer(|transaction| {
+            let record = load_record(transaction, &self.schemes, id)?;
+            let registered = projects::exists(transaction, project)?;
+            let links = self.outward_links(transaction, &record)?;
+            let changed = decide_addition(&record, project, registered, &links)?;
+            if !changed {
+                return Ok(ProjectScopeChanged { record, changed });
+            }
+            projects::add_to_scope(transaction, id, project)?;
+            insert_update(
+                transaction,
+                id,
+                RecordUpdateKind::ProjectAdded {
+                    project_id: project.clone(),
+                },
+            )?;
+            Ok(ProjectScopeChanged {
+                record: load_record(transaction, &self.schemes, id)?,
+                changed,
+            })
+        })
+    }
+
     fn list_record_updates(&self, id: u64) -> Result<Vec<RecordUpdate>, RegistrationError> {
         let connection = self
             .connection
@@ -520,6 +549,31 @@ impl SqliteStore {
             .version(connection, relationships::deciding_version(&from, &to))?;
         let behaviour = relationships::judge(&version, kind, &from, &to, change)?;
         Ok((from, to, behaviour))
+    }
+
+    /// The links `record` is the dependent side of, each with the Record at its other side and the
+    /// Scheme Version that decides it.
+    fn outward_links(
+        &self,
+        connection: &Connection,
+        record: &Record,
+    ) -> Result<Vec<OutwardLink>, RegistrationError> {
+        record
+            .relationships
+            .iter()
+            .filter(|link| link.from_id == record.id)
+            .map(|link| {
+                let to = load_record(connection, &self.schemes, link.to_id)?;
+                let version = self
+                    .schemes
+                    .version(connection, relationships::deciding_version(record, &to))?;
+                Ok(OutwardLink {
+                    link: link.clone(),
+                    to,
+                    version,
+                })
+            })
+            .collect()
     }
 }
 
@@ -1104,7 +1158,7 @@ mod tests {
         }
     }
 
-    // No command changes a scope yet, so this writes the entries itself.
+    // Both kinds are read back as they were written, whichever command writes them.
     #[test]
     fn an_update_log_entry_keeps_the_project_that_joined_or_left_a_scope() {
         let store = SqliteStore::in_memory().unwrap();

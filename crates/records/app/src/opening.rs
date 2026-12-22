@@ -213,15 +213,20 @@ fn check_project_count(
     declared: &DeclaredType,
     projects: usize,
 ) -> Result<(), RegistrationError> {
-    let takes = match declared.projects() {
-        ProjectCount::Any => return Ok(()),
-        ProjectCount::One if projects == 1 => return Ok(()),
-        ProjectCount::AtMostOne if projects <= 1 => return Ok(()),
-        ProjectCount::One => "exactly one Project",
-        ProjectCount::AtMostOne => "at most one Project",
-    };
-    Err(RegistrationError::new(
-        "project-count",
-        format!("a {record_type} on {version} takes {takes}; name it with --project"),
-    ))
+    match broken_count(declared, projects) {
+        None => Ok(()),
+        Some(takes) => Err(RegistrationError::new(
+            "project-count",
+            format!("a {record_type} on {version} takes {takes}; name it with --project"),
+        )),
+    }
+}
+
+/// How many Projects a type takes, in words, when `projects` is not such a number.
+pub(crate) fn broken_count(declared: &DeclaredType, projects: usize) -> Option<&'static str> {
+    match declared.projects() {
+        ProjectCount::Any => None,
+        ProjectCount::One => (projects != 1).then_some("exactly one Project"),
+        ProjectCount::AtMostOne => (projects > 1).then_some("at most one Project"),
+    }
 }

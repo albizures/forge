@@ -4,6 +4,8 @@ mod checkout;
 pub use checkout::*;
 mod daemon;
 pub use daemon::*;
+mod project_scope;
+pub use project_scope::*;
 mod scheme;
 pub use scheme::*;
 
@@ -69,6 +71,12 @@ pub trait RecordApi {
     async fn relate(&self, request: RelateRecordRequest) -> RpcResult<RecordResponse>;
     #[method(name = "unrelate")]
     async fn unrelate(&self, request: RelateRecordRequest) -> RpcResult<RecordResponse>;
+    /// Adds a Project to a Record's Project Scope; one it holds already answers `changed: false`.
+    #[method(name = "projectAdd")]
+    async fn project_add(
+        &self,
+        request: RecordProjectRequest,
+    ) -> RpcResult<ProjectScopeChangedResponse>;
     #[method(name = "updates")]
     async fn updates(&self, request: RecordIdRequest) -> RpcResult<ListRecordUpdatesResponse>;
     #[method(name = "comment")]

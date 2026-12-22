@@ -148,7 +148,7 @@ impl ProjectRepository for SqliteStore {
                 return Err(RegistrationError::new(
                     "project-in-use",
                     format!(
-                        "Project `{id}` is in the Project Scope of Record {record}, and a Record's Project Scope never changes; Projects in use stay registered"
+                        "Project `{id}` is in the Project Scope of Record {record}; a Project stays registered while any Record has it"
                     ),
                 ));
             }

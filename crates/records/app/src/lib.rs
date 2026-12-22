@@ -12,6 +12,7 @@ pub use ids::ProjectId;
 mod projects;
 pub use projects::{Project, ProjectAdded, ProjectRepository, project_not_found};
 pub mod opening;
+pub mod project_scope;
 mod record_planning;
 pub use record_planning::{DraftParent, Readiness, RecordReadiness};
 
@@ -158,7 +159,7 @@ pub struct Record {
     pub declared_type: scheme::DeclaredType,
     /// Required Markdown content, separate from its structured metadata.
     pub body: String,
-    /// Immutable, lexically ordered Project Scope selected at opening.
+    /// Lexically ordered Project Scope, selected at opening and changed by [`project_scope`].
     pub project_scope: Vec<ProjectId>,
     /// The Record's lifecycle status.
     pub status: RecordStatus,
@@ -528,6 +529,23 @@ pub trait RecordRepository: ProjectRepository {
         Err(RegistrationError::new(
             "unsupported",
             "Checkouts are not supported",
+        ))
+    }
+    /// Reads the Record and those it links to, decides by [`project_scope::decide_addition`], and
+    /// writes the Project with its `project-added` Update in one transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns `record-not-found`, the addition's refusals, or a storage failure.
+    fn add_record_project(
+        &self,
+        record: u64,
+        project: &ProjectId,
+    ) -> Result<project_scope::ProjectScopeChanged, RegistrationError> {
+        let _ = (record, project);
+        Err(RegistrationError::new(
+            "unsupported",
+            "Project Scope changes are not supported",
         ))
     }
     /// Lists the Record's updates newest first, using identity to break timestamp ties.

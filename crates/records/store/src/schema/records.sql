@@ -68,7 +68,7 @@ CREATE TABLE record_comments (
     body TEXT NOT NULL
 );
 
--- What a Record's scope and links name never changes.
+-- A scope changes only by adding or removing a row, and what a link names never changes.
 CREATE TRIGGER record_project_scope_immutable
 BEFORE UPDATE ON record_projects
 BEGIN SELECT RAISE(ABORT, 'Record Project scope is immutable'); END;

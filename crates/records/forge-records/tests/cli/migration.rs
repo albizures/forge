@@ -170,12 +170,36 @@ fn everything_on_a_board_of_schema_3_is_kept() {
     );
 }
 
+/// Records opened before scopes could change can change theirs too, whatever their Scheme Version.
+#[test]
+fn a_record_from_a_board_of_schema_3_can_gain_a_project() {
+    let mut world = world_of_schema_3();
+    world.start();
+    for (record, version) in [(4, 1), (9, 2)] {
+        let before = shown(&world, &format!("record show {record}"));
+        assert_eq!(before["scheme"]["version"], version);
+        assert_eq!(before["project_scope"], json!(["api", "web"]));
+
+        let added = shown(&world, &format!("record project add {record} unused"));
+
+        let scope = json!(["api", "unused", "web"]);
+        assert_eq!(
+            added,
+            json!({"record": record, "project_scope": scope, "changed": true})
+        );
+        let after = shown(&world, &format!("record show {record}"));
+        assert_eq!(after["project_scope"], scope);
+        let updates = shown(&world, &format!("record updates {record}"));
+        assert_eq!(updates["updates"][0]["kind"], "project-added");
+    }
+}
+
 /// The entries name the Project as history, and don't hold on to it.
 #[test]
 fn a_project_named_only_by_the_update_log_can_be_removed() {
     let mut world = world_of_schema_3();
     world.start();
-    // No command writes these entries yet.
+    // Written here, since a Project that a command added is still in the Record's scope.
     world.stop();
     Connection::open(world.database())
         .unwrap()

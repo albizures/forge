@@ -2,7 +2,7 @@
 //! Version's Kind, its pairs, and the fixed rules of the Kind's Behaviour. The rules that need
 //! other links (cycles, one parent, one group) are the store's, which can see them.
 use crate::{
-    ProjectId, Record, RecordRelationshipKind, RecordStatus, RegistrationError,
+    ProjectId, Record, RecordRelationship, RecordRelationshipKind, RecordStatus, RegistrationError,
     scheme::{Behaviour, PairScope, SchemeVersion, SchemeVersionId},
 };
 
@@ -132,6 +132,29 @@ pub(crate) fn refuse_done_parent(parent: &Record) -> Result<(), RegistrationErro
         ));
     }
     Ok(())
+}
+
+/// Whether an existing `link` keeps the Project Scope of `from` within that of `to`, by `version`,
+/// the deciding version: every `tree` link does, and a `prerequisite` link when its pair is
+/// `within`.
+#[must_use]
+pub fn keeps_within(
+    version: &SchemeVersion,
+    link: &RecordRelationship,
+    from: &Record,
+    to: &Record,
+) -> bool {
+    match link.behaviour {
+        Behaviour::Tree => true,
+        Behaviour::Prerequisite => version
+            .definition
+            .kinds_allowing(&from.record_type, &to.record_type)
+            .into_iter()
+            .any(|allowed| {
+                allowed.name == link.kind.as_str() && allowed.scope == PairScope::Within
+            }),
+        Behaviour::Group | Behaviour::Origin => false,
+    }
 }
 
 /// The subset rule: `inner` is a subset of `outer`, and empty only if `outer` is.

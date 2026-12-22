@@ -16,6 +16,7 @@ mod projects;
 mod record_contract;
 mod record_notes;
 mod record_open;
+mod record_projects;
 mod record_types;
 mod recursive_help;
 mod relate_kinds;
