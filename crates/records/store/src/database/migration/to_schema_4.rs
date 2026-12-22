@@ -85,6 +85,12 @@ mod tests {
     fn board_of_schema_3(path: &Path) -> Connection {
         let old = open_as(path, BUSY, &SCHEMA_3).unwrap();
         old.execute_batch(BOARD).unwrap();
+        // From before ADR-0004, when entries did not name their Kind.
+        old.execute_batch(
+            "INSERT INTO record_updates (record_id, created_at_millis, kind, related_record_id)
+             VALUES (8, 1700000099000, 'relationship-added', 7);",
+        )
+        .unwrap();
         old
     }
 
