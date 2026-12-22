@@ -54,7 +54,7 @@ pub(super) async fn run(args: CheckoutArgs, caller: &mut Caller<'_>) -> Result<(
             CheckoutClearRequest { record },
         ))
         .await
-        .map_err(|failure| with_hint(failure, record))?,
+        .map_err(|failure| failure.hint_reopen(record))?,
     };
     caller.show(&changed, || render(&changed))
 }
@@ -95,7 +95,7 @@ async fn set(
         "invalid-machine" => failure.hint(format!(
             "forge-records checkout set {record} {shown} --machine <name>"
         )),
-        _ => with_hint(failure, record),
+        _ => failure.hint_reopen(record),
     })
 }
 
@@ -117,13 +117,6 @@ fn canonical_directory(folder: &Path) -> Result<PathBuf, Failure> {
             format!("{} is not a directory.", printable_path(&canonical)),
         ))
     }
-}
-
-fn with_hint(failure: Failure, record: u64) -> Failure {
-    failure.hint_on(
-        "record-done",
-        format!("forge-records record reopen {record} --message <why>"),
-    )
 }
 
 /// This host's short name, up to the first `.`, in lowercase, as the operating system reports it.

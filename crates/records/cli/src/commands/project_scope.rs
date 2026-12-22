@@ -50,13 +50,13 @@ pub(super) async fn run(args: RecordProjectArgs, caller: &mut Caller<'_>) -> Res
         RecordProjectCommand::Add(change) => {
             let changed = answer(caller.client()?.project_add(change.request()))
                 .await
-                .map_err(|failure| hint_reopen(failure, change.record))?;
+                .map_err(|failure| failure.hint_reopen(change.record))?;
             caller.show(&changed, || render_added(&changed, &change.project))
         }
         RecordProjectCommand::Remove(change) => {
             let changed = answer(caller.client()?.project_remove(change.request()))
                 .await
-                .map_err(|failure| hint_reopen(failure, change.record))?;
+                .map_err(|failure| failure.hint_reopen(change.record))?;
             caller.show(&changed, || {
                 let scope = changed.project_scope.join(", ");
                 format!(
@@ -66,13 +66,6 @@ pub(super) async fn run(args: RecordProjectArgs, caller: &mut Caller<'_>) -> Res
             })
         }
     }
-}
-
-fn hint_reopen(failure: Failure, record: u64) -> Failure {
-    failure.hint_on(
-        "record-done",
-        format!("forge-records record reopen {record} --message <why>"),
-    )
 }
 
 fn render_added(changed: &ProjectScopeChangedResponse, project: &str) -> String {

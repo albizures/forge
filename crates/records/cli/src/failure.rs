@@ -80,6 +80,15 @@ impl Failure {
             self
         }
     }
+
+    /// Adds how to reopen `record`, if this failure is that it is Done.
+    #[must_use]
+    pub(crate) fn hint_reopen(self, record: u64) -> Self {
+        self.hint_on(
+            "record-done",
+            format!("forge-records record reopen {record} --message <why>"),
+        )
+    }
 }
 
 /// Without the program's name, which the CLI puts before it.
