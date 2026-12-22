@@ -8,7 +8,7 @@
 //! - `say-stay`: writes a line to standard output, then stays alive;
 //! - `ignore-term`: stays alive, ignoring SIGTERM;
 //! - `late-stay`: stays alive, but becomes the process known as a fake only after `start`
-//!   has returned.
+//!   has returned. A test must ask for its record, or the World may be dropped before it knows it.
 //!
 //! The World ends every fake that stays alive when it is dropped.
 

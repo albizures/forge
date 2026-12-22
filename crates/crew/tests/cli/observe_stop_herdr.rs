@@ -1,5 +1,6 @@
 //! Observing Agents in herdr tabs when asked, and stopping them by closing their tab.
 use crate::support::{Ran, Shell, TAB, World, system_program};
+use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
 use serde_json::{Value, json};
 use std::{
     os::unix::process::CommandExt,
@@ -145,6 +146,13 @@ fn stop_returns_only_once_everything_in_the_tab_has_ended() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
+    // Once it has been killed, which leaves it to be waited for, a stop that does not wait for it
+    // would soon return.
+    waitid(
+        WaitId::Pid(Pid::from_child(&slow)),
+        WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
+    )
+    .unwrap();
     std::thread::sleep(Duration::from_millis(300));
     let early = stop.try_wait().unwrap();
     slow.wait().unwrap();

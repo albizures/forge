@@ -75,7 +75,7 @@ fn a_kind_that_writes_and_ends_at_once_started_and_its_log_says_what_it_did() {
 }
 
 #[test]
-fn an_agent_slow_to_settle_is_alive_once_recorded() {
+fn a_fake_slow_to_exec_is_recognised_once_its_record_is_returned() {
     let world = World::new();
     world
         .person()
