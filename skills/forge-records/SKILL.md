@@ -72,7 +72,7 @@ The types and the Kinds of link come from the Board's Record Scheme, so a Board 
 
 The Record Body holds the Markdown work content, including research, prototype and review deliverables; its heading is the title. `record open` and `record edit` take `--body -` to read it from standard input.
 
-A child's parent can change after it opens only through a pair marked `relink = true` in `forge-records scheme show`. On `default@1` those are a Generic Record under a Generic Record or a Task: `record unrelate` and `record relate` with `--kind child-of` change them at any status, though a Done Record gains no child. A Task's or Grilling's parent never changes there (`link-at-open-only`). A Board's own Scheme may differ.
+A child's parent can change after it opens only if the Scheme Version that decides the link marks the pair `relink = true`; else `record relate` and `unrelate` are refused with `link-at-open-only`. That version is the one both Records are on, or the later of the two: `record show` gives each Record's, and `forge-records scheme show default@1` prints one. On `default@1` a Generic Record's parent can change, through `--kind child-of` and at any status, though a Done Record gains no child; a Task's or Grilling's never does.
 
 When a Record turns out to concern another Project, as a Wayfinder's work can, add it while the Record is Open or In Progress, then open the new Project's Task under it:
 
@@ -80,7 +80,7 @@ When a Record turns out to concern another Project, as a Wayfinder's work can, a
 forge-records record project add 43 life-engine
 ```
 
-It changes only that Record. `scope-mismatch` names the parent or prerequisite that lacks the Project, and lists what to do first, such as reopening that Record and adding the Project to it. If that Record can never take the Project, it says to open another Record instead. `project-count` and `record-projectless` mean the Record can't take it: open another Record.
+It changes only that Record. `scope-mismatch` names the parent or prerequisite that lacks the Project, and lists what to do first, such as reopening that Record and adding the Project to it. If no steps would work while the Records stay linked, it says to open another Record instead. `project-count` and `record-projectless` mean the Record can't take it: open another Record.
 
 Undo a mistaken addition with `remove`:
 
