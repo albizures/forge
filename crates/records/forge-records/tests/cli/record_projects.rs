@@ -416,6 +416,32 @@ fn a_refused_addition_lists_every_step_that_must_come_first() {
     board.stop();
 }
 
+#[test]
+fn a_refused_addition_names_each_record_that_must_gain_the_project_once() {
+    let board = Board::of_two_projects();
+    board.register(JOBS);
+    let parent = board.open_work("job", &["--project", "api"]);
+    let first = board.open_work("job", &["--under", &parent]);
+    let second = board.open_work("job", &["--project", "api"]);
+    let waiting = board.open_work("job", &["--under", &parent]);
+    board.relate(&waiting, &first);
+    board.relate(&waiting, &second);
+
+    let message = board.refuses_project(&waiting, "web", "scope-mismatch");
+    let (_, steps) = message.split_once("; first ").unwrap();
+    let mut steps: Vec<&str> = steps.split(", then ").collect();
+    let step = |record: &str| format!("add web to Record {record}");
+    let place = |record: &str| steps.iter().position(|one| *one == step(record));
+    assert!(place(&parent) < place(&first), "{message}");
+    steps.sort_unstable();
+    assert_eq!(steps, [step(&parent), step(&first), step(&second)]);
+
+    for record in [&parent, &first, &second, &waiting] {
+        board.add_project(record, "web");
+    }
+    board.stop();
+}
+
 /// A parent that waits for its own child within its Projects: each must have a Project first.
 #[test]
 fn records_that_keep_each_others_projects_never_gain_one() {

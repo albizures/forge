@@ -18,7 +18,7 @@ enum RecordProjectCommand {
     ///
     /// Refused when its type's Project Count allows no more, or when its parent, or a Record it
     /// waits for through a pair with scope = "within", lacks the Project. The message then lists
-    /// what to do first, or says that this Record can't have it.
+    /// what to do first, or, if nothing would help, to open another Record.
     Add(ProjectChange),
     /// Remove one Project from a Record's Project Scope, to undo a mistaken addition.
     ///

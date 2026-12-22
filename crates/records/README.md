@@ -221,8 +221,9 @@ forge-records record project remove 43 ledger
   many it holds (`project-count`); and the Record's parent, and each Record it waits for through a
   `scope = "within"` pair, must hold the Project already, whatever their status (`scope-mismatch`,
   which names the Record that lacks it). That message then lists what to do first, in order:
-  `first reopen Record 41, then add billing to Record 41`. When that Record can never take the
-  Project, as one at its Project Count can't, it says to open another Record for the work instead.
+  `first reopen Record 41, then add billing to Record 41`. When no such steps would work
+  while the Records stay linked, as when one of them is at its Project Count, it says to open
+  another Record for the work instead.
 - The first of these rules that applies refuses a removal: a Done Record takes no change
   (`record-done`); the Project must be registered (`project-not-found`) and in the Record's scope
   (`project-not-in-scope`); the last Project stays (`last-project`); and no child, and no Record

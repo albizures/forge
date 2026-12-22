@@ -1,9 +1,11 @@
 //! Changing a Record's Project Scope after it opens, one Project at a time. Pure: the store reads
 //! the Record and those it relies on in its IMMEDIATE transaction, asks [`decide_addition`] or
-//! [`decide_removal`], and writes the change with its Update in the same transaction.
+//! [`decide_removal`], and writes the change with its Update in the same transaction. A refused
+//! addition asks the store, through `links_of` and still in that transaction, for the links of the
+//! Records further up, to say what to do first.
 use crate::{
-    Application, ProjectId, Record, RecordRelationship, RecordStatus, RegistrationError, opening,
-    project_not_found, relationships,
+    Application, ProjectId, Record, RecordRelationship, RecordStatus, RecordType,
+    RegistrationError, opening, project_not_found, relationships,
     scheme::{Behaviour, SchemeVersion},
 };
 
@@ -14,8 +16,8 @@ pub struct ProjectScopeChanged {
     pub changed: bool,
 }
 
-/// A link between the Record that changes and another Record, one of which may have to stay within
-/// the other.
+/// A link of one Record, seen from that Record: the one that changes, or one it depends on. One
+/// side may have to stay within the other.
 #[derive(Clone, Debug)]
 pub struct ScopeLink {
     pub link: RecordRelationship,
@@ -99,9 +101,12 @@ pub fn decide_addition(
             break;
         }
     }
-    let advice = match obstacle {
-        Some(obstacle) => format!("{obstacle}; open another Record for work in {project}"),
-        None => format!("first {}", steps.join(", then ")),
+    let advice = if let Some(obstacle) = obstacle {
+        let why = obstacle.describe(project);
+        format!("{why}; open another Record for work in {project}")
+    } else {
+        let steps: Vec<String> = steps.iter().map(|step| step.describe(project)).collect();
+        format!("first {}", steps.join(", then "))
     };
     Err(RegistrationError::new(
         "scope-mismatch",
@@ -124,34 +129,76 @@ fn lacking(record: &Record, project: &ProjectId, links: &[ScopeLink]) -> Vec<Sco
         .collect()
 }
 
+/// What to do to one Record so that another can have a Project.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Step {
+    Reopen(u64),
+    Add(u64),
+}
+
+impl Step {
+    fn describe(self, project: &ProjectId) -> String {
+        match self {
+            Self::Reopen(record) => format!("reopen Record {record}"),
+            Self::Add(record) => format!("add {project} to Record {record}"),
+        }
+    }
+}
+
+/// Why no steps give a Record a Project while its links stay as they are.
+#[derive(Debug)]
+enum Obstacle {
+    /// This Record is at its Project Count, which `takes` puts in words.
+    ProjectCount {
+        id: u64,
+        record_type: RecordType,
+        takes: &'static str,
+    },
+    /// Records that each need another of them to have the Project first.
+    Circle,
+}
+
+impl Obstacle {
+    fn describe(&self, project: &ProjectId) -> String {
+        match self {
+            Self::ProjectCount {
+                id,
+                record_type,
+                takes,
+            } => format!("{record_type} {id} takes {takes} and has one"),
+            Self::Circle => {
+                format!("Records that depend on one another cannot gain {project} one at a time")
+            }
+        }
+    }
+}
+
 /// Adds to `steps` what must be done, in order, before `record`, which lacks `project`, has it.
-/// Returns why instead when it never can. `dependents` are the Records that wait for this one to
+/// Returns the obstacle instead when there is one. `dependents` are the Records that wait for this one to
 /// have it first.
 fn plan_addition(
     record: &Record,
     project: &ProjectId,
     links_of: &impl Fn(&Record) -> Result<Vec<ScopeLink>, RegistrationError>,
     dependents: &mut Vec<u64>,
-    steps: &mut Vec<String>,
-) -> Result<Option<String>, RegistrationError> {
+    steps: &mut Vec<Step>,
+) -> Result<Option<Obstacle>, RegistrationError> {
     let id = record.id;
-    let addition = format!("add {project} to Record {id}");
-    if steps.contains(&addition) {
+    if steps.contains(&Step::Add(id)) {
         return Ok(None);
     }
     // Links of one Behaviour form no cycle, but a parent may wait for its own child.
     if dependents.contains(&id) {
-        return Ok(Some(format!(
-            "Records that depend on one another cannot gain {project} one at a time"
-        )));
+        return Ok(Some(Obstacle::Circle));
     }
     if let Some(takes) =
         opening::broken_count(&record.declared_type, record.project_scope.len() + 1)
     {
-        return Ok(Some(format!(
-            "{} {id} takes {takes} and has one",
-            record.record_type
-        )));
+        return Ok(Some(Obstacle::ProjectCount {
+            id,
+            record_type: record.record_type.clone(),
+            takes,
+        }));
     }
     dependents.push(id);
     for outward in lacking(record, project, &links_of(record)?) {
@@ -162,7 +209,7 @@ fn plan_addition(
     }
     dependents.pop();
     plan_reopening(record, links_of, steps)?;
-    steps.push(addition);
+    steps.push(Step::Add(id));
     Ok(None)
 }
 
@@ -171,9 +218,9 @@ fn plan_addition(
 fn plan_reopening(
     record: &Record,
     links_of: &impl Fn(&Record) -> Result<Vec<ScopeLink>, RegistrationError>,
-    steps: &mut Vec<String>,
+    steps: &mut Vec<Step>,
 ) -> Result<(), RegistrationError> {
-    let reopening = format!("reopen Record {}", record.id);
+    let reopening = Step::Reopen(record.id);
     if record.status != RecordStatus::Done || steps.contains(&reopening) {
         return Ok(());
     }
