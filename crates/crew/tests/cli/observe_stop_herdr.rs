@@ -1,10 +1,10 @@
 //! Observing Agents in herdr tabs when asked, and stopping them by closing their tab.
 use crate::support::{Ran, Shell, TAB, World, system_program};
-use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
 use serde_json::{Value, json};
 use std::{
     os::unix::process::CommandExt,
     process::{Command, Stdio},
+    sync::mpsc,
     time::Duration,
 };
 
@@ -125,19 +125,22 @@ fn stop_closes_the_tab_and_records_it_stopped() {
 fn stop_returns_only_once_everything_in_the_tab_has_ended() {
     let world = World::new();
     let shell = Shell::at_prompt();
-    let _herdr = world.herdr(&shell);
+    let herdr = world.herdr(&shell);
     world
         .in_herdr()
         .run(&["start", "claude", "--label", "fixer"])
         .ok();
-    let (group, _) = world.record("s1").group_and_session();
-    // Another process in the tab. Killed with it, it stays in the group until it is waited for
-    // here, so it stands for one that is slow to die.
-    let mut slow = Command::new(system_program("sleep"))
-        .arg("60")
-        .process_group(group)
-        .spawn()
-        .unwrap();
+    // Joins the tab's process group once that has been killed, so it stands for a process there
+    // that is slow to end.
+    let (joined, has_joined) = mpsc::channel();
+    herdr.when_killed(move |group| {
+        let slow = Command::new(system_program("sleep"))
+            .arg("60")
+            .process_group(group.as_raw_pid())
+            .spawn()
+            .unwrap();
+        joined.send(slow).unwrap();
+    });
 
     let mut stop = world
         .person()
@@ -146,18 +149,36 @@ fn stop_returns_only_once_everything_in_the_tab_has_ended() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    // Once it has been killed, which leaves it to be waited for, a stop that does not wait for it
-    // would soon return.
-    waitid(
-        WaitId::Pid(Pid::from_child(&slow)),
-        WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
-    )
-    .unwrap();
+    let mut slow = has_joined.recv_timeout(Duration::from_secs(30)).unwrap();
+    // A stop that does not wait for it would soon return.
     std::thread::sleep(Duration::from_millis(300));
     let early = stop.try_wait().unwrap();
+    slow.kill().unwrap();
     slow.wait().unwrap();
     assert_eq!(early, None, "stopped before the tab's processes had ended");
     let ran = Ran::from(stop.wait_with_output().unwrap());
+    assert_eq!(ran.ok(), "s1 stopped\n");
+}
+
+#[test]
+fn stop_does_not_wait_for_a_zombie_in_the_tab() {
+    let world = World::new();
+    let shell = Shell::at_prompt();
+    let _herdr = world.herdr(&shell);
+    world
+        .in_herdr()
+        .run(&["start", "claude", "--label", "fixer"])
+        .ok();
+    let (group, _) = world.record("s1").group_and_session();
+    // Killed with the tab, and left a zombie until the stop has returned, as an orphan is for good
+    // where nothing reaps orphans.
+    let mut zombie = Command::new(system_program("sleep"))
+        .arg("60")
+        .process_group(group)
+        .spawn()
+        .unwrap();
+    let ran = world.person().run(&["stop", "fixer"]);
+    zombie.wait().unwrap();
     assert_eq!(ran.ok(), "s1 stopped\n");
 }
 

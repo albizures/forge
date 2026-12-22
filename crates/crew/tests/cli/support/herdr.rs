@@ -6,10 +6,12 @@
 //! agent it shows.
 
 use super::Shell;
+use rustix::process::Pid;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     ffi::OsString,
+    fs,
     io::{BufRead, BufReader, ErrorKind, Write},
     os::unix::{
         net::{UnixListener, UnixStream},
@@ -38,6 +40,9 @@ const END: Duration = Duration::from_secs(30);
 /// connection.
 type Answer = dyn Fn(&Value) -> Option<String> + Send + Sync;
 
+/// Given the process group of a command that has just been killed.
+type Killed = dyn FnOnce(Pid) + Send;
+
 struct State {
     protocol: u64,
     agents: Vec<Value>,
@@ -53,6 +58,8 @@ struct State {
     socket: OsString,
     /// What it ran, each leading its own process group.
     ran: Vec<Child>,
+    /// Called once, when it has killed a command it ran and not yet waited for it to end.
+    killed: Option<Box<Killed>>,
     /// Connections left open without an answer.
     unanswered: Vec<UnixStream>,
 }
@@ -79,6 +86,7 @@ impl FakeHerdr {
             base,
             socket: socket.as_os_str().to_owned(),
             ran: Vec::new(),
+            killed: None,
             unanswered: Vec::new(),
         }));
         let stop = Arc::new(AtomicBool::new(false));
@@ -180,6 +188,13 @@ impl FakeHerdr {
             let answer = by_itself(&mut lock(&state), request);
             Some(answer)
         }));
+    }
+
+    /// Calls this once, with the process group of a command it ran, when it has killed that group
+    /// and not yet waited for it to end. A process put into the group then is one that outlives
+    /// being killed.
+    pub fn when_killed(&self, call: impl FnOnce(Pid) + Send + 'static) {
+        lock(&self.state).killed = Some(Box::new(call));
     }
 
     /// The parameters of every request for this method.
@@ -292,19 +307,27 @@ fn close_tab(state: &mut State) {
 /// Ends everything it ran, and forgets it. An error says what had not ended in time.
 fn end_ran(state: &mut State) -> Result<(), String> {
     // Every one is ended, even after one that did not end in time.
-    let ended: Vec<_> = state.ran.drain(..).map(end).collect();
+    let ended: Vec<_> = state
+        .ran
+        .drain(..)
+        .map(|child| end(child, &mut state.killed))
+        .collect();
     ended.into_iter().collect()
 }
 
-/// Ends a command it ran, and returns once its whole process group has gone.
-fn end(mut child: Child) -> Result<(), String> {
-    let group = rustix::process::Pid::from_child(&child);
+/// Ends a command it ran, and returns once no process of its group runs.
+fn end(mut child: Child, killed: &mut Option<Box<Killed>>) -> Result<(), String> {
+    let group = Pid::from_child(&child);
     // It may have ended since.
     let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+    // Before the leader is waited for, which until then keeps the group there to be joined.
+    if let Some(killed) = killed.take() {
+        killed(group);
+    }
     let _ = child.wait();
     // The rest of the group, such as the fake Kind, may still be dying after its leader.
     let deadline = Instant::now() + END;
-    while rustix::process::test_kill_process_group(group).is_ok() {
+    while group_runs(group) {
         if Instant::now() >= deadline {
             return Err(format!(
                 "process group {group}, which the fake herdr ran in its tab, was killed but has \
@@ -314,6 +337,23 @@ fn end(mut child: Child) -> Result<(), String> {
         thread::sleep(Duration::from_millis(1));
     }
     Ok(())
+}
+
+/// Whether any process of the group still runs. A zombie does not: one whose parent has ended may
+/// never be reaped, where nothing reaps orphans.
+fn group_runs(group: Pid) -> bool {
+    fs::read_dir("/proc").unwrap().any(|entry| {
+        // Not every entry is a process, and one that ended since the listing has no stat.
+        let Ok(stat) = fs::read_to_string(entry.unwrap().path().join("stat")) else {
+            return false;
+        };
+        let Some((_, rest)) = stat.rsplit_once(')') else {
+            return false;
+        };
+        // The state, the parent and the process group.
+        let fields: Vec<&str> = rest.split_whitespace().take(3).collect();
+        fields[2] == group.to_string() && !matches!(fields[0], "Z" | "X")
+    })
 }
 
 fn by_itself(state: &mut State, request: &Value) -> String {
