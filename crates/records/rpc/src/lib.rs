@@ -382,7 +382,7 @@ impl From<RecordUpdate> for RecordUpdateResponse {
                 relationship_kind,
             } => {
                 response.related_record_id = Some(related_record_id);
-                response.relationship_kind = Some(relationship_kind.as_str().to_owned());
+                response.relationship_kind = relationship_kind.map(|kind| kind.as_str().to_owned());
                 "relationship-added"
             }
             RecordUpdateKind::RelationshipRemoved {
@@ -390,7 +390,7 @@ impl From<RecordUpdate> for RecordUpdateResponse {
                 relationship_kind,
             } => {
                 response.related_record_id = Some(related_record_id);
-                response.relationship_kind = Some(relationship_kind.as_str().to_owned());
+                response.relationship_kind = relationship_kind.map(|kind| kind.as_str().to_owned());
                 "relationship-removed"
             }
             RecordUpdateKind::CommentAdded { comment_id } => {

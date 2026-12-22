@@ -242,6 +242,114 @@ fn a_migrated_record_is_shown_on_default_1() {
     );
 }
 
+/// Entries from before ADR-0004 did not name their Kind. The Update Log shows them without one,
+/// among all the others, and never fills it in.
+#[test]
+fn entries_without_a_kind_are_shown_without_one_after_the_migration() {
+    let mut world = world_with(&format!(
+        "{BOARD}
+         INSERT INTO record_updates (id, record_id, created_at_millis, kind, related_record_id)
+             VALUES (64, 8, 1700000046500, 'relationship-added', 7),
+                    (65, 8, 1700000048500, 'relationship-removed', 7);"
+    ));
+    world.start();
+    let board = Connection::open(world.database()).unwrap();
+    // Changes whenever another connection commits a change to the board.
+    let version = || -> i64 {
+        board
+            .pragma_query_value(None, "data_version", |row| row.get(0))
+            .unwrap()
+    };
+    let before = version();
+
+    let text = world.person().run(&["record", "updates", "8"]).ok();
+    let updates = shown(&world, "record updates 8");
+
+    let entries: Vec<&str> = text
+        .lines()
+        .map(|line| line.splitn(4, ' ').nth(3).unwrap())
+        .collect();
+    assert_eq!(entries.len(), 7, "{text}");
+    assert_eq!(entries[0], "relationship-removed Record 7 (generated-by)");
+    assert_eq!(entries[1], "relationship-added Record 7 (generated-by)");
+    assert_eq!(entries[2], "relationship-removed Record 7");
+    assert!(entries[3].starts_with("reopened "), "{text}");
+    assert_eq!(entries[4], "status-transition open -> done");
+    assert_eq!(entries[5], "relationship-added Record 7");
+    assert_eq!(entries[6], "created");
+    let updates: Vec<Value> = updates["updates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|update| {
+            assert!(
+                update
+                    .as_object()
+                    .unwrap()
+                    .contains_key("relationship_kind")
+            );
+            json!([
+                update["id"],
+                update["kind"],
+                update["related_record_id"],
+                update["relationship_kind"]
+            ])
+        })
+        .collect();
+    assert_eq!(
+        updates,
+        [
+            json!([52, "relationship-removed", 7, "generated-by"]),
+            json!([50, "relationship-added", 7, "generated-by"]),
+            json!([65, "relationship-removed", 7, null]),
+            json!([48, "reopened", null, null]),
+            json!([47, "status-transition", null, null]),
+            json!([64, "relationship-added", 7, null]),
+            json!([46, "created", null, null]),
+        ]
+    );
+
+    assert_eq!(
+        version(),
+        before,
+        "reading the Update Log wrote to the board"
+    );
+    let without_a_kind: i64 = board
+        .query_row(
+            "SELECT count(*) FROM record_updates
+             WHERE id IN (64, 65) AND relationship_kind IS NULL",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(without_a_kind, 2);
+}
+
+/// Only a missing Kind is let through: one that is no Kind name still fails the read.
+#[test]
+fn an_entry_whose_kind_is_no_kind_name_is_still_an_error() {
+    for entry in ["relationship-added", "relationship-removed"] {
+        let mut world = world_with(BOARD);
+        world.start();
+        world.stop();
+        let board = Connection::open(world.database()).unwrap();
+        board
+            .execute(
+                "INSERT INTO record_updates
+                     (record_id, created_at_millis, kind, related_record_id, relationship_kind)
+                 VALUES (8, 1700000099000, ?1, 7, 'Not a Kind')",
+                [entry],
+            )
+            .unwrap();
+        board.close().unwrap();
+        world.start();
+
+        let read = world.person().run(&["record", "updates", "8"]);
+
+        read.refused(1, "storage");
+    }
+}
+
 /// Every number is the one the older release would have given next.
 #[test]
 fn numbering_goes_on_after_the_migration() {
