@@ -3,7 +3,7 @@
 //! other links (cycles, one parent, one group) are the store's, which can see them.
 use crate::{
     ProjectId, Record, RecordRelationship, RecordRelationshipKind, RecordStatus, RegistrationError,
-    scheme::{Behaviour, PairScope, SchemeVersion, SchemeVersionId},
+    scheme::{AllowedKind, Behaviour, PairScope, SchemeVersion, SchemeVersionId},
 };
 
 /// Whether a link is being added or removed.
@@ -41,12 +41,7 @@ pub fn judge(
 ) -> Result<Behaviour, RegistrationError> {
     version.kind(kind)?;
     let (from_type, to_type) = (&from.record_type, &to.record_type);
-    let Some(allowed) = version
-        .definition
-        .kinds_allowing(from_type, to_type)
-        .into_iter()
-        .find(|allowed| allowed.name == kind.as_str())
-    else {
+    let Some(allowed) = allowed_kind(version, kind, from, to) else {
         return Err(RegistrationError::new(
             "pair-not-allowed",
             format!("{} does not allow {from_type} {kind} {to_type}", version.id),
@@ -134,6 +129,20 @@ pub(crate) fn refuse_done_parent(parent: &Record) -> Result<(), RegistrationErro
     Ok(())
 }
 
+/// `kind` with the settings `version` gives it from `from` to `to`, if it allows the pair.
+fn allowed_kind<'a>(
+    version: &'a SchemeVersion,
+    kind: &RecordRelationshipKind,
+    from: &Record,
+    to: &Record,
+) -> Option<AllowedKind<'a>> {
+    version
+        .definition
+        .kinds_allowing(&from.record_type, &to.record_type)
+        .into_iter()
+        .find(|allowed| allowed.name == kind.as_str())
+}
+
 /// Whether an existing `link` keeps the Project Scope of `from` within that of `to`, by `version`,
 /// the deciding version: every `tree` link does, and a `prerequisite` link when its pair is
 /// `within`.
@@ -146,13 +155,8 @@ pub fn keeps_within(
 ) -> bool {
     match link.behaviour {
         Behaviour::Tree => true,
-        Behaviour::Prerequisite => version
-            .definition
-            .kinds_allowing(&from.record_type, &to.record_type)
-            .into_iter()
-            .any(|allowed| {
-                allowed.name == link.kind.as_str() && allowed.scope == PairScope::Within
-            }),
+        Behaviour::Prerequisite => allowed_kind(version, &link.kind, from, to)
+            .is_some_and(|allowed| allowed.scope == PairScope::Within),
         Behaviour::Group | Behaviour::Origin => false,
     }
 }

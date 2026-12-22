@@ -295,7 +295,7 @@ fn a_prerequisite_keeps_a_project_out_only_through_a_within_pair() {
 
     let message = board.refuses_project(&waiting, "web", "scope-mismatch");
     assert!(
-        message.contains(&format!("waits-for job {first}")),
+        message.starts_with(&format!("job {first} lacks web")),
         "{message}"
     );
 
@@ -304,5 +304,27 @@ fn a_prerequisite_keeps_a_project_out_only_through_a_within_pair() {
     board.add_project(&first, "web");
     board.has_scope(&waiting, &["api"]);
     board.add_project(&waiting, "web");
+    board.stop();
+}
+
+/// As when they were linked, the later of the two Records' versions decides.
+#[test]
+fn a_link_between_scheme_versions_keeps_to_the_rule_of_the_later_one() {
+    let board = Board::of_two_projects();
+    let job = || board.open_work("job", &["--project", "api"]);
+    let anywhere = JOBS.replace(r#", scope = "within""#, "");
+    board.register(&anywhere);
+    let on_2 = job();
+    board.register(JOBS);
+    let (first_on_3, on_3) = (job(), job());
+    board.register(&anywhere);
+    let on_4 = job();
+
+    // Version 2 alone would let it in, and version 3 alone would keep it out.
+    board.relate(&on_2, &first_on_3);
+    let message = board.refuses_project(&on_2, "web", "scope-mismatch");
+    assert!(message.contains(&format!("job {first_on_3}")), "{message}");
+    board.relate(&on_3, &on_4);
+    board.add_project(&on_3, "web");
     board.stop();
 }

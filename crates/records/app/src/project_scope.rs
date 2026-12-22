@@ -76,8 +76,8 @@ pub fn decide_addition(
         return Err(RegistrationError::new(
             "scope-mismatch",
             format!(
-                "Record {id} is {} {} {}, whose Project Scope must hold every Project of Record {id} and lacks {project}",
-                link.kind, to.record_type, to.id
+                "{} {} lacks {project}, and Record {id} is linked to it by {}, which keeps its Projects among that Record's; add {project} to Record {} first",
+                to.record_type, to.id, link.kind, to.id
             ),
         ));
     }

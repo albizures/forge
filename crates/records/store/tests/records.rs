@@ -309,7 +309,7 @@ fn every_record_kind_rejects_unknown_scope_and_provenance_without_partial_writes
 
 /// The database keeps these rules itself, whatever the code above it does.
 #[test]
-fn a_records_scope_and_a_relationships_ends_never_change() {
+fn a_scope_row_and_a_relationships_ends_are_never_updated() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("records.sqlite3");
     let store = SqliteStore::open(&path).unwrap();
