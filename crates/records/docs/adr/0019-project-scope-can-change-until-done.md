@@ -4,7 +4,7 @@
 - **Date:** 2026-12-22
 - **Supersedes in part:** [ADR-002](0002-record-comments-and-update-log.md): "Project Scope remains immutable and therefore has no scope-change Record Updates".
 
-A Record's Project Scope was fixed when it opened. That fails for work whose reach is found along the way, above all a Wayfinder: a map exists because the whole route isn't visible yet, so learning halfway that another repository is involved is normal. The map couldn't gain that Project and, since a child's scope is part of its parent's, couldn't hold a ticket for it either. The ways out were to guess every Project up front or to abandon the map for a second one.
+A Record's Project Scope was fixed when it opened. That fails for work whose reach is found along the way, above all a Wayfinder: a map exists because the whole route isn't visible yet, so learning halfway that another Project is involved is normal. The map couldn't gain that Project and, since a child's scope is part of its parent's, couldn't hold a Task for it either. The ways out were to guess every Project up front or to abandon the map for a second one.
 
 `record project add` and `record project remove` now change the Project Scope of an Open or In Progress Record, one Project at a time. The rule is the same for every Record Type and Scheme Version: the type's Project Count is the only limit that depends on the type. Every rule between Records holds at all times, whatever the other Record's status. A change that would break one is refused, only the named Record changes, and each change commits with its Record Update.
 
@@ -18,7 +18,7 @@ A Record's Project Scope was fixed when it opened. That fails for work whose rea
 
 - **Adding only, never removing**: rejected. A mistaken addition would be permanent, and `project remove` would refuse that Project forever.
 - **A Scheme setting that allows or forbids scope changes by type**: rejected. Project Count already keeps a Spec at one Project and a Task at one at most, and no type needs a different rule. A setting would also leave Records pinned to older Scheme Versions without the change.
-- **Cascading a change to children**: rejected. An old question would claim to concern a repository it never considered, and one command would rewrite many Records. New children take the parent's present scope by default, and an existing one is changed by its own command.
+- **Cascading a change to children**: rejected. An existing Grilling would claim to concern a Project it never considered, and one command would rewrite many Records. New children take the parent's present scope by default, and an existing one is changed by its own command.
 
 ## Consequences
 

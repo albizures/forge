@@ -86,7 +86,7 @@ Undo a mistaken addition with `remove`:
 forge-records record project remove 43 life-engine
 ```
 
-Here `scope-mismatch` names a child or waiting Record that has the Project: while it does, even Done, the Project stays. `last-project` means a Record keeps at least one. To correct a Done Record, reopen it, change its scope and finish it again.
+Here `scope-mismatch` names a child or waiting Record that has the Project: while it does and is linked, even Done, the Project stays. `last-project` means a Record keeps at least one. To correct a Done Record, reopen it, change its scope and finish it again.
 
 ## Register a Project
 

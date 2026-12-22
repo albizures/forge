@@ -202,15 +202,16 @@ mistake:
 ```sh
 forge-records record project add 43 billing
 forge-records record open --type task --body 'Bill for it' --under 43 --project billing
-forge-records record project remove 43 life-engine
+forge-records record project add 43 ledger
+forge-records record project remove 43 ledger
 ```
 
 - `record project add <id> <project>` adds one registered Project to an Open or In Progress Record of
   any type. `record project remove <id> <project>` removes one, to undo a mistaken addition. The
   top-level `project add` and `project remove` are other commands: they register a Project on the
   board and remove it from there.
-- Only that Record changes. Its children keep their scopes, and new ones take the grown scope unless
-  `--project` narrows it.
+- Only that Record changes. Its children keep their scopes, and new ones take its present scope
+  unless `--project` narrows it.
 - Adding a Project the Record already holds changes nothing (`"changed":false`), so a resend is safe.
   A removal that succeeds always changed something: a repeat is refused, since it can't be told from
   a typo.
@@ -224,7 +225,7 @@ forge-records record project remove 43 life-engine
   (`record-done`); the Project must be registered (`project-not-found`) and in the Record's scope
   (`project-not-in-scope`); the last Project stays (`last-project`); and no child, and no Record
   waiting for this one through a `scope = "within"` pair, may hold the Project, not even a Done one
-  (`scope-mismatch`, which names the Record that holds it).
+  (`scope-mismatch`, which names the Record that holds it). It counts while the two are linked.
 - To correct a Done Record, reopen it, change its scope and finish it again.
 - Each addition is a `project-added` entry in the Update Log and each removal a `project-removed`
   one, with its `project_id`. A refused or repeated change writes none. Over RPC, `record_projectAdd`
@@ -233,7 +234,7 @@ forge-records record project remove 43 life-engine
 With `--json` both answer with the Record's id, its resulting Project Scope and whether it changed:
 
 ```json
-{"record":43,"project_scope":["billing","forge"],"changed":true}
+{"record":43,"project_scope":["billing","forge","life-engine"],"changed":true}
 ```
 
 ### Relationships

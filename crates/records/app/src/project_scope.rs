@@ -140,7 +140,7 @@ pub fn decide_removal(
         return Err(RegistrationError::new(
             "scope-mismatch",
             format!(
-                "{} {} has {project}, and is linked to Record {id} by {}, which keeps its Projects among that Record's; Record {id} keeps {project} as long as Record {} has it",
+                "{} {} has {project}, and is linked to Record {id} by {}, which keeps its Projects among that Record's; Record {id} keeps {project} while Record {} has it and is linked to it",
                 from.record_type, from.id, link.kind, from.id
             ),
         ));
