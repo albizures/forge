@@ -17,7 +17,8 @@ enum RecordProjectCommand {
     /// Add one registered Project to a Record's Project Scope. Adding one it has changes nothing.
     ///
     /// Refused when its type's Project Count allows no more, or when its parent, or a Record it
-    /// waits for through a pair with scope = "within", lacks the Project: add it there first.
+    /// waits for through a pair with scope = "within", lacks the Project. The message then lists
+    /// what to do first, or says that this Record can't have it.
     Add(ProjectChange),
     /// Remove one Project from a Record's Project Scope, to undo a mistaken addition.
     ///

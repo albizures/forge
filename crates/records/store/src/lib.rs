@@ -485,8 +485,9 @@ impl RecordRepository for SqliteStore {
         self.immediate_writer(|transaction| {
             let record = load_record(transaction, &self.schemes, id)?;
             let registered = projects::exists(transaction, project)?;
-            let links = self.scope_links(transaction, &record, |link| link.from_id == id)?;
-            let changed = decide_addition(&record, project, registered, &links)?;
+            let changed = decide_addition(&record, project, registered, |record| {
+                self.scope_links(transaction, record, |link| link.from_id == record.id)
+            })?;
             if !changed {
                 return Ok(ProjectScopeChanged { record, changed });
             }

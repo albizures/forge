@@ -3,7 +3,8 @@
 //! [`decide_removal`], and writes the change with its Update in the same transaction.
 use crate::{
     Application, ProjectId, Record, RecordRelationship, RecordStatus, RegistrationError, opening,
-    project_not_found, relationships, scheme::SchemeVersion,
+    project_not_found, relationships,
+    scheme::{Behaviour, SchemeVersion},
 };
 
 /// A Record after a Project Scope change, and whether anything changed.
@@ -38,18 +39,18 @@ fn refuse_done(record: &Record) -> Result<(), RegistrationError> {
 }
 
 /// Decides whether `project` joins the Project Scope of `record`: `false` when it is there
-/// already. `registered` says whether the Project is on the Board, and `links` are the Record's
+/// already. `registered` says whether the Project is on the Board, and `links_of` gives a Record's
 /// links to the Records it depends on: a parent, a prerequisite, a group or a generator.
 ///
 /// # Errors
 ///
 /// `record-done`, `project-not-found`, `record-projectless`, `project-count` or `scope-mismatch`,
-/// in that order.
+/// in that order, or a failure of `links_of`.
 pub fn decide_addition(
     record: &Record,
     project: &ProjectId,
     registered: bool,
-    links: &[ScopeLink],
+    links_of: impl Fn(&Record) -> Result<Vec<ScopeLink>, RegistrationError>,
 ) -> Result<bool, RegistrationError> {
     let id = record.id;
     refuse_done(record)?;
@@ -77,23 +78,112 @@ pub fn decide_addition(
             ),
         ));
     }
-    let outside = links.iter().find(|outward| {
-        relationships::keeps_within(&outward.version, &outward.link, record, &outward.other)
-            && !outward.other.project_scope.contains(project)
-    });
-    if let Some(ScopeLink {
+    let lacking = lacking(record, project, &links_of(record)?);
+    let Some(ScopeLink {
         link, other: to, ..
-    }) = outside
-    {
-        return Err(RegistrationError::new(
-            "scope-mismatch",
-            format!(
-                "{} {} lacks {project}, and Record {id} is linked to it by {}, which keeps its Projects among that Record's; add {project} to Record {} first",
-                to.record_type, to.id, link.kind, to.id
-            ),
-        ));
+    }) = lacking.first()
+    else {
+        return Ok(true);
+    };
+    let mut steps = Vec::new();
+    let mut obstacle = None;
+    for outward in &lacking {
+        obstacle = plan_addition(
+            &outward.other,
+            project,
+            &links_of,
+            &mut vec![id],
+            &mut steps,
+        )?;
+        if obstacle.is_some() {
+            break;
+        }
     }
-    Ok(true)
+    let advice = match obstacle {
+        Some(obstacle) => format!("{obstacle}; open another Record for work in {project}"),
+        None => format!("first {}", steps.join(", then ")),
+    };
+    Err(RegistrationError::new(
+        "scope-mismatch",
+        format!(
+            "{} {} lacks {project}, and Record {id} is linked to it by {}, which keeps its Projects among that Record's; {advice}",
+            to.record_type, to.id, link.kind
+        ),
+    ))
+}
+
+/// The `links` of `record` to Records that must have `project` before it can, and lack it.
+fn lacking(record: &Record, project: &ProjectId, links: &[ScopeLink]) -> Vec<ScopeLink> {
+    links
+        .iter()
+        .filter(|outward| {
+            relationships::keeps_within(&outward.version, &outward.link, record, &outward.other)
+                && !outward.other.project_scope.contains(project)
+        })
+        .cloned()
+        .collect()
+}
+
+/// Adds to `steps` what must be done, in order, before `record`, which lacks `project`, has it.
+/// Returns why instead when it never can. `dependents` are the Records that wait for this one to
+/// have it first.
+fn plan_addition(
+    record: &Record,
+    project: &ProjectId,
+    links_of: &impl Fn(&Record) -> Result<Vec<ScopeLink>, RegistrationError>,
+    dependents: &mut Vec<u64>,
+    steps: &mut Vec<String>,
+) -> Result<Option<String>, RegistrationError> {
+    let id = record.id;
+    let addition = format!("add {project} to Record {id}");
+    if steps.contains(&addition) {
+        return Ok(None);
+    }
+    // Links of one Behaviour form no cycle, but a parent may wait for its own child.
+    if dependents.contains(&id) {
+        return Ok(Some(format!(
+            "Records that depend on one another cannot gain {project} one at a time"
+        )));
+    }
+    if let Some(takes) =
+        opening::broken_count(&record.declared_type, record.project_scope.len() + 1)
+    {
+        return Ok(Some(format!(
+            "{} {id} takes {takes} and has one",
+            record.record_type
+        )));
+    }
+    dependents.push(id);
+    for outward in lacking(record, project, &links_of(record)?) {
+        let obstacle = plan_addition(&outward.other, project, links_of, dependents, steps)?;
+        if obstacle.is_some() {
+            return Ok(obstacle);
+        }
+    }
+    dependents.pop();
+    plan_reopening(record, links_of, steps)?;
+    steps.push(addition);
+    Ok(None)
+}
+
+/// Adds to `steps` the reopening of `record` if it is Done, after that of its parent, which must
+/// not be Done by then.
+fn plan_reopening(
+    record: &Record,
+    links_of: &impl Fn(&Record) -> Result<Vec<ScopeLink>, RegistrationError>,
+    steps: &mut Vec<String>,
+) -> Result<(), RegistrationError> {
+    let reopening = format!("reopen Record {}", record.id);
+    if record.status != RecordStatus::Done || steps.contains(&reopening) {
+        return Ok(());
+    }
+    for outward in links_of(record)? {
+        if outward.link.behaviour == Behaviour::Tree {
+            plan_reopening(&outward.other, links_of, steps)?;
+        }
+    }
+    steps.push(reopening);
+    Ok(())
 }
 
 /// Decides whether `project` may leave the Project Scope of `record`. `registered` says whether the

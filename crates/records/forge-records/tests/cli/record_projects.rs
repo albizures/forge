@@ -88,6 +88,10 @@ fn a_task_waits_for_an_earlier_grilling_once_both_gain_its_project() {
 
     let message = board.refuses_project(&grilling, "web", "scope-mismatch");
     assert!(message.contains(&format!("wayfinder {map}")), "{message}");
+    assert!(
+        message.ends_with(&format!("first add web to Record {map}")),
+        "{message}"
+    );
 
     board.add_project(&map, "web");
     let task = board.open_work("task", &["--under", &map, "--project", "web"]);
@@ -314,12 +318,122 @@ fn a_prerequisite_keeps_a_project_out_only_through_a_within_pair() {
         message.starts_with(&format!("job {first} lacks web")),
         "{message}"
     );
+    assert!(
+        message.ends_with(&format!(
+            "first reopen Record {first}, then add web to Record {first}"
+        )),
+        "{message}"
+    );
 
     // The Record waited for may grow by itself, and then the waiting one may follow.
     board.json(&["record", "reopen", &first, "--message", "It needs web too"]);
     board.add_project(&first, "web");
     board.has_scope(&waiting, &["api"]);
     board.add_project(&waiting, "web");
+    board.stop();
+}
+
+/// Advice that can never work would send the caller from one refusal to the next.
+#[test]
+fn a_project_that_a_parent_can_never_take_needs_another_record() {
+    let board = Board::of_two_projects();
+    let task = board.task("Work");
+    let note = board.open_work("generic", &["--under", &task]);
+    let detail = board.open_work("generic", &["--under", &note]);
+
+    let expected = format!(
+        "task {task} takes at most one Project and has one; open another Record for work in web"
+    );
+    let message = board.refuses_project(&note, "web", "scope-mismatch");
+    assert!(message.ends_with(&expected), "{message}");
+    // The note itself could hold it, if its own parent could.
+    let message = board.refuses_project(&detail, "web", "scope-mismatch");
+    assert!(
+        message.starts_with(&format!("generic {note} lacks web")),
+        "{message}"
+    );
+    assert!(message.ends_with(&expected), "{message}");
+
+    // Reopening a Done one would not help, so nothing says to.
+    board.register(&JOBS.replace(r#"to = "fix" }"#, r#"to = "fix", scope = "within" }"#));
+    let fix = board.open_work("fix", &["--project", "api"]);
+    let job = board.open_work("job", &["--project", "api"]);
+    board.relate(&job, &fix);
+    board.json(&["record", "done", &fix, "--message", "Done"]);
+    let message = board.refuses_project(&job, "web", "scope-mismatch");
+    assert!(
+        message.ends_with(&format!(
+            "; fix {fix} takes exactly one Project and has one; open another Record for work in web"
+        )),
+        "{message}"
+    );
+    board.stop();
+}
+
+#[test]
+fn a_refused_addition_lists_every_step_that_must_come_first() {
+    let board = Board::of_two_projects();
+    board.register(JOBS);
+    let parent = board.open_work("job", &["--project", "api"]);
+    let first = board.open_work("job", &["--under", &parent]);
+    let waiting = board.open_work("job", &["--project", "api"]);
+    board.relate(&waiting, &first);
+    for record in [&first, &parent] {
+        board.json(&["record", "done", record, "--message", "Done"]);
+    }
+
+    let message = board.refuses_project(&waiting, "web", "scope-mismatch");
+    assert!(
+        message.ends_with(&format!(
+            "first reopen Record {parent}, then add web to Record {parent}, \
+             then reopen Record {first}, then add web to Record {first}"
+        )),
+        "{message}"
+    );
+
+    for record in [&parent, &first] {
+        board.json(&["record", "reopen", record, "--message", "It needs web too"]);
+        board.add_project(record, "web");
+    }
+    board.add_project(&waiting, "web");
+
+    // A parent that has the Project already, but is Done, keeps its child from being reopened.
+    let parent = board.open_work("job", &BOTH);
+    let first = board.open_work("job", &["--under", &parent, "--project", "api"]);
+    let waiting = board.open_work("job", &["--project", "api"]);
+    board.relate(&waiting, &first);
+    for record in [&first, &parent] {
+        board.json(&["record", "done", record, "--message", "Done"]);
+    }
+    let message = board.refuses_project(&waiting, "web", "scope-mismatch");
+    assert!(
+        message.ends_with(&format!(
+            "first reopen Record {parent}, then reopen Record {first}, \
+             then add web to Record {first}"
+        )),
+        "{message}"
+    );
+    board.stop();
+}
+
+/// A parent that waits for its own child within its Projects: each must have a Project first.
+#[test]
+fn records_that_keep_each_others_projects_never_gain_one() {
+    let board = Board::of_two_projects();
+    board.register(JOBS);
+    let parent = board.open_work("job", &["--project", "api"]);
+    let child = board.open_work("job", &["--under", &parent]);
+    board.relate(&parent, &child);
+    for record in [&parent, &child] {
+        let message = board.refuses_project(record, "web", "scope-mismatch");
+        assert!(
+            message.ends_with(
+                "; Records that depend on one another cannot gain web one at a time; \
+                 open another Record for work in web"
+            ),
+            "{message}"
+        );
+    }
     board.stop();
 }
 

@@ -80,7 +80,7 @@ When a Record turns out to concern another Project, as a Wayfinder's work can, a
 forge-records record project add 43 life-engine
 ```
 
-It changes only that Record. `scope-mismatch` names the parent or prerequisite that lacks the Project: add it there first. `project-count` and `record-projectless` mean the Record can't take it: open another Record.
+It changes only that Record. `scope-mismatch` names the parent or prerequisite that lacks the Project, and lists what to do first, such as reopening that Record and adding the Project to it. If that Record can never take the Project, it says to open another Record instead. `project-count` and `record-projectless` mean the Record can't take it: open another Record.
 
 Undo a mistaken addition with `remove`:
 
