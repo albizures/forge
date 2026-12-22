@@ -112,7 +112,13 @@ impl World {
     /// exit, is alive.
     #[track_caller]
     pub fn record(&self, start: &str) -> Record {
-        Record::wait(&self.records(), start)
+        Record::wait(&self.records(), start, kinds::WAIT)
+    }
+
+    /// The same, but fails once this limit has passed.
+    #[track_caller]
+    pub fn record_within(&self, start: &str, limit: Duration) -> Record {
+        Record::wait(&self.records(), start, limit)
     }
 
     fn records(&self) -> PathBuf {

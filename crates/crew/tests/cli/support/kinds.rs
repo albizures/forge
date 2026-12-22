@@ -69,7 +69,7 @@ pub fn system_program(name: &str) -> PathBuf {
 }
 
 /// The longest a test waits for a fake to do what it was cued to.
-const WAIT: Duration = Duration::from_secs(30);
+pub const WAIT: Duration = Duration::from_secs(30);
 
 /// What a fake Kind recorded about itself.
 #[derive(Debug)]
@@ -83,12 +83,12 @@ pub struct Record {
 
 impl Record {
     /// Waits until the fake started for this Start has recorded itself and, unless it was cued to
-    /// exit, is [`alive`](Self::alive).
+    /// exit, is [`alive`](Self::alive). Fails once `limit` has passed.
     #[track_caller]
-    pub fn wait(records: &Path, start: &str) -> Self {
+    pub fn wait(records: &Path, start: &str, limit: Duration) -> Self {
         let base = records.join(start);
         let file = |suffix: &str| base.with_extension(suffix);
-        let deadline = Instant::now() + WAIT;
+        let deadline = Instant::now() + limit;
         let pid = loop {
             if let Ok(text) = fs::read_to_string(file("pid"))
                 && let Some(pid) = text.strip_suffix('\n')

@@ -86,6 +86,20 @@ fn a_fake_slow_to_exec_is_recognised_once_its_record_is_returned() {
 }
 
 #[test]
+fn a_fake_cued_to_exit_is_not_waited_for_once_it_has_recorded_itself() {
+    let world = World::new();
+    for (start, cue) in [("s1", "exit:3"), ("s2", "say-exit:0")] {
+        // What `start` says of a Kind that exits at once is for other tests.
+        world
+            .person()
+            .env("FAKE_KIND_CUE", cue)
+            .run(&headless("brief", &[]));
+        // Waiting for it to be alive would last until the limit, and fail.
+        world.record_within(start, std::time::Duration::from_secs(5));
+    }
+}
+
+#[test]
 fn the_agent_survives_the_cli_exiting_and_the_daemon_restarting() {
     let mut world = World::new();
     let started: Value = world.person().json(&headless("stayer", &[]));
