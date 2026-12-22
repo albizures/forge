@@ -287,11 +287,13 @@ pub enum RecordUpdateKind {
     },
     RelationshipAdded {
         related_record_id: u64,
-        relationship_kind: RecordRelationshipKind,
+        /// `None` only on an entry from before ADR-0004, whose Kind nobody recorded.
+        relationship_kind: Option<RecordRelationshipKind>,
     },
     RelationshipRemoved {
         related_record_id: u64,
-        relationship_kind: RecordRelationshipKind,
+        /// `None` only on an entry from before ADR-0004, whose Kind nobody recorded.
+        relationship_kind: Option<RecordRelationshipKind>,
     },
     CommentAdded {
         comment_id: RecordCommentId,

@@ -296,7 +296,7 @@ impl RecordRepository for SqliteStore {
                     id,
                     RecordUpdateKind::RelationshipAdded {
                         related_record_id: other,
-                        relationship_kind: kind.clone(),
+                        relationship_kind: Some(kind.clone()),
                     },
                 )?;
             }
@@ -330,7 +330,7 @@ impl RecordRepository for SqliteStore {
                     id,
                     RecordUpdateKind::RelationshipRemoved {
                         related_record_id: other,
-                        relationship_kind: kind.clone(),
+                        relationship_kind: Some(kind.clone()),
                     },
                 )?;
             }
@@ -783,7 +783,7 @@ fn insert_update(
                 None,
                 Some(related_record_id.cast_signed()),
                 None,
-                Some(relationship_kind.as_str().to_owned()),
+                relationship_kind.map(|kind| kind.as_str().to_owned()),
             ),
             RecordUpdateKind::RelationshipRemoved {
                 related_record_id,
@@ -794,7 +794,7 @@ fn insert_update(
                 None,
                 Some(related_record_id.cast_signed()),
                 None,
-                Some(relationship_kind.as_str().to_owned()),
+                relationship_kind.map(|kind| kind.as_str().to_owned()),
             ),
             RecordUpdateKind::CommentAdded { comment_id } => (
                 "comment-added",
@@ -885,21 +885,19 @@ fn update_from_row_at(
             related_record_id: related_record_id
                 .ok_or(rusqlite::Error::InvalidQuery)?
                 .cast_unsigned(),
-            relationship_kind: parse_relationship_kind(
-                relationship_kind
-                    .as_deref()
-                    .ok_or(rusqlite::Error::InvalidQuery)?,
-            )?,
+            relationship_kind: relationship_kind
+                .as_deref()
+                .map(parse_relationship_kind)
+                .transpose()?,
         },
         "relationship-removed" => RecordUpdateKind::RelationshipRemoved {
             related_record_id: related_record_id
                 .ok_or(rusqlite::Error::InvalidQuery)?
                 .cast_unsigned(),
-            relationship_kind: parse_relationship_kind(
-                relationship_kind
-                    .as_deref()
-                    .ok_or(rusqlite::Error::InvalidQuery)?,
-            )?,
+            relationship_kind: relationship_kind
+                .as_deref()
+                .map(parse_relationship_kind)
+                .transpose()?,
         },
         "comment-added" => RecordUpdateKind::CommentAdded {
             comment_id: RecordCommentId(
@@ -1012,7 +1010,7 @@ fn link_to_parent(
             record,
             RecordUpdateKind::RelationshipAdded {
                 related_record_id: related,
-                relationship_kind: logged.clone(),
+                relationship_kind: Some(logged.clone()),
             },
         )?;
     }
@@ -1304,7 +1302,7 @@ mod tests {
             RecordUpdateKind::RelationshipAdded {
                 related_record_id,
                 ref relationship_kind,
-            } if related_record_id == generator.id && *relationship_kind == link("generated-by")
+            } if related_record_id == generator.id && *relationship_kind == Some(link("generated-by"))
         ));
         assert_eq!(
             store
