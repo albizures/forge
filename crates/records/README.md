@@ -629,7 +629,8 @@ The migration from schema 2 to 3 pins every Record to `default@1`, the Scheme Ve
 has, which keeps what each Record and link means. It refuses nothing.
 
 - Links keep their Behaviour. `parent-child` becomes `child-of` and `initiative` becomes `part-of`,
-  in links and in the Update Log; an Update without a Kind stays without one.
+  in links and in the Update Log; an Update without a Kind stays without one. `record updates` shows
+  it without the Kind, and with `--json` its `relationship_kind` is `null`.
 - Going back means restoring the schema-2 backup with the old build: see [Roll back](#roll-back).
 
 Protocol 3 comes with it:
