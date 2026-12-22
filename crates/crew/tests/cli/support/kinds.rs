@@ -10,7 +10,10 @@
 //! - `late-stay`: stays alive, but becomes the process known as a fake only after `start`
 //!   has returned. A test must ask for its record, or the World may be dropped before it knows it.
 //!
-//! The World ends every fake that stays alive when it is dropped.
+//! When the World is dropped it ends every recorded fake that is then [`alive`](Record::alive) and
+//! leads its process group, with that group. So it does not end a `late-stay` that has yet to
+//! become the process known as a fake, nor a fake in a herdr tab, which leads no group: the fake
+//! herdr ends that one, when the tab is closed or the fake herdr is dropped.
 
 use std::{
     collections::BTreeMap,
@@ -142,7 +145,9 @@ impl Record {
             .is_none_or(|cue| !cue.starts_with("exit:") && !cue.starts_with("say-exit:"))
     }
 
-    /// Whether the fake's process still runs (a zombie does not count).
+    /// Whether the fake's process runs as the long `sleep` that a fake which stays alive becomes.
+    /// False for one that still runs its script before that, although its process runs, and for a
+    /// zombie.
     pub fn alive(&self) -> bool {
         is_fake(self.pid)
     }
@@ -162,7 +167,7 @@ impl Record {
     }
 }
 
-/// Whether this process is one of the fakes that stays alive.
+/// Whether this process is a fake that stays alive and has become its long `sleep`.
 pub fn is_fake(pid: i32) -> bool {
     let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
         return false;
@@ -174,7 +179,8 @@ pub fn is_fake(pid: i32) -> bool {
     !zombie && cmdline.ends_with(format!("\0{STAY}\0").as_bytes())
 }
 
-/// Ends the process group of every fake recorded here that still runs.
+/// Ends every fake recorded here that [`is_fake`] knows and that leads its process group, with that
+/// group.
 pub fn end_all(records: &Path) {
     let Ok(entries) = fs::read_dir(records) else {
         return;

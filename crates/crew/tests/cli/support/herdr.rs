@@ -1,9 +1,11 @@
 //! A fake herdr on a socket of its own. What it answers has the form herdr 0.9.5 (protocol 22)
 //! gives. It opens one tab, `w1:t7` with pane `w1:p7`, and when asked to run a command in that
 //! pane it runs it with `sh -c` in the tab's folder and environment, with the variables herdr
-//! gives every pane, and then lists an agent of the program's Kind in the pane. On cue it can refuse, lose answers, speak another protocol,
-//! keep the pane's shell from its prompt (by the [`Shell`] it is given), run nothing, or drop the
-//! agent it shows.
+//! gives every pane, and then lists an agent of the program's Kind in the pane. It answers
+//! `tab.close` only once every process it ran in the tab has ended; whether the real herdr waits
+//! for them is not known. On cue it can refuse, lose answers, speak another protocol, keep the
+//! pane's shell from its prompt (by the [`Shell`] it is given), run nothing, or drop the agent it
+//! shows.
 
 use super::Shell;
 use rustix::process::Pid;
@@ -298,7 +300,8 @@ fn run_in_pane(state: &mut State, params: &Value) {
     state.agents.push(agent(kind, PANE, "working"));
 }
 
-/// Ends what runs in the tab, as herdr does when it closes it.
+/// Ends what runs in the tab, as herdr does when it closes it, and returns only once all of it has
+/// ended. Whether the real herdr waits for that before it answers is not known.
 fn close_tab(state: &mut State) {
     end_ran(state).unwrap();
     state.agents.clear();
