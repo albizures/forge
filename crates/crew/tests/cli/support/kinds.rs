@@ -71,7 +71,7 @@ pub fn system_program(name: &str) -> PathBuf {
         .unwrap_or_else(|| panic!("no {name} on PATH"))
 }
 
-/// The longest a test waits for a fake to do what it was cued to.
+/// The longest a test waits for a fake to do what it was cued to, or to end once it was killed.
 pub const WAIT: Duration = Duration::from_secs(30);
 
 /// What a fake Kind recorded about itself.
@@ -160,23 +160,43 @@ impl Record {
         (fields[2].parse().unwrap(), fields[3].parse().unwrap())
     }
 
-    /// Ends the fake's process group, as a test's own stand-in for a Stop.
+    /// Whether the fake's process still runs, whatever its program: false only once forge-crew too
+    /// sees it as ended.
+    pub fn runs(&self) -> bool {
+        runs(self.pid)
+    }
+
+    /// Ends the fake's process group, as a test's own stand-in for a Stop, and returns once the
+    /// fake no longer [`runs`](Self::runs). Waiting until it is not [`alive`](Self::alive) would
+    /// be too short: a dying process loses its command line before it has ended.
+    #[track_caller]
     pub fn end(&self) {
         let pid = rustix::process::Pid::from_raw(self.pid).unwrap();
         rustix::process::kill_process_group(pid, rustix::process::Signal::KILL).unwrap();
+        let deadline = Instant::now() + WAIT;
+        while self.runs() {
+            assert!(
+                Instant::now() < deadline,
+                "the fake {} (process {pid}) was killed, but has not ended",
+                self.kind
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
+}
+
+/// Whether this process still runs. A zombie does not.
+fn runs(pid: i32) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        let (_, rest) = stat.rsplit_once(')').unwrap();
+        !matches!(rest.split_whitespace().next(), Some("Z" | "X"))
+    })
 }
 
 /// Whether this process is a fake that stays alive and has become its long `sleep`.
 pub fn is_fake(pid: i32) -> bool {
-    let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
-        return false;
-    };
-    let zombie = stat
-        .rsplit_once(')')
-        .is_some_and(|(_, rest)| rest.trim_start().starts_with('Z'));
     let cmdline = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
-    !zombie && cmdline.ends_with(format!("\0{STAY}\0").as_bytes())
+    runs(pid) && cmdline.ends_with(format!("\0{STAY}\0").as_bytes())
 }
 
 /// Ends every fake recorded here that [`is_fake`] knows and that leads its process group, with that

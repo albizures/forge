@@ -100,6 +100,17 @@ fn a_fake_cued_to_exit_is_not_waited_for_once_it_has_recorded_itself() {
 }
 
 #[test]
+fn a_fake_a_test_ends_no_longer_runs_once_end_has_returned() {
+    let world = World::new();
+    world.person().run(&headless("brief", &[])).ok();
+    let record = world.record("s1");
+    assert!(record.runs());
+    record.end();
+    // Looked at once: a process that has only been sent SIGKILL takes longer than this to end.
+    assert!(!record.runs());
+}
+
+#[test]
 fn the_agent_survives_the_cli_exiting_and_the_daemon_restarting() {
     let mut world = World::new();
     let started: Value = world.person().json(&headless("stayer", &[]));
