@@ -6,9 +6,14 @@
 //! - `exit:<n>`: exits at once with status `n`, writing nothing;
 //! - `say-exit:<n>`: writes a line to standard output, then exits with status `n`;
 //! - `say-stay`: writes a line to standard output, then stays alive;
-//! - `ignore-term`: stays alive, ignoring SIGTERM.
+//! - `ignore-term`: stays alive, ignoring SIGTERM;
+//! - `late-stay`: stays alive, but becomes the process known as a fake only after `start`
+//!   has returned. A test must ask for its record, or the World may be dropped before it knows it.
 //!
-//! The World ends every fake that stays alive when it is dropped.
+//! When the World is dropped it ends every recorded fake that is then [`alive`](Record::alive) and
+//! leads its process group, with that group. So it does not end a `late-stay` that has yet to
+//! become the process known as a fake, nor a fake in a herdr tab, which leads no group: the fake
+//! herdr ends that one, when the tab is closed or the fake herdr is dropped.
 
 use std::{
     collections::BTreeMap,
@@ -41,6 +46,7 @@ case "$cue" in
   stay) exec {sleep} {STAY} ;;
   say-stay) echo "the fake ${{0##*/}} is at work"; exec {sleep} {STAY} ;;
   ignore-term) trap '' TERM; exec {sleep} {STAY} ;;
+  late-stay) {sleep} 1; exec {sleep} {STAY} ;;
   exit:*) exit "${{cue#exit:}}" ;;
   say-exit:*) echo "the fake ${{0##*/}} says hello"; exit "${{cue#say-exit:}}" ;;
 esac
@@ -65,6 +71,9 @@ pub fn system_program(name: &str) -> PathBuf {
         .unwrap_or_else(|| panic!("no {name} on PATH"))
 }
 
+/// The longest a test waits for a fake to do what it was cued to, or to end once it was killed.
+pub const WAIT: Duration = Duration::from_secs(30);
+
 /// What a fake Kind recorded about itself.
 #[derive(Debug)]
 pub struct Record {
@@ -76,12 +85,13 @@ pub struct Record {
 }
 
 impl Record {
-    /// Waits until the fake started for this Start has recorded itself.
+    /// Waits until the fake started for this Start has recorded itself and, unless it was cued to
+    /// exit, is [`alive`](Self::alive). Fails once `limit` has passed.
     #[track_caller]
-    pub fn wait(records: &Path, start: &str) -> Self {
+    pub fn wait(records: &Path, start: &str, limit: Duration) -> Self {
         let base = records.join(start);
         let file = |suffix: &str| base.with_extension(suffix);
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let deadline = Instant::now() + limit;
         let pid = loop {
             if let Ok(text) = fs::read_to_string(file("pid"))
                 && let Some(pid) = text.strip_suffix('\n')
@@ -108,7 +118,7 @@ impl Record {
             })
             .collect();
         let cwd = fs::read(file("cwd")).unwrap();
-        Self {
+        let record = Self {
             kind: fs::read_to_string(file("kind")).unwrap(),
             args: split(fs::read(file("args")).unwrap()),
             env,
@@ -116,10 +126,28 @@ impl Record {
                 cwd.strip_suffix(b"\n").unwrap().to_vec(),
             )),
             pid,
+        };
+        // It records itself before it becomes the process that `alive` knows.
+        while record.stays() && !record.alive() {
+            assert!(
+                Instant::now() < deadline,
+                "the fake Kind for {start} (process {pid}) recorded itself, but was not seen alive"
+            );
+            std::thread::sleep(Duration::from_millis(1));
         }
+        record
     }
 
-    /// Whether the fake's process still runs (a zombie does not count).
+    /// Whether its cue has it stay alive.
+    fn stays(&self) -> bool {
+        self.env
+            .get("FAKE_KIND_CUE")
+            .is_none_or(|cue| !cue.starts_with("exit:") && !cue.starts_with("say-exit:"))
+    }
+
+    /// Whether the fake's process runs as the long `sleep` that a fake which stays alive becomes.
+    /// False for one that still runs its script before that, although its process runs, and for a
+    /// zombie.
     pub fn alive(&self) -> bool {
         is_fake(self.pid)
     }
@@ -132,26 +160,47 @@ impl Record {
         (fields[2].parse().unwrap(), fields[3].parse().unwrap())
     }
 
-    /// Ends the fake's process group, as a test's own stand-in for a Stop.
+    /// Whether the fake's process still runs, whatever its program: false only once forge-crew too
+    /// sees it as ended.
+    pub fn runs(&self) -> bool {
+        runs(self.pid)
+    }
+
+    /// Ends the fake's process group, as a test's own stand-in for a Stop, and returns once the
+    /// fake no longer [`runs`](Self::runs). Waiting until it is not [`alive`](Self::alive) would
+    /// be too short: a dying process loses its command line before it has ended.
+    #[track_caller]
     pub fn end(&self) {
         let pid = rustix::process::Pid::from_raw(self.pid).unwrap();
         rustix::process::kill_process_group(pid, rustix::process::Signal::KILL).unwrap();
+        let deadline = Instant::now() + WAIT;
+        while self.runs() {
+            assert!(
+                Instant::now() < deadline,
+                "the fake {} (process {pid}) was killed, but has not ended",
+                self.kind
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 }
 
-/// Whether this process is one of the fakes that stays alive.
-pub fn is_fake(pid: i32) -> bool {
-    let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
-        return false;
-    };
-    let zombie = stat
-        .rsplit_once(')')
-        .is_some_and(|(_, rest)| rest.trim_start().starts_with('Z'));
-    let cmdline = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
-    !zombie && cmdline.ends_with(format!("\0{STAY}\0").as_bytes())
+/// Whether this process still runs. A zombie does not.
+fn runs(pid: i32) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        let (_, rest) = stat.rsplit_once(')').unwrap();
+        !matches!(rest.split_whitespace().next(), Some("Z" | "X"))
+    })
 }
 
-/// Ends the process group of every fake recorded here that still runs.
+/// Whether this process is a fake that stays alive and has become its long `sleep`.
+pub fn is_fake(pid: i32) -> bool {
+    let cmdline = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    runs(pid) && cmdline.ends_with(format!("\0{STAY}\0").as_bytes())
+}
+
+/// Ends every fake recorded here that [`is_fake`] knows and that leads its process group, with that
+/// group.
 pub fn end_all(records: &Path) {
     let Ok(entries) = fs::read_dir(records) else {
         return;

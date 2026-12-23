@@ -1,15 +1,19 @@
 //! A fake herdr on a socket of its own. What it answers has the form herdr 0.9.5 (protocol 22)
 //! gives. It opens one tab, `w1:t7` with pane `w1:p7`, and when asked to run a command in that
 //! pane it runs it with `sh -c` in the tab's folder and environment, with the variables herdr
-//! gives every pane, and then lists an agent of the program's Kind in the pane. On cue it can refuse, lose answers, speak another protocol,
-//! keep the pane's shell from its prompt (by the [`Shell`] it is given), run nothing, or drop the
-//! agent it shows.
+//! gives every pane, and then lists an agent of the program's Kind in the pane. It answers
+//! `tab.close` only once every process it ran in the tab has ended; whether the real herdr waits
+//! for them is not known. On cue it can refuse, lose answers, speak another protocol, keep the
+//! pane's shell from its prompt (by the [`Shell`] it is given), run nothing, or drop the agent it
+//! shows.
 
 use super::Shell;
+use rustix::process::Pid;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     ffi::OsString,
+    fs,
     io::{BufRead, BufReader, ErrorKind, Write},
     os::unix::{
         net::{UnixListener, UnixStream},
@@ -23,7 +27,7 @@ use std::{
         mpsc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// The pane the fake's tab has.
@@ -31,9 +35,15 @@ pub const PANE: &str = "w1:p7";
 /// The fake's tab.
 pub const TAB: &str = "w1:t7";
 
+/// The longest it waits for what it ran in a tab to end.
+const END: Duration = Duration::from_secs(30);
+
 /// Makes a line of an answer from a request. `None` leaves it unanswered, and no text ends the
 /// connection.
 type Answer = dyn Fn(&Value) -> Option<String> + Send + Sync;
+
+/// Given the process group of a command that has just been killed.
+type Killed = dyn FnOnce(Pid) + Send;
 
 struct State {
     protocol: u64,
@@ -50,6 +60,8 @@ struct State {
     socket: OsString,
     /// What it ran, each leading its own process group.
     ran: Vec<Child>,
+    /// Called once, when it has killed a command it ran and not yet waited for it to end.
+    killed: Option<Box<Killed>>,
     /// Connections left open without an answer.
     unanswered: Vec<UnixStream>,
 }
@@ -76,6 +88,7 @@ impl FakeHerdr {
             base,
             socket: socket.as_os_str().to_owned(),
             ran: Vec::new(),
+            killed: None,
             unanswered: Vec::new(),
         }));
         let stop = Arc::new(AtomicBool::new(false));
@@ -179,6 +192,13 @@ impl FakeHerdr {
         }));
     }
 
+    /// Calls this once, with the process group of a command it ran, when it has killed that group
+    /// and not yet waited for it to end. A process put into the group then is one that outlives
+    /// being killed.
+    pub fn when_killed(&self, call: impl FnOnce(Pid) + Send + 'static) {
+        lock(&self.state).killed = Some(Box::new(call));
+    }
+
     /// The parameters of every request for this method.
     pub fn params(&self, asked: &str) -> Vec<Value> {
         lock(&self.state)
@@ -199,11 +219,10 @@ impl Drop for FakeHerdr {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         let worked = self.worker.take().unwrap().join();
-        for child in &mut lock(&self.state).ran {
-            end(child);
-        }
+        let ended = end_ran(&mut lock(&self.state));
         if !thread::panicking() {
             worked.unwrap();
+            ended.unwrap();
         }
     }
 }
@@ -281,21 +300,63 @@ fn run_in_pane(state: &mut State, params: &Value) {
     state.agents.push(agent(kind, PANE, "working"));
 }
 
-/// Ends what runs in the tab, as herdr does when it closes it.
+/// Ends what runs in the tab, as herdr does when it closes it, and returns only once all of it has
+/// ended. Whether the real herdr waits for that before it answers is not known.
 fn close_tab(state: &mut State) {
-    for child in &mut state.ran {
-        end(child);
-    }
+    end_ran(state).unwrap();
     state.agents.clear();
 }
 
-/// Ends a command it ran, with its process group.
-fn end(child: &mut Child) {
-    if let Some(group) = rustix::process::Pid::from_raw(child.id().cast_signed()) {
-        // It may have ended since.
-        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+/// Ends everything it ran, and forgets it. An error says what had not ended in time.
+fn end_ran(state: &mut State) -> Result<(), String> {
+    // Every one is ended, even after one that did not end in time.
+    let ended: Vec<_> = state
+        .ran
+        .drain(..)
+        .map(|child| end(child, &mut state.killed))
+        .collect();
+    ended.into_iter().collect()
+}
+
+/// Ends a command it ran, and returns once no process of its group runs.
+fn end(mut child: Child, killed: &mut Option<Box<Killed>>) -> Result<(), String> {
+    let group = Pid::from_child(&child);
+    // It may have ended since.
+    let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+    // Before the leader is waited for, which until then keeps the group there to be joined.
+    if let Some(killed) = killed.take() {
+        killed(group);
     }
     let _ = child.wait();
+    // The rest of the group, such as the fake Kind, may still be dying after its leader.
+    let deadline = Instant::now() + END;
+    while group_runs(group) {
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "process group {group}, which the fake herdr ran in its tab, was killed but has \
+                 not ended"
+            ));
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    Ok(())
+}
+
+/// Whether any process of the group still runs. A zombie does not: one whose parent has ended may
+/// never be reaped, where nothing reaps orphans.
+fn group_runs(group: Pid) -> bool {
+    fs::read_dir("/proc").unwrap().any(|entry| {
+        // Not every entry is a process, and one that ended since the listing has no stat.
+        let Ok(stat) = fs::read_to_string(entry.unwrap().path().join("stat")) else {
+            return false;
+        };
+        let Some((_, rest)) = stat.rsplit_once(')') else {
+            return false;
+        };
+        // The state, the parent and the process group.
+        let fields: Vec<&str> = rest.split_whitespace().take(3).collect();
+        fields[2] == group.to_string() && !matches!(fields[0], "Z" | "X")
+    })
 }
 
 fn by_itself(state: &mut State, request: &Value) -> String {
