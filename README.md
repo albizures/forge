@@ -192,7 +192,7 @@ Forge source checkout or online manual is required.
 
 The Tools never call each other; the skills compose them. A Spec is settled
 with `grilling`, and it and its Tasks are recorded with `forge-records`. Each
-ready Task is also worked with `forge-records`, which takes the agent through
+ready Task is worked with `forge-records`, which takes the agent through
 three steps in order:
 
 1. **Start the Task.** `forge-records record start` claims it; a refused start
