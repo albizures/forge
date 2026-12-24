@@ -163,7 +163,6 @@ npx skills add mattpocock/skills --skill grill-me writing-for-agents improve-cod
 | [forge-records](skills/forge-records/SKILL.md) | Track work in forge-records: finding and registering Projects, Records and their lifecycle, claiming and finishing Tasks, ready work, Checks and Findings, and working a Task in a Managed Worktree. Requires an installed [forge-records](crates/records/README.md), and the `forge-workspaces` skill for worktrees. |
 | [forge-workspaces](skills/forge-workspaces/SKILL.md) | Register Projects, create, inspect and remove their Managed Worktrees, find which Workspace, Project or worktree a folder is in, and check that forge-workspaces agrees on its Projects with forge-records or forge-memory, whichever you use together with it. Requires an installed [forge-workspaces](crates/workspaces/README.md). |
 | [forge-memory](skills/forge-memory/SKILL.md) | Write down facts that later sessions need, confirm those relied on, and review them until each reaches the docs or is dropped. Ships the script that loads them at session start. Requires an installed [forge-memory](crates/memory/README.md). |
-| [spec](skills/spec/SKILL.md) | Publish a Spec and plan it into a linear chain of Tasks, or add missing Tasks to its plan. Requires the `forge-records` skill. |
 | [grilling](skills/grilling/SKILL.md) | Stress-test a plan or idea through structured questions and explicit decisions. |
 | [forge-crew](skills/forge-crew/SKILL.md) | Start, check and stop other coding agents in a herdr tab or headless, on the host or in a Workshop, and hand them work over the broker. Requires an installed [forge-crew](crates/crew/README.md), and the `forge-broker` skill for the hand-off. |
 | [spin-off](skills/spin-off/SKILL.md) | Start a new agent on this machine, briefed with the current conversation's context, focused on what you name. Requires an installed [forge-crew](crates/crew/README.md) and [forge-broker](crates/broker/README.md). |
@@ -179,7 +178,6 @@ skills they require:
 ```sh
 npx skills add albizures/forge --skill forge-records forge-workspaces
 npx skills add albizures/forge --skill forge-memory
-npx skills add albizures/forge --skill spec forge-records forge-workspaces
 npx skills add albizures/forge --skill grilling forge-broker domain-modeling review-implementation review-coding-standards
 npx skills add albizures/forge --skill forge-crew forge-broker
 npx skills add albizures/forge --skill spin-off
@@ -193,8 +191,8 @@ Forge source checkout or online manual is required.
 ### Agent workflow
 
 The Tools never call each other; the skills compose them. A Spec is settled
-with `grilling`, published and planned into a chain of Tasks with `spec`, and
-each ready Task is worked with `forge-records`, which takes the agent through
+with `grilling`, and it and its Tasks are recorded with `forge-records`. Each
+ready Task is worked with `forge-records`, which takes the agent through
 three steps in order:
 
 1. **Start the Task.** `forge-records record start` claims it; a refused start
