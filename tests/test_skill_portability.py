@@ -74,38 +74,10 @@ class SkillPortabilityTests(unittest.TestCase):
             (package / "reference.md").write_text("# Details\n")
             validate_links(package)
 
-    def test_spec_declares_forge_records_dependency(self):
-        spec = (SKILLS / "spec" / "SKILL.md").read_text()
-        self.assertIn("Required skill: `forge-records`", spec)
-        self.assertIn("available skills", spec)
-        self.assertIn("npx skills add albizures/forge --skill forge-records", spec)
-        self.assertIn("If unavailable, stop", spec)
-
-    def test_spec_runs_only_forge_records_commands(self):
-        for document in sorted((SKILLS / "spec").glob("*.md")):
-            text = document.read_text()
-            with self.subTest(document=document.name):
-                # The old `forge` CLI, on a fenced line or in inline code.
-                self.assertIsNone(re.search(r"(?m)(^\s*|`)forge\s", text))
-                self.assertNotIn("endpoint", text.lower())
-
-    def test_to_tasks_plans_one_waits_for_chain(self):
-        mode = (SKILLS / "spec" / "to-tasks.md").read_text()
-        self.assertIn("Linear Task Plan", mode)
-        self.assertIn("--kind waits-for", mode)
-        self.assertIn("forge-records record start", mode)
-        # Adding to a plan: a Done Spec points the user to reopen.
-        self.assertIn("record reopen", mode)
-        # Where a Task's code starts.
-        self.assertIn("task/<id>", mode)
-        self.assertNotIn("feat/forge-", mode)
-        self.assertIn("starting branch", mode)
-
     def test_tracker_skills_teach_no_removed_behaviour(self):
         documents = [
             *sorted((SKILLS / "forge-records").glob("*.md")),
             *sorted((SKILLS / "forge-workspaces").glob("*.md")),
-            *sorted((SKILLS / "spec").glob("*.md")),
         ]
         removed = (
             "dispatch",
@@ -138,7 +110,6 @@ class SkillPortabilityTests(unittest.TestCase):
         removed = {
             "forge-records": ("workspace id", "marker", "checkout-unlinked", "forge-records here"),
             "forge-workspaces": ("selector-conflict", "forge-records workspace"),
-            "spec": ("workspace",),
         }
         everywhere = ("slug", "project reference", "forge-records --workspace")
         for skill, words in removed.items():
@@ -298,9 +269,6 @@ class SkillPortabilityTests(unittest.TestCase):
     def test_forge_memory_ships_the_script_it_names(self):
         self.assertTrue((SKILLS / "forge-memory" / "session-start.py").is_file())
 
-    def test_define_hands_task_requests_to_to_tasks(self):
-        define = (SKILLS / "spec" / "define.md").read_text()
-        self.assertIn("to-tasks.md", define)
 
 if __name__ == "__main__":
     unittest.main()
