@@ -1074,8 +1074,11 @@ fn load_record(
             ));
         }
     };
-    let relationships = load_relationships(connection, id)?;
     let record_type = stored_type(&stored_record_type)?;
+    let relationships = load_relationships(
+        connection,
+        &NamedRecord::new(id, record_type.clone(), &body),
+    )?;
     let declared_type = schemes
         .definition(connection, &scheme)?
         .record_type(&record_type)
@@ -1100,62 +1103,47 @@ fn load_record(
     })
 }
 
-/// The links of a Record, each naming the Records at both its ends.
+/// The Relationships of the Record `own` names, each naming the Records at both its ends.
 fn load_relationships(
     connection: &Connection,
-    id: u64,
+    own: &NamedRecord,
 ) -> Result<Vec<RecordRelationship>, RegistrationError> {
     connection
         .prepare(
-            "SELECT link.kind, link.behaviour, link.from_id, dependent.record_type, dependent.body, link.to_id, other.record_type, other.body FROM record_relationships link JOIN records dependent ON dependent.id = link.from_id JOIN records other ON other.id = link.to_id WHERE link.from_id = ?1 OR link.to_id = ?1 ORDER BY link.from_id, link.to_id, link.kind",
+            "SELECT link.kind, link.behaviour, link.from_id = ?1, other.id, other.record_type, other.body FROM record_relationships link JOIN records other ON other.id = CASE link.from_id WHEN ?1 THEN link.to_id ELSE link.from_id END WHERE link.from_id = ?1 OR link.to_id = ?1 ORDER BY link.from_id, link.to_id, link.kind",
         )
         .map_err(storage_error)?
-        .query_map([id.cast_signed()], |row| {
+        .query_map([own.id.cast_signed()], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
-                named_record_columns(row, 2)?,
-                named_record_columns(row, 5)?,
+                row.get::<_, bool>(2)?,
+                row.get::<_, i64>(3)?.cast_unsigned(),
+                row.get::<_, String>(4)?,
+                row.get::<_, String>(5)?,
             ))
         })
         .map_err(storage_error)?
         .map(|row| {
-            let (kind, behaviour, from, to) = row.map_err(storage_error)?;
-            match (
-                RecordRelationshipKind::new(&kind).ok(),
+            let (kind, behaviour, is_from, id, record_type, body) = row.map_err(storage_error)?;
+            let (Ok(kind), Some(behaviour)) = (
+                RecordRelationshipKind::new(&kind),
                 Behaviour::from_name(&behaviour),
-            ) {
-                (Some(kind), Some(behaviour)) => Ok(RecordRelationship::new(
-                    kind,
-                    behaviour,
-                    named_record(from)?,
-                    named_record(to)?,
-                )),
-                _ => Err(RegistrationError::new(
+            ) else {
+                return Err(RegistrationError::new(
                     "storage",
                     "stored Record has an invalid Relationship kind",
-                )),
-            }
+                ));
+            };
+            let other = NamedRecord::new(id, stored_type(&record_type)?, &body);
+            let (from, to) = if is_from {
+                (own.clone(), other)
+            } else {
+                (other, own.clone())
+            };
+            Ok(RecordRelationship::new(kind, behaviour, from, to))
         })
         .collect()
-}
-
-/// The id, type and Body of a Record another one refers to, as stored in three columns from `at`.
-fn named_record_columns(
-    row: &rusqlite::Row<'_>,
-    at: usize,
-) -> rusqlite::Result<(u64, String, String)> {
-    Ok((
-        row.get::<_, i64>(at)?.cast_unsigned(),
-        row.get(at + 1)?,
-        row.get(at + 2)?,
-    ))
-}
-
-fn named_record(
-    (id, record_type, body): (u64, String, String),
-) -> Result<NamedRecord, RegistrationError> {
-    Ok(NamedRecord::new(id, stored_type(&record_type)?, &body))
 }
 
 fn stored_type(name: &str) -> Result<RecordType, RegistrationError> {
