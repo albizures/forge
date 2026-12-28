@@ -6,7 +6,8 @@ use crate::{Record, RecordType};
 pub struct NamedRecord {
     pub id: u64,
     pub record_type: RecordType,
-    /// Its [`title`] when it was read, which is not stored.
+    /// The first line of its Body that still has text without its heading marks, or `""` when no
+    /// line has any. It is never cut. It is worked out when the Record is read, not stored.
     pub title: String,
 }
 
@@ -28,8 +29,7 @@ impl From<&Record> for NamedRecord {
     }
 }
 
-/// The title of a Record with this `body`: its first line that still has text without its heading
-/// marks, or nothing when no line has any. It is never cut.
+/// The [`NamedRecord::title`] of a Record with this `body`.
 fn title(body: &str) -> &str {
     body.lines()
         .map(without_heading_marks)
