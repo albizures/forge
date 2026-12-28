@@ -538,7 +538,8 @@ pub(crate) fn render_record_updates(updates: &ListRecordUpdatesResponse) -> Stri
                 ) {
                     (Some(from), Some(to), _) => format!(" {from} -> {to}"),
                     (_, _, Some(id)) => format!(
-                        " Record {id}{}",
+                        " {} {id}{}",
+                        update.related_record_type.as_deref().unwrap_or("Record"),
                         update
                             .relationship_kind
                             .as_deref()
@@ -605,6 +606,7 @@ mod tests {
                     from_status: Some("open".into()),
                     to_status: Some("in_progress".into()),
                     related_record_id: None,
+                    related_record_type: None,
                     relationship_kind: None,
                     comment_id: None,
                     checkout: None,

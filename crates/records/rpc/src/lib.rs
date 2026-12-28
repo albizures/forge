@@ -320,6 +320,9 @@ pub struct RecordUpdateResponse {
     pub from_status: Option<String>,
     pub to_status: Option<String>,
     pub related_record_id: Option<u64>,
+    /// The type of the Record that `related_record_id` names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub related_record_type: Option<String>,
     pub relationship_kind: Option<String>,
     pub comment_id: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -344,6 +347,9 @@ impl From<RecordUpdate> for RecordUpdateResponse {
             from_status: None,
             to_status: None,
             related_record_id: None,
+            related_record_type: update
+                .related_record_type
+                .map(|record_type| record_type.to_string()),
             relationship_kind: None,
             comment_id: None,
             check_id: None,

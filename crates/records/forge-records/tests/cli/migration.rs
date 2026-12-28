@@ -25,7 +25,8 @@ const BOARD: &str = include_str!("migration/board.sql");
 /// What the release of schema 1 showed of that board, by command.
 // Changed: every Record names `default@1` and carries the `capabilities` of its type, links are
 // `{kind, behaviour, from_id, to_id}` without `parent_id` and `child_id`, and `parent-child` and
-// `initiative` are `child-of` and `part-of`, in links and in the Update Log.
+// `initiative` are `child-of` and `part-of`, in links and in the Update Log. An entry of the Update
+// Log with a `related_record_id` has that Record's `related_record_type`.
 const SHOWN: &str = include_str!("migration/board.json");
 
 /// Schema 3 as its release made it, frozen.
@@ -41,6 +42,8 @@ const SCHEMA_3: [&str; 5] = [
 const BOARD_3: &str = include_str!("../../../store/src/database/migration/schema-3/board.sql");
 
 /// What the release of schema 3 showed of that board, by command.
+// Changed: an entry of the Update Log with a `related_record_id` has that Record's
+// `related_record_type`.
 const SHOWN_3: &str = include_str!("migration/board-3.json");
 
 /// The definition of `default@1`, which every board of schema 3 has.
@@ -270,12 +273,13 @@ fn entries_without_a_kind_are_shown_without_one_after_the_migration() {
         .map(|line| line.splitn(4, ' ').nth(3).unwrap())
         .collect();
     assert_eq!(entries.len(), 7, "{text}");
-    assert_eq!(entries[0], "relationship-removed Record 7 (generated-by)");
-    assert_eq!(entries[1], "relationship-added Record 7 (generated-by)");
-    assert_eq!(entries[2], "relationship-removed Record 7");
+    // Changed: an entry names the related Record's type, where it said `Record`.
+    assert_eq!(entries[0], "relationship-removed task 7 (generated-by)");
+    assert_eq!(entries[1], "relationship-added task 7 (generated-by)");
+    assert_eq!(entries[2], "relationship-removed task 7");
     assert!(entries[3].starts_with("reopened "), "{text}");
     assert_eq!(entries[4], "status-transition open -> done");
-    assert_eq!(entries[5], "relationship-added Record 7");
+    assert_eq!(entries[5], "relationship-added task 7");
     assert_eq!(entries[6], "created");
     let updates: Vec<Value> = updates["updates"]
         .as_array()
