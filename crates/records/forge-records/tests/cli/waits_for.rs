@@ -293,6 +293,80 @@ fn ready_lists_exactly_what_start_accepts() {
     world.stop();
 }
 
+/// People read what kind of Record each blocker is, and agents its title too.
+#[test]
+fn ready_names_each_blocker_by_its_type() {
+    let world = Board::new();
+    let map = world.open(&[
+        "record",
+        "open",
+        "--type",
+        "wayfinder",
+        "--body",
+        "# Map",
+        "--no-projects",
+    ]);
+    let under_map = |record_type: &str, body: &str| {
+        world.open(&[
+            "record",
+            "open",
+            "--type",
+            record_type,
+            "--body",
+            body,
+            "--under",
+            &map,
+        ])
+    };
+    let parser = under_map("task", "# Add the parser\n\nHow.");
+    let question = under_map("grilling", "Which ids?\nMore.");
+    let finished = under_map("task", "# Finished");
+    let waiting = under_map("task", "# Use the parser");
+    world.start(&map);
+    // Related newest first, and listed by id.
+    for prerequisite in [&finished, &question, &parser] {
+        world.relate(&waiting, prerequisite);
+    }
+    world.start(&finished);
+    world.done(&finished);
+
+    let listed = String::from_utf8(world.human(&["ready", "--blocked"]).stdout).unwrap();
+    assert_eq!(
+        listed.lines().collect::<Vec<_>>(),
+        [
+            format!("task {waiting} (open) blocked by task {parser}, grilling {question}"),
+            format!("task {parser} (open)"),
+        ]
+    );
+
+    let id = |record: &str| record.parse::<u64>().unwrap();
+    let blocked = world.json(&["ready", "--blocked"]);
+    let entry = &blocked["records"][0];
+    assert_eq!(entry["record"]["id"], id(&waiting));
+    assert_eq!(entry["blocked_by"], json!([id(&parser), id(&question)]));
+    assert_eq!(
+        entry["blockers"],
+        json!([
+            {"id": id(&parser), "record_type": "task", "title": "Add the parser"},
+            {"id": id(&question), "record_type": "grilling", "title": "Which ids?"},
+        ])
+    );
+    let unblocked = &blocked["records"][1];
+    assert_eq!(unblocked["blocked_by"], json!([]));
+    assert_eq!(unblocked["blockers"], json!([]));
+
+    // A refusal still gives only the numbers.
+    assert_eq!(
+        world
+            .caller()
+            .run(&["record", "start", &waiting])
+            .refused(1, "dependencies-not-done")
+            .trim_end(),
+        format!("direct prerequisite Records are not Done: {parser}, {question}")
+    );
+    world.stop();
+}
+
 #[test]
 fn stacks_are_gone_from_the_cli_and_the_rpc() {
     let world = Board::new();

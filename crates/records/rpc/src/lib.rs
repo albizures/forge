@@ -240,8 +240,18 @@ pub struct ReadyRecordResponse {
     pub record: RecordResponse,
     /// Direct prerequisites that are not Done.
     pub blocked_by: Vec<u64>,
+    /// The same Records as `blocked_by`, in the same order, each with its type and title.
+    pub blockers: Vec<BlockerResponse>,
     /// The parent while its type is a Draft Type and it is still Open, else null.
     pub open_draft_parent: Option<DraftParentResponse>,
+}
+/// A direct prerequisite that is not Done, which keeps the Records waiting for it from starting.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlockerResponse {
+    pub id: u64,
+    pub record_type: String,
+    pub title: String,
 }
 /// An Open parent of a Draft Type, which keeps its children from starting.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

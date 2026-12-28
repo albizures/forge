@@ -1,7 +1,7 @@
 //! Workflow Readiness: whether an Open Record may start. `start` and `ready` give the
 //! same answer because both read the repository's `readiness`.
 use crate::{
-    Application, Record, RecordStatus, RecordType, RegistrationError, ScopeFilter,
+    Application, NamedRecord, Record, RecordStatus, RecordType, RegistrationError, ScopeFilter,
     scheme::ReadyGroup,
 };
 
@@ -9,7 +9,7 @@ use crate::{
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Readiness {
     /// Direct prerequisites that are not Done, by ID. Chains are not followed.
-    pub blocked_by: Vec<u64>,
+    pub blockers: Vec<NamedRecord>,
     /// The parent, while it is of a Draft Type and still Open.
     pub open_draft_parent: Option<DraftParent>,
 }
@@ -24,7 +24,7 @@ pub struct DraftParent {
 impl Readiness {
     #[must_use]
     pub fn may_start(&self) -> bool {
-        self.blocked_by.is_empty() && self.open_draft_parent.is_none()
+        self.blockers.is_empty() && self.open_draft_parent.is_none()
     }
 }
 

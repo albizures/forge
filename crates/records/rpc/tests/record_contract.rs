@@ -229,3 +229,23 @@ fn a_record_names_its_scheme_version_and_its_links_their_behaviour() {
     assert!(serde_json::from_value::<RecordResponse>(unpinned).is_err());
     assert!(serde_json::from_value::<RecordResponse>(sent).is_ok());
 }
+
+/// A blocker is named in full, and nothing else is let through.
+#[test]
+fn a_blocker_has_exactly_an_id_a_type_and_a_title() {
+    use forge_records_rpc::BlockerResponse;
+    let blocker = json!({"id": 41, "record_type": "task", "title": "Add the parser"});
+    let read: BlockerResponse = serde_json::from_value(blocker.clone()).unwrap();
+    assert_eq!(serde_json::to_value(read).unwrap(), blocker);
+    let mut extended = blocker.clone();
+    extended["status"] = json!("open");
+    assert!(serde_json::from_value::<BlockerResponse>(extended).is_err());
+    for missing in ["id", "record_type", "title"] {
+        let mut old = blocker.clone();
+        old.as_object_mut().unwrap().remove(missing);
+        assert!(
+            serde_json::from_value::<BlockerResponse>(old).is_err(),
+            "{missing}"
+        );
+    }
+}

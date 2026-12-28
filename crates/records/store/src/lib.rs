@@ -950,28 +950,39 @@ fn checkout_from_columns(machine: Option<String>, path: Option<String>) -> Optio
     })
 }
 
-fn unfinished_prerequisite_ids(
+/// The direct prerequisites of the Record `id` that are not Done, by ID.
+fn unfinished_prerequisites(
     connection: &Connection,
     id: u64,
-) -> Result<Vec<u64>, RegistrationError> {
+) -> Result<Vec<NamedRecord>, RegistrationError> {
     connection
         .prepare(
-            "SELECT prerequisite.id FROM record_relationships dependency JOIN records prerequisite ON prerequisite.id = dependency.to_id WHERE dependency.from_id = ?1 AND dependency.behaviour = 'prerequisite' AND prerequisite.status != 'done' ORDER BY prerequisite.id",
+            "SELECT prerequisite.id, prerequisite.record_type, prerequisite.body FROM record_relationships dependency JOIN records prerequisite ON prerequisite.id = dependency.to_id WHERE dependency.from_id = ?1 AND dependency.behaviour = 'prerequisite' AND prerequisite.status != 'done' ORDER BY prerequisite.id",
         )
         .map_err(storage_error)?
-        .query_map([id.cast_signed()], |row| row.get::<_, i64>(0).map(i64::cast_unsigned))
+        .query_map([id.cast_signed()], |row| {
+            Ok((
+                row.get::<_, i64>(0)?.cast_unsigned(),
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })
         .map_err(storage_error)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(storage_error)
+        .map(|row| {
+            let (id, record_type, body) = row.map_err(storage_error)?;
+            Ok(NamedRecord::new(id, stored_type(&record_type)?, &body))
+        })
+        .collect()
 }
 
-fn dependencies_not_done_error(ids: &[u64]) -> RegistrationError {
+fn dependencies_not_done_error(blockers: &[NamedRecord]) -> RegistrationError {
     RegistrationError::new(
         "dependencies-not-done",
         format!(
             "direct prerequisite Records are not Done: {}",
-            ids.iter()
-                .map(u64::to_string)
+            blockers
+                .iter()
+                .map(|blocker| blocker.id.to_string())
                 .collect::<Vec<_>>()
                 .join(", ")
         ),

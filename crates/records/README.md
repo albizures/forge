@@ -350,11 +350,17 @@ first: every Record they wait for is Done and their parent, if it is of a Draft 
 Each type's Ready Group in its Record's Scheme Version decides what is listed: `work` types always
 (Tasks on `default@1`), `planning` types with `--planning` (Specs, Wayfinders and Initiatives),
 `hitl` types with `--include-hitl` (Grillings), and `never` types never (Generic Records).
-`--blocked` adds what may not start yet, as `waiting for spec 42 to start`. `--project` and
-`--no-projects` filter by Project Scope as in `record list`. With `--json` each entry holds the
-Record, its unfinished prerequisites in `blocked_by` and its Open Draft parent, as
-`{"id":42,"record_type":"spec"}`, or `null`, in `open_draft_parent`. Nothing is ever started for
-you.
+`--blocked` adds what may not start yet, and why: `blocked by task 41, bug 43` names the unfinished
+Records it waits for, and `waiting for spec 42 to start` its Open Draft parent. `--project` and
+`--no-projects` filter by Project Scope as in `record list`. Nothing is ever started for you.
+
+With `--json` each entry holds the Record in `record`, and:
+
+- `blocked_by`: the ids of the unfinished Records it waits for, such as `[41,43]`.
+- `blockers`: the same Records in the same order, each with its type and title, as
+  `{"id":41,"record_type":"task","title":"Add the parser"}`. Both lists are empty when it waits for
+  none.
+- `open_draft_parent`: its Open Draft parent, as `{"id":42,"record_type":"spec"}`, or `null`.
 
 ## Checkout
 

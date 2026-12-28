@@ -364,10 +364,15 @@ async fn ready_records(args: ReadyRecordsArgs, caller: &mut Caller<'_>) -> Resul
                     item.record.record_type,
                     item.record.id,
                     item.record.status,
-                    if item.blocked_by.is_empty() {
+                    if item.blockers.is_empty() {
                         String::new()
                     } else {
-                        format!(" blocked by {:?}", item.blocked_by)
+                        let blockers: Vec<String> = item
+                            .blockers
+                            .iter()
+                            .map(|blocker| format!("{} {}", blocker.record_type, blocker.id))
+                            .collect();
+                        format!(" blocked by {}", blockers.join(", "))
                     },
                     item.open_draft_parent
                         .as_ref()
