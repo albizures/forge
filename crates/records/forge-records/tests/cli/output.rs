@@ -61,9 +61,9 @@ fn the_version_names_version_commit_protocol_and_schema() {
         [words[0], words[1], words[3], words[5]],
         ["forge-records", "0.1.0", "protocol", "schema"]
     );
-    // Changed: schema 3 pins Records to a Scheme Version, and Record payloads changed shape, so the
-    // protocol is 3. Schema 4 only adds kinds of Update Log entry.
-    assert_eq!([words[4], words[6]], ["3", "4"]);
+    // Changed: a relationship has the type and title of both ends, so the protocol is 4. Schema 4
+    // only adds kinds of Update Log entry.
+    assert_eq!([words[4], words[6]], ["4", "4"]);
     assert_eq!(words.len(), 7, "{version}");
     // Without Git the commit is unknown, which is not this repository's case.
     assert!(words[2].len() == 7 && words[2].bytes().all(|byte| byte.is_ascii_hexdigit()));

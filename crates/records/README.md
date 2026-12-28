@@ -160,14 +160,27 @@ forge-records record relate 46 --kind generated-by --to 41
 With `--json`, opening, `record show` and the lifecycle commands answer with the Record:
 
 ```json
-{"id":44,"record_type":"task","scheme":{"name":"default","version":1},"capabilities":["checks","findings","checkout"],"body":"Standalone fix","project_scope":["forge"],"status":"open","completion_resolution":null,"relationships":[{"kind":"waits-for","behaviour":"prerequisite","from_id":44,"to_id":43}],"checkout":null}
+{"id":44,"record_type":"task","scheme":{"name":"default","version":1},"capabilities":["checks","findings","checkout"],"body":"Standalone fix","project_scope":["forge"],"status":"open","completion_resolution":null,"relationships":[{"kind":"waits-for","behaviour":"prerequisite","from_id":44,"from_type":"task","from_title":"Standalone fix","to_id":41,"to_type":"task","to_title":"Add the parser"}],"checkout":null}
 ```
 
 `scheme` is the Scheme Version the Record is pinned to; its human header reads
 `task 44 (open, default@1)`. `capabilities` are what its type turns on in that version, of
-`checks`, `findings` and `checkout`; people never see them. A relationship is read from its dependent side, as declared, and
-prints as `Relationship waits-for 44 -> 43`: `from_id` is the child, the waiting Record, the member
-or the generated Record. `behaviour` is `tree`, `prerequisite`, `group` or `origin`.
+`checks`, `findings` and `checkout`; people never see them.
+
+A relationship is read from its dependent side, as declared: `from_id` is the child, the waiting
+Record, the member or the generated Record. `behaviour` is `tree`, `prerequisite`, `group` or
+`origin`. `from_type`, `from_title`, `to_type` and `to_title` are the type and title of each end. For
+people it prints both types, and the title of the Record at the other end only. Showing Task 44,
+then Task 41:
+
+```text
+Relationship waits-for task 44 -> task 41 (Add the parser)
+Relationship waits-for task 44 (Standalone fix) -> task 41
+```
+
+A title is the first line of a Record's Body that still has text without its heading marks, the
+`#`s. It is not cut, and not stored: it follows the Body. When no line has any text, the title is
+`""` and the parentheses are left out.
 
 `record show` adds the number of open Findings and the current verdict per Check name
 (`open_findings` and `checks`), each only when the type has that Capability.
@@ -193,6 +206,11 @@ forge-records record updates 44
 - A Body can be edited until the Record is Done, and again after it is reopened.
 - Comments never change. `record updates` is the Update Log, which Records writes itself: every
   change to a Record, newest first.
+- An entry says what it is about. A relationship's entry names the other Record by its type and
+  number, as in `relationship-added spec 42 (child-of)`, and a Comment's names the Comment, as in
+  `comment-added Comment 338`. With `--json`, a relationship's entry has `related_record_id`,
+  `related_record_type` and `relationship_kind`, and a Comment's has `comment_id`. Entries that
+  name no other Record leave out `related_record_type`.
 
 ### Change the Project Scope
 
@@ -234,10 +252,19 @@ forge-records record project remove 43 ledger
   one, with its `project_id`. A refused or repeated change writes none. Over RPC, `record_projectAdd`
   and `record_projectRemove` take `record` and `project`.
 
-With `--json` both answer with the Record's id, its resulting Project Scope and whether it changed:
+Both name the Record by its type and number, also when nothing changed:
+
+```text
+Added billing to wayfinder 43; its Projects are billing, forge, life-engine
+wayfinder 43 already has billing; nothing changed. Its Projects are billing, forge, life-engine
+Removed ledger from wayfinder 43; its Projects are billing, forge, life-engine
+```
+
+With `--json` both answer with the Record's id and type, its resulting Project Scope and whether it
+changed:
 
 ```json
-{"record":43,"project_scope":["billing","forge","life-engine"],"changed":true}
+{"record":43,"record_type":"wayfinder","project_scope":["billing","forge","life-engine"],"changed":true}
 ```
 
 ### Relationships
@@ -332,11 +359,17 @@ first: every Record they wait for is Done and their parent, if it is of a Draft 
 Each type's Ready Group in its Record's Scheme Version decides what is listed: `work` types always
 (Tasks on `default@1`), `planning` types with `--planning` (Specs, Wayfinders and Initiatives),
 `hitl` types with `--include-hitl` (Grillings), and `never` types never (Generic Records).
-`--blocked` adds what may not start yet, as `waiting for spec 42 to start`. `--project` and
-`--no-projects` filter by Project Scope as in `record list`. With `--json` each entry holds the
-Record, its unfinished prerequisites in `blocked_by` and its Open Draft parent, as
-`{"id":42,"record_type":"spec"}`, or `null`, in `open_draft_parent`. Nothing is ever started for
-you.
+`--blocked` adds what may not start yet, and why: `blocked by task 41, bug 48` names the unfinished
+Records it waits for, and `waiting for spec 42 to start` its Open Draft parent. `--project` and
+`--no-projects` filter by Project Scope as in `record list`. Nothing is ever started for you.
+
+With `--json` each entry holds the Record in `record`, and:
+
+- `blocked_by`: the ids of the unfinished Records it waits for, such as `[41,48]`.
+- `blockers`: the same Records in the same order, each with its type and title, as
+  `{"id":41,"record_type":"task","title":"Add the parser"}`. Both lists are empty when it waits for
+  none.
+- `open_draft_parent`: its Open Draft parent, as `{"id":42,"record_type":"spec"}`, or `null`.
 
 ## Checkout
 
@@ -361,10 +394,19 @@ forge-records checkout clear 44
   Checkout until it is reopened. Every change is in the Update Log. Over RPC, `checkout.set` and
   `checkout.clear` name the Record as `record`.
 
-With `--json`, `set` and `clear` answer
+`set` and `clear` name the Record by its type and number, also when nothing changed:
+
+```text
+task 44 Checkout al /home/me/work/factory/forge
+task 44 already has Checkout al /home/me/work/factory/forge
+Cleared task 44's Checkout
+task 44 has no Checkout
+```
+
+With `--json`, they answer
 
 ```json
-{"record":44,"checkout":{"machine":"al","path":"/home/me/work/factory/forge"},"changed":true}
+{"record":44,"record_type":"task","checkout":{"machine":"al","path":"/home/me/work/factory/forge"},"changed":true}
 ```
 
 where `checkout` is `null` once cleared. The Record's own `checkout` field shows the same pair.
@@ -665,10 +707,43 @@ The migration from schema 3 to 4 lets the Update Log hold a Project added to a R
 opened before it can change their scope too: see [Change the Project Scope](#change-the-project-scope).
 It refuses nothing, and changes no Record, link or entry.
 
-- Restart the daemon before using `record project`. The protocol stays at 3, so nothing reports
-  `version-mismatch`: until the restart, `record project add` and `remove` fail with `unknown`
-  (exit 7, `Method not found`) and change nothing, while the other commands work.
-- Going back means restoring the schema-3 backup with the old build: see [Roll back](#roll-back).
+Going back means restoring the schema-3 backup with the old build: see [Roll back](#roll-back).
+
+### To the type of every referenced Record
+
+Protocol 4 adds the Record's type to relationships, to entries of `record updates` about another
+Record, to the blockers in `ready`, and to the answers of `checkout set`, `checkout clear`,
+`record project add` and `record project remove`. Relationships, and the `blockers` of
+`ready --json`, have titles too. Refusals still say `Record 44`. The database schema stays at 4, so
+going back to a build of that schema restores no backup and loses nothing: see
+[Roll back](#roll-back).
+
+**After installing and pinning this build, run `forgeup restart records`.** Until then every command
+that asks the daemon, `daemon status` included, is refused with `version-mismatch` (exit 6) before
+anything is carried out.
+
+The text for people changes:
+
+| Before | Now |
+| --- | --- |
+| `Relationship child-of 45 -> 42`, showing Task 45 | `Relationship child-of task 45 -> spec 42 (Typed record ids)` |
+| `Relationship child-of 45 -> 42`, showing Spec 42 | `Relationship child-of task 45 (Print the types) -> spec 42` |
+| `relationship-added Record 42 (child-of)` in `record updates` | `relationship-added spec 42 (child-of)` |
+| `comment-added Record 338` in `record updates`, though 338 is a Comment's id | `comment-added Comment 338`, and the same for `comment-deleted` |
+| `blocked by [41, 48]` in `ready --blocked` | `blocked by task 41, bug 48` |
+| `Record 44 Checkout al /home/me/work/factory/forge`, and the other answers of `checkout set` and `checkout clear` | `task 44 Checkout al /home/me/work/factory/forge` |
+| `Added web to Record 44; its Projects are api, web`, and the other answers of `record project add` and `record project remove` | `Added web to task 44; its Projects are api, web` |
+
+With `--json` there are new fields. Every field that was there keeps its name, type and value,
+`blocked_by` included, so a script that reads fields by name needs no change:
+
+| Answer | New fields |
+| --- | --- |
+| a relationship, wherever a Record is shown | `from_type`, `from_title`, `to_type` and `to_title` |
+| an entry of `record updates` with a `related_record_id` | `related_record_type` |
+| an entry of `ready` | `blockers`, with the `id`, `record_type` and `title` of each Record in `blocked_by` |
+| `checkout set` and `checkout clear` | `record_type` |
+| `record project add` and `record project remove` | `record_type` |
 
 ## Stop and remove
 

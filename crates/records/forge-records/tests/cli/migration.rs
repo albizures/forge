@@ -25,7 +25,9 @@ const BOARD: &str = include_str!("migration/board.sql");
 /// What the release of schema 1 showed of that board, by command.
 // Changed: every Record names `default@1` and carries the `capabilities` of its type, links are
 // `{kind, behaviour, from_id, to_id}` without `parent_id` and `child_id`, and `parent-child` and
-// `initiative` are `child-of` and `part-of`, in links and in the Update Log.
+// `initiative` are `child-of` and `part-of`, in links and in the Update Log. A link has the type and
+// title of both its ends, and an entry of the Update Log with a `related_record_id` has that
+// Record's `related_record_type`.
 const SHOWN: &str = include_str!("migration/board.json");
 
 /// Schema 3 as its release made it, frozen.
@@ -41,6 +43,8 @@ const SCHEMA_3: [&str; 5] = [
 const BOARD_3: &str = include_str!("../../../store/src/database/migration/schema-3/board.sql");
 
 /// What the release of schema 3 showed of that board, by command.
+// Changed: a link has the type and title of both its ends, and an entry of the Update Log with a
+// `related_record_id` has that Record's `related_record_type`. A `ready` entry has `blockers`.
 const SHOWN_3: &str = include_str!("migration/board-3.json");
 
 /// The definition of `default@1`, which every board of schema 3 has.
@@ -176,7 +180,7 @@ fn everything_on_a_board_of_schema_3_is_kept() {
 fn a_record_from_a_board_of_schema_3_can_gain_and_lose_a_project() {
     let mut world = world_of_schema_3();
     world.start();
-    let records = [(4, 1), (9, 2)];
+    let records = [(4, "wayfinder", 1), (9, "epic", 2)];
     let newest = |record: u64| -> Vec<Value> {
         let updates = shown(&world, &format!("record updates {record}"));
         updates["updates"].as_array().unwrap()[..2]
@@ -188,7 +192,7 @@ fn a_record_from_a_board_of_schema_3_can_gain_and_lose_a_project() {
         json!(["project-removed", "unused"]),
         json!(["project-added", "unused"]),
     ];
-    for (record, version) in records {
+    for (record, record_type, version) in records {
         let before = shown(&world, &format!("record show {record}"));
         assert_eq!(before["scheme"]["version"], version);
         assert_eq!(before["project_scope"], json!(["api", "web"]));
@@ -200,7 +204,7 @@ fn a_record_from_a_board_of_schema_3_can_gain_and_lose_a_project() {
             let changed = shown(&world, &format!("record project {verb} {record} unused"));
             assert_eq!(
                 changed,
-                json!({"record": record, "project_scope": scope, "changed": true})
+                json!({"record": record, "record_type": record_type, "project_scope": scope, "changed": true})
             );
             let after = shown(&world, &format!("record show {record}"));
             assert_eq!(after["project_scope"], scope);
@@ -209,7 +213,7 @@ fn a_record_from_a_board_of_schema_3_can_gain_and_lose_a_project() {
     }
 
     world.person().run(&["project", "remove", "unused"]).ok();
-    for (record, _) in records {
+    for (record, _, _) in records {
         assert_eq!(newest(record), entries);
     }
 }
@@ -224,11 +228,12 @@ fn a_migrated_record_is_shown_on_default_1() {
 
     let lines: Vec<&str> = shown.lines().collect();
     assert_eq!(lines[0], "wayfinder 2 (open, default@1)");
+    // Changed: a link names both types, and the title of the other end.
     for link in [
-        "Relationship part-of 2 -> 1",
-        "Relationship child-of 3 -> 2",
-        "Relationship child-of 4 -> 2",
-        "Relationship generated-by 5 -> 2",
+        "Relationship part-of wayfinder 2 -> initiative 1 (Initiative of two Projects)",
+        "Relationship child-of grilling 3 (Which way?) -> wayfinder 2",
+        "Relationship child-of task 4 (Explore) -> wayfinder 2",
+        "Relationship generated-by spec 5 (Spec) -> wayfinder 2",
     ] {
         assert!(lines.contains(&link), "{link}: {shown}");
     }
@@ -270,12 +275,13 @@ fn entries_without_a_kind_are_shown_without_one_after_the_migration() {
         .map(|line| line.splitn(4, ' ').nth(3).unwrap())
         .collect();
     assert_eq!(entries.len(), 7, "{text}");
-    assert_eq!(entries[0], "relationship-removed Record 7 (generated-by)");
-    assert_eq!(entries[1], "relationship-added Record 7 (generated-by)");
-    assert_eq!(entries[2], "relationship-removed Record 7");
+    // Changed: an entry names the related Record's type, where it said `Record`.
+    assert_eq!(entries[0], "relationship-removed task 7 (generated-by)");
+    assert_eq!(entries[1], "relationship-added task 7 (generated-by)");
+    assert_eq!(entries[2], "relationship-removed task 7");
     assert!(entries[3].starts_with("reopened "), "{text}");
     assert_eq!(entries[4], "status-transition open -> done");
-    assert_eq!(entries[5], "relationship-added Record 7");
+    assert_eq!(entries[5], "relationship-added task 7");
     assert_eq!(entries[6], "created");
     let updates: Vec<Value> = updates["updates"]
         .as_array()

@@ -440,11 +440,7 @@ pub(crate) fn render_record(record: &RecordResponse) -> String {
     );
     render_completion(record, &mut text);
     for relationship in &record.relationships {
-        let _ = write!(
-            text,
-            "\nRelationship {} {} -> {}",
-            relationship.kind, relationship.from_id, relationship.to_id,
-        );
+        let _ = write!(text, "\n{}", render_relationship(relationship, record.id));
     }
     if let Some(checkout) = &record.checkout {
         let _ = write!(
@@ -466,6 +462,33 @@ pub(crate) fn render_record(record: &RecordResponse) -> String {
         );
     }
     text
+}
+/// A link as the Record `shown` prints it: the types of both ends, and the title of the other one.
+fn render_relationship(
+    relationship: &forge_records_rpc::RecordRelationshipResponse,
+    shown: u64,
+) -> String {
+    let end = |record_type: &str, id: u64, title: &str| {
+        if id == shown || title.is_empty() {
+            format!("{record_type} {id}")
+        } else {
+            format!("{record_type} {id} ({title})")
+        }
+    };
+    format!(
+        "Relationship {} {} -> {}",
+        relationship.kind,
+        end(
+            &relationship.from_type,
+            relationship.from_id,
+            &relationship.from_title
+        ),
+        end(
+            &relationship.to_type,
+            relationship.to_id,
+            &relationship.to_title
+        ),
+    )
 }
 #[must_use]
 pub(crate) fn render_record_list(records: &ListRecordsResponse) -> String {
@@ -517,6 +540,8 @@ pub(crate) fn render_record_updates(updates: &ListRecordUpdatesResponse) -> Stri
                 format!(" Check {id}")
             } else if let Some(id) = update.finding_id {
                 format!(" Finding {id}")
+            } else if let Some(id) = update.comment_id {
+                format!(" Comment {id}")
             } else if let Some(id) = &update.project_id {
                 format!(" Project {id}")
             } else if let Some(message) = &update.message {
@@ -532,11 +557,12 @@ pub(crate) fn render_record_updates(updates: &ListRecordUpdatesResponse) -> Stri
                 match (
                     &update.from_status,
                     &update.to_status,
-                    update.related_record_id.or(update.comment_id),
+                    update.related_record_id,
                 ) {
                     (Some(from), Some(to), _) => format!(" {from} -> {to}"),
                     (_, _, Some(id)) => format!(
-                        " Record {id}{}",
+                        " {} {id}{}",
+                        update.related_record_type.as_deref().unwrap_or("Record"),
                         update
                             .relationship_kind
                             .as_deref()
@@ -603,6 +629,7 @@ mod tests {
                     from_status: Some("open".into()),
                     to_status: Some("in_progress".into()),
                     related_record_id: None,
+                    related_record_type: None,
                     relationship_kind: None,
                     comment_id: None,
                     checkout: None,

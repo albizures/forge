@@ -138,7 +138,22 @@ impl RecordApiServer for Service {
                     .into_iter()
                     .map(|item| forge_records_rpc::ReadyRecordResponse {
                         record: item.record.into(),
-                        blocked_by: item.readiness.blocked_by,
+                        blocked_by: item
+                            .readiness
+                            .unfinished_prerequisites
+                            .iter()
+                            .map(|p| p.id)
+                            .collect(),
+                        blockers: item
+                            .readiness
+                            .unfinished_prerequisites
+                            .into_iter()
+                            .map(|prerequisite| forge_records_rpc::BlockerResponse {
+                                id: prerequisite.id,
+                                record_type: prerequisite.record_type.to_string(),
+                                title: prerequisite.title,
+                            })
+                            .collect(),
                         open_draft_parent: item.readiness.open_draft_parent.map(|parent| {
                             forge_records_rpc::DraftParentResponse {
                                 id: parent.id,

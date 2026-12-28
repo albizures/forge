@@ -77,6 +77,7 @@ fn set_records_the_canonical_path_defaulting_to_the_cwd() {
         inside.json(&["checkout", "set", task, "--machine", "laptop"]),
         json!({
             "record": task.parse::<u64>().unwrap(),
+            "record_type": "task",
             "checkout": {"machine": "laptop", "path": folder},
             "changed": true,
         })
@@ -240,14 +241,14 @@ fn the_same_value_is_a_no_op_and_a_different_one_needs_replace() {
             .concat(),
         )
     };
-    // Changed: a Checkout names its Record, whatever its type.
+    // Changed: the messages name the Record by its type and number.
     assert_eq!(
         set(&first, "m", &[]).ok(),
-        format!("Record {task} Checkout m {}\n", first.display())
+        format!("task {task} Checkout m {}\n", first.display())
     );
     assert_eq!(
         set(&first, "m", &[]).ok(),
-        format!("Record {task} already has Checkout m {}\n", first.display())
+        format!("task {task} already has Checkout m {}\n", first.display())
     );
     // `--replace` with the same value changes nothing either.
     let again: Value =
@@ -274,16 +275,21 @@ fn the_same_value_is_a_no_op_and_a_different_one_needs_replace() {
 
     assert_eq!(
         checkouts.caller.run(&["checkout", "clear", task]).ok(),
-        format!("Cleared Record {task}'s Checkout\n")
+        format!("Cleared task {task}'s Checkout\n")
     );
     assert_eq!(checkouts.show(task)["checkout"], Value::Null);
     assert_eq!(
-        checkouts.caller.json(&["checkout", "clear", task])["changed"],
-        false
+        checkouts.caller.json(&["checkout", "clear", task]),
+        json!({
+            "record": task.parse::<u64>().unwrap(),
+            "record_type": "task",
+            "checkout": null,
+            "changed": false,
+        })
     );
     assert_eq!(
         checkouts.caller.run(&["checkout", "clear", task]).ok(),
-        format!("Record {task} has no Checkout\n")
+        format!("task {task} has no Checkout\n")
     );
 }
 

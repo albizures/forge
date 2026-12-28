@@ -61,8 +61,8 @@ pub(super) async fn run(args: RecordProjectArgs, caller: &mut Caller<'_>) -> Res
             caller.show(&changed, || {
                 let scope = changed.project_scope.join(", ");
                 format!(
-                    "Removed {} from Record {}; its Projects are {scope}",
-                    change.project, changed.record
+                    "Removed {} from {} {}; its Projects are {scope}",
+                    change.project, changed.record_type, changed.record
                 )
             })
         }
@@ -70,11 +70,11 @@ pub(super) async fn run(args: RecordProjectArgs, caller: &mut Caller<'_>) -> Res
 }
 
 fn render_added(changed: &ProjectScopeChangedResponse, project: &str) -> String {
-    let record = changed.record;
+    let record = format!("{} {}", changed.record_type, changed.record);
     let scope = changed.project_scope.join(", ");
     if changed.changed {
-        format!("Added {project} to Record {record}; its Projects are {scope}")
+        format!("Added {project} to {record}; its Projects are {scope}")
     } else {
-        format!("Record {record} already has {project}; nothing changed. Its Projects are {scope}")
+        format!("{record} already has {project}; nothing changed. Its Projects are {scope}")
     }
 }

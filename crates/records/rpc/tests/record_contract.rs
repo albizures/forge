@@ -109,6 +109,28 @@ fn a_checkout_names_its_record_not_a_task() {
     rejects_obsolete_owner_selector::<forge_records_rpc::CheckoutClearRequest>(json!({}));
 }
 
+/// The answers to a Checkout or Project Scope change name the Record's type, and take no field that
+/// they don't declare.
+#[test]
+fn a_change_answer_requires_the_records_type_and_refuses_unknown_fields() {
+    fn strict<T: DeserializeOwned + Serialize>(answer: &Value) {
+        let read: T = serde_json::from_value(answer.clone()).unwrap();
+        assert_eq!(serde_json::to_value(read).unwrap(), *answer);
+        let mut untyped = answer.clone();
+        untyped.as_object_mut().unwrap().remove("record_type");
+        assert!(serde_json::from_value::<T>(untyped).is_err());
+        let mut extended = answer.clone();
+        extended["title"] = "Work".into();
+        assert!(serde_json::from_value::<T>(extended).is_err());
+    }
+    strict::<forge_records_rpc::CheckoutChangedResponse>(
+        &json!({"record":7,"record_type":"task","checkout":{"machine":"m","path":"/a"},"changed":true}),
+    );
+    strict::<forge_records_rpc::ProjectScopeChangedResponse>(
+        &json!({"record":7,"record_type":"spec","project_scope":["forge"],"changed":true}),
+    );
+}
+
 #[test]
 fn record_creation_and_discovery_reject_removed_classification_inputs() {
     // Changed: the typed open requests are gone, and `kind` of `record.open` is now the `tree` Kind
@@ -153,12 +175,12 @@ fn one_open_request_takes_a_type_an_optional_parent_kind_and_scope() {
     assert!(serde_json::from_value::<OpenRecordRequest>(json!({"body":"Work"})).is_err());
 }
 
-/// A Record carries its Scheme Version, and a link is `{kind, behaviour, from_id, to_id}`, read from
-/// its dependent side: `parent_id` and `child_id` are gone.
+/// A Record carries its Scheme Version, and a link is read from its dependent side, with the type
+/// and title of both its ends: `parent_id` and `child_id` are gone.
 #[test]
 fn a_record_names_its_scheme_version_and_its_links_their_behaviour() {
     use forge_records_app::{
-        Record, RecordRelationship, RecordRelationshipKind, RecordStatus, RecordType,
+        NamedRecord, Record, RecordRelationship, RecordRelationshipKind, RecordStatus, RecordType,
         scheme::{Behaviour, SchemeDefinition, SchemeVersionId},
     };
     use forge_records_rpc::{RecordRelationshipResponse, RecordResponse};
@@ -180,8 +202,8 @@ fn a_record_names_its_scheme_version_and_its_links_their_behaviour() {
         relationships: vec![RecordRelationship::new(
             RecordRelationshipKind::new("child-of").unwrap(),
             Behaviour::Tree,
-            49,
-            42,
+            NamedRecord::new(49, RecordType::new("task").unwrap(), "Work"),
+            NamedRecord::new(42, RecordType::new("spec").unwrap(), "# Plan\n\nWhy."),
         )],
         checkout: None,
     };
@@ -195,15 +217,57 @@ fn a_record_names_its_scheme_version_and_its_links_their_behaviour() {
     );
     assert_eq!(
         sent["relationships"],
-        json!([{"kind": "child-of", "behaviour": "tree", "from_id": 49, "to_id": 42}])
+        // Changed: a link has the type and title of both its ends.
+        json!([{
+            "kind": "child-of", "behaviour": "tree",
+            "from_id": 49, "from_type": "task", "from_title": "Work",
+            "to_id": 42, "to_type": "spec", "to_title": "Plan",
+        }])
     );
-    let old = json!({
-        "kind": "child-of", "behaviour": "tree", "from_id": 49, "to_id": 42,
-        "parent_id": 42, "child_id": 49,
-    });
-    assert!(serde_json::from_value::<RecordRelationshipResponse>(old).is_err());
+    let link = sent["relationships"][0].clone();
+    assert!(serde_json::from_value::<RecordRelationshipResponse>(link.clone()).is_ok());
+    for (unknown, value) in [
+        ("parent_id", json!(42)),
+        ("child_id", json!(49)),
+        ("to_status", json!("open")),
+    ] {
+        let mut extended = link.clone();
+        extended[unknown] = value;
+        assert!(
+            serde_json::from_value::<RecordRelationshipResponse>(extended).is_err(),
+            "{unknown}"
+        );
+    }
+    for missing in ["from_type", "from_title", "to_type", "to_title"] {
+        let mut old = link.clone();
+        old.as_object_mut().unwrap().remove(missing);
+        assert!(
+            serde_json::from_value::<RecordRelationshipResponse>(old).is_err(),
+            "{missing}"
+        );
+    }
     let mut unpinned = sent.clone();
     unpinned.as_object_mut().unwrap().remove("scheme");
     assert!(serde_json::from_value::<RecordResponse>(unpinned).is_err());
     assert!(serde_json::from_value::<RecordResponse>(sent).is_ok());
+}
+
+/// An entry of `blockers` is named in full, and nothing else is let through.
+#[test]
+fn a_blockers_entry_has_exactly_an_id_a_type_and_a_title() {
+    use forge_records_rpc::BlockerResponse;
+    let blocker = json!({"id": 41, "record_type": "task", "title": "Add the parser"});
+    let read: BlockerResponse = serde_json::from_value(blocker.clone()).unwrap();
+    assert_eq!(serde_json::to_value(read).unwrap(), blocker);
+    let mut extended = blocker.clone();
+    extended["status"] = json!("open");
+    assert!(serde_json::from_value::<BlockerResponse>(extended).is_err());
+    for missing in ["id", "record_type", "title"] {
+        let mut old = blocker.clone();
+        old.as_object_mut().unwrap().remove(missing);
+        assert!(
+            serde_json::from_value::<BlockerResponse>(old).is_err(),
+            "{missing}"
+        );
+    }
 }

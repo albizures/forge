@@ -3,7 +3,7 @@
 //! reopening a Done Record. Nothing else is read.
 use super::{
     SqliteStore, dependencies_not_done_error, insert_update, load_record,
-    record_or_transition_error, schemes::Schemes, storage_error, unfinished_prerequisite_ids,
+    record_or_transition_error, schemes::Schemes, storage_error, unfinished_prerequisites,
 };
 use forge_records_app::{
     DraftParent, Readiness, Record, RecordStatus, RecordUpdateKind, RegistrationError,
@@ -39,7 +39,7 @@ pub(super) fn readiness(
             record_type: p.record_type,
         });
     Ok(Readiness {
-        blocked_by: unfinished_prerequisite_ids(c, id)?,
+        unfinished_prerequisites: unfinished_prerequisites(c, id)?,
         open_draft_parent,
     })
 }
@@ -52,8 +52,10 @@ impl SqliteStore {
                 return record_or_transition_error(tx, &self.schemes, id);
             }
             let readiness = readiness(tx, &self.schemes, id)?;
-            if !readiness.blocked_by.is_empty() {
-                return Err(dependencies_not_done_error(&readiness.blocked_by));
+            if !readiness.unfinished_prerequisites.is_empty() {
+                return Err(dependencies_not_done_error(
+                    &readiness.unfinished_prerequisites,
+                ));
             }
             if let Some(parent) = readiness.open_draft_parent {
                 return Err(RegistrationError::new(

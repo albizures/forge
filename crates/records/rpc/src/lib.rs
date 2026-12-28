@@ -240,8 +240,18 @@ pub struct ReadyRecordResponse {
     pub record: RecordResponse,
     /// Direct prerequisites that are not Done.
     pub blocked_by: Vec<u64>,
+    /// The same Records as `blocked_by`, in the same order, each with its type and title.
+    pub blockers: Vec<BlockerResponse>,
     /// The parent while its type is a Draft Type and it is still Open, else null.
     pub open_draft_parent: Option<DraftParentResponse>,
+}
+/// A direct prerequisite that is not Done, which keeps the Records waiting for it from starting.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlockerResponse {
+    pub id: u64,
+    pub record_type: String,
+    pub title: String,
 }
 /// An Open parent of a Draft Type, which keeps its children from starting.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -320,6 +330,9 @@ pub struct RecordUpdateResponse {
     pub from_status: Option<String>,
     pub to_status: Option<String>,
     pub related_record_id: Option<u64>,
+    /// The type of the Record that `related_record_id` names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub related_record_type: Option<String>,
     pub relationship_kind: Option<String>,
     pub comment_id: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -344,6 +357,9 @@ impl From<RecordUpdate> for RecordUpdateResponse {
             from_status: None,
             to_status: None,
             related_record_id: None,
+            related_record_type: update
+                .related_record_type
+                .map(|record_type| record_type.to_string()),
             relationship_kind: None,
             comment_id: None,
             check_id: None,
@@ -476,7 +492,8 @@ pub struct RelateRecordRequest {
     pub kind: String,
 }
 /// A link read from its dependent side: `from_id` is the child, the blocked Record, the member or
-/// the generated Record.
+/// the generated Record. Each side has its Record Type, and its title: the first line of its Body
+/// with text beyond its heading marks, or `""`.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecordRelationshipResponse {
@@ -484,7 +501,11 @@ pub struct RecordRelationshipResponse {
     /// `tree`, `prerequisite`, `group` or `origin`.
     pub behaviour: String,
     pub from_id: u64,
+    pub from_type: String,
+    pub from_title: String,
     pub to_id: u64,
+    pub to_type: String,
+    pub to_title: String,
 }
 /// A Scheme Version: the one a Record is pinned to, or one registered.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -554,8 +575,12 @@ impl From<Record> for RecordResponse {
                 .map(|relationship| RecordRelationshipResponse {
                     kind: relationship.kind.as_str().to_owned(),
                     behaviour: relationship.behaviour.as_str().into(),
-                    from_id: relationship.from_id,
-                    to_id: relationship.to_id,
+                    from_id: relationship.from.id,
+                    from_type: relationship.from.record_type.as_str().into(),
+                    from_title: relationship.from.title,
+                    to_id: relationship.to.id,
+                    to_type: relationship.to.record_type.as_str().into(),
+                    to_title: relationship.to.title,
                 })
                 .collect(),
             checkout: record.checkout.map(Into::into),

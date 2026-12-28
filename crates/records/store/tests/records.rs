@@ -168,7 +168,7 @@ fn waits_for_preserves_endpoint_and_project_scope_eligibility() {
                     .unwrap()
                     .relationships
                     .iter()
-                    .find(|r| r.to_id == to.id)
+                    .find(|r| r.to.id == to.id)
                     .unwrap()
                     .kind,
                 link("waits-for")
@@ -343,7 +343,7 @@ fn a_scope_row_and_a_relationships_ends_are_never_updated() {
 #[test]
 fn a_new_record_is_pinned_to_default_1_and_its_links_carry_their_behaviour() {
     use forge_records_app::{
-        RecordRelationship,
+        NamedRecord, RecordRelationship,
         scheme::{Behaviour, SchemeVersionId},
     };
     let store = store();
@@ -364,14 +364,14 @@ fn a_new_record_is_pinned_to_default_1_and_its_links_carry_their_behaviour() {
             RecordRelationship {
                 kind: link("part-of"),
                 behaviour: Behaviour::Group,
-                from_id: spec.id,
-                to_id: initiative.id,
+                from: NamedRecord::from(&spec),
+                to: NamedRecord::from(&initiative),
             },
             RecordRelationship {
                 kind: link("child-of"),
                 behaviour: Behaviour::Tree,
-                from_id: task.id,
-                to_id: spec.id,
+                from: NamedRecord::from(&task),
+                to: NamedRecord::from(&spec),
             },
         ]
     );

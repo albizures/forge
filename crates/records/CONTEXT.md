@@ -37,7 +37,7 @@ A kind of Record declared in a Scheme Version, with its Capabilities and setting
 _Avoid_: category, label
 
 **Record Identifier**:
-An opaque positive numeric identity that uniquely references a Record across Forge interfaces.
+An opaque positive numeric identity that uniquely references a Record across Forge interfaces. Text for people names the Record Type beside it, as in "Spec 123"; the type is not part of the identity.
 _Avoid_: record slug, record name
 
 **Spec**:
