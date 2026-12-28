@@ -193,9 +193,9 @@ forge-records record updates 44
 - A Body can be edited until the Record is Done, and again after it is reopened.
 - Comments never change. `record updates` is the Update Log, which Records writes itself: every
   change to a Record, newest first.
-- An entry says what it is about. A link names the other Record by its type and number, as in
-  `relationship-added spec 42 (child-of)`, and a Comment is named as one, as in
-  `comment-added Comment 338`. With `--json`, a link's entry has `related_record_id`,
+- An entry says what it is about. A relationship's entry names the other Record by its type and
+  number, as in `relationship-added spec 42 (child-of)`, and a Comment's names the Comment, as in
+  `comment-added Comment 338`. With `--json`, a relationship's entry has `related_record_id`,
   `related_record_type` and `relationship_kind`, and a Comment's has `comment_id`. Entries that
   name no other Record leave out `related_record_type`.
 
