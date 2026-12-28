@@ -160,7 +160,7 @@ forge-records record relate 46 --kind generated-by --to 41
 With `--json`, opening, `record show` and the lifecycle commands answer with the Record:
 
 ```json
-{"id":44,"record_type":"task","scheme":{"name":"default","version":1},"capabilities":["checks","findings","checkout"],"body":"Standalone fix","project_scope":["forge"],"status":"open","completion_resolution":null,"relationships":[{"kind":"waits-for","behaviour":"prerequisite","from_id":44,"from_type":"task","from_title":"Standalone fix","to_id":43,"to_type":"task","to_title":"Add the parser"}],"checkout":null}
+{"id":44,"record_type":"task","scheme":{"name":"default","version":1},"capabilities":["checks","findings","checkout"],"body":"Standalone fix","project_scope":["forge"],"status":"open","completion_resolution":null,"relationships":[{"kind":"waits-for","behaviour":"prerequisite","from_id":44,"from_type":"task","from_title":"Standalone fix","to_id":41,"to_type":"task","to_title":"Add the parser"}],"checkout":null}
 ```
 
 `scheme` is the Scheme Version the Record is pinned to; its human header reads
@@ -171,11 +171,11 @@ A relationship is read from its dependent side, as declared: `from_id` is the ch
 Record, the member or the generated Record. `behaviour` is `tree`, `prerequisite`, `group` or
 `origin`. `from_type`, `from_title`, `to_type` and `to_title` are the type and title of each end. For
 people it prints both types, and the title of the Record at the other end only. Showing Task 44,
-then Task 43:
+then Task 41:
 
 ```text
-Relationship waits-for task 44 -> task 43 (Add the parser)
-Relationship waits-for task 44 (Standalone fix) -> task 43
+Relationship waits-for task 44 -> task 41 (Add the parser)
+Relationship waits-for task 44 (Standalone fix) -> task 41
 ```
 
 A title is the first line of a Record's Body that still has text without its heading marks, the
@@ -359,13 +359,13 @@ first: every Record they wait for is Done and their parent, if it is of a Draft 
 Each type's Ready Group in its Record's Scheme Version decides what is listed: `work` types always
 (Tasks on `default@1`), `planning` types with `--planning` (Specs, Wayfinders and Initiatives),
 `hitl` types with `--include-hitl` (Grillings), and `never` types never (Generic Records).
-`--blocked` adds what may not start yet, and why: `blocked by task 41, bug 43` names the unfinished
+`--blocked` adds what may not start yet, and why: `blocked by task 41, bug 48` names the unfinished
 Records it waits for, and `waiting for spec 42 to start` its Open Draft parent. `--project` and
 `--no-projects` filter by Project Scope as in `record list`. Nothing is ever started for you.
 
 With `--json` each entry holds the Record in `record`, and:
 
-- `blocked_by`: the ids of the unfinished Records it waits for, such as `[41,43]`.
+- `blocked_by`: the ids of the unfinished Records it waits for, such as `[41,48]`.
 - `blockers`: the same Records in the same order, each with its type and title, as
   `{"id":41,"record_type":"task","title":"Add the parser"}`. Both lists are empty when it waits for
   none.
@@ -707,10 +707,39 @@ The migration from schema 3 to 4 lets the Update Log hold a Project added to a R
 opened before it can change their scope too: see [Change the Project Scope](#change-the-project-scope).
 It refuses nothing, and changes no Record, link or entry.
 
-- Restart the daemon before using `record project`. The protocol stays at 3, so nothing reports
-  `version-mismatch`: until the restart, `record project add` and `remove` fail with `unknown`
-  (exit 7, `Method not found`) and change nothing, while the other commands work.
-- Going back means restoring the schema-3 backup with the old build: see [Roll back](#roll-back).
+Going back means restoring the schema-3 backup with the old build: see [Roll back](#roll-back).
+
+### To the type of every referenced Record
+
+Protocol 4 names the type of each Record that an answer refers to, and in a relationship its title
+too. The database schema stays at 4, so nothing is migrated.
+
+**After installing and pinning this build, run `forgeup restart records`.** Until then every command
+that asks the daemon, `daemon status` included, is refused with `version-mismatch` (exit 6) before
+anything is carried out.
+
+The text for people changes:
+
+| Before | Now |
+| --- | --- |
+| `Relationship child-of 44 -> 42`, showing Task 44 | `Relationship child-of task 44 -> spec 42 (Typed record ids)` |
+| `Relationship child-of 44 -> 42`, showing Spec 42 | `Relationship child-of task 44 (Add the parser) -> spec 42` |
+| `relationship-added Record 42 (child-of)` in `record updates` | `relationship-added spec 42 (child-of)` |
+| `comment-added Record 338` in `record updates`, though 338 is a Comment's id | `comment-added Comment 338`, and the same for `comment-deleted` |
+| `blocked by [41, 48]` in `ready --blocked` | `blocked by task 41, bug 48` |
+| `Record 44 Checkout al /home/me/work/factory/forge`, and the other answers of `checkout set` and `checkout clear` | `task 44 Checkout al /home/me/work/factory/forge` |
+| `Added web to Record 44; its Projects are api, web`, and the other answers of `record project add` and `record project remove` | `Added web to task 44; its Projects are api, web` |
+
+With `--json` there are new fields. Every field that was there keeps its name, type and value,
+`blocked_by` included, so a script that reads fields by name needs no change:
+
+| Answer | New fields |
+| --- | --- |
+| a relationship, wherever a Record is shown | `from_type`, `from_title`, `to_type` and `to_title` |
+| an entry of `record updates` with a `related_record_id` | `related_record_type` |
+| an entry of `ready` | `blockers`, with the `id`, `record_type` and `title` of each Record in `blocked_by` |
+| `checkout set` and `checkout clear` | `record_type` |
+| `record project add` and `record project remove` | `record_type` |
 
 ## Stop and remove
 

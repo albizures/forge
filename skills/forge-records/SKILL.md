@@ -19,6 +19,8 @@ If `forge-records` or a command you need is missing, stop and ask for it to be i
 
 Every command takes `--json` and then prints one JSON object on standard output. Read it by key.
 
+In text for people, write a Record's type and number, with its title at the first mention: `Spec 42 (Typed record ids)`, then `Spec 42`.
+
 ## Find the Project before writing
 
 forge-records is one board, the same from every folder. A Record's id is enough: `forge-records record show 44` finds it from anywhere. A Project is named by its Project Id, such as `forge`, and forge-records never works one out from the current folder. Find the id in this order:
@@ -70,7 +72,7 @@ The types and the Kinds of link come from the Board's Record Scheme, so a Board 
 - Grilling: human-in-the-loop leaf, opened only under a Wayfinder; takes its Project Scope or a nonempty part of it.
 - Generic Record: an explicit Project Scope, possibly deliberately empty; may open under a Generic Record or a Task.
 
-The Record Body holds the Markdown work content, including research, prototype and review deliverables; its heading is the title. `record open` and `record edit` take `--body -` to read it from standard input.
+The Record Body holds the Markdown work content, including research, prototype and review deliverables; its first line with text, without heading marks, is the title. `record open` and `record edit` take `--body -` to read it from standard input.
 
 A child's parent can change after it opens only if the Scheme Version that decides the link marks the pair `relink = true`; else `record relate` and `unrelate` are refused with `link-at-open-only`. That version is the one both Records are on, or the later of the two: `record show` gives each Record's, and `forge-records scheme show default@1` prints one. On `default@1` a Generic Record's parent can change, through `--kind child-of` and at any status, though a Done Record gains no child; a Task's or Grilling's never does.
 
