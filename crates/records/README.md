@@ -711,8 +711,9 @@ Going back means restoring the schema-3 backup with the old build: see [Roll bac
 
 ### To the type of every referenced Record
 
-Protocol 4 names the type of each Record that an answer refers to, and in a relationship its title
-too. The database schema stays at 4, so nothing is migrated.
+Protocol 4 names the type of each Record that a successful answer refers to, and in a relationship
+its title too. Refusals still say `Record 44`. The database schema stays at 4, so going back to a
+build of that schema restores no backup and loses nothing: see [Roll back](#roll-back).
 
 **After installing and pinning this build, run `forgeup restart records`.** Until then every command
 that asks the daemon, `daemon status` included, is refused with `version-mismatch` (exit 6) before
@@ -722,8 +723,8 @@ The text for people changes:
 
 | Before | Now |
 | --- | --- |
-| `Relationship child-of 44 -> 42`, showing Task 44 | `Relationship child-of task 44 -> spec 42 (Typed record ids)` |
-| `Relationship child-of 44 -> 42`, showing Spec 42 | `Relationship child-of task 44 (Add the parser) -> spec 42` |
+| `Relationship child-of 45 -> 42`, showing Task 45 | `Relationship child-of task 45 -> spec 42 (Typed record ids)` |
+| `Relationship child-of 45 -> 42`, showing Spec 42 | `Relationship child-of task 45 (Print the types) -> spec 42` |
 | `relationship-added Record 42 (child-of)` in `record updates` | `relationship-added spec 42 (child-of)` |
 | `comment-added Record 338` in `record updates`, though 338 is a Comment's id | `comment-added Comment 338`, and the same for `comment-deleted` |
 | `blocked by [41, 48]` in `ready --blocked` | `blocked by task 41, bug 48` |
