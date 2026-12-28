@@ -127,19 +127,19 @@ fn host() -> String {
 }
 
 fn render(changed: &CheckoutChangedResponse) -> String {
-    let record = changed.record;
+    let record = format!("{} {}", changed.record_type, changed.record);
     match (&changed.checkout, changed.changed) {
         (Some(checkout), true) => format!(
-            "Record {record} Checkout {} {}",
+            "{record} Checkout {} {}",
             checkout.machine,
             printable(&checkout.path)
         ),
         (Some(checkout), false) => format!(
-            "Record {record} already has Checkout {} {}",
+            "{record} already has Checkout {} {}",
             checkout.machine,
             printable(&checkout.path)
         ),
-        (None, true) => format!("Cleared Record {record}'s Checkout"),
-        (None, false) => format!("Record {record} has no Checkout"),
+        (None, true) => format!("Cleared {record}'s Checkout"),
+        (None, false) => format!("{record} has no Checkout"),
     }
 }

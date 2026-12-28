@@ -14,6 +14,7 @@ pub struct RecordProjectRequest {
 #[serde(deny_unknown_fields)]
 pub struct ProjectScopeChangedResponse {
     pub record: u64,
+    pub record_type: String,
     pub project_scope: Vec<String>,
     pub changed: bool,
 }
@@ -22,6 +23,7 @@ impl From<ProjectScopeChanged> for ProjectScopeChangedResponse {
         let record = changed.record;
         Self {
             record: record.id,
+            record_type: record.record_type.as_str().into(),
             project_scope: record.project_scope.into_iter().map(Into::into).collect(),
             changed: changed.changed,
         }

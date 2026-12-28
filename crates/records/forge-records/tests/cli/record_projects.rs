@@ -66,7 +66,7 @@ fn a_started_map_gains_a_project_and_a_task_for_it() {
 
     assert_eq!(
         board.add_project(&map, "web"),
-        json!({"record": id(&map), "project_scope": ["api", "web"], "changed": true})
+        json!({"record": id(&map), "record_type": "wayfinder", "project_scope": ["api", "web"], "changed": true})
     );
 
     board.has_scope(&map, &["api", "web"]);
@@ -127,7 +127,7 @@ fn listings_and_the_update_log_follow_the_new_scope() {
     let add = ["record", "project", "add", &map, "web"];
     assert_eq!(
         Ran::from(board.human(&add)).ok(),
-        format!("Added web to Record {map}; its Projects are api, web\n")
+        format!("Added web to wayfinder {map}; its Projects are api, web\n")
     );
 
     assert_eq!(ids(list), [id(&map)]);
@@ -151,12 +151,12 @@ fn adding_a_project_again_changes_and_logs_nothing() {
     let task = board.task("Work");
     assert_eq!(
         board.add_project(&task, "api"),
-        json!({"record": id(&task), "project_scope": ["api"], "changed": false})
+        json!({"record": id(&task), "record_type": "task", "project_scope": ["api"], "changed": false})
     );
     let again = ["record", "project", "add", &task, "api"];
     assert_eq!(
         Ran::from(board.human(&again)).ok(),
-        format!("Record {task} already has api; nothing changed. Its Projects are api\n")
+        format!("task {task} already has api; nothing changed. Its Projects are api\n")
     );
     assert_eq!(board.updates(&task).len(), 1);
     board.stop();
@@ -498,7 +498,7 @@ fn a_project_added_by_mistake_leaves_the_record_and_then_the_board() {
 
     assert_eq!(
         board.remove_project(&map, "web"),
-        json!({"record": id(&map), "project_scope": ["api"], "changed": true})
+        json!({"record": id(&map), "record_type": "wayfinder", "project_scope": ["api"], "changed": true})
     );
 
     board.has_scope(&map, &["api"]);
@@ -531,7 +531,7 @@ fn a_removal_says_what_the_record_still_concerns() {
     let remove = ["record", "project", "remove", &map, "api"];
     assert_eq!(
         Ran::from(board.human(&remove)).ok(),
-        format!("Removed api from Record {map}; its Projects are web\n")
+        format!("Removed api from wayfinder {map}; its Projects are web\n")
     );
     // Unlike an addition, a repeat is refused: the Record no longer has it.
     board.refuses_removal(&map, "api", "project-not-in-scope");

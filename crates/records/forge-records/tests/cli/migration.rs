@@ -180,7 +180,7 @@ fn everything_on_a_board_of_schema_3_is_kept() {
 fn a_record_from_a_board_of_schema_3_can_gain_and_lose_a_project() {
     let mut world = world_of_schema_3();
     world.start();
-    let records = [(4, 1), (9, 2)];
+    let records = [(4, "wayfinder", 1), (9, "epic", 2)];
     let newest = |record: u64| -> Vec<Value> {
         let updates = shown(&world, &format!("record updates {record}"));
         updates["updates"].as_array().unwrap()[..2]
@@ -192,7 +192,7 @@ fn a_record_from_a_board_of_schema_3_can_gain_and_lose_a_project() {
         json!(["project-removed", "unused"]),
         json!(["project-added", "unused"]),
     ];
-    for (record, version) in records {
+    for (record, record_type, version) in records {
         let before = shown(&world, &format!("record show {record}"));
         assert_eq!(before["scheme"]["version"], version);
         assert_eq!(before["project_scope"], json!(["api", "web"]));
@@ -204,7 +204,7 @@ fn a_record_from_a_board_of_schema_3_can_gain_and_lose_a_project() {
             let changed = shown(&world, &format!("record project {verb} {record} unused"));
             assert_eq!(
                 changed,
-                json!({"record": record, "project_scope": scope, "changed": true})
+                json!({"record": record, "record_type": record_type, "project_scope": scope, "changed": true})
             );
             let after = shown(&world, &format!("record show {record}"));
             assert_eq!(after["project_scope"], scope);
@@ -213,7 +213,7 @@ fn a_record_from_a_board_of_schema_3_can_gain_and_lose_a_project() {
     }
 
     world.person().run(&["project", "remove", "unused"]).ok();
-    for (record, _) in records {
+    for (record, _, _) in records {
         assert_eq!(newest(record), entries);
     }
 }
