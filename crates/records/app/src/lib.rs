@@ -5,10 +5,12 @@ pub mod checks;
 pub mod completion;
 pub mod findings;
 mod ids;
+mod named_record;
 pub mod relationships;
 pub mod scheme;
 pub mod scheme_versions;
 pub use ids::ProjectId;
+pub use named_record::NamedRecord;
 mod projects;
 pub use projects::{Project, ProjectAdded, ProjectRepository, project_not_found};
 pub mod opening;
@@ -83,25 +85,25 @@ pub struct RecordRelationship {
     /// The Behaviour the Kind is built on, kept with the link.
     pub behaviour: scheme::Behaviour,
     /// The dependent side: the child, the blocked Record, the member or the generated Record.
-    pub from_id: u64,
+    pub from: NamedRecord,
     /// The other side: the parent, the prerequisite, the group or the generator.
-    pub to_id: u64,
+    pub to: NamedRecord,
 }
 
 impl RecordRelationship {
-    /// A link of `kind`, built on `behaviour`, from `from_id` to `to_id`.
+    /// A link of `kind`, built on `behaviour`, from `from` to `to`.
     #[must_use]
     pub fn new(
         kind: RecordRelationshipKind,
         behaviour: scheme::Behaviour,
-        from_id: u64,
-        to_id: u64,
+        from: NamedRecord,
+        to: NamedRecord,
     ) -> Self {
         Self {
             kind,
             behaviour,
-            from_id,
-            to_id,
+            from,
+            to,
         }
     }
 }
@@ -1058,14 +1060,16 @@ mod tests {
             let relationships: Vec<RecordRelationship> = opening
                 .parent
                 .into_iter()
-                .map(|(parent, kind)| {
-                    RecordRelationship::new(kind, scheme::Behaviour::Tree, id, parent)
+                .zip(&parent)
+                .map(|((_, kind), parent)| {
+                    let child = NamedRecord::new(id, record.record_type.clone(), &record.body);
+                    RecordRelationship::new(kind, scheme::Behaviour::Tree, child, parent.into())
                 })
                 .collect();
             for relationship in &relationships {
                 records
                     .iter_mut()
-                    .find(|record| record.id == relationship.to_id)
+                    .find(|record| record.id == relationship.to.id)
                     .unwrap()
                     .relationships
                     .push(relationship.clone());
@@ -1144,12 +1148,12 @@ mod tests {
                 .iter()
                 .filter(|relationship| {
                     relationship.behaviour == scheme::Behaviour::Prerequisite
-                        && relationship.from_id == id
+                        && relationship.from.id == id
                 })
                 .filter_map(|relationship| {
                     records
                         .iter()
-                        .find(|record| record.id == relationship.to_id)
+                        .find(|record| record.id == relationship.to.id)
                         .filter(|record| record.status != RecordStatus::Done)
                         .map(|record| record.id)
                 })
@@ -1201,10 +1205,10 @@ mod tests {
                 ));
             }
             if records[index].relationships.iter().any(|relationship| {
-                (relationship.behaviour == scheme::Behaviour::Tree && relationship.to_id == id)
+                (relationship.behaviour == scheme::Behaviour::Tree && relationship.to.id == id)
                     && records
                         .iter()
-                        .find(|record| record.id == relationship.from_id)
+                        .find(|record| record.id == relationship.from.id)
                         .is_some_and(|child| child.status != RecordStatus::Done)
             }) {
                 return Err(RegistrationError::new(
@@ -1228,7 +1232,7 @@ mod tests {
             if behaviour == scheme::Behaviour::Tree
                 && records.iter().any(|record| {
                     record.relationships.iter().any(|relationship| {
-                        relationship.behaviour == behaviour && relationship.from_id == from_id
+                        relationship.behaviour == behaviour && relationship.from.id == from_id
                     })
                 })
             {
@@ -1252,12 +1256,17 @@ mod tests {
                         .filter(|record| record.id == current)
                         .flat_map(|record| record.relationships.iter())
                         .filter(|relationship| {
-                            relationship.behaviour == behaviour && relationship.from_id == current
+                            relationship.behaviour == behaviour && relationship.from.id == current
                         })
-                        .map(|relationship| relationship.to_id),
+                        .map(|relationship| relationship.to.id),
                 );
             }
-            let relationship = RecordRelationship::new(kind, behaviour, from_id, to_id);
+            let relationship = RecordRelationship::new(
+                kind,
+                behaviour,
+                NamedRecord::from(&records[from]),
+                NamedRecord::from(&records[to]),
+            );
             for index in [from, to] {
                 records[index].relationships.push(relationship.clone());
             }
@@ -1274,8 +1283,8 @@ mod tests {
             let mut records = self.records.lock().unwrap();
             let link = |relationship: &RecordRelationship| {
                 relationship.kind == kind
-                    && relationship.to_id == to_id
-                    && relationship.from_id == from_id
+                    && relationship.to.id == to_id
+                    && relationship.from.id == from_id
             };
             if !records[from].relationships.iter().any(link) {
                 return Err(RegistrationError::new(
@@ -1412,7 +1421,7 @@ mod tests {
         assert_eq!(task.record_type, named("task"));
         assert_eq!(task.project_scope, [alpha]);
         // Changed: a Relationship is read from its dependent side, and `parent_id` is gone.
-        assert_eq!(task.relationships[0].to_id, spec.id);
+        assert_eq!(task.relationships[0].to.id, spec.id);
         assert_eq!(
             app.open_under("task", "invalid", standalone.id, None)
                 .unwrap_err()

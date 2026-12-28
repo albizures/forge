@@ -10,6 +10,7 @@ mod daemon_status;
 mod docs;
 mod lifecycle;
 mod migration;
+mod named_links;
 mod one_board;
 mod output;
 mod projects;

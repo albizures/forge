@@ -160,14 +160,27 @@ forge-records record relate 46 --kind generated-by --to 41
 With `--json`, opening, `record show` and the lifecycle commands answer with the Record:
 
 ```json
-{"id":44,"record_type":"task","scheme":{"name":"default","version":1},"capabilities":["checks","findings","checkout"],"body":"Standalone fix","project_scope":["forge"],"status":"open","completion_resolution":null,"relationships":[{"kind":"waits-for","behaviour":"prerequisite","from_id":44,"to_id":43}],"checkout":null}
+{"id":44,"record_type":"task","scheme":{"name":"default","version":1},"capabilities":["checks","findings","checkout"],"body":"Standalone fix","project_scope":["forge"],"status":"open","completion_resolution":null,"relationships":[{"kind":"waits-for","behaviour":"prerequisite","from_id":44,"from_type":"task","from_title":"Standalone fix","to_id":43,"to_type":"task","to_title":"Add the parser"}],"checkout":null}
 ```
 
 `scheme` is the Scheme Version the Record is pinned to; its human header reads
 `task 44 (open, default@1)`. `capabilities` are what its type turns on in that version, of
-`checks`, `findings` and `checkout`; people never see them. A relationship is read from its dependent side, as declared, and
-prints as `Relationship waits-for 44 -> 43`: `from_id` is the child, the waiting Record, the member
-or the generated Record. `behaviour` is `tree`, `prerequisite`, `group` or `origin`.
+`checks`, `findings` and `checkout`; people never see them.
+
+A relationship is read from its dependent side, as declared: `from_id` is the child, the waiting
+Record, the member or the generated Record. `behaviour` is `tree`, `prerequisite`, `group` or
+`origin`. `from_type`, `from_title`, `to_type` and `to_title` are the type and title of each end. For
+people it prints both types, and the title of the Record at the other end only. Showing Task 44,
+then Task 43:
+
+```text
+Relationship waits-for task 44 -> task 43 (Add the parser)
+Relationship waits-for task 44 (Standalone fix) -> task 43
+```
+
+A title is the first line of a Record's Body that still has text without its heading marks, the
+`#`s. It is not cut, and not stored: it follows the Body. When no line has any text, the title is
+`""` and the parentheses are left out.
 
 `record show` adds the number of open Findings and the current verdict per Check name
 (`open_findings` and `checks`), each only when the type has that Capability.

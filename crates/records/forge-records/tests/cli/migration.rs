@@ -25,7 +25,8 @@ const BOARD: &str = include_str!("migration/board.sql");
 /// What the release of schema 1 showed of that board, by command.
 // Changed: every Record names `default@1` and carries the `capabilities` of its type, links are
 // `{kind, behaviour, from_id, to_id}` without `parent_id` and `child_id`, and `parent-child` and
-// `initiative` are `child-of` and `part-of`, in links and in the Update Log.
+// `initiative` are `child-of` and `part-of`, in links and in the Update Log. A link has the type and
+// title of both its ends.
 const SHOWN: &str = include_str!("migration/board.json");
 
 /// Schema 3 as its release made it, frozen.
@@ -41,6 +42,7 @@ const SCHEMA_3: [&str; 5] = [
 const BOARD_3: &str = include_str!("../../../store/src/database/migration/schema-3/board.sql");
 
 /// What the release of schema 3 showed of that board, by command.
+// Changed: a link has the type and title of both its ends.
 const SHOWN_3: &str = include_str!("migration/board-3.json");
 
 /// The definition of `default@1`, which every board of schema 3 has.
@@ -224,11 +226,12 @@ fn a_migrated_record_is_shown_on_default_1() {
 
     let lines: Vec<&str> = shown.lines().collect();
     assert_eq!(lines[0], "wayfinder 2 (open, default@1)");
+    // Changed: a link names both types, and the title of the other end.
     for link in [
-        "Relationship part-of 2 -> 1",
-        "Relationship child-of 3 -> 2",
-        "Relationship child-of 4 -> 2",
-        "Relationship generated-by 5 -> 2",
+        "Relationship part-of wayfinder 2 -> initiative 1 (Initiative of two Projects)",
+        "Relationship child-of grilling 3 (Which way?) -> wayfinder 2",
+        "Relationship child-of task 4 (Explore) -> wayfinder 2",
+        "Relationship generated-by spec 5 (Spec) -> wayfinder 2",
     ] {
         assert!(lines.contains(&link), "{link}: {shown}");
     }

@@ -108,7 +108,17 @@ fn a_child_takes_its_parents_whole_scope_or_part_of_it_then_its_project_count() 
     assert_eq!(task["project_scope"], json!(["api"]));
     assert_eq!(
         task["relationships"],
-        json!([{"kind": "child-of", "behaviour": "tree", "from_id": task["id"], "to_id": spec.parse::<u64>().unwrap()}])
+        // Changed: a link has the type and title of both its ends.
+        json!([{
+            "kind": "child-of",
+            "behaviour": "tree",
+            "from_id": task["id"],
+            "from_type": "task",
+            "from_title": "Work",
+            "to_id": spec.parse::<u64>().unwrap(),
+            "to_type": "spec",
+            "to_title": "Work",
+        }])
     );
     let grilling = board.open_type("grilling", &["--under", &wayfinder]);
     assert_eq!(

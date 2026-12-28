@@ -153,12 +153,12 @@ fn one_open_request_takes_a_type_an_optional_parent_kind_and_scope() {
     assert!(serde_json::from_value::<OpenRecordRequest>(json!({"body":"Work"})).is_err());
 }
 
-/// A Record carries its Scheme Version, and a link is `{kind, behaviour, from_id, to_id}`, read from
-/// its dependent side: `parent_id` and `child_id` are gone.
+/// A Record carries its Scheme Version, and a link is read from its dependent side, with the type
+/// and title of both its ends: `parent_id` and `child_id` are gone.
 #[test]
 fn a_record_names_its_scheme_version_and_its_links_their_behaviour() {
     use forge_records_app::{
-        Record, RecordRelationship, RecordRelationshipKind, RecordStatus, RecordType,
+        NamedRecord, Record, RecordRelationship, RecordRelationshipKind, RecordStatus, RecordType,
         scheme::{Behaviour, SchemeDefinition, SchemeVersionId},
     };
     use forge_records_rpc::{RecordRelationshipResponse, RecordResponse};
@@ -180,8 +180,8 @@ fn a_record_names_its_scheme_version_and_its_links_their_behaviour() {
         relationships: vec![RecordRelationship::new(
             RecordRelationshipKind::new("child-of").unwrap(),
             Behaviour::Tree,
-            49,
-            42,
+            NamedRecord::new(49, RecordType::new("task").unwrap(), "Work"),
+            NamedRecord::new(42, RecordType::new("spec").unwrap(), "# Plan\n\nWhy."),
         )],
         checkout: None,
     };
@@ -195,13 +195,35 @@ fn a_record_names_its_scheme_version_and_its_links_their_behaviour() {
     );
     assert_eq!(
         sent["relationships"],
-        json!([{"kind": "child-of", "behaviour": "tree", "from_id": 49, "to_id": 42}])
+        // Changed: a link has the type and title of both its ends.
+        json!([{
+            "kind": "child-of", "behaviour": "tree",
+            "from_id": 49, "from_type": "task", "from_title": "Work",
+            "to_id": 42, "to_type": "spec", "to_title": "Plan",
+        }])
     );
-    let old = json!({
-        "kind": "child-of", "behaviour": "tree", "from_id": 49, "to_id": 42,
-        "parent_id": 42, "child_id": 49,
-    });
-    assert!(serde_json::from_value::<RecordRelationshipResponse>(old).is_err());
+    let link = sent["relationships"][0].clone();
+    assert!(serde_json::from_value::<RecordRelationshipResponse>(link.clone()).is_ok());
+    for (unknown, value) in [
+        ("parent_id", json!(42)),
+        ("child_id", json!(49)),
+        ("to_status", json!("open")),
+    ] {
+        let mut extended = link.clone();
+        extended[unknown] = value;
+        assert!(
+            serde_json::from_value::<RecordRelationshipResponse>(extended).is_err(),
+            "{unknown}"
+        );
+    }
+    for missing in ["from_type", "from_title", "to_type", "to_title"] {
+        let mut old = link.clone();
+        old.as_object_mut().unwrap().remove(missing);
+        assert!(
+            serde_json::from_value::<RecordRelationshipResponse>(old).is_err(),
+            "{missing}"
+        );
+    }
     let mut unpinned = sent.clone();
     unpinned.as_object_mut().unwrap().remove("scheme");
     assert!(serde_json::from_value::<RecordResponse>(unpinned).is_err());

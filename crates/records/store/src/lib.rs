@@ -7,7 +7,7 @@ use std::{
 };
 
 use forge_records_app::{
-    NewRecord, ProjectId, Record, RecordComment, RecordCommentId, RecordListFilter,
+    NamedRecord, NewRecord, ProjectId, Record, RecordComment, RecordCommentId, RecordListFilter,
     RecordRelationship, RecordRelationshipKind, RecordRepository, RecordStatus, RecordType,
     RecordUpdate, RecordUpdateId, RecordUpdateKind, RegistrationError, ScopeFilter,
     checkout::{Checkout, CheckoutChange, CheckoutChanged},
@@ -486,7 +486,7 @@ impl RecordRepository for SqliteStore {
             let record = load_record(transaction, &self.schemes, id)?;
             let registered = projects::exists(transaction, project)?;
             let changed = decide_addition(&record, project, registered, |record| {
-                self.scope_links(transaction, record, |link| link.from_id == record.id)
+                self.scope_links(transaction, record, |link| link.from.id == record.id)
             })?;
             if !changed {
                 return Ok(ProjectScopeChanged { record, changed });
@@ -514,7 +514,7 @@ impl RecordRepository for SqliteStore {
         self.immediate_writer(|transaction| {
             let record = load_record(transaction, &self.schemes, id)?;
             let registered = projects::exists(transaction, project)?;
-            let links = self.scope_links(transaction, &record, |link| link.to_id == id)?;
+            let links = self.scope_links(transaction, &record, |link| link.to.id == id)?;
             decide_removal(&record, project, registered, &links)?;
             projects::remove_from_scope(transaction, id, project)?;
             insert_update(
@@ -590,10 +590,10 @@ impl SqliteStore {
             .iter()
             .filter(|link| wanted(link))
             .map(|link| {
-                let other_id = if link.from_id == record.id {
-                    link.to_id
+                let other_id = if link.from.id == record.id {
+                    link.to.id
                 } else {
-                    link.from_id
+                    link.from.id
                 };
                 let other = load_record(connection, &self.schemes, other_id)?;
                 let version = self
@@ -1074,39 +1074,8 @@ fn load_record(
             ));
         }
     };
-    let relationships = connection
-        .prepare("SELECT from_id, to_id, kind, behaviour FROM record_relationships WHERE from_id = ?1 OR to_id = ?1 ORDER BY from_id, to_id, kind")
-        .map_err(storage_error)?
-        .query_map([id.cast_signed()], |row| {
-            Ok((
-                row.get::<_, i64>(0)?.cast_unsigned(),
-                row.get::<_, i64>(1)?.cast_unsigned(),
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-            ))
-        })
-        .map_err(storage_error)?
-        .map(|row| {
-            let (from_id, to_id, kind, behaviour) = row.map_err(storage_error)?;
-            match (
-                RecordRelationshipKind::new(&kind).ok(),
-                Behaviour::from_name(&behaviour),
-            ) {
-                (Some(kind), Some(behaviour)) => Ok(RecordRelationship {
-                    kind,
-                    behaviour,
-                    from_id,
-                    to_id,
-                }),
-                _ => Err(RegistrationError::new(
-                    "storage",
-                    "stored Record has an invalid Relationship kind",
-                )),
-            }
-        })
-        .collect::<Result<Vec<_>, RegistrationError>>()?;
-    let record_type = RecordType::new(&stored_record_type)
-        .map_err(|_| RegistrationError::new("storage", "stored Record has an invalid type"))?;
+    let relationships = load_relationships(connection, id)?;
+    let record_type = stored_type(&stored_record_type)?;
     let declared_type = schemes
         .definition(connection, &scheme)?
         .record_type(&record_type)
@@ -1129,6 +1098,69 @@ fn load_record(
         relationships,
         checkout,
     })
+}
+
+/// The links of a Record, each naming the Records at both its ends.
+fn load_relationships(
+    connection: &Connection,
+    id: u64,
+) -> Result<Vec<RecordRelationship>, RegistrationError> {
+    connection
+        .prepare(
+            "SELECT link.kind, link.behaviour, link.from_id, dependent.record_type, dependent.body, link.to_id, other.record_type, other.body FROM record_relationships link JOIN records dependent ON dependent.id = link.from_id JOIN records other ON other.id = link.to_id WHERE link.from_id = ?1 OR link.to_id = ?1 ORDER BY link.from_id, link.to_id, link.kind",
+        )
+        .map_err(storage_error)?
+        .query_map([id.cast_signed()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                named_record_columns(row, 2)?,
+                named_record_columns(row, 5)?,
+            ))
+        })
+        .map_err(storage_error)?
+        .map(|row| {
+            let (kind, behaviour, from, to) = row.map_err(storage_error)?;
+            match (
+                RecordRelationshipKind::new(&kind).ok(),
+                Behaviour::from_name(&behaviour),
+            ) {
+                (Some(kind), Some(behaviour)) => Ok(RecordRelationship::new(
+                    kind,
+                    behaviour,
+                    named_record(from)?,
+                    named_record(to)?,
+                )),
+                _ => Err(RegistrationError::new(
+                    "storage",
+                    "stored Record has an invalid Relationship kind",
+                )),
+            }
+        })
+        .collect()
+}
+
+/// The id, type and Body of a Record another one refers to, as stored in three columns from `at`.
+fn named_record_columns(
+    row: &rusqlite::Row<'_>,
+    at: usize,
+) -> rusqlite::Result<(u64, String, String)> {
+    Ok((
+        row.get::<_, i64>(at)?.cast_unsigned(),
+        row.get(at + 1)?,
+        row.get(at + 2)?,
+    ))
+}
+
+fn named_record(
+    (id, record_type, body): (u64, String, String),
+) -> Result<NamedRecord, RegistrationError> {
+    Ok(NamedRecord::new(id, stored_type(&record_type)?, &body))
+}
+
+fn stored_type(name: &str) -> Result<RecordType, RegistrationError> {
+    RecordType::new(name)
+        .map_err(|_| RegistrationError::new("storage", "stored Record has an invalid type"))
 }
 
 fn now_millis() -> Result<i64, RegistrationError> {
@@ -1292,8 +1324,8 @@ mod tests {
             .unwrap();
         assert!(generated.relationships.iter().any(|relationship| {
             relationship.kind == link("generated-by")
-                && relationship.from_id == generated.id
-                && relationship.to_id == generator.id
+                && relationship.from.id == generated.id
+                && relationship.to.id == generator.id
                 // Changed: `parent_id` and `child_id` are gone, and every link keeps its Behaviour.
                 && relationship.behaviour == forge_records_app::scheme::Behaviour::Origin
         }));
@@ -1344,8 +1376,8 @@ mod tests {
                 .relationships
                 .iter()
                 .any(|relationship| relationship.kind == link("waits-for")
-                    && relationship.from_id == blocked.id
-                    && relationship.to_id == prerequisite.id)
+                    && relationship.from.id == blocked.id
+                    && relationship.to.id == prerequisite.id)
         );
         assert!(
             matches!(store.list_record_updates(prerequisite.id).unwrap()[0].kind, RecordUpdateKind::RelationshipAdded { related_record_id, .. } if related_record_id == blocked.id)
@@ -1778,7 +1810,7 @@ mod tests {
         assert_eq!(task.record_type, "task");
         assert_eq!(task.project_scope, ["alpha".parse().unwrap()]);
         // Changed: a Relationship is read from its dependent side, and `parent_id` is gone.
-        assert_eq!(task.relationships[0].to_id, spec.id);
+        assert_eq!(task.relationships[0].to.id, spec.id);
         assert_eq!(
             store
                 .list_records(&RecordListFilter {

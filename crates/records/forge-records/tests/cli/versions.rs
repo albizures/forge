@@ -63,7 +63,7 @@ fn the_protocol_is_checked_before_the_path_and_the_body() {
     ] {
         let answer = exchange(&world.socket(), head, headers, "not json");
         assert!(answer.starts_with("HTTP/1.1 426 "), "{head}: {answer}");
-        // Changed: Record payloads changed shape, so the protocol is 3.
-        assert!(answer.contains("x-records-protocol: 3\r\n"), "{answer}");
+        // Changed: a relationship has the type and title of both ends, so the protocol is 4.
+        assert!(answer.contains("x-records-protocol: 4\r\n"), "{answer}");
     }
 }

@@ -260,8 +260,8 @@ fn former_dashboard_and_subscription_paths_answer_like_any_unknown_path() {
         let answer = exchange(
             &world.socket(),
             &format!("GET {path}"),
-            // Changed: Record payloads changed shape, so the protocol is 3.
-            "x-records-protocol: 3\r\n",
+            // Changed: a relationship has the type and title of both ends, so the protocol is 4.
+            "x-records-protocol: 4\r\n",
             "",
         );
         answer.lines().next().unwrap().to_owned()

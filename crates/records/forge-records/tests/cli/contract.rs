@@ -115,14 +115,14 @@ fn every_other_request_without_the_protocol_header_is_refused() {
     ] {
         let answer = exchange(&world.socket(), head, "", call);
         assert!(answer.starts_with("HTTP/1.1 426 "), "{head}: {answer}");
-        // Changed: Record payloads changed shape, so the protocol is 3.
-        assert!(answer.contains("x-records-protocol: 3\r\n"), "{answer}");
+        // Changed: a relationship has the type and title of both ends, so the protocol is 4.
+        assert!(answer.contains("x-records-protocol: 4\r\n"), "{answer}");
     }
     // With the header, the same call is answered.
     let answer = exchange(
         &world.socket(),
         "POST /rpc",
-        "x-records-protocol: 3\r\n",
+        "x-records-protocol: 4\r\n",
         call,
     );
     assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");

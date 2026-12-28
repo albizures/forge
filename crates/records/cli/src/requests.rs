@@ -440,11 +440,7 @@ pub(crate) fn render_record(record: &RecordResponse) -> String {
     );
     render_completion(record, &mut text);
     for relationship in &record.relationships {
-        let _ = write!(
-            text,
-            "\nRelationship {} {} -> {}",
-            relationship.kind, relationship.from_id, relationship.to_id,
-        );
+        let _ = write!(text, "\n{}", render_relationship(relationship, record.id));
     }
     if let Some(checkout) = &record.checkout {
         let _ = write!(
@@ -466,6 +462,33 @@ pub(crate) fn render_record(record: &RecordResponse) -> String {
         );
     }
     text
+}
+/// A link as the Record `shown` prints it: the types of both ends, and the title of the other one.
+fn render_relationship(
+    relationship: &forge_records_rpc::RecordRelationshipResponse,
+    shown: u64,
+) -> String {
+    let end = |record_type: &str, id: u64, title: &str| {
+        if id == shown || title.is_empty() {
+            format!("{record_type} {id}")
+        } else {
+            format!("{record_type} {id} ({title})")
+        }
+    };
+    format!(
+        "Relationship {} {} -> {}",
+        relationship.kind,
+        end(
+            &relationship.from_type,
+            relationship.from_id,
+            &relationship.from_title
+        ),
+        end(
+            &relationship.to_type,
+            relationship.to_id,
+            &relationship.to_title
+        ),
+    )
 }
 #[must_use]
 pub(crate) fn render_record_list(records: &ListRecordsResponse) -> String {

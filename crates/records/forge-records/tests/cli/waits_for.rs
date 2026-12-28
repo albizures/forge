@@ -321,7 +321,10 @@ fn a_link_is_shown_by_relate_show_ready_and_updates() {
     let human = |args: &[&str]| String::from_utf8(world.human(args).stdout).unwrap();
     assert!(
         human(&["record", "show", &from])
-            .contains(&format!("Relationship waits-for {from} -> {to}"))
+            // Changed: a link names both types, and the title of the other end.
+            .contains(&format!(
+                "Relationship waits-for task {from} -> task {to} (Prerequisite)\n"
+            ))
     );
     assert!(human(&["record", "updates", &from]).contains("relationship-added"));
     world.stop();
