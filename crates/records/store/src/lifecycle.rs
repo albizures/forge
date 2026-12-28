@@ -39,7 +39,7 @@ pub(super) fn readiness(
             record_type: p.record_type,
         });
     Ok(Readiness {
-        blockers: unfinished_prerequisites(c, id)?,
+        unfinished_prerequisites: unfinished_prerequisites(c, id)?,
         open_draft_parent,
     })
 }
@@ -52,8 +52,10 @@ impl SqliteStore {
                 return record_or_transition_error(tx, &self.schemes, id);
             }
             let readiness = readiness(tx, &self.schemes, id)?;
-            if !readiness.blockers.is_empty() {
-                return Err(dependencies_not_done_error(&readiness.blockers));
+            if !readiness.unfinished_prerequisites.is_empty() {
+                return Err(dependencies_not_done_error(
+                    &readiness.unfinished_prerequisites,
+                ));
             }
             if let Some(parent) = readiness.open_draft_parent {
                 return Err(RegistrationError::new(

@@ -293,9 +293,9 @@ fn ready_lists_exactly_what_start_accepts() {
     world.stop();
 }
 
-/// People read what kind of Record each blocker is, and agents its title too.
+/// People read the type of each unfinished prerequisite, and agents its title too.
 #[test]
-fn ready_names_each_blocker_by_its_type() {
+fn ready_names_each_unfinished_prerequisite_by_its_type() {
     let world = Board::new();
     let map = world.open(&[
         "record",

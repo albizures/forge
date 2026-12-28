@@ -9,7 +9,7 @@ use crate::{
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Readiness {
     /// Direct prerequisites that are not Done, by ID. Chains are not followed.
-    pub blockers: Vec<NamedRecord>,
+    pub unfinished_prerequisites: Vec<NamedRecord>,
     /// The parent, while it is of a Draft Type and still Open.
     pub open_draft_parent: Option<DraftParent>,
 }
@@ -24,7 +24,7 @@ pub struct DraftParent {
 impl Readiness {
     #[must_use]
     pub fn may_start(&self) -> bool {
-        self.blockers.is_empty() && self.open_draft_parent.is_none()
+        self.unfinished_prerequisites.is_empty() && self.open_draft_parent.is_none()
     }
 }
 

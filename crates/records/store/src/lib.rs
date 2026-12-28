@@ -975,14 +975,14 @@ fn unfinished_prerequisites(
         .collect()
 }
 
-fn dependencies_not_done_error(blockers: &[NamedRecord]) -> RegistrationError {
+fn dependencies_not_done_error(unfinished: &[NamedRecord]) -> RegistrationError {
     RegistrationError::new(
         "dependencies-not-done",
         format!(
             "direct prerequisite Records are not Done: {}",
-            blockers
+            unfinished
                 .iter()
-                .map(|blocker| blocker.id.to_string())
+                .map(|prerequisite| prerequisite.id.to_string())
                 .collect::<Vec<_>>()
                 .join(", ")
         ),

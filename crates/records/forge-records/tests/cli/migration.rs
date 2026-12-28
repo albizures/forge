@@ -44,7 +44,7 @@ const BOARD_3: &str = include_str!("../../../store/src/database/migration/schema
 
 /// What the release of schema 3 showed of that board, by command.
 // Changed: a link has the type and title of both its ends, and an entry of the Update Log with a
-// `related_record_id` has that Record's `related_record_type`.
+// `related_record_id` has that Record's `related_record_type`. A `ready` entry has `blockers`.
 const SHOWN_3: &str = include_str!("migration/board-3.json");
 
 /// The definition of `default@1`, which every board of schema 3 has.
