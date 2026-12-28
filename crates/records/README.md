@@ -711,9 +711,12 @@ Going back means restoring the schema-3 backup with the old build: see [Roll bac
 
 ### To the type of every referenced Record
 
-Protocol 4 names the type of each Record that a successful answer refers to, and in a relationship
-its title too. Refusals still say `Record 44`. The database schema stays at 4, so going back to a
-build of that schema restores no backup and loses nothing: see [Roll back](#roll-back).
+Protocol 4 adds the Record's type to relationships, to entries of `record updates` about another
+Record, to the blockers in `ready`, and to the answers of `checkout set`, `checkout clear`,
+`record project add` and `record project remove`. Relationships, and the `blockers` of
+`ready --json`, have titles too. Refusals still say `Record 44`. The database schema stays at 4, so
+going back to a build of that schema restores no backup and loses nothing: see
+[Roll back](#roll-back).
 
 **After installing and pinning this build, run `forgeup restart records`.** Until then every command
 that asks the daemon, `daemon status` included, is refused with `version-mismatch` (exit 6) before
