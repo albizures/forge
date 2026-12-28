@@ -241,7 +241,7 @@ fn the_same_value_is_a_no_op_and_a_different_one_needs_replace() {
             .concat(),
         )
     };
-    // Changed: a Checkout names its Record, whatever its type.
+    // Changed: the messages name the Record by its type and number.
     assert_eq!(
         set(&first, "m", &[]).ok(),
         format!("task {task} Checkout m {}\n", first.display())
