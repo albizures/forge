@@ -241,6 +241,9 @@ pub struct RecordUpdate {
     /// Unix milliseconds when Forge committed this update.
     pub created_at_millis: u64,
     pub kind: RecordUpdateKind,
+    /// The type of the Record that `kind` names as related, if it names one. It is looked up when
+    /// the entry is read, not stored with it.
+    pub related_record_type: Option<RecordType>,
 }
 
 /// Opaque stable identity assigned to a Record Comment.

@@ -29,5 +29,6 @@ mod storage;
 mod support;
 mod transport;
 mod unavailable;
+mod updates;
 mod versions;
 mod waits_for;

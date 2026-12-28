@@ -823,8 +823,8 @@ fn insert_update(
     Ok(())
 }
 
-/// The `record_updates` columns `update_from_row` reads, in its order.
-pub(crate) const UPDATE_COLUMNS: &str = "id, created_at_millis, kind, from_status, to_status, related_record_id, comment_id, relationship_kind, message, previous_resolution, check_id, finding_id, from_machine, from_path, to_machine, to_path, project_id";
+/// The `record_updates` columns `update_from_row` reads, in its order, and the related Record's type.
+pub(crate) const UPDATE_COLUMNS: &str = "id, created_at_millis, kind, from_status, to_status, related_record_id, comment_id, relationship_kind, message, previous_resolution, check_id, finding_id, from_machine, from_path, to_machine, to_path, project_id, (SELECT related.record_type FROM records related WHERE related.id = record_updates.related_record_id)";
 
 fn update_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RecordUpdate> {
     update_from_row_at(row, 0, 1)
@@ -915,10 +915,15 @@ fn update_from_row_at(
         },
         _ => return Err(rusqlite::Error::InvalidQuery),
     };
+    let related_record_type = row
+        .get::<_, Option<String>>(created_at_index + 16)?
+        .map(|stored| RecordType::new(&stored).map_err(|_| rusqlite::Error::InvalidQuery))
+        .transpose()?;
     Ok(RecordUpdate {
         id: RecordUpdateId(row.get::<_, i64>(id_index)?.cast_unsigned()),
         created_at_millis: row.get::<_, i64>(created_at_index)?.cast_unsigned(),
         kind,
+        related_record_type,
     })
 }
 
