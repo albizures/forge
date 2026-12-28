@@ -109,6 +109,28 @@ fn a_checkout_names_its_record_not_a_task() {
     rejects_obsolete_owner_selector::<forge_records_rpc::CheckoutClearRequest>(json!({}));
 }
 
+/// The answers to a Checkout or Project Scope change name the Record's type, and take no field that
+/// they don't declare.
+#[test]
+fn a_change_answer_requires_the_records_type_and_refuses_unknown_fields() {
+    fn strict<T: DeserializeOwned + Serialize>(answer: &Value) {
+        let read: T = serde_json::from_value(answer.clone()).unwrap();
+        assert_eq!(serde_json::to_value(read).unwrap(), *answer);
+        let mut untyped = answer.clone();
+        untyped.as_object_mut().unwrap().remove("record_type");
+        assert!(serde_json::from_value::<T>(untyped).is_err());
+        let mut extended = answer.clone();
+        extended["title"] = "Work".into();
+        assert!(serde_json::from_value::<T>(extended).is_err());
+    }
+    strict::<forge_records_rpc::CheckoutChangedResponse>(
+        &json!({"record":7,"record_type":"task","checkout":{"machine":"m","path":"/a"},"changed":true}),
+    );
+    strict::<forge_records_rpc::ProjectScopeChangedResponse>(
+        &json!({"record":7,"record_type":"spec","project_scope":["forge"],"changed":true}),
+    );
+}
+
 #[test]
 fn record_creation_and_discovery_reject_removed_classification_inputs() {
     // Changed: the typed open requests are gone, and `kind` of `record.open` is now the `tree` Kind

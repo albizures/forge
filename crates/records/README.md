@@ -252,10 +252,19 @@ forge-records record project remove 43 ledger
   one, with its `project_id`. A refused or repeated change writes none. Over RPC, `record_projectAdd`
   and `record_projectRemove` take `record` and `project`.
 
-With `--json` both answer with the Record's id, its resulting Project Scope and whether it changed:
+Both name the Record by its type and number, also when nothing changed:
+
+```text
+Added billing to wayfinder 43; its Projects are billing, forge, life-engine
+wayfinder 43 already has billing; nothing changed. Its Projects are billing, forge, life-engine
+Removed ledger from wayfinder 43; its Projects are billing, forge, life-engine
+```
+
+With `--json` both answer with the Record's id and type, its resulting Project Scope and whether it
+changed:
 
 ```json
-{"record":43,"project_scope":["billing","forge","life-engine"],"changed":true}
+{"record":43,"record_type":"wayfinder","project_scope":["billing","forge","life-engine"],"changed":true}
 ```
 
 ### Relationships
@@ -379,10 +388,19 @@ forge-records checkout clear 44
   Checkout until it is reopened. Every change is in the Update Log. Over RPC, `checkout.set` and
   `checkout.clear` name the Record as `record`.
 
-With `--json`, `set` and `clear` answer
+`set` and `clear` name the Record by its type and number, also when nothing changed:
+
+```text
+task 44 Checkout al /home/me/work/factory/forge
+task 44 already has Checkout al /home/me/work/factory/forge
+Cleared task 44's Checkout
+task 44 has no Checkout
+```
+
+With `--json`, they answer
 
 ```json
-{"record":44,"checkout":{"machine":"al","path":"/home/me/work/factory/forge"},"changed":true}
+{"record":44,"record_type":"task","checkout":{"machine":"al","path":"/home/me/work/factory/forge"},"changed":true}
 ```
 
 where `checkout` is `null` once cleared. The Record's own `checkout` field shows the same pair.
